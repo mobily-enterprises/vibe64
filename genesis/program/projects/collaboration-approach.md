@@ -15,6 +15,7 @@ conveniences outside agent prompts.
 - Main: `packages/vibe64-project/src/server/projectSettings.js`
 - `packages/vibe64-project/src/server/service.js`
 - `packages/vibe64-core/src/server/projectPromptHints.js`
+- `packages/vibe64-core/src/server/stateUpgrades/20261224-prompt-hints-private.js`
 - `src/components/studio/ProjectSettingsPanel.vue`
 - `src/composables/useVibe64CollaborationSettings.js`
 - `src/composables/useVibe64SessionPanel.js`
@@ -58,10 +59,19 @@ history or live Codex developer instructions.
 
 The prompt-suggestion switch is a separate Vibe64 project-runtime setting. It
 controls whether Vibe64 offers optional next-message ideas and never changes
-agent instructions or `genesis/collaboration.md`. The preferred name is a
+agent instructions or `genesis/collaboration.md`. It is kept in the project's
+private folder in the editor's private state
+(`editor-private/projects/<key>/settings/prompt-hints.json`), which no session,
+agent or Preview can read or change; until 24 Dec 2026 it was in
+`projects/<key>/settings/prompt-hints.json` below the state root, and
+`20261224-prompt-hints-private` moved it. The preferred name is a
 personal account or local profile choice used in Vibe64 welcomes and
 collaboration cues. It is never written into project source or sent as agent
-context.
+context. A local profile is kept in the editor's private state
+(`editor-private/profile/personal.json`, Core's `personalAiProfile.js`), which
+no session, agent or Preview can read or change; until 24 Dec 2026 it was in
+`profile/personal.json` below the state root, and
+`20261224-personal-profile-private` moved it.
 
 Colleague reads and changes collaboration and prompt suggestions through these
 same actions, with fresh actor/project authorization and the same owner checks.

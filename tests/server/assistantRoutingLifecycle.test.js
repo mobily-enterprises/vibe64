@@ -24,6 +24,12 @@ import { eventually } from "./eventually.js";
 import { recordCodexSignInKind } from "../../packages/vibe64-core/src/server/codexAuthState.js";
 import { runWithProjectRequestContext } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
 import { VIBE64_CODEX_ATTACHMENTS_ROOT_ENV, withUploadedAgentAttachment } from "../../packages/vibe64-terminals/src/server/codexAttachments.js";
+import os from "node:os";
+import { configureEditor } from "./editorOwnerContext.js";
+
+// Only named, never created. A caller with no person here is the standalone editor's one person (actsAsWorkspaceOwner),
+// as these tests mean it.
+configureEditor(path.join(os.tmpdir(), "vibe64-assistant-routing-lifecycle-editor"), { standalone: true });
 
 const request = { messageId: "request-1", message: "Yes, implement it.", submissionKind: "send" };
 const fields = (record, names) => Object.fromEntries(names.map((name) => [name, record?.[name]]));

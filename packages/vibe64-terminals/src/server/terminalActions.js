@@ -1,4 +1,4 @@
-import { NOT_A_TOOL, PROJECT_OPERATION } from "@local/vibe64-core/server/actionContext";
+import { NOT_A_TOOL, PERSON_ACT, PROJECT_OPERATION } from "@local/vibe64-core/server/actionContext";
 import {
   ACTION_PAUSE_MAIN_GOAL,
   ACTION_RESUME_MAIN_GOAL,
@@ -27,6 +27,7 @@ import {
   workPlanQueueRemoveInputValidator,
   readCoverageInputValidator,
   passRecommendationInputValidator,
+  passFilesDecisionInputValidator,
   outputStatusInputValidator,
   outputResultInputValidator,
   agentGoalInputValidator,
@@ -69,6 +70,7 @@ const ACTION_UPDATE_AGENT_GOAL = "vibe64.terminals.agent-goal.update";
 const ACTION_READ_AGENT_PLAN_USAGE = "vibe64.terminals.agent-plan-usage.read";
 const ACTION_READ_PASSES = "vibe64.terminals.passes.read";
 const ACTION_CHANGE_PASS_RECOMMENDATION = "vibe64.terminals.pass-recommendation.change";
+const ACTION_DECIDE_PASS_FILES = "vibe64.terminals.pass-files.decide";
 const ACTION_READ_WORK_PLAN = "vibe64.terminals.work-plan.read";
 const ACTION_ARCHIVE_WORK_PLAN = "vibe64.terminals.work-plan.archive";
 const ACTION_RESTORE_WORK_PLAN = "vibe64.terminals.work-plan.restore";
@@ -272,6 +274,16 @@ function createTerminalActions({ terminals }) {
       input: passRecommendationInputValidator,
       extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
       execute: (input) => terminals.changePassRecommendation(input.sessionId, input)
+    }),
+    // The person's Leave out or Add of a running pass's files in Passes, recorded as theirs: a person's act, which runs
+    // only for their own request, never for an assistant (no tool has it), automation or session command, so the AI
+    // can't settle a file it left out itself (security pass, 24 Dec 2026, the owner's decision 34).
+    Object.freeze({
+      ...VIBE64_COMMAND,
+      id: ACTION_DECIDE_PASS_FILES,
+      input: passFilesDecisionInputValidator,
+      extensions: { ...NOT_A_TOOL, vibe64: { ...PROJECT_OPERATION, ...PERSON_ACT } },
+      execute: (input) => terminals.decidePassFiles(input.sessionId, input)
     }),
     Object.freeze({
       ...VIBE64_QUERY,
@@ -511,7 +523,10 @@ function createTerminalActions({ terminals }) {
       id: ACTION_UPLOAD_AGENT_ATTACHMENT,
       input: agentAttachmentActionInputValidator,
       extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
-      execute: (input) => terminals.uploadAgentAttachment(input.sessionId, input)
+      // Who uploads it is the action's signed-in person, never the request's input, for the person's storage limit.
+      execute: (input, context) => terminals.uploadAgentAttachment(input.sessionId, input, {
+        person: String(context?.actor?.id ?? "")
+      })
     }),
     Object.freeze({
       ...VIBE64_COMMAND,
@@ -667,6 +682,7 @@ export {
   ACTION_READ_AGENT_PLAN_USAGE,
   ACTION_READ_PASSES,
   ACTION_CHANGE_PASS_RECOMMENDATION,
+  ACTION_DECIDE_PASS_FILES,
   ACTION_READ_AGENT_TERMINAL,
   ACTION_READ_AGENT_TERMINAL_CONTROL,
   ACTION_READ_CANONICAL_AGENT_GOAL,

@@ -8,6 +8,7 @@ import { createConnectedAgents } from "./connectedAgents.js";
 import { ELICIT_TIMEOUT_MS, createMcpTools } from "./mcpTools.js";
 import { createMcpWatches } from "./mcpWatches.js";
 import { PROTECTED_RESOURCE_PATH, MCP_PATH, requestOrigin } from "./mcpOAuth.js";
+import { NO_PEOPLE_REMOVED } from "./mcpHost.js";
 
 // Colleague's second door: an MCP server (Streamable HTTP, with its SSE stream for notifications) over the same
 // mechanisms Colleague's own tools use, for an outside agent acting for one person. Each connection is bound to the
@@ -75,6 +76,8 @@ const hostPerson = access => (access.person.key === "local" ? null : { username:
  * @param {object} dependencies.secureRequests the secure requests owner (vibe64.secure-requests)
  * @param {number} [dependencies.watchDebounceMs]
  * @param {number} [dependencies.elicitTimeoutMs] how long a client may take to show a secure request's link (mcpTools.js)
+ * @param {import("./mcpHost.js").WatchPeopleRemoved} [dependencies.watchPeopleRemoved] the host's news of people who
+ *   stopped being members, whose grants and tokens go (mcpHost.js); NO_PEOPLE_REMOVED on a host without members
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger
  */
 function createColleagueMcp({
@@ -90,6 +93,7 @@ function createColleagueMcp({
   secureRequests,
   watchDebounceMs = 250,
   elicitTimeoutMs = ELICIT_TIMEOUT_MS,
+  watchPeopleRemoved = NO_PEOPLE_REMOVED,
   logger
 }) {
   const store = createMcpAccessStore({ systemRoot });
@@ -139,6 +143,20 @@ function createColleagueMcp({
   function endAccess(accessId) {
     for (const [sessionId, connection] of connections) if (connection.access.id === accessId) closeConnection(sessionId);
   }
+
+  /**
+   * Drops a person's grants and tokens, and ends their live connections: they stopped being a member, so adding the
+   * same login again later restores none of them.
+   * @param {string} username
+   */
+  async function forgetPerson(username) {
+    const dropped = await store.forgetPerson(username);
+    for (const accessId of dropped) endAccess(accessId);
+    return dropped;
+  }
+
+  const reportForgetFailure = error => logger.warn(`Dropping a former member's connected agents failed: ${error.message}`);
+  const stopWatchingPeople = watchPeopleRemoved(forgetPerson, reportForgetFailure);
 
   async function openConnection(access, origin) {
     const own = [...connections.values()].filter(connection => connection.access.id === access.id);
@@ -228,6 +246,7 @@ function createColleagueMcp({
   }
 
   async function close() {
+    stopWatchingPeople();
     watches.close();
     for (const sessionId of [...connections.keys()]) closeConnection(sessionId);
     await store.close();
@@ -238,6 +257,7 @@ function createColleagueMcp({
     agents: createConnectedAgents({ store, endAccess }),
     handleMcp,
     endAccess,
+    forgetPerson,
     close
   });
 }

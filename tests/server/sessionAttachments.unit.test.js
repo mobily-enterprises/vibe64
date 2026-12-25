@@ -121,8 +121,9 @@ test("OpenCode terminal attachments use authorized retained files without submit
     });
     const owner = { role: "owner", username: "owner" };
     const member = { role: "user", username: "member" };
-    await manager.startTerminal("one", {}, { runtime, vibe64User: owner });
-    await manager.startTerminal("two", {}, { runtime, vibe64User: owner });
+    // The member opens both, so the member and the owner may type into them (only the opener or the owner may).
+    await manager.startTerminal("one", {}, { runtime, vibe64User: member });
+    await manager.startTerminal("two", {}, { runtime, vibe64User: member });
     const uploaded = await upload(attachments);
     await manager.writeTerminal("one", "terminal-one", "/etc/passwd\r", {
       attachmentIds: [uploaded.attachmentId], attachments: [{ path: "/etc/passwd" }]

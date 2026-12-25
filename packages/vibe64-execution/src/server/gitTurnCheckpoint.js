@@ -5,6 +5,8 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 
+import { GIT_REPOSITORY_CONFIG_READ_ARGS, gitRepositoryConfigRefusal } from "./env/gitConfigEnv.js";
+import { GIT_REPOSITORY_LAYOUT_ARGS, gitRepositoryLayout, gitRepositoryLayoutRefusalReason } from "./env/gitRepositoryLayout.js";
 import { vibe64Host } from "./hostProfile.js";
 import { removeTree } from "./removeTree.js";
 import { commandFailureStatus } from "./result.js";
@@ -194,6 +196,8 @@ async function createGitTurnCheckpointUnlocked({
   temporaryDiskBudgetBytes,
   temporaryDiskReserveBytes
 } = {}) {
+  // Before any ref is read or written: the repository must be the source's own.
+  await ownGitDirectory(runCommand, identity.worktreePath, project);
   const existingCommit = await optionalGitOutput(runCommand, identity.worktreePath, [
     "rev-parse",
     "--verify",
@@ -305,28 +309,28 @@ async function writeGitWorktreeTreeUnlocked({
   worktreePath = ""
 } = {}) {
   const normalizedWorktreePath = path.resolve(singleLine(worktreePath, "worktreePath"));
-  const gitDirectory = await requiredGitOutput(runCommand, normalizedWorktreePath, [
-    "rev-parse",
-    "--absolute-git-dir"
-  ], { project });
-  const checkpointRoot = path.join(gitDirectory, "vibe64-checkpoints");
-  await mkdir(checkpointRoot, { recursive: true });
-  await removeStaleTemporaryTrees(checkpointRoot);
-  const temporaryRoot = await mkdtemp(path.join(checkpointRoot, ".tree-"));
-  const temporaryIndex = path.join(temporaryRoot, "index");
+  const gitDirectory = await ownGitDirectory(runCommand, normalizedWorktreePath, project);
+  await refuseRepositoryConfigPrograms(runCommand, normalizedWorktreePath, project);
+  const checkpointFolder = await openCheckpointFolder(gitDirectory);
+  let heldTemporaryRoot = "";
   try {
+    await removeStaleTemporaryTrees(checkpointFolder.held);
+    heldTemporaryRoot = await mkdtemp(path.join(checkpointFolder.held, ".tree-"));
+    const heldTemporaryIndex = path.join(heldTemporaryRoot, "index");
+    // Git is given the folder by its name; this process writes and removes it only through the folder it holds.
+    const temporaryIndex = path.join(checkpointFolder.path, path.basename(heldTemporaryRoot), "index");
     const indexEnv = { GIT_INDEX_FILE: temporaryIndex };
     const seeded = await seedTemporaryIndex({
       baseCommit: baseCommit || "HEAD",
-      gitDirectory,
+      heldGitDirectory: checkpointFolder.heldGit,
+      heldTemporaryIndex,
       indexEnv,
       project,
       runCommand,
-      temporaryIndex,
       worktreePath: normalizedWorktreePath
     });
     if (!seeded) {
-      await rm(temporaryIndex, { force: true });
+      await rm(heldTemporaryIndex, { force: true });
       await requiredGitOutput(runCommand, normalizedWorktreePath, [
         "read-tree",
         baseCommit || "HEAD"
@@ -367,8 +371,111 @@ async function writeGitWorktreeTreeUnlocked({
       "write-tree"
     ], { env: indexEnv, project });
   } finally {
-    await removeTree(temporaryRoot);
+    if (heldTemporaryRoot) await removeTree(heldTemporaryRoot);
+    await checkpointFolder.close();
   }
+}
+
+/**
+ * The Git folder of the session's source, refused unless it is the source's own (gitRepositoryLayout.js): a `.git`
+ * file, link or `commondir`, or a core.worktree, the session wrote would otherwise lead the checkpoint's Git and the
+ * file work below to another repository's Git folder or another folder's files. The one-job child runs its Git
+ * without the gateway, which refuses the same for the editor's own git commands, so this reads it itself.
+ */
+async function ownGitDirectory(runCommand, worktreePath, project) {
+  const layout = gitRepositoryLayout(await requiredGitOutput(runCommand, worktreePath, [...GIT_REPOSITORY_LAYOUT_ARGS], {
+    project,
+    trim: false
+  }));
+  const reason = layout ? await gitRepositoryLayoutRefusalReason(worktreePath, layout) : "Git named no Git folder";
+  if (reason) {
+    const message = `Vibe64 made no recovery checkpoint: the Git repository in ${worktreePath} is not that ` +
+      `folder's own: ${reason}. Put back its own .git folder, or remove its core.worktree.`;
+    throw checkpointError(message, "vibe64_checkpoint_git_folder_refused");
+  }
+  return layout.gitDir;
+}
+
+// A folder opened as itself, never through a link: on Linux what is opened is reached again by /proc/self/fd/<n>, so
+// a folder the session swaps for a link after it was opened cannot lead this process anywhere else (filesBeneath.js
+// and removeTree.js hold their folders the same way; the one-job child loads no package, so this holds its own).
+const HELD_FOLDER_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+const CHECKPOINT_FOLDER = "vibe64-checkpoints";
+const CHECKPOINT_FOLDER_MODE = 0o700;
+
+function checkpointFolderRefusal(folder) {
+  return checkpointError(`Vibe64 made no recovery checkpoint: ${folder} is not a folder of its own. Remove it and try ` +
+    "again.", "vibe64_checkpoint_folder_refused");
+}
+
+/** `folder` opened as itself, or null where a link or a file stands. */
+async function openHeldFolder(folder) {
+  try {
+    return await open(folder, HELD_FOLDER_FLAGS);
+  } catch (error) {
+    if (error?.code === "ELOOP" || error?.code === "ENOTDIR") return null;
+    throw error;
+  }
+}
+
+/**
+ * The Git folder and its vibe64-checkpoints folder, held: `held` and `heldGit` reach them as opened, `path` names the
+ * checkpoint folder for Git. The session can write its Git folder, so a link (or file) it leaves as
+ * vibe64-checkpoints is removed, never followed, and the folder is made again; this process's own folder is kept
+ * from every other account (CHECKPOINT_FOLDER_MODE), so no one else renames a tree in it while Git uses it.
+ * @param {string} gitDirectory as Git named it, with no link in it
+ */
+async function openCheckpointFolder(gitDirectory) {
+  const folderPath = path.join(gitDirectory, CHECKPOINT_FOLDER);
+  const git = await openHeldFolder(gitDirectory);
+  if (!git) throw checkpointFolderRefusal(gitDirectory);
+  let folder = null;
+  try {
+    const heldGit = process.platform === "linux" ? `/proc/self/fd/${git.fd}` : gitDirectory;
+    const name = path.join(heldGit, CHECKPOINT_FOLDER);
+    for (let attempt = 0; !folder && attempt < 2; attempt += 1) {
+      await mkdir(name, { mode: CHECKPOINT_FOLDER_MODE }).catch((error) => {
+        if (error?.code !== "EEXIST") throw error;
+      });
+      folder = await openHeldFolder(name);
+      // rm of a link removes the link itself.
+      if (!folder) await rm(name, { force: true });
+    }
+    if (!folder) throw checkpointFolderRefusal(folderPath);
+    const info = await folder.stat();
+    if (info.uid === process.getuid() && (info.mode & 0o077) !== 0) await folder.chmod(CHECKPOINT_FOLDER_MODE);
+  } catch (error) {
+    await folder?.close();
+    await git.close();
+    throw error;
+  }
+  return {
+    close: async () => {
+      await folder.close();
+      await git.close();
+    },
+    held: process.platform === "linux" ? `/proc/self/fd/${folder.fd}` : folderPath,
+    heldGit: process.platform === "linux" ? `/proc/self/fd/${git.fd}` : gitDirectory,
+    path: folderPath
+  };
+}
+
+/**
+ * The tree's `git diff` and `git add` hash the worktree's files, which runs every filter driver the session's
+ * attributes name, as the editor: the session can write its repository's config, and no environment switches off a
+ * driver it names (editorGitProgramsOffEnv switches off the rest). So the checkpoint reads that config where its Git
+ * runs, inside the one job too, and refuses one that names a program it could run (gitRepositoryConfigRefusal; it
+ * never reaches a remote, so a remote's programs are left to the commands that do).
+ */
+async function refuseRepositoryConfigPrograms(runCommand, worktreePath, project) {
+  const refusal = gitRepositoryConfigRefusal(await requiredGitOutput(runCommand, worktreePath, [
+    ...GIT_REPOSITORY_CONFIG_READ_ARGS
+  ], { project, trim: false }), { localOnly: true });
+  if (!refusal) return;
+  const message = `Vibe64 made no recovery checkpoint: this session's Git config sets ${refusal.key} ` +
+    `(${refusal.origin}), ${refusal.reason}, which Vibe64's own Git never runs. Remove it (${refusal.remove}).` +
+    `${refusal.advice ? ` ${refusal.advice}` : ""}`;
+  throw checkpointError(message, "vibe64_checkpoint_git_config_refused");
 }
 
 /**
@@ -405,20 +512,21 @@ async function commitlessNestedRepositories({ project, runCommand, untrackedPath
  * through a link in its place (which could name a file of the editor's own, or another project's index, into the copy
  * the session's Git reads): a link, or anything but a regular file, cannot stand in. The checkpoint child loads no
  * package (gitTurnCheckpointCommand.js), so this one file is opened directly with O_NOFOLLOW rather than through
- * filesBeneath; its folder is the one Git named.
+ * filesBeneath, from the Git folder held open (openCheckpointFolder), and the copy is written in the held checkpoint
+ * folder.
  */
 async function seedTemporaryIndex({
   baseCommit,
-  gitDirectory,
+  heldGitDirectory,
+  heldTemporaryIndex,
   indexEnv,
   project,
   runCommand,
-  temporaryIndex,
   worktreePath
 }) {
   let source;
   try {
-    source = await open(path.join(gitDirectory, "index"), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    source = await open(path.join(heldGitDirectory, "index"), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     if (error?.code === "ENOENT" || error?.code === "ELOOP") return false;
     throw error;
@@ -426,9 +534,9 @@ async function seedTemporaryIndex({
   try {
     const stats = await source.stat();
     if (!stats.isFile()) return false;
-    await pipeline(source.createReadStream({ autoClose: false }), createWriteStream(temporaryIndex));
+    await pipeline(source.createReadStream({ autoClose: false }), createWriteStream(heldTemporaryIndex));
     // Git rechecks an entry changed at or after its index file's time, so the copy keeps the original's time.
-    await utimes(temporaryIndex, stats.atime, stats.mtime);
+    await utimes(heldTemporaryIndex, stats.atime, stats.mtime);
   } finally {
     await source.close();
   }
@@ -736,9 +844,10 @@ async function optionalGitOutput(runCommand, worktreePath, args, options = {}) {
 }
 
 async function requiredGitOutput(runCommand, worktreePath, args, options = {}) {
-  const result = await gitCommand(runCommand, worktreePath, args, options);
+  const { trim = true, ...commandOptions } = options;
+  const result = await gitCommand(runCommand, worktreePath, args, commandOptions);
   if (result.ok !== true) throw failedCheckpointCommand(result, ["stderr", "stdout", "output", "error"]);
-  return String(result.stdout || "").trim();
+  return trim ? String(result.stdout || "").trim() : String(result.stdout || "");
 }
 
 function gitCommand(runCommand, worktreePath, args, options = {}) {
@@ -791,5 +900,6 @@ export {
   checkpointRefs,
   createGitTurnCheckpoint,
   createGitTurnCheckpointAsOneJob,
+  openCheckpointFolder,
   writeGitWorktreeTree
 };

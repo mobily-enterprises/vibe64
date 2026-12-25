@@ -18,6 +18,7 @@ import {
 import { Vibe64SessionRuntime } from "@local/vibe64-runtime/server/runtime";
 import { renewalSourceStagePath } from "@local/vibe64-runtime/server/sessionWorktreeGit";
 import {
+  managedSessionSourceRoot,
   projectRuntimeRoot,
   sourceMetadata,
   sourcePath as sessionSourcePath,
@@ -110,12 +111,12 @@ async function createRenewalFixture(targetRoot, {
     onRenewalArchiveCommitStep,
     projectContextRoot: targetRoot,
     projectRuntimeRoot: runtimeRoot,
-    projectSessionSourceRoot: targetRoot
+    projectSessionSourceRoot: managedSessionSourceRoot(targetRoot)
   });
   const runtime = new Vibe64SessionRuntime({
     projectContextRoot: targetRoot,
     projectRuntimeRoot: runtimeRoot,
-    projectSessionSourceRoot: targetRoot,
+    projectSessionSourceRoot: managedSessionSourceRoot(targetRoot),
     store
   });
   const sourcePath = sessionSourcePath(targetRoot, sourceSessionId);
@@ -186,6 +187,8 @@ async function createRenewalFixture(targetRoot, {
 
 async function handoffAndFinalize(fixture) {
   await fixture.runtime.store.transitionRenewalSuccessor({
+    actorDisplayName: "Ada",
+    actorId: "ada-owner",
     acknowledgedAt: "2026-08-24T01:03:00.000Z",
     renewedAt: "2026-08-24T01:04:00.000Z",
     renewalId: fixture.renewalId,
@@ -877,6 +880,8 @@ test("renewal restoration never overwrites another selection or a published arch
       { renewalId: fixture.renewalId }
     );
     await fixture.runtime.store.transitionRenewalSuccessor({
+      actorDisplayName: "Ada",
+      actorId: "ada-owner",
       acknowledgedAt: "2026-08-24T01:03:00.000Z",
       renewalId: fixture.renewalId,
       sourceSessionId: fixture.sourceSessionId,

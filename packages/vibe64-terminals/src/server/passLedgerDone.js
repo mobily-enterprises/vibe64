@@ -1,5 +1,7 @@
-// A pass is done when every line of its ledger (passLedger.js) is ticked or left out and its fixes are done (the
-// owner's design, 24 Dec 2026): its plan's `complete` is refused while a line is unread, and the completed plan's
+// A pass is done when every line of its ledger (passLedger.js) is ticked or settled left out and its fixes are done (the
+// owner's design, 24 Dec 2026): its plan's `complete` is refused while a line is unread, or left out by the AI alone and
+// waiting for the person's Leave out or Add on the pass's page (passLedgerPerson.js; a declared rule's leave-out needs
+// no one, so a pass never stalls overnight on them: the owner's decision 34, 24 Dec 2026), and the completed plan's
 // archive ends the ledger, so Vibe64 has Genesis record that pass (`passes done <pass> --commit`) once, and no later
 // plan of the session counts or records it again. The plan holds no file lists, so the ledger beside it is what makes
 // a plan a pass's: the session's pass started last, while no completed plan has ended it, is open, and its plan is the
@@ -16,6 +18,7 @@ import { currentPass, passLedgerFolder, readPassLedger, removePassLedger } from 
 const ENDED = "ended.json";
 const PLAN = "plan.json";
 const UNREAD_NAMED = 20;
+const files = (count) => `${count} file${count === 1 ? "" : "s"}`;
 
 /** A record kept in a pass's ledger folder, or null while there is none. */
 async function readRecord(planFolder, pass, name) {
@@ -88,32 +91,51 @@ async function clearEndedPassLedger(planFolder, pass) {
  * costs one stat a ledger file however many helpers read (24 Dec 2026: the deep run's counts it replaced were worked out
  * against the working tree and took 80 s and more). Null for a session with no open pass.
  * @param {string} planFolder
- * @returns {Promise<{ id: string, read: number, unread: number, leftOut: number } | null>}
+ * @returns {Promise<{ id: string, read: number, unread: number, leftOut: number, waiting: number } | null>}
  */
 async function openPassCounts(planFolder) {
   const open = await openPassLedger(planFolder);
-  return open ? { id: open.pass, read: open.ledger.read, unread: open.ledger.unread, leftOut: open.ledger.leftOut } : null;
+  if (!open) return null;
+  const { read, unread, leftOut, waiting } = open.ledger;
+  return { id: open.pass, read, unread, leftOut, waiting };
+}
+
+/** Up to 20 of a ledger's paths, and how many more there are. @param {string[]} all */
+function named(all) {
+  const paths = all.slice(0, UNREAD_NAMED);
+  return { paths, text: `${paths.join(", ")}${all.length > paths.length ? `, and ${all.length - paths.length} more` : ""}` };
 }
 
 /**
  * Refuses to complete the plan of a pass whose ledger has an unread line, naming up to 20 of them and the count, and
- * saying how to go on: tick each once read, or leave one out at the person's word. Nothing for a session with no open
- * pass, or a plan that is not its pass's.
+ * saying how to go on: tick each once read, or leave one out and have the person decide; then, with none unread, one
+ * whose AI left files out that wait for the person, naming them and saying the person decides each in the chat's
+ * Passes. Nothing for a session with no open pass, or a plan that is not its pass's.
  * @param {string} planFolder
  * @param {string} title the completing plan's title
  */
 async function refuseUnreadPassLedger(planFolder, title) {
   const open = await openPassLedger(planFolder, title);
-  if (!open?.ledger.unread) return;
-  const { pass, ledger: { unread, unreadPaths } } = open;
-  const paths = unreadPaths.slice(0, UNREAD_NAMED);
-  const more = unread > paths.length ? `, and ${unread - paths.length} more` : "";
+  if (!open?.ledger.unread && !open?.ledger.waiting) return;
+  const { pass, ledger: { unread, unreadPaths, waiting, waitingPaths } } = open;
+  if (unread) {
+    const { paths, text } = named(unreadPaths);
+    throw planError(
+      `The ${pass} pass has ${unread} unread file${unread === 1 ? "" : "s"} on its ledger, so its plan can't complete yet: ` +
+        `${text}. Have each read in full, then tick it with vibe64-helper pass tick <file>...; or leave a file out with ` +
+        "vibe64-helper pass leave-out --reason <why> <file>..., which waits for the person: only their Leave out in the " +
+        "chat's Passes settles it.",
+      "vibe64_work_plan_pass_unread",
+      { pass, unread, paths }
+    );
+  }
+  const { paths, text } = named(waitingPaths);
   throw planError(
-    `The ${pass} pass has ${unread} unread file${unread === 1 ? "" : "s"} on its ledger, so its plan can't complete yet: ` +
-      `${paths.join(", ")}${more}. Have each read in full, then tick it with vibe64-helper pass tick <file>...; or, only ` +
-      "when the person says so, leave a file out with vibe64-helper pass leave-out --person --reason <why> <file>....",
-    "vibe64_work_plan_pass_unread",
-    { pass, unread, paths }
+    `The ${pass} pass has ${files(waiting)} the AI left out that wait for the person, so its plan can't complete yet: ` +
+      `${text}. Only the person leaves a file out of a pass: tell them, and they Leave out or Add each in the chat's ` +
+      "Passes; or put one back with vibe64-helper pass add <file>... and have it read.",
+    "vibe64_work_plan_pass_waiting",
+    { pass, waiting, paths }
   );
 }
 
@@ -136,4 +158,4 @@ async function endPassLedger(planFolder, planId, title) {
   return pass;
 }
 
-export { clearEndedPassLedger, endPassLedger, followPassPlan, openPassCounts, refuseUnreadPassLedger };
+export { clearEndedPassLedger, endPassLedger, followPassPlan, openPassCounts, openPassLedger, refuseUnreadPassLedger };

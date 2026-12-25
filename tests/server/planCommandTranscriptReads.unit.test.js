@@ -92,7 +92,7 @@ async function passRun(t, helpers) {
   const context = { session: { sessionId: "transcripts-session" }, runtime: { store: {
     paths: () => ({ sessionRoot, conversationsRoot: path.join(sessionRoot, "conversations") })
   } } };
-  const coverage = createReadCoverage({ sourceRoot: source, transcripts: async () => transcripts,
+  const coverage = createReadCoverage({ sourceRoot: source, connectedRoots: [], transcripts: async () => transcripts,
     stateDirectory: path.join(sessionRoot, "plans", "read-coverage"), resolveTurn: async () => null });
   // The turn started before any helper: an outcome looks for whole-suite runs in every helper's transcript.
   const shellRuns = createTurnShellRuns({}, {
@@ -133,7 +133,7 @@ test("after a small append, a tick and an outcome read only the new bytes and a 
     assert.ok(helpers < 150 || total > 25 * 1024 * 1024, `150 helpers' transcripts hold tens of megabytes (${total} bytes)`);
     const after = await run.afterRead();
     assert.deepEqual(after.tick.ticked, ["README.md"], "the helper's read of the readme ticks it");
-    assert.deepEqual(after.pass, { id: "review", read: 1, unread: 1, leftOut: 0 }, "the plan read answers the ledger's counts");
+    assert.deepEqual(after.pass, { id: "review", read: 1, unread: 1, leftOut: 0, waiting: 0 }, "the plan read answers the ledger's counts");
     assert.deepEqual(after.runs, ["npm run verify"], "the outcome finds the helper's whole-suite run");
     assert.equal(after.tickBytes, after.appended, `${helpers} helpers: the tick read only the appended bytes`);
     assert.deepEqual([after.readBytes, after.writeBytes], [0, 0], `${helpers} helpers: a plan read and write read no transcript`);

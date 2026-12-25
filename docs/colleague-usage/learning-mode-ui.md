@@ -60,7 +60,8 @@ Continue lesson.
 
 Below the course cards, **Course catalogue → Install a course** lists the
 official catalogue's topics and courses with **Install**; an installed course
-with a newer release shows **Update available** and **Update** (see
+with a newer release shows **Update available** and **Update**. Only the
+workspace owner gets those buttons; everyone else browses the catalogue (see
 [Installing and updating Learning courses](learning-course-catalogue.md)).
 
 A studio lesson (taught outside any project) opens on the Learn page (at `/app/learning`) with no project

@@ -19,6 +19,9 @@
 //   (openCodeHostPreparation.js), and VIBE64_SESSION_SERVICE_FOLDERS names the host's (a project's SQLite database
 //   lives in one, which its Preview, its tests and its agent's database tool open). Every execution for the daemon or a
 //   person gets them back.
+//   Of those, VIBE64_PROJECT_SERVICE_FOLDERS names the ones that hold a folder per project (a project's SQLite databases,
+//   its speech credentials): a unit of a session (sessionView.js) does not get them back whole, only the folders of
+//   the projects its own person has sessions in, which the editor names in its view; any other unit gets them whole.
 // - VIBE64_MANAGED_SERVICE_FOLDERS: the folders of managed services (a database server's, with its administrator's
 //   password and its data). A managed service's own unit gets back its own folder alone, and an operation the editor
 //   runs for that service (its administration over its socket) gets it back by naming it.
@@ -112,6 +115,23 @@ function sessionServiceFolders(settings = {}) {
 }
 
 /**
+ * The folders sessions use that hold one folder per project (VIBE64_PROJECT_SERVICE_FOLDERS, each one of
+ * sessionServiceFolders): a unit of a session sees of each only its own person's projects' folders (sessionView.js).
+ * @param {Record<string, string>} settings the host's helper settings
+ */
+function projectServiceFolders(settings = {}) {
+  const shared = sessionServiceFolders(settings);
+  const named = serviceFolderSetting(settings, "VIBE64_PROJECT_SERVICE_FOLDERS");
+  for (const folder of named) {
+    if (!shared.includes(folder)) {
+      throw new Error(`This host's Vibe64 exec helper settings name ${folder} in VIBE64_PROJECT_SERVICE_FOLDERS, which is no ` +
+        "folder sessions use (VIBE64_SESSION_SERVICE_FOLDERS).");
+    }
+  }
+  return named;
+}
+
+/**
  * The folders of the workspace's services folder that managed services own, as the host's helper settings name them.
  * @param {Record<string, string>} settings the host's helper settings
  */
@@ -121,13 +141,15 @@ function managedServiceFolders(settings = {}) {
 
 /**
  * The unit lines that keep the workspace's services folder from what a unit runs: an empty, read-only folder, with
- * `sessionFolders` and `serviceFolder` (each a folder directly below it) bound back into it.
+ * `sessionFolders` and `serviceFolder` (each a folder directly below it) bound back into it, but for those in `walled`
+ * (a unit of a session's: the folders holding a folder per project, of which its view binds back its own person's
+ * projects' alone, sessionView.js).
  * @param {{ username?: string }} owner the workspace daemon's account
- * @param {{ serviceFolder?: string, sessionFolders?: string[] }} [folders]
+ * @param {{ serviceFolder?: string, sessionFolders?: string[], walled?: string[], managedRoot?: string }} [folders]
  */
-function managedServicesLines(owner = {}, { serviceFolder = "", sessionFolders = [] } = {}) {
-  const services = path.join(MANAGED_ROOT, workspaceOf(owner), SERVICES_FOLDER);
-  const bound = [...new Set([...sessionFolders, ...(serviceFolder ? [serviceFolder] : [])])];
+function managedServicesLines(owner = {}, { serviceFolder = "", sessionFolders = [], walled = [], managedRoot = MANAGED_ROOT } = {}) {
+  const services = path.join(managedRoot, workspaceOf(owner), SERVICES_FOLDER);
+  const bound = [...new Set([...sessionFolders.filter((name) => !walled.includes(name)), ...(serviceFolder ? [serviceFolder] : [])])];
   return [
     `TemporaryFileSystem=${services}:ro`,
     ...bound.map((name) => `BindPaths=${path.join(services, serviceFolderName(name))}`)
@@ -184,6 +206,7 @@ export {
   managedServiceFolders,
   managedServicesLines,
   privateWorkspaceFolderLines,
+  projectServiceFolders,
   sessionServiceFolders,
   stagingAreaRoot,
   stagingWorkspaceAreaLines

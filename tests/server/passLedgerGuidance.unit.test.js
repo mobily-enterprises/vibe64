@@ -31,7 +31,11 @@ const WORKFLOW = [
   /After each batch, run `vibe64-helper pass tick <the batch's files>`/u,
   /Each finding becomes a fix item on the plan with its test\. A fix never sends a file back to be read\./u,
   /The plan holds only the work \(the readers' batches, the findings and their fixes\): no `Files:` lines, no parts and no `Deep run:` line\./u,
-  /The pass is done when `vibe64-helper pass status` shows nothing unread and every fix is proven\./u,
+  /The pass is done when `vibe64-helper pass status` shows nothing unread, nothing waiting for the person, and every fix is proven\./u,
+  // A file the AI leaves out, at the person's word or not, waits for the person's own Leave out (the owner's decision 34,
+  // 24 Dec 2026); what the start leaves out by its rules needs no one.
+  /what it leaves out by its rules needs no one\./u,
+  /A file you leave out, at their word or on your own, still holds the pass open: it waits for the person's own Leave out or Add in the chat's Passes, which only they can do, so tell them which files wait and why/u,
   // A reader batch's item has no test of its own: its proof is the ledger's ticks, written as the plan's by-hand proof,
   // and its Item coverage line names the ledger (every full tick needs a passed check or a Checked: by hand line).
   /A readers' batch item has no test: once `vibe64-helper pass tick` has ticked its files, write under it `Checked: by hand — no test covers reading; its files are ticked on the pass's ledger` and full-tick it; its Item coverage line names the ledger's ticks\./u
@@ -99,7 +103,7 @@ test("every session's guidance says how a pass works with its ledger, for a prom
   const guidance = vibe64Driver({ scope: "session", conversationKind: "main",
     session: { managedDatabaseRefresh: false, managedEnvironment: false, managedGit: false, managedPreview: false } });
   const flat = guidance.replace(/\s+/gu, " ");
-  assert.match(flat, /Pass ledgers: Vibe64 keeps a Genesis pass's files in a ledger beside its plan/u);
+  assert.match(flat, /Pass ledgers: Vibe64 keeps a Genesis pass's files in its own ledger, one line a file/u);
   assert.match(flat, /run `vibe64-helper pass start --pass <pass id> --request '<the pass's request, word for word>'`/u);
   for (const words of WORKFLOW.slice(1)) assert.match(flat, words);
   assert.match(flat, /This replaces what Genesis's DEEP RUN or a pass's skill says about the checklist's `Deep run:` first line, parts and their `Files:` lines, the run line in every helper's brief, a host refusing a part's tick, accepting a part as it is and the read-coverage check\./u);
@@ -149,7 +153,7 @@ test("vibe64-helper pass start starts the ledger with the pass and its request, 
   }]);
   assert.equal(answer.text, "The review pass: read 0 of 2, unread 2, left out 1.\n" +
     "Listed 2 files to read for the review pass; left out 1: 1 lockfile (package-lock.json). Reading starts now; name any file to add.");
-  assert.deepEqual(answer.pass.counts, { read: 0, unread: 2, leftOut: 1, total: 3 });
+  assert.deepEqual(answer.pass.counts, { read: 0, unread: 2, leftOut: 1, waiting: 0, total: 3 });
   assert.deepEqual(changed, [{ sessionId: "session-1", sourceRoot: "/source" }], "a start refreshes the pass pages once");
   // --request=… reads as --request …; the pass and its request are both needed, and start takes no files.
   await command("session-1", { args: ["start", "--pass=data-pass", "--request=Data pass the whole app."] });

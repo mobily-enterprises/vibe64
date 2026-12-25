@@ -19,11 +19,24 @@
 // - Output too large for the conversation (Claude Code saves it as `tool-results/<id>.txt` and shows a preview) is
 //   read once the agent has Read that saved file to its end.
 // Each read is kept as its engine, time, line range, the file's line count and a hash of those lines.
-import { glob, lstat, open, readdir, readFile } from "node:fs/promises";
+//
+// Every file and folder these readers look at, from whatever a transcript or a hook names, goes through `places`
+// (coveragePlaces.js): the session's source and its connected copies, so the editor never reads, enters or globs
+// anything else for a session. Its transcripts are read as regular files reached through no final link, at most
+// TRANSCRIPT_READ_MAX_BYTES at a time, and a Codex rollout only from its Codex home's own sessions folder.
+import { constants } from "node:fs";
+import { glob, lstat, open, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { claudeHistoryPath } from "@jskit-ai/assistant-core/server/claude-history";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
+import { CLIMBS } from "./coveragePlaces.js";
+
+// The most of a transcript one scan reads: the cursor goes on from there next time. A line longer than this is never
+// parsed, and the scan goes on past it (24 Dec 2026, security pass: a transcript was read whole, however large).
+const TRANSCRIPT_READ_MAX_BYTES = 64 * 1024 * 1024;
+// A transcript is opened as itself, never through a final link, and never waits on a pipe.
+const TRANSCRIPT_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
 // Calls a transcript has started but not yet answered, and saved outputs not yet read through, kept per transcript.
 const PENDING_LIMIT = 200;
@@ -44,11 +57,6 @@ function fileLines(text) {
 /** The hash a read keeps of lines start..end of a file: trailing whitespace aside, as tools trim their output. */
 function rangeHash(lines, start, end) {
   return sha256Hex(lines.slice(start - 1, end).join("\n").trimEnd());
-}
-
-async function readText(full) {
-  const info = await lstat(full).catch(() => null);
-  return info?.isFile() ? readFile(full, "utf8") : null;
 }
 
 const trimEnd = (text) => text.replace(/\s+$/u, "");
@@ -251,8 +259,10 @@ function files(words, { numbered, range }) {
   return { files: words, numbered, range };
 }
 
-// A word's values: its variable replaced, its glob expanded against the directory, sorted as a C locale sorts.
-async function expand(word, directory, variables) {
+// A word's values: its variable replaced, its glob expanded against the directory, sorted as a C locale sorts. A glob
+// is expanded only below a folder inside the places, never climbing out of it, and matches only what is inside them;
+// any other matches nothing.
+async function expand(word, directory, variables, places) {
   let text = "";
   let pattern = "";
   for (const part of word.parts) {
@@ -263,7 +273,12 @@ async function expand(word, directory, variables) {
   }
   if (!word.parts.some((part) => part.glob)) return [text];
   const matches = [];
-  for await (const match of glob(pattern, { cwd: directory })) matches.push(match);
+  // The folder its literal start names (`..` there resolved), then only names below it.
+  const fixed = text.slice(0, Math.max(0, text.search(/[*?[]/u))).replace(/[^/]*$/u, "");
+  if (CLIMBS.test(text.slice(fixed.length)) || !await places.isFolder(path.resolve(directory, fixed))) return [text];
+  for await (const match of glob(pattern, { cwd: directory })) {
+    if (await places.contains(path.resolve(directory, match))) matches.push(match);
+  }
   return matches.length ? matches.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)) : [text];
 }
 
@@ -273,25 +288,25 @@ async function expand(word, directory, variables) {
  * a step reading a file that is not there prints nothing and the others still count. A loop's `cd` moves where its
  * later steps read, and one into a folder that is not there makes the whole command none.
  * @param {object} read
- * @param {{ partial?: boolean }} [options]
+ * @param {{ partial?: boolean, places: object }} options places: where files are read (coveragePlaces.js)
  */
-async function expectedOutput(read, { partial = false } = {}) {
+async function expectedOutput(read, { partial = false, places }) {
   const rows = [];
   let block = 0;
   let directory = read.directory;
   const run = async (step, variables) => {
     block += 1;
     if (step.cd) {
-      const [target, ...more] = await expand(step.cd, directory, variables) || [];
+      const [target, ...more] = await expand(step.cd, directory, variables, places) || [];
       const next = target && !more.length ? path.resolve(directory, target) : null;
-      if (!next || !(await lstat(next).catch(() => null))?.isDirectory()) return null;
+      if (!next || !await places.isFolder(next)) return null;
       directory = next;
       return true;
     }
     if (step.echo) {
       const words = [];
       for (const word of step.echo) {
-        const values = await expand(word, directory, variables);
+        const values = await expand(word, directory, variables, places);
         if (!values) return false;
         for (const value of values) words.push(value);
       }
@@ -301,11 +316,11 @@ async function expectedOutput(read, { partial = false } = {}) {
     const stream = [];
     let endsWithNewline = true;
     for (const word of step.files) {
-      const names = await expand(word, directory, variables);
+      const names = await expand(word, directory, variables, places);
       if (!names) return false;
       for (const name of names) {
         const file = path.resolve(directory, name);
-        const text = await readText(file);
+        const text = await places.text(file);
         // A file whose last line has no newline runs into the next one: what that line shows is not one file's line.
         if (text === null || !endsWithNewline) return false;
         fileLines(text).forEach((line, index) => stream.push({ text: line, file, line: index + 1 }));
@@ -322,7 +337,7 @@ async function expectedOutput(read, { partial = false } = {}) {
   };
   if (read.loop) {
     for (const word of read.loop.words) {
-      const values = await expand(word, read.directory, {});
+      const values = await expand(word, read.directory, {}, places);
       if (!values) return null;
       for (const value of values) {
         for (const step of read.loop.steps) {
@@ -342,22 +357,23 @@ async function expectedOutput(read, { partial = false } = {}) {
  * @param {string} command
  * @param {string} cwd
  * @param {string} output
+ * @param {object} places where files are read (coveragePlaces.js)
  * @returns {Promise<{ file: string, start: number, end: number }[]>}
  */
-async function provenShellRanges(command, cwd, output) {
+async function provenShellRanges(command, cwd, output, places) {
   if (!path.isAbsolute(cwd)) return [];
   const read = parseShellRead(command, cwd);
-  const rows = read ? await expectedOutput(read) : null;
+  const rows = read ? await expectedOutput(read, { places }) : null;
   // A printed line ends at LF or CRLF, as a file's does (fileLines): `cat` prints a CRLF file's CRs.
-  if (!rows || trimEnd(rows.map((row) => row.text).join("\n")) !== trimEnd(output.replace(/\r\n/gu, "\n"))) return partReads(command, cwd, output);
+  if (!rows || trimEnd(rows.map((row) => row.text).join("\n")) !== trimEnd(output.replace(/\r\n/gu, "\n"))) return partReads(command, cwd, output, places);
   const ranges = rangesOf(rows);
   // An empty file printed whole: nothing to show, everything shown.
   if (!read.loop) {
     const shown = new Set(ranges.map((range) => range.file));
     for (const word of read.steps[0].files || []) {
-      for (const name of await expand(word, read.directory, {}) || []) {
+      for (const name of await expand(word, read.directory, {}, places) || []) {
         const file = path.resolve(read.directory, name);
-        if (!shown.has(file) && !read.steps[0].range && await readText(file) === "") ranges.push({ file, start: 1, end: 0 });
+        if (!shown.has(file) && !read.steps[0].range && await places.text(file) === "") ranges.push({ file, start: 1, end: 0 });
       }
     }
   }
@@ -371,8 +387,9 @@ async function provenShellRanges(command, cwd, output) {
  * @param {string} command
  * @param {string} cwd
  * @param {string} output
+ * @param {object} places
  */
-async function partReads(command, cwd, output) {
+async function partReads(command, cwd, output, places) {
   const tokens = shellTokens(withoutHeredocs(String(command || "")));
   if (!tokens) return [];
   const got = trimEnd(output).split(/\r?\n/u).map((line) => {
@@ -388,7 +405,7 @@ async function partReads(command, cwd, output) {
       continue;
     }
     const read = parsedRead(part, directory);
-    const rows = read ? await expectedOutput(read, { partial: true }) : null;
+    const rows = read ? await expectedOutput(read, { partial: true, places }) : null;
     if (!rows) continue;
     // Each file a step printed, on its own: another file changed since does not hide it. `cat -n` numbers its files as
     // one stream, so a file's lines count under any numbers that follow on from each other.
@@ -471,7 +488,7 @@ function readResultRange(result) {
 // A Read result as a helper agent's transcript keeps it: only the lines the model got, numbered ("12\t" and the line;
 // a file's final newline shows as one more, empty, numbered line). It counts when those lines are the file's lines now,
 // kept with the file's line count and their hash as a shell read is.
-async function numberedReadRange(file, content) {
+async function numberedReadRange(file, content, places) {
   if (typeof file !== "string" || !path.isAbsolute(file)) return null;
   const returned = [];
   let start = null;
@@ -481,7 +498,7 @@ async function numberedReadRange(file, content) {
     start ??= Number(numbered[1]);
     returned.push(numbered[2]);
   }
-  return start ? returnedRange(file, start, returned) : null;
+  return start ? returnedRange(file, start, returned, places) : null;
 }
 
 /**
@@ -491,10 +508,11 @@ async function numberedReadRange(file, content) {
  * @param {string} file an absolute path
  * @param {number} start
  * @param {string[]} returned
+ * @param {object} places where files are read (coveragePlaces.js)
  */
-async function returnedRange(file, start, returned) {
+async function returnedRange(file, start, returned, places) {
   if (typeof file !== "string" || !path.isAbsolute(file) || !Number.isSafeInteger(start) || start < 1) return null;
-  const text = await readText(file);
+  const text = await places.text(file);
   if (text === null) return null;
   const lines = fileLines(text);
   const shown = [...returned];
@@ -506,15 +524,23 @@ async function returnedRange(file, start, returned) {
 }
 
 // A shell read's range, kept with the file's line count and the hash of its lines as they are now: what it printed.
-async function withEvidence(range) {
-  const text = await readText(range.file);
+async function withEvidence(range, places) {
+  const text = await places.text(range.file);
   if (text === null) return null;
   const lines = fileLines(text);
   return { ...range, total: lines.length, hash: rangeHash(lines, range.start, range.end) };
 }
 
-async function shellReads(command, cwd, output) {
-  return (await Promise.all((await provenShellRanges(command, cwd, output)).map(withEvidence))).filter(Boolean);
+/**
+ * The ranges a shell command proved, each with its evidence.
+ * @param {string} command
+ * @param {string} cwd
+ * @param {string} output
+ * @param {object} places where files are read (coveragePlaces.js)
+ */
+async function shellReads(command, cwd, output, places) {
+  return (await Promise.all((await provenShellRanges(command, cwd, output, places)).map((range) => withEvidence(range, places))))
+    .filter(Boolean);
 }
 
 const textOf = (content) => typeof content === "string" ? content
@@ -550,16 +576,16 @@ function codexShellCommand(args) {
 }
 
 // The ranges of a saved output Read so far join up to its end: its command's reads are then proven from the saved file.
-async function savedOutputRanges(saved, range) {
+async function savedOutputRanges(saved, range, places) {
   saved.read.push([range.start, range.end]);
-  const text = await readText(saved.path);
+  const text = await places.text(saved.path);
   if (text === null) return [];
   const total = fileLines(text).length;
   const covered = new Set();
   for (const [start, end] of saved.read) for (let line = start; line <= end; line += 1) covered.add(line);
   if (covered.size < total) return [];
   saved.done = true;
-  return shellReads(saved.command, saved.cwd, text);
+  return shellReads(saved.command, saved.cwd, text, places);
 }
 
 /**
@@ -567,12 +593,13 @@ async function savedOutputRanges(saved, range) {
  * by path, both updated here. Each read is `{ engine, file, start, end, total, hash }`.
  * @param {object} entry one parsed transcript line
  * @param {{ calls: Record<string, object>, saved: Record<string, object> }} pending
+ * @param {object} places where files are read (coveragePlaces.js)
  */
-async function entryReads(entry, pending) {
-  return (await entryRanges(entry, pending)).map((range) => ({ engine: entry?.payload ? "codex" : "claude", ...range }));
+async function entryReads(entry, pending, places) {
+  return (await entryRanges(entry, pending, places)).map((range) => ({ engine: entry?.payload ? "codex" : "claude", ...range }));
 }
 
-async function entryRanges(entry, pending) {
+async function entryRanges(entry, pending, places) {
   const ranges = [];
   // Codex: a shell call, then its output.
   const payload = entry?.payload;
@@ -583,7 +610,7 @@ async function entryRanges(entry, pending) {
     const call = pending.calls[payload.call_id];
     delete pending.calls[payload.call_id];
     const output = codexShellOutput(payload.output);
-    if (output !== null) for (const range of await shellReads(call.command, call.cwd, output)) ranges.push(range);
+    if (output !== null) for (const range of await shellReads(call.command, call.cwd, output, places)) ranges.push(range);
   }
   // Claude Code: a tool use in an assistant message, its result in the next user message.
   const content = entry?.message?.content;
@@ -603,17 +630,17 @@ async function entryRanges(entry, pending) {
         if (saved && path.isAbsolute(saved[1])) {
           pending.saved[saved[1]] = { path: saved[1], command: call.command, cwd: call.cwd, read: [] };
         } else {
-          for (const range of await shellReads(call.command, call.cwd, output)) ranges.push(range);
+          for (const range of await shellReads(call.command, call.cwd, output, places)) ranges.push(range);
         }
         continue;
       }
-      const range = readResultRange(entry.toolUseResult) ?? await numberedReadRange(call.file, part.content);
+      const range = readResultRange(entry.toolUseResult) ?? await numberedReadRange(call.file, part.content, places);
       if (!range) continue;
       const saved = pending.saved[range.file];
       if (!saved) {
         ranges.push(range);
       } else {
-        for (const shown of await savedOutputRanges(saved, range)) ranges.push(shown);
+        for (const shown of await savedOutputRanges(saved, range, places)) ranges.push(shown);
         if (saved.done) delete pending.saved[range.file];
       }
     }
@@ -629,24 +656,30 @@ async function entryRanges(entry, pending) {
  * @param {string} file
  * @param {{ offset?: number, ino?: number, pending?: { calls: object, saved: object } }} state
  * @param {(read: object) => void} onRead
+ * @param {object} places where files are read (coveragePlaces.js): the session's, and this conversation's saved outputs
  */
-async function scanTranscript(file, state, onRead) {
-  const info = await lstat(file).catch(() => null);
-  if (!info?.isFile()) return;
-  const offset = state.ino === info.ino && state.offset <= info.size ? state.offset : 0;
-  if (offset !== state.offset || state.ino !== info.ino) state.pending = undefined;
-  state.ino = info.ino;
-  state.offset = offset;
-  if (offset === info.size) return;
-  const handle = await open(file, "r");
-  const bytes = Buffer.alloc(info.size - offset);
+async function scanTranscript(file, state, onRead, places) {
+  const opened = await openTranscript(file);
+  if (!opened) return;
+  const { handle, info } = opened;
+  let bytes;
+  let offset;
   try {
-    await handle.read(bytes, 0, bytes.length, offset);
+    offset = state.ino === info.ino && state.offset <= info.size ? state.offset : 0;
+    if (offset !== state.offset || state.ino !== info.ino) state.pending = undefined;
+    state.ino = info.ino;
+    state.offset = offset;
+    if (offset === info.size) return;
+    bytes = await readTranscriptBytes(handle, offset, info.size);
   } finally {
     await handle.close();
   }
   const end = bytes.lastIndexOf(10);
-  if (end < 0) return;
+  if (end < 0) {
+    // A line longer than a scan reads is never parsed: go on past it.
+    if (bytes.length === TRANSCRIPT_READ_MAX_BYTES) state.offset = offset + bytes.length;
+    return;
+  }
   const pending = { calls: {}, saved: {}, ...state.pending };
   let position = offset;
   for (const line of bytes.subarray(0, end).toString("utf8").split("\n")) {
@@ -660,7 +693,7 @@ async function scanTranscript(file, state, onRead) {
       continue;
     }
     const time = typeof entry?.timestamp === "string" && Number.isFinite(Date.parse(entry.timestamp)) ? entry.timestamp : "";
-    for (const read of await entryReads(entry, pending)) onRead({ ...read, offset: at, at: time });
+    for (const read of await entryReads(entry, pending, places)) onRead({ ...read, offset: at, at: time });
   }
   const calls = Object.entries(pending.calls).slice(-PENDING_LIMIT);
   const saved = Object.entries(pending.saved).slice(-PENDING_LIMIT);
@@ -704,17 +737,19 @@ async function transcriptShellCommands(file, offset = 0) {
  * @returns {Promise<{ commands: { command: string, cwd: string }[], from: number, end: number, ino: number | null }>}
  */
 async function shellCommandsFrom(file, offset = 0) {
-  const info = await lstat(file).catch(() => null);
-  if (!info?.isFile()) return { commands: [], from: 0, end: 0, ino: null };
+  const opened = await openTranscript(file);
+  if (!opened) return { commands: [], from: 0, end: 0, ino: null };
+  const { handle, info } = opened;
   const from = offset >= 0 && offset <= info.size ? offset : 0;
-  const bytes = Buffer.alloc(info.size - from);
-  const handle = await open(file, "r");
+  let bytes;
   try {
-    await handle.read(bytes, 0, bytes.length, from);
+    bytes = await readTranscriptBytes(handle, from, info.size);
   } finally {
     await handle.close();
   }
   const end = bytes.lastIndexOf(10);
+  // A line longer than a read takes is never parsed: the next read goes on past it.
+  if (end < 0 && bytes.length === TRANSCRIPT_READ_MAX_BYTES) return { commands: [], from, end: from + bytes.length, ino: info.ino };
   const commands = [];
   for (const line of end < 0 ? [] : bytes.subarray(0, end).toString("utf8").split("\n")) {
     if (!line.trim()) continue;
@@ -725,6 +760,35 @@ async function shellCommandsFrom(file, offset = 0) {
     }
   }
   return { commands, from, end: from + end + 1, ino: info.ino };
+}
+
+/**
+ * A transcript opened to read: a regular file, its last name no link, with its size and inode as the open file has
+ * them. Null for one that is gone, a link, or not a regular file.
+ * @param {string} file
+ */
+async function openTranscript(file) {
+  const handle = await open(file, TRANSCRIPT_FLAGS).catch(() => null);
+  if (!handle) return null;
+  const info = await handle.stat().catch(() => null);
+  if (info?.isFile()) return { handle, info };
+  await handle.close();
+  return null;
+}
+
+/**
+ * The open transcript's bytes from `from`, up to its size when it was opened and at most TRANSCRIPT_READ_MAX_BYTES.
+ * @param {import("node:fs/promises").FileHandle} handle
+ * @param {number} from
+ * @param {number} size
+ */
+async function readTranscriptBytes(handle, from, size) {
+  const bytes = Buffer.alloc(Math.min(size - from, TRANSCRIPT_READ_MAX_BYTES));
+  let total = 0;
+  for (let read = 1; read && total < bytes.length; total += read) {
+    ({ bytesRead: read } = await handle.read(bytes, total, bytes.length - total, from + total));
+  }
+  return bytes.subarray(0, total);
 }
 
 /** Where each transcript ends now. */
@@ -748,7 +812,34 @@ async function claudeTranscripts({ configRoot, workdir, conversationId }) {
   return { main: [main.path], helpers: names.filter((name) => name.endsWith(".jsonl")).sort().map((name) => path.join(directory, name)) };
 }
 
-/** A Codex thread's rollout and those of the threads it spawned, at any depth. @param {{ codexHome: string, threadId: string }} binding */
+/**
+ * The real path of a rollout the state database names, when it is a regular file of the Codex home's own sessions
+ * folder (itself no link), else null. The session can write its Codex home, state database included: a rollout path
+ * it names elsewhere is never read (24 Dec 2026, security pass: the editor read any file it could, whole, as a
+ * transcript).
+ * @param {string} sessionsFolder the Codex home's sessions folder, as its real path
+ * @param {unknown} rolloutPath
+ */
+async function codexRollout(sessionsFolder, rolloutPath) {
+  if (typeof rolloutPath !== "string" || !path.isAbsolute(rolloutPath) || !rolloutPath.endsWith(".jsonl")) return null;
+  const real = await realpath(rolloutPath).catch(() => null);
+  const below = real ? path.relative(sessionsFolder, real) : "";
+  if (!below || path.isAbsolute(below) || CLIMBS.test(below.split(path.sep).join("/"))) return null;
+  return (await lstat(real).catch(() => null))?.isFile() ? real : null;
+}
+
+/** The real path of a Codex home's sessions folder, when it is that home's own folder and no link. @param {string} codexHome */
+async function codexSessionsFolder(codexHome) {
+  const home = await realpath(codexHome).catch(() => null);
+  const folder = home ? path.join(home, "sessions") : "";
+  const info = folder ? await lstat(folder).catch(() => null) : null;
+  return info?.isDirectory() ? folder : null;
+}
+
+/**
+ * A Codex thread's rollout and those of the threads it spawned, at any depth, each below the Codex home's sessions
+ * folder (codexRollout). @param {{ codexHome: string, threadId: string }} binding
+ */
 async function codexTranscripts({ codexHome, threadId }) {
   const databases = (await readdir(codexHome).catch(() => [])).filter((name) => /^state_\d+\.sqlite$/u.test(name))
     .sort((a, b) => Number(/\d+/u.exec(b)[0]) - Number(/\d+/u.exec(a)[0]));
@@ -759,7 +850,12 @@ async function codexTranscripts({ codexHome, threadId }) {
     const rows = database.prepare(`WITH RECURSIVE family(id) AS (
         SELECT ? UNION SELECT edges.child_thread_id FROM thread_spawn_edges edges JOIN family ON edges.parent_thread_id = family.id
       ) SELECT threads.id AS id, threads.rollout_path AS rolloutPath FROM threads JOIN family ON threads.id = family.id`).all(threadId);
-    const rollouts = rows.filter((row) => typeof row.rolloutPath === "string" && row.rolloutPath.endsWith(".jsonl"));
+    const sessionsFolder = await codexSessionsFolder(codexHome);
+    const rollouts = [];
+    for (const row of sessionsFolder ? rows : []) {
+      const rolloutPath = await codexRollout(sessionsFolder, row.rolloutPath);
+      if (rolloutPath) rollouts.push({ id: row.id, rolloutPath });
+    }
     return {
       main: rollouts.filter((row) => row.id === threadId).map((row) => row.rolloutPath),
       helpers: rollouts.filter((row) => row.id !== threadId).map((row) => row.rolloutPath).sort()

@@ -26,6 +26,7 @@ import { conversationClosingRefusal, requireSuccess, routingRequest, presentatio
 import { admittingOperations, announceAdmission } from "./temporaryConversationAdmission.js";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
+import { projectSessionKey } from "@local/vibe64-core/server/projectRequestContext";
 
 /** @typedef {import("./types.js").PrepareAssistantSelection} PrepareAssistantSelection */
 /** @typedef {import("./types.js").PrepareAgentSkills} PrepareAgentSkills */
@@ -185,11 +186,14 @@ function createTemporaryConversationTurns({
   // never contend with each other for the lease. Marks made during that write
   // are saved by one more write after it. The write does not wait for the
   // lease: when it is busy the marks stay, and the next completed message or
-  // the idle completion read saves them.
+  // the idle completion read saves them. The writes are kept by project and session (projectSessionKey): a session's id
+  // is unique only within its project, so another project's session of the same id never takes over this one's marks
+  // and its runtime.
   const temporarySaves = new Map();
   function scheduleTemporarySave(sessionId, conversationId, runtime) {
-    let pending = temporarySaves.get(sessionId);
-    if (!pending) temporarySaves.set(sessionId, pending = { conversationIds: new Set(), timer: null, saving: false });
+    const key = projectSessionKey(sessionId);
+    let pending = temporarySaves.get(key);
+    if (!pending) temporarySaves.set(key, pending = { key, conversationIds: new Set(), timer: null, saving: false });
     pending.conversationIds.add(conversationId);
     pending.runtime = runtime;
     if (!pending.timer && !pending.saving) armTemporarySave(sessionId, pending);
@@ -210,13 +214,13 @@ function createTemporaryConversationTurns({
       }
     }).catch(() => null); // Later reads and the idle completion retry the same save.
     pending.saving = false;
-    if (temporarySaves.get(sessionId) !== pending) return;
+    if (temporarySaves.get(pending.key) !== pending) return;
     if (result?.code === "vibe64_agent_write_mode_busy") {
       for (const conversationId of conversationIds) pending.conversationIds.add(conversationId);
     } else if (pending.conversationIds.size) {
       armTemporarySave(sessionId, pending);
     } else {
-      temporarySaves.delete(sessionId);
+      temporarySaves.delete(pending.key);
     }
   }
   function savingTemporaryOutput(sessionId, conversationId, ctx) {

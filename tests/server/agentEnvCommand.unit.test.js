@@ -14,10 +14,12 @@ import {
   prepareAgentEnvCommand
 } from "../../packages/vibe64-terminals/src/server/agentEnvCommand.js";
 import { NO_STAGING_ENVIRONMENT } from "../../packages/vibe64-terminals/src/server/stagingEnvironment.js";
+import { createVibe64SessionStore } from "../../packages/vibe64-runtime/src/server/sessionStore.js";
 import { NO_SAVED_ENV_VALUE_LINKS } from "../../packages/vibe64-terminals/src/server/savedEnvValueLinks.js";
 import { currentProjectRequestContext, runWithProjectRequestContext } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { runCollecting as runWithInput } from "./childInputTestHelpers.js";
+import { endedRequest, openRequest, withSessionRequests } from "../fixtures/agentEnvRequests.js";
 import { AGENT_ENV_CONTROL_TIMEOUT_MS, agentEnvWrapperSource } from "../../packages/vibe64-execution/src/server/runtime/agentEnvWrapperSource.js";
 
 const {
@@ -38,7 +40,7 @@ function createProjectService({
     records: [...records],
     saves: []
   };
-  return {
+  return withSessionRequests({
     state,
     async readCurrentProject() {
       return state.currentProject;
@@ -81,7 +83,7 @@ function createProjectService({
         ok: true
       };
     }
-  };
+  });
 }
 
 function createStagingProvider({
@@ -370,9 +372,10 @@ test("agent Env staging writes use only the host staging provider", async () => 
     savedEnvValueLinks: NO_SAVED_ENV_VALUE_LINKS,
     project
   });
-  // The person whose request prepared the agent reaches the host with each change.
+  // The person whose request the session's AI works on reaches the host with each change.
   const actor = { role: "member", username: "teammate" };
-  await runWithProjectRequestContext({ slug: "demo", vibe64User: actor }, () => command.bindSession("staging-session"));
+  await command.bindSession("staging-session");
+  project.requests.set("staging-session", openRequest(actor));
   const secretValue = "private-staging-value";
 
   const result = await command.run({
@@ -516,7 +519,8 @@ test("agent Env production writes reach the host's Production Env by stdin alone
     productionEnvironmentProvider, project
   });
   const actor = { id: 7, role: "owner" };
-  await runWithProjectRequestContext({ slug: "demo", vibe64User: actor }, () => command.bindSession("production-session"));
+  await command.bindSession("production-session");
+  project.requests.set("production-session", openRequest(actor));
   const generated = "generated-production-secret-0123456789";
 
   const secret = await command.run({
@@ -556,7 +560,129 @@ test("agent Env production writes reach the host's Production Env by stdin alone
   for (const result of [secret, plain, status, all, removed]) {
     assert.doesNotMatch(`${result.stdout}${result.stderr || ""}`, /generated-production-secret|host-answered-production-value|example\.test/u);
   }
-  assert.ok(productionEnvironmentProvider.state.reads.every((read) => read.actor === actor && read.projectSlug === "demo"));
+  assert.ok(productionEnvironmentProvider.state.reads.length > 0);
+  for (const read of productionEnvironmentProvider.state.reads) assert.deepEqual([read.actor, read.projectSlug], [actor, "demo"]);
+});
+
+// 078-1, 111-1: the command acts for the person whose request the session's AI works on, read for each command, never
+// the person whose request prepared the session's commands (an engine keeps those while it is healthy).
+test("agent Env commands act for the person whose open request the AI works on, never whoever prepared the session's commands", async () => {
+  const project = createProjectService();
+  const OWNER = { id: 1, role: "owner", username: "kim" };
+  const MEMBER = { id: 2, role: "member", username: "geoff" };
+  const owner = { ok: false, code: "vibe64_owner_required", error: "Only the workspace owner can change the Production Env." };
+  // The host's own check, as a host makes it: only the owner changes the Production Env.
+  const production = createProductionProvider();
+  const productionEnvironmentProvider = {
+    ...production,
+    setVariable: (input) => input.actor?.role === "owner" ? production.setVariable(input) : owner,
+    removeVariable: (input) => input.actor?.role === "owner" ? production.removeVariable(input) : owner
+  };
+  const staging = createStagingProvider();
+  const command = createAgentEnvCommandService({ logger: silentLogger,
+    stagingEnvironmentProvider: staging, savedEnvValueLinks: NO_SAVED_ENV_VALUE_LINKS, productionEnvironmentProvider, project
+  });
+  // The owner's request prepared the session's commands.
+  await runWithProjectRequestContext({ slug: "demo", vibe64User: OWNER }, () => command.bindSession("shared-session"));
+  const set = () => command.run({ args: ["set", "production", "APP_KEY", "--secret"], sessionId: "shared-session",
+    stdin: "generated-0123456789" });
+
+  project.requests.set("shared-session", openRequest(MEMBER));
+  const byMember = await set();
+  assert.equal(byMember.ok, false);
+  assert.equal(byMember.code, "vibe64_owner_required");
+  await command.run({ args: ["set", "staging", "DEPLOY_TOKEN"], sessionId: "shared-session", stdin: "member-value" });
+  assert.deepEqual(staging.state.sets.map((one) => one.actor), [MEMBER]);
+
+  project.requests.set("shared-session", endedRequest(OWNER));
+  assert.equal((await set()).code, "vibe64_owner_required", "an ended request acts for no one");
+  project.requests.delete("shared-session");
+  assert.equal((await set()).code, "vibe64_owner_required", "no request, no person");
+  assert.deepEqual(production.state.sets, []);
+
+  project.requests.set("shared-session", openRequest(OWNER));
+  assert.equal((await set()).ok, true);
+  assert.deepEqual(production.state.sets.map((one) => one.actor), [OWNER]);
+});
+
+// F-R5: a session used only through its AI terminal has no open request. Its command then acts for the person who made
+// the session, by the editor's trusted record created_by, as the host resolves them now: the owner's own session keeps
+// changing Staging and Production, a member's session gets only the member's permissions, and a session with no such
+// record, one whose maker is no longer a member, one whose last request someone else sent, and a created_by the session
+// wrote in its own folder get nobody.
+test("with no request open, agent Env commands act for the session's maker by its trusted record, never one the session wrote", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "agent-env-maker-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const OWNER = { id: 1, role: "owner", username: "kim" };
+  const MEMBER = { id: 2, role: "member", username: "geoff" };
+  const members = new Map([[OWNER.username, OWNER], [MEMBER.username, MEMBER]]);
+  const resolved = [];
+  // The host's resolution of a person now: one who is no longer a member is refused.
+  const resolvePerson = async (person) => {
+    resolved.push(person?.username);
+    const member = members.get(person?.username);
+    if (!member) throw Object.assign(new Error("No longer a member."), { code: "vibe64_assistant_actor_unavailable" });
+    return member;
+  };
+  const refusal = { ok: false, code: "vibe64_owner_required", error: "Only the workspace owner can change it." };
+  const production = createProductionProvider();
+  const staging = createStagingProvider();
+  const ownerOnly = (change) => (input) => input.actor?.role === "owner" ? change(input) : refusal;
+  // A store that keeps trusted records in the editor's private state, as a managed host's projects do, and one that
+  // keeps none (its runtime root is below no state root's projects folder), whose records its sessions write.
+  const store = createVibe64SessionStore({ projectContextRoot: path.join(root, "state", "projects", "demo"),
+    projectRuntimeRoot: path.join(root, "state", "projects", "demo") });
+  const loose = createVibe64SessionStore({ projectContextRoot: path.join(root, "loose"), projectRuntimeRoot: path.join(root, "loose") });
+  const project = createProjectService();
+  project.createSessionStore = async ({ sessionId }) => (sessionId === "loose-made" ? loose : store);
+  const command = createAgentEnvCommandService({
+    logger: silentLogger,
+    productionEnvironmentProvider: { ...production, setVariable: ownerOnly(production.setVariable),
+      removeVariable: ownerOnly(production.removeVariable) },
+    project,
+    resolvePerson,
+    savedEnvValueLinks: NO_SAVED_ENV_VALUE_LINKS,
+    stagingEnvironmentProvider: { ...staging, setVariable: ownerOnly(staging.setVariable), removeVariable: ownerOnly(staging.removeVariable) }
+  });
+  for (const id of ["owner-made", "member-made", "gone-made", "unrecorded", "planted"]) {
+    await store.createSession({ runtimeKind: "genesis", sessionId: id });
+  }
+  await loose.createSession({ runtimeKind: "genesis", sessionId: "loose-made" });
+  await store.writeMetadataValue("owner-made", "created_by", "kim");
+  await store.writeMetadataValue("member-made", "created_by", "geoff");
+  await store.writeMetadataValue("gone-made", "created_by", "ann");
+  // What a session's AI can write: its own metadata folder.
+  await mkdir(store.paths("planted").metadataRoot, { recursive: true });
+  await writeFile(path.join(store.paths("planted").metadataRoot, "created_by"), "kim\n");
+  await loose.writeMetadataValue("loose-made", "created_by", "kim");
+  const set = async (sessionId, scope) => {
+    await command.bindSession(sessionId);
+    return command.run({ args: ["set", scope, "API_KEY", "--secret"], sessionId, stdin: "generated-0123456789" });
+  };
+
+  for (const scope of ["staging", "production"]) {
+    const owned = await set("owner-made", scope);
+    assert.equal(owned.ok, true, `${scope}: ${owned.stderr}`);
+  }
+  assert.deepEqual(production.state.sets.map((one) => one.actor), [OWNER]);
+  assert.deepEqual(staging.state.sets.map((one) => one.actor), [OWNER]);
+  for (const sessionId of ["member-made", "gone-made", "unrecorded", "planted", "loose-made"]) {
+    for (const scope of ["staging", "production"]) {
+      assert.equal((await set(sessionId, scope)).code, "vibe64_owner_required", `${sessionId} ${scope}`);
+    }
+  }
+  assert.deepEqual(new Set(resolved), new Set(["kim", "geoff", "ann"]), "only a trusted record's maker is resolved");
+
+  // The owner's session whose last request a member sent: that request's work may still run, so it acts for nobody.
+  await store.writeMetadataValue("owner-made", "assistant_routing_request", JSON.stringify(endedRequest(MEMBER)));
+  assert.equal((await set("owner-made", "production")).code, "vibe64_owner_required");
+  await store.writeMetadataValue("owner-made", "assistant_routing_request", JSON.stringify(endedRequest(OWNER)));
+  assert.equal((await set("owner-made", "production")).ok, true);
+  // An open request still acts for its sender, whoever made the session.
+  await store.writeMetadataValue("owner-made", "assistant_routing_request", JSON.stringify(openRequest(MEMBER)));
+  assert.equal((await set("owner-made", "production")).code, "vibe64_owner_required");
+  assert.deepEqual(production.state.sets.map((one) => one.actor), [OWNER, OWNER]);
+  assert.deepEqual(staging.state.sets.map((one) => one.actor), [OWNER]);
 });
 
 test("agent Env production secrets a host keeps at its provider are set there by stdin alone, listed with their set time, removed there, and never printed", async () => {
@@ -567,7 +693,8 @@ test("agent Env production secrets a host keeps at its provider are set there by
     productionEnvironmentProvider, project
   });
   const actor = { id: 7, role: "owner" };
-  await runWithProjectRequestContext({ slug: "demo", vibe64User: actor }, () => command.bindSession("provider-session"));
+  await command.bindSession("provider-session");
+  project.requests.set("provider-session", openRequest(actor));
   const run = (args, stdin = "") => command.run({ args, sessionId: "provider-session", stdin });
   const generated = "generated-provider-secret-0123456789";
 
@@ -877,7 +1004,7 @@ test("two projects' sessions of one id each reach only their own project's Env t
   const inProject = (slug, operation) => runWithProjectRequestContext({ slug }, operation);
   const ranIn = [];
   // Each project's Env holds one value named after it; the project service answers for the project its request runs in.
-  const project = {
+  const project = withSessionRequests({
     async readCurrentProject() {
       const slug = currentProjectRequestContext()?.slug;
       return { projectRoot: `/srv/projects/${slug}`, slug };
@@ -898,7 +1025,7 @@ test("two projects' sessions of one id each reach only their own project's Env t
       ranIn.push(slug);
       return inProject(slug, operation);
     }
-  };
+  });
   const command = createAgentEnvCommandService({ logger: silentLogger,
     stagingEnvironmentProvider: NO_STAGING_ENVIRONMENT, savedEnvValueLinks: NO_SAVED_ENV_VALUE_LINKS,
     project

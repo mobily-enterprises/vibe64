@@ -69,7 +69,7 @@ after; an archive a standalone check does not repack counts as big as the one
 it replaces), what its publication then adds to the state (what each published
 file grows by, all of a new one, and the largest copy it writes beside the file
 it replaces before the rename frees that), and the most any one of them stages
-again in the temporary folder
+again in its staging folder
 when it prepares again in its apply, against the free space each filesystem
 has. No tar run on a session archive has a fixed time limit, so an upgrade
 that extracts, checks and repacks every archive is not stopped part way by a
@@ -117,9 +117,12 @@ node /candidate/bin/upgrade-state.js --system-root=/absolute/vibe64/state --appl
 # Activate the candidate only after successful completion.
 ```
 
-`--check` does not create installation directories or change metadata. Archive
-inspection may use temporary scratch space outside the installation, removed
-after inspection. It inspects every
+`--check` changes no state or metadata. What it extracts or prepares to inspect
+(an archive's contents) goes in a scratch `state-upgrade-staging-*` folder in
+the state's `editor-private` folder (`editor-private` itself made 0700 for the
+run when missing), never the shared temporary folder, and the check removes
+both again when it ends; for a state root that does not exist it makes
+nothing. It inspects every
 pending upgrade and prints INFO and WARNING diagnostics. It only reads
 `apply.lock` (below), and refuses one that names no process it can check. `--apply` holds an
 exclusive lock, checks pending work again, then applies it in order. It records
@@ -208,9 +211,12 @@ and `tar` repacks it: what the upgrade holds follows the largest chat, not the
 archive or the workspace. A standalone check (`stage: false`) extracts and
 reads each archive but never repacks one. `20261125-agent-run-history` stages each run's new history and
 run the same way. Everything an apply stages before its first change (each
-replacement, each repacked archive) is in `temporaryRoot`, the system's
-temporary folder: a host whose `/tmp` is memory gives the command a `TMPDIR`
-on disk.
+replacement, each repacked archive) is in `temporaryRoot`, a fresh
+`state-upgrade-staging-*` folder in the state's `editor-private` folder (made
+0700 when missing, and removed again with everything staging made), never the
+shared temporary folder, which a session's own processes can write. A state
+root that is relative or the filesystem's root is refused before anything is
+prepared, and a check that publishes nothing makes nothing in the state.
 
 Each copy the publisher makes (each `before/` and `after/` backup, the
 manifest, each published file) is synced to the disk before it is renamed into
@@ -3144,9 +3150,10 @@ session runs as the workspace's daemon, so every other session's commands,
 Previews and agents could read it whatever its mode. This release keeps a
 session's values in its own folder of the sessions' secrets folder,
 `v64-session-secrets/<the session's temporary folder's name>`, beside the
-sessions' temporary folders (Runtime's `sessionSecretsPath`), where every
-session's units read them, as a workspace's sessions are one another's, and a
-managed service's none (Execution's `sessionSecrets.js`).
+sessions' temporary folders (Runtime's `sessionSecretsPath`), where the units
+of sessions started by the same person read them and no other person's
+sessions do (the session view, Execution's `sessionView.js`), and a managed
+service's none (Execution's `sessionSecrets.js`).
 This upgrade follows `20261203-archived-learn-transcripts` and moves each
 session's folder of values there. The owner is Runtime's
 `sessionSecretsUpgrade.js`, supplied by the candidate CLI; the script refuses to
@@ -3639,6 +3646,484 @@ a small workspace, well inside the host's start limit.
 Run it as the OS user that owns the session state, with Vibe64 and every
 session process stopped. Focused evidence: `passLedgerMove.unit.test.js` and
 `stateUpgrades.unit.test.js`.
+
+## Session-renewal records in the private state (`20261224-session-renewal-records`)
+
+A session renewal's workflow record (`session-renewals/<session id>.json`,
+Runtime's `sessionStorePaths.js`) names the person the renewal acts and resumes
+as. Until this release each project kept it below the state root, at
+`projects/<key>/session-renewals/`, where every session's AI, its commands and
+its Preview write as the editor's own account. This release keeps it in the
+project's private folder, `editor-private/projects/<key>/session-renewals/`
+(`0600`, in folders `0700`; Core's `trustedSessionRecords.js`,
+`trustedSessionRenewalsRoot`), reads and writes it there alone, and never reads a
+record a session leaves at the former place, nor lets one stop a session of its
+id being made. A renewal that resumes still re-checks that its actor may open
+the project.
+
+This upgrade, after `20261224-pass-ledgers`, moves each project's
+`session-renewals/` folder an earlier release left there into the private state
+whole, as it is, by one rename (`moveLaterTrustedRecords`, `privateStores.js`):
+the owner's choice of 24 December 2026. It looks at nothing else. A folder that
+is a link, or holds a link, a special file or a file with a second name, stays,
+unread, with a warning; another filesystem or mount, or a place already taken,
+refuses the move, naming each, before anything moves; a folder that changed
+since the check is reported as an error and left where it was. An apply stopped
+part way leaves each project's folder in one place or the other, and the next
+apply moves the rest. Nothing is read or changed in place, so it keeps no
+backup. Upgrades ordered before this one run, in the upgrade command, with the
+records at the former place (`inTrustedRecordsPlacesBefore`): the routing
+upgrades that rewrite a pending renewal's record find it there.
+
+Cost: one listing of the projects folder, and per project one `lstat` of its
+`session-renewals/`, a walk of that folder alone (one entry per pending
+renewal), one `chmod` per entry and one `rename`; it reads no file. Measured
+(`sessionRenewalRecords.unit.test.js`): 200 projects with 2 GiB of sparse
+session files and 5,000 metadata values that stay move their 200 folders
+reading under 2 MiB more than a small workspace, in about a second, well inside
+the host's start limit.
+
+Run it as the OS user that owns the state, with Vibe64 and every session process
+stopped. Focused evidence: `sessionRenewalRecords.unit.test.js`,
+`trustedRecordPlaces.unit.test.js`, `sessionRenewalState.unit.test.js` and
+`stateUpgrades.unit.test.js`.
+
+Putting the release before back after this upgrade: it does not start (the
+ledger is newer, or records this upgrade begun).
+
+## Where a session's work goes, in the private state (`20261224-session-repository-records`)
+
+Three session metadata values say where a session's work goes:
+`github_pull_request` (the pull request whose head repository and branch its
+Save pushes to), `source_remote_url` (the repository its Git fetches from, and
+whose GitHub sign-in it needs) and `connected_copies` (each connected copy's
+folder and repository, which its Save and Git commands act on). Until this
+release each session kept them in its own `metadata/` folder, which its AI
+writes as the editor's own account, so an AI could point its Save at another
+repository. This release keeps them with the session's trusted records in
+`editor-private/projects/<key>/sessions/<id>/` (Core's
+`trustedSessionRecords.js`), reads and writes them there alone, and never reads
+one a session leaves in its own folder.
+
+This upgrade, after `20261224-session-renewal-records`, moves each of the three
+an earlier release left in an open or closing session's metadata folder there
+as it is, by rename (`moveLaterTrustedRecords`, `privateStores.js`), with the
+same checks, warnings and refusals as `20261203-trusted-records`, and looks at
+nothing else: the owner's choice of 24 December 2026. Nothing is read or
+changed in place, so it keeps no backup, and an apply stopped part way moves
+the rest next time. Upgrades ordered before it run with the three values in the
+session's own folder (`inTrustedRecordsPlacesBefore`), as their time kept them.
+A session archived before this release keeps its copy inside its archive, which
+nothing reads, as with the first move.
+
+Cost: per open or closing session, one listing of its `metadata` folder and one
+`lstat` and one `rename` per value it holds; it reads no file. Measured
+(`sessionRepositoryRecords.unit.test.js`): 200 sessions with 2 GiB of sparse
+session files and 5,000 values that stay move their 200 values reading under
+2 MiB more than a small workspace, in about a second.
+
+Run it as the OS user that owns the state, with Vibe64 and every session process
+stopped. Focused evidence: `sessionRepositoryRecords.unit.test.js`,
+`trustedSessionRecords.unit.test.js`, `trustedRecordPlaces.unit.test.js` and
+`stateUpgrades.unit.test.js`.
+
+## Helpers' owners in the private state (`20261224-helper-owners`)
+
+A short tool-less helper (a session's name, a Save's commit subject, a prompt
+hint; Terminals' `assistantHelperTurn.js`) keeps a record while it is open, in
+the session's own folder (`background-tasks/session-name.json` and
+`save-work.json`, `artifacts/assistant/prompt-hint-tasks/<key>.json`), which the
+session's AI writes. Its cleanup deleted the native conversation the record
+named, with the AI selection (so the credential) the record named. This release
+keeps the helper's owner, the conversation, selection and execution profile its
+own turn reported, in the project's private folder beside its execution
+(`editor-private/projects/<key>/assistant-helpers/<helper id>/owner.json`,
+`0600`; `helperExecutions.js`), and the cleanup reads them there alone: a
+record's own `conversationId` and `selection` are never used, and a record with
+no kept owner is closed with no native call, its folder removed.
+
+A record names a helper only while it is open, which on a stopped host means a
+helper whose cleanup failed and is retried. This upgrade, after
+`20261224-session-repository-records`, keeps the owner of each such helper of an
+open or closing session as its record names it, so its cleanup closes it as
+before: the owner's choice of 24 December 2026. The values sit inside records
+that keep the task's other state, so nothing can be moved whole by rename; the
+upgrade writes only the new owner files and changes no record, so it keeps no
+backup. A link, another kind of file or a record that does not parse is left,
+unread. A helper whose owner is kept already is left, so a retry writes the
+rest.
+
+Cost: per open or closing session, a read of its two background task records
+and a listing and read of its prompt hints' records (one per person who asked
+for hints), and one small write per open helper; nothing else of the session.
+Measured (`helperOwners.unit.test.js`): 100 sessions with 2 GiB of sparse
+session files and 5,000 other files read under 2 MiB more than a small
+workspace, in about a second.
+
+Run it as the OS user that owns the state, with Vibe64 and every session process
+stopped. Focused evidence: `helperOwners.unit.test.js`,
+`assistantHelperExecutionScope.unit.test.js`, `trustedRecordPlaces.unit.test.js`
+and `stateUpgrades.unit.test.js`.
+
+
+## A session's Git authority and recovery in the private state (`20261224-session-repository-authority`)
+
+`repository_mode` and `github_repository` decide whether a session's Git needs
+the person's GitHub sign-in, and for which repository;
+`source_recovery_remote_url` and `connected_copies_recovery` are where a
+recovered source and its connected copies fetch from. Until this release they
+were in the session's own `metadata/` folder, which its AI writes. This release
+keeps them with the session's trusted records and never reads one the session
+leaves in its own folder. This upgrade, after
+`20261224-helper-owners`, moves each value an earlier release left in
+an open or closing session there as it is, by rename, with the same checks,
+cost and former place for earlier upgrades as
+`20261224-session-repository-records` (measured in
+`sessionRepositoryAuthority.unit.test.js`). Focused evidence:
+`sessionRepositoryAuthority.unit.test.js`, `trustedRecordPlaces.unit.test.js`
+and `stateUpgrades.unit.test.js`.
+
+An archived session's index (`sessions/archived/<id>.json`, Runtime's
+`SESSION_ARCHIVE_INDEX_METADATA_NAMES`) keeps a copy of some of these values
+(`github_pull_request`, `source_remote_url`, `repository_mode`,
+`source_recovery_remote_url`, `renewal_actor_*`), below the state root. It
+moves nowhere: it is read only to list archived sessions and their status, to
+match a renewal's archive (`renewal_id`, `renewed_to`) and a Learning binding.
+Everything that acts on these values (Save, Update, Git commands, a renewal's
+successor, source recovery) reads the archived session itself, extracted, whose
+trusted records the store reads from the editor's private state alone.
+## A project's pull-request requirement in the private state (`20261224-repository-workflow-private`)
+
+Whether a project's Save must open a pull request is the owner's choice, which
+the publication gate trusts. Until this release it was below the state root, in
+`projects/<key>/settings/repository-workflow.json`, where every session's AI,
+its commands and its Preview write as the editor's own account, so any of them
+could turn the requirement off. This release keeps it in the project's private
+folder, `editor-private/projects/<key>/settings/repository-workflow.json`
+(Core's `projectRepository.js`, `repositoryWorkflowPath`), and never reads one
+left or planted in the old place. This upgrade moves each project's file there
+as it is, by one rename, never by copy (`moveRecordsIntoPrivateState`,
+`privateStores.js`), with the checks of `20261203-trusted-records`: a link, a
+special file or a file with a second name stays, unread, with a warning;
+another filesystem or mount, or a place already taken, refuses the move before
+anything moves, naming each; a moved file is `0600` in folders `0700`. Nothing
+is read or changed in place, so it keeps no backup; an apply stopped part way
+leaves each file in one place or the other, and the next apply moves the rest.
+
+Cost: a listing of `projects/`, then per project one `lstat` and, where the
+file is, one `rename`; it reads no file.
+
+## The planned restarts' records in the private state (`20261224-planned-restarts-private`)
+
+Each planned restart's record (what the restart stopped, and the chats told
+about it) leads the turns the editor resumes after it. Until this release they
+were in `planned-restarts/<id>.json` below the state root, where a session
+could plant a record that put its own words in another session's resumed turn.
+This release keeps them in `editor-private/planned-restarts/` (Terminals'
+`servicePlannedRestart.js`, `plannedRestartRecordsRoot`; written `0600` in a
+`0700` folder), takes a saved record as still in force only when it names its
+notice's boot id, and never reads one in the old place. This upgrade renames
+the folder there whole, as `20261203-trusted-records` moves a folder: a folder
+holding a link, a special file or a second name anywhere stays, unread, with a
+warning. Nothing is read, so it keeps no backup.
+
+Cost: one walk of the folder (the newest 20 records are kept) and one `rename`;
+it reads no file.
+
+## Learner records in the private state (`20261224-learner-records-private`)
+
+Each learner's records (`progress.json`, `active-lesson.json`,
+`step-progress.json`, `learning-mode.json`, `reader.json`,
+`review-helper.json`, `teacher-notes.json` and `code-ledgers/`) were below the
+state root, in `training/users/<learner key>/` (and an author preview's in
+`author-preview/training/users/<learner key>/`), where any session could read
+another learner's teacher notes or rewrite their step results. This release
+keeps them in the store's folder in the editor's private state,
+`editor-private/training/learners/<learner key>/` (and
+`editor-private/author-preview/training/learners/<learner key>/`; Training's
+`learnerState.js`), and never reads one in the old place. The review Helper's
+own folder (`review-helpers/`), which its execution must reach, the learning
+sessions' folders and the empty lock files stay where they are. This upgrade
+moves each record file by one rename and the `code-ledgers/` folder whole, with
+the same checks as above; nothing is read, so it keeps no backup. The operator's
+[learning-state recovery procedure](training-state-recovery.md) copies and
+restores the new folder.
+
+Cost: a listing of each store's `users/` folder, then per learner seven
+`lstat`s, a walk of its `code-ledgers/` and a `rename` per record found; it
+reads no file.
+
+## Assistant settings in the private state (`20261224-assistant-settings-private`)
+
+The workspace's assistant settings (`assistant-settings.json`, the Colleague
+name the owner sets for everyone) and each person's assistant preferences
+(`assistant-preferences/<person>/<target>.json`), which a host keeps, were
+directly below the state root, where any session could rename Colleague for
+everyone, change another person's voice or avatar, or make every read fail with
+an invalid file. Since this release the host keeps them in the editor's private
+state, and this upgrade renames the file and the folder there, each whole, as
+they are, with the same checks as above. Nothing is read, so it keeps no
+backup.
+
+Cost: one `lstat` of the file, one walk of the preferences folder (one folder
+per person, a file per assistant) and at most two `rename`s; it reads no file.
+
+Measured for all four (`trustedStateMoves.unit.test.js`): a workspace with GBs
+of sparse session files and review Helper folders and 5,000 files that stay
+moves the same 40-odd records as a small one, reading under 2 MiB more, in well
+under a second, far inside the host's start limit. Run them as the OS user that
+owns the state, with Vibe64 and every session process stopped. Putting the
+release before back after one of them: it does not start (the ledger is newer,
+or records the upgrade begun).
+
+## A renewed session's creator (`20261224-session-creators`)
+
+A session's trusted `created_by` (Core's `trustedSessionRecords.js`) names the
+person who made it: its units see only that person's sessions, and only a
+session whose `created_by` is the workspace owner (`VIBE64_WORKSPACE_OWNER`)
+takes the owner's own credentials (Terminals' `sessionViewResolver.js`,
+Execution's host `sessionSecrets.js`). Until 24 December 2026 a renewal's
+successor never got its predecessor's `created_by`, so a member's renewed
+session had none and was placed with the owner's sessions. Renewal now carries
+it, and a session with none is never an owner session. This upgrade, after
+`20261224-assistant-settings-private`, gives each open or closing session with
+no `created_by` the one of the session it was renewed from, as the editor's own
+records prove it: the project's renewal records
+(`editor-private/projects/<key>/session-renewals/<predecessor>.json`, each
+naming its successor) and the predecessor's trusted record, which an archived
+session keeps; a predecessor with none is followed to the session it was
+renewed from in turn. It never reads the session's own folder (its
+`renewed_from` or `created_by` there are the session's AI's to write), nor a
+renewal record below the state root. A session nothing proves (one made before
+creation recorded `created_by`, a successor two records name, a record that
+does not name its own session) stays without one, and the check says how many.
+It writes only new `0600` files and changes no record, so it keeps no backup; a
+session that has a `created_by` is left, so a retry writes the rest.
+
+Cost: per open or closing session one `lstat`; per project with a session that
+has no `created_by`, one listing and read of its renewal records (one small
+file per renewal), and one small read per link of each chain; one small write
+per session filled. Measured (`sessionCreatorsUpgrade.unit.test.js`): 200
+sessions with 2 GiB of sparse session files and archives and 10,000 other files
+read under 2 MiB more than a small workspace. Run it as the OS user that owns
+the state, with Vibe64 and every session process stopped. Focused evidence:
+`sessionCreatorsUpgrade.unit.test.js`, `sessionViewResolver.unit.test.js` and
+`stateUpgrades.unit.test.js`.
+
+## Project records in the private state (`20261224-project-records-private`)
+
+Each project's record, `project.json` (Core's `projectState.js`: its
+repository, and so the GitHub repository whose access decides who may open the
+project and where its Save pushes, a practice project's learner, its
+development database and its deletion), was beside the project's runtime state,
+in `projects/<key>/project.json`, where every session's AI, its commands and its
+Preview write as the editor's own account, so any of them could point the
+project at another repository or open it to every member. This release keeps it
+in the project's private folder, `editor-private/projects/<key>/project.json`
+(`resolveProjectRecordPath`, through `trustedSessionRecords.js`'s
+`trustedProjectRecordRoot`), and never reads one left or planted in the old
+place. This upgrade, after `20261224-session-creators`, moves each project's
+record there as it is, by one rename, never by copy
+(`moveRecordsIntoPrivateState`), with the checks above: a link, a special file
+or a file with a second name stays, unread, with a warning; another filesystem
+or mount, or a place already taken, refuses the move, in the check as in the
+apply, before anything moves, naming each; a moved file is `0600` in folders
+`0700`. Every upgrade ordered before it reads each record where its time kept
+it (`PROJECT_RECORDS_MOVE` in `LATER_RECORD_MOVES`). Nothing is read or changed
+in place, so it keeps no backup; an apply stopped part way leaves each record in
+one place or the other, and the next apply moves the rest.
+
+Cost: a listing of `projects/`, then per project one `lstat` and, where the
+record is, one `rename`; it reads no file. Measured with the other moves
+(`trustedStateMoves.unit.test.js`): the same records move on a workspace with
+GBs of session files and 5,000 files that stay as on a small one, reading under
+2 MiB more. Run it as the OS user that owns the state, with Vibe64 and every
+session process stopped. Putting the release before back after it: it does not
+start (the ledger is newer, or records the upgrade begun). Focused evidence:
+`trustedStateMoves.unit.test.js`, `trustedRecordPlaces.unit.test.js`,
+`studioProjectContext.unit.test.js` and `stateUpgrades.unit.test.js`.
+
+## Crash records in the private state (`20261224-crash-records-private`)
+
+The editor server's crash records (Core's `crashRecords.js`: one record per
+abnormal end in `records/`, each running server's marker in `running/`, the
+cap's count in `removed.json` and a host's `last-exit.json`) say which crash
+stopped a turn, how many turns it stopped and who acknowledged it, and a marker
+left behind makes the next start record a crash stopped without a trace. Until
+this release they were in `crashes/` below the state root, where every
+session's AI, its commands and its Preview write as the editor's own account,
+so any of them could plant a crash in everyone's banner, acknowledge the real
+ones, or leave a marker. This release keeps them in
+`editor-private/crashes/` (`crashesRoot`; written `0600` in `0700` folders) and
+never reads the old place; a host whose supervisor writes `last-exit.json`
+writes it there. This upgrade, after `20261224-project-records-private`,
+renames the folder there whole, as `20261224-planned-restarts-private` does,
+with the same checks: a folder holding a link, a special file or a second name
+anywhere stays, unread, with a warning; another filesystem or mount, or a place
+already taken, refuses the move, in the check as in the apply, before anything
+moves. Nothing is read, so it keeps no backup.
+
+Cost: one walk of the folder (at most 100 records, one marker per editor server
+and two small files) and one `rename`; it reads no file. Measured with the
+other moves (`trustedStateMoves.unit.test.js`): the same records move on a
+workspace with GBs of session files and 5,000 files that stay as on a small
+one, reading under 2 MiB more. Run it as the OS user that owns the state, with
+Vibe64 and every session process stopped. Putting the release before back
+after it: it does not start (the ledger is newer, or records the upgrade
+begun). Focused evidence: `trustedStateMoves.unit.test.js`,
+`trustedRecordPlaces.unit.test.js` and `crashRecords.unit.test.js`.
+
+## The personal AI profile in the private state (`20261224-personal-profile-private`)
+
+A local installation's personal AI profile (Core's `personalAiProfile.js`: the
+preferred name its person's chat messages are recorded and shown under, and
+Vibe64's welcomes use) was below the state root, in `profile/personal.json`,
+where every session's AI, its commands and its Preview write as the editor's
+own account, so any of them could rename the person in every other chat. This
+release keeps it in `editor-private/profile/personal.json` (written `0600` in a
+`0700` folder) and never reads one left or planted in the old place. This
+upgrade, after `20261224-crash-records-private`, renames the file there as it
+is, with the same checks as the moves above: a link, a special file or a file
+with a second name stays, unread, with a warning; another filesystem or mount,
+or a place already taken, refuses the move, in the check as in the apply,
+before anything moves. Nothing is read, so it keeps no backup. A hosted
+workspace's people keep their preferred names in their accounts, not here.
+
+Cost: one `lstat` and at most one `rename`; it reads no file. Measured with the
+other moves (`trustedStateMoves.unit.test.js`), the same on a workspace with
+GBs of session files and 5,000 files that stay as on a small one. Run it as the
+OS user that owns the state, with Vibe64 and every session process stopped.
+Putting the release before back after it: it does not start (the ledger is
+newer, or records the upgrade begun). Focused evidence:
+`trustedStateMoves.unit.test.js`, `trustedRecordPlaces.unit.test.js` and
+`personalAiProfile.unit.test.js`.
+
+## Prompt-suggestion settings in the private state (`20261224-prompt-hints-private`)
+
+Whether Vibe64 offers a project's sessions next-message suggestions is the
+project owner's choice (Core's `projectPromptHints.js`). Until this release it
+was below the state root, in `projects/<key>/settings/prompt-hints.json`, where
+every session's AI, its commands and its Preview write as the editor's own
+account, so any of them could change the owner's choice or make every read of
+the project's settings fail with an invalid file. This release keeps it in the
+project's private folder,
+`editor-private/projects/<key>/settings/prompt-hints.json` (written `0600` in
+`0700` folders), and never reads one left or planted in the old place. This
+upgrade, after `20261224-personal-profile-private`, moves each project's file
+there as it is, by one rename, as `20261224-repository-workflow-private` moves
+its neighbour, with the same checks: a link, a special file or a file with a
+second name stays, unread, with a warning; another filesystem or mount, or a
+place already taken, refuses the move, in the check as in the apply, before
+anything moves. Nothing is read or changed in place, so it keeps no backup; an
+apply stopped part way leaves each file in one place or the other, and the next
+apply moves the rest.
+
+Cost: a listing of `projects/`, then per project one `lstat` and, where the
+file is, one `rename`; it reads no file. Measured with the other moves
+(`trustedStateMoves.unit.test.js`): the same files move on a workspace with GBs
+of session files and 5,000 files that stay as on a small one, reading under
+2 MiB more. Run it as the OS user that owns the state, with Vibe64 and every
+session process stopped. Putting the release before back after it: it does not
+start (the ledger is newer, or records the upgrade begun). Focused evidence:
+`trustedStateMoves.unit.test.js`, `trustedRecordPlaces.unit.test.js` and
+`projectPromptHints.unit.test.js`.
+
+## Other helpers' owners in the private state (`20261225-helper-owners-other-kinds`)
+
+`20261224-helper-owners` covered a session's name, a Save's commit subject and
+a prompt hint. Every other tool-less helper keeps a record of itself while it
+is open, too, and its close deleted the native conversation the record named,
+with the AI selection (so the credential) the record named: a database
+question's receipt (`<session>/artifacts/database/assistant-tasks/<person>.json`)
+and an OpenCode progress summary's (`reasoningSummaryHelper` in the session's
+`agent-runs/opencode_server.json`), which the session's AI writes; a source
+explanation's, in its cleanup ledger in the editor's temporary folder
+(`vibe64-source-editor/<session key>/source-editor-explanation-cleanup.json`),
+which every session can write; a Colleague summary's (`summaryHelper` in a
+person's or a Learn thread's Colleague history) and a lesson review's (the
+learner's `review-helper.json`), in the editor's private state. Since this
+release each takes them only from the owner its own turn kept
+(`helperExecutions.js`, `owner.json`): a project's helpers in
+`editor-private/projects/<key>/assistant-helpers/<helper id>/`, a Colleague
+summary beside its history (`editor-private/colleague/<person>/conversation-summaries/`,
+and a Learn thread's `learn/<thread>-summaries/`), a lesson review beside the
+learner's records (`editor-private/training/users/<learner>/review-helpers/`,
+and the author preview's under `editor-private/author-preview/training/`). A
+record with no kept owner closes with no native call; a source explanation's
+ledger record that names only a thread, with no helper, has none, so the
+session's own agent is never asked to delete a thread for it.
+
+This upgrade, after `20261224-prompt-hints-private`, keeps the owner of each
+such helper an earlier release left open (a helper whose close failed, retried
+at the next one or at its session's close) as its record names it, so its close
+deletes its conversation as before, exactly as the first upgrade did: the
+owner's choice of 24 December 2026. It looks at the open and closing sessions'
+records, each person's Colleague histories and each learner's review receipt.
+A record is left, unread, when it is a link, another kind of file, over its
+size or does not parse, and so is a helper of another kind or whose own folder
+is not where its kind keeps it (the check each close makes before it acts). It
+writes only the new `0600` owner files and changes no record, so it keeps no
+backup; a helper whose owner is kept already is left, so a retry writes the
+rest. The source explanations' ledgers are read from the upgrade command's own
+temporary folder (`TMPDIR`), which is the editor's when the command runs as the
+host runs it; a ledger it cannot see keeps its helpers without an owner, which
+close with no native call and leave their conversations behind, as without
+this upgrade.
+
+Cost: per open or closing session, a listing and read of its database receipts
+(one per person who asked), one read of its OpenCode run when it has one (the
+events of its last two turns) and one of its source explanations' ledger; per
+person, a read of their Colleague history and each Learn thread's, and per
+learner one small read; one small write per open helper; nothing else. The
+Colleague histories are the largest reads, each read whole as the editor reads
+it when it opens the chat: on the largest workspace, a few MB per person, well
+inside the host's start limit. Measured (`helperOwnersOtherKinds.unit.test.js`):
+100 sessions with 2 GiB of sparse session files and Colleague folders and 7,500
+other files read under 2 MiB more than a small workspace, in about a second.
+
+Run it as the OS user that owns the state, with Vibe64 and every session
+process stopped, with the editor's `TMPDIR`. Putting the release before back
+after it: it does not start (the ledger is newer, or records the upgrade
+begun). Focused evidence: `helperOwnersOtherKinds.unit.test.js`,
+`assistantHelperExecutionScope.unit.test.js`, `vibe64Colleague.unit.test.js`
+and `stateUpgrades.unit.test.js`.
+
+## Pass ledgers in the private state (`20261225-pass-ledgers-private`)
+
+A pass's ledger (Terminals' `passLedger.js`: the files a pass reads, the ticks
+of the reads the editor saw, and who left a file out) decides when a pass's
+plan may complete. `20261224-pass-ledgers` made them beside the session's plan,
+`<session>/plans/passes/<pass>/` (and a routed conversation's
+`<session>/conversations/<id>/plans/passes/<pass>/`), which the session's AI
+writes as the editor's own account, so it could append the person's Leave out
+or a tick by hand and complete its pass. Since this release they are kept with
+the session's trusted records,
+`editor-private/projects/<key>/sessions/<id>/plans/passes/` (a conversation's
+in `conversations/<conversation id>/plans/passes/` there, removed with it), and
+the session reads them only through `vibe64-helper pass` and the chat's
+Passes; a ledger line beside the plan is never read.
+
+This upgrade, after `20261225-helper-owners-other-kinds`, moves each open or
+closing session's (and each of its conversations') `passes/` folder there whole,
+as it is, by one rename, with the checks of the other private moves: a folder
+that is a link or holds a link, a special file or a file with a second name
+stays, unread, with a warning; another filesystem or mount, or a place already
+taken, refuses the move, in the check as in the apply, before anything moves.
+Nothing is read or changed in place, so it keeps no backup; an apply stopped
+part way leaves each folder in one place or the other, and the next apply moves
+the rest. A session archived before it keeps its ledgers inside its archive,
+which nothing reads.
+
+Cost: per project a listing of its active and closing sessions, then per session
+an `lstat` of its `plans/passes/` and a listing of its `conversations/`, and
+per ledger folder a walk of its few files and one `rename`; it reads no file.
+Measured with the other moves (`trustedStateMoves.unit.test.js`): the same
+ledgers move on a workspace with GBs of session files and 5,000 sessions that
+stay as on a small one, reading under 2 MiB more. Run it as the OS user that
+owns the state, with Vibe64 and every session process stopped. Putting the
+release before back after it: it does not start (the ledger is newer, or
+records the upgrade begun). Focused evidence: `trustedStateMoves.unit.test.js`,
+`passLedgerPersonDecisions.unit.test.js` and `stateUpgrades.unit.test.js`.
 
 ## Auto plan handoff (no upgrade; no longer written or read since 22 Dec 2026)
 

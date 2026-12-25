@@ -1,4 +1,4 @@
-import { stat } from "node:fs/promises";
+import { lstat, stat } from "node:fs/promises";
 import path from "node:path";
 import { conversationAgentRunRecord } from "@jskit-ai/assistant-core/server/conversation";
 import { isMissingPathError, isPlainObject, pathExists, vibe64Error } from "@local/vibe64-core/server/core";
@@ -29,6 +29,7 @@ import {
   readDirectoryEntries,
   readTextIfExists,
   revisionNumber,
+  sessionFileLinkError,
   sortedFileNames
 } from "./sessionStoreLayout.js";
 import { fileIdentity } from "./sessionFiles.js";
@@ -50,9 +51,10 @@ const metadataFolderCache = new Map();
 const METADATA_FOLDER_CACHE_LIMIT = 512;
 const METADATA_SETTLED_NS = 2_000_000_000n;
 
+/** What is at filePath itself (a link stays a link), or null for nothing. */
 async function statIfExists(filePath) {
   try {
-    return await stat(filePath, { bigint: true });
+    return await lstat(filePath, { bigint: true });
   } catch (error) {
     if (isMissingPathError(error)) return null;
     throw error;
@@ -63,11 +65,11 @@ async function statIfExists(filePath) {
  * One metadata value, as `{ text, identity }`: the value read before when its file has that identity still, else
  * read now. `identity` is set only for a value whose file had settled before `settledBefore`, so only those are reused.
  */
-async function readMetadataValueFile(filePath, previous, settledBefore) {
+async function readMetadataValueFile(filePath, previous, settledBefore, sessionRoot) {
   const stats = await statIfExists(filePath);
-  const identity = stats ? fileIdentity(stats) : "";
+  const identity = stats?.isFile() ? fileIdentity(stats) : "";
   if (identity && previous?.identity === identity) return previous;
-  const text = toText(await readTextIfExists(filePath));
+  const text = toText(await readTextIfExists(filePath, sessionRoot));
   return stats && stats.mtimeNs < settledBefore ? { identity, text } : { identity: "", text };
 }
 
@@ -86,6 +88,11 @@ const agentRunActivityCache = new Map();
  * @param {SessionStorePaths} dependencies.storePaths
  */
 function createSessionRecordFiles({ state, storePaths }) {
+  // The folder of the project's sessions' sources, where alone a session the store reads has its source (Core's
+  // sessionSourcePath.js); a store made without one (a place that makes no sources) names none.
+  const sourceRootField = toText(state.projectSessionSourceRoot)
+    ? { projectSessionSourceRoot: toText(state.projectSessionSourceRoot) }
+    : {};
   async function assertStoredLearningScope(sessionPaths) {
     if (state.admittedLearningScope || await pathExists(metadataFilePath(sessionPaths, LEARNING_SESSION_METADATA))) {
       await readMetadataFromPaths(sessionPaths);
@@ -93,7 +100,7 @@ function createSessionRecordFiles({ state, storePaths }) {
   }
 
   async function readStatusFromPaths(sessionPaths) {
-    return toText(await readTextIfExists(sessionPaths.statusPath)) || VIBE64_SESSION_STATUS.ACTIVE;
+    return toText(await readTextIfExists(sessionPaths.statusPath, sessionPaths.sessionRoot)) || VIBE64_SESSION_STATUS.ACTIVE;
   }
 
   async function readMetadataFromPaths(sessionPaths) {
@@ -122,6 +129,8 @@ function createSessionRecordFiles({ state, storePaths }) {
   async function readMetadataFolder(sessionPaths, folderPath, kept) {
     const folder = folderPath ? await statIfExists(folderPath) : null;
     if (!folder) return {};
+    // A metadata folder the session swapped for a link is refused, never listed where it leads.
+    if (folder.isSymbolicLink()) throw sessionFileLinkError(folderPath);
     const identity = `${folder.dev}:${folder.ino}:${folder.mtimeNs}:${folder.ctimeNs}`;
     const cached = metadataFolderCache.get(folderPath);
     if (cached?.identity === identity && cached.metadata) return { ...cached.metadata };
@@ -133,7 +142,12 @@ function createSessionRecordFiles({ state, storePaths }) {
     const values = new Map();
     const metadataEntries = await Promise.all(
       names.map(async (name) => {
-        const value = await readMetadataValueFile(metadataFilePath(sessionPaths, name), cached?.values.get(name), settledBefore);
+        const value = await readMetadataValueFile(
+          metadataFilePath(sessionPaths, name),
+          cached?.values.get(name),
+          settledBefore,
+          sessionPaths.sessionRoot
+        );
         if (value.identity) values.set(name, value);
         return [name, value.text];
       })
@@ -152,12 +166,13 @@ function createSessionRecordFiles({ state, storePaths }) {
     const metadataEntries = await Promise.all(
       SESSION_SOURCE_DESCRIPTOR_METADATA_NAMES.map(async (name) => [
         name,
-        toText(await readTextIfExists(metadataFilePath(sessionPaths, name)))
+        toText(await readTextIfExists(metadataFilePath(sessionPaths, name), sessionPaths.sessionRoot))
       ])
     );
     return {
       metadata: Object.fromEntries(metadataEntries),
       projectContextRoot: sessionPaths.projectContextRoot,
+      ...sourceRootField,
       sessionId: sessionPaths.sessionId,
       sessionRoot: sessionPaths.sessionRoot
     };
@@ -171,7 +186,11 @@ function createSessionRecordFiles({ state, storePaths }) {
     let record;
     try {
       // Every session read lists every run; reuse unchanged parsed records.
-      record = await agentRunFileCache.read(agentRunFilePath(sessionPaths, normalizedRunId), (text) => text ? JSON.parse(text) : null);
+      record = await agentRunFileCache.read(
+        agentRunFilePath(sessionPaths, normalizedRunId),
+        (text) => text ? JSON.parse(text) : null,
+        sessionPaths.sessionRoot
+      );
     } catch (error) {
       if (isMissingPathError(error)) return null;
       if (!(error instanceof SyntaxError)) throw error;
@@ -238,7 +257,7 @@ function createSessionRecordFiles({ state, storePaths }) {
 
   async function readBackgroundTaskFromPath(sessionPaths, taskId) {
     const normalizedTaskId = assertSafeBackgroundTaskId(taskId);
-    const taskText = await readTextIfExists(backgroundTaskFilePath(sessionPaths, normalizedTaskId));
+    const taskText = await readTextIfExists(backgroundTaskFilePath(sessionPaths, normalizedTaskId), sessionPaths.sessionRoot);
     if (!taskText) {
       return null;
     }
@@ -320,14 +339,14 @@ function createSessionRecordFiles({ state, storePaths }) {
   async function readConversationsFromPaths(sessionPaths) {
     const ids = await conversationIdsFromPaths(sessionPaths);
     const records = await Promise.all(ids.map(async (conversationId) => {
-      const text = await readTextIfExists(conversationRecordPath(sessionPaths, conversationId));
+      const text = await readTextIfExists(conversationRecordPath(sessionPaths, conversationId), sessionPaths.sessionRoot);
       return text ? JSON.parse(text) : null;
     }));
     return records.filter(Boolean).sort((left, right) => left.createdAt.localeCompare(right.createdAt));
   }
 
   async function readManifestFromPaths(sessionPaths) {
-    const manifestText = await readTextIfExists(sessionPaths.manifestPath);
+    const manifestText = await readTextIfExists(sessionPaths.manifestPath, sessionPaths.sessionRoot);
     try {
       return normalizeManifest(JSON.parse(manifestText));
     } catch {
@@ -362,6 +381,7 @@ function createSessionRecordFiles({ state, storePaths }) {
       metadata,
       metadataRoot: archived ? "" : sessionPaths.metadataRoot,
       projectContextRoot: sessionPaths.projectContextRoot,
+      ...sourceRootField,
       revision: revisionNumber(manifest.revision),
       sessionId: sessionPaths.sessionId,
       sessionName,
@@ -403,6 +423,7 @@ function createSessionRecordFiles({ state, storePaths }) {
       },
       metadata,
       projectContextRoot: sessionPaths.projectContextRoot,
+      ...sourceRootField,
       revision: revisionNumber(manifest.revision),
       sessionId: sessionPaths.sessionId,
       sessionName,

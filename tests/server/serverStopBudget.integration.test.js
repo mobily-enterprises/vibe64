@@ -139,7 +139,7 @@ async function startBusyServer(t, env = {}) {
 
 /** The files in a folder of the server's crash records ("records", or "running" for its running marker). */
 async function crashFiles(root, folder = "records") {
-  return readdir(path.join(root, "state", "crashes", folder)).catch((error) => {
+  return readdir(path.join(root, "state", "editor-private", "crashes", folder)).catch((error) => {
     if (error?.code === "ENOENT") return [];
     throw error;
   });

@@ -16,6 +16,8 @@ const props = defineProps({
 const emit = defineEmits(["install", "view", "refresh"]);
 const ready = computed(() => props.availableResult?.ok === true && props.availableResult.available === true &&
   Array.isArray(props.availableResult.domains) && Array.isArray(props.availableResult.courses));
+// Only the workspace owner installs or updates courses; everyone else browses.
+const canInstall = computed(() => ready.value && props.availableResult.canInstall === true);
 const courses = computed(() => ready.value ? props.availableResult.courses.filter(course => hasText(course?.courseId) && hasText(course.release) && hasText(course.title)) : []);
 const topics = computed(() => {
   if (!ready.value) return [];
@@ -41,7 +43,7 @@ const installedLabel = { enabled: "Installed", disabled: "Disabled on this serve
 const installedTone = { enabled: "enabled", disabled: "disabled", conflict: "disabled", "not-installed": "neutral" };
 const installable = course => course.installed === "not-installed";
 function install(course) {
-  if (props.busy || !installable(course)) return;
+  if (props.busy || !canInstall.value || !installable(course)) return;
   emit("install", { courseId: course.courseId, release: course.release });
 }
 </script>
@@ -53,6 +55,7 @@ function install(course) {
         <p class="tcc__eyebrow"><v-icon :icon="icons.download" size="18" /> Course catalogue</p>
         <h3 id="tcc-heading">Install a course</h3>
         <p class="tcc__intro">Courses from the official Vibe64 catalogue, grouped by topic. Installing downloads and verifies the course on this server; it does not start a lesson.</p>
+        <p v-if="ready && !canInstall" class="tcc__intro">Only the workspace owner can install or update courses. Ask them for a course you'd like to take.</p>
       </div>
     </header>
     <div v-if="availableLoading && !ready" class="tcc__loading" role="status">
@@ -101,7 +104,7 @@ function install(course) {
               View course
             </v-btn>
             <v-btn
-              v-else-if="installable(course)" color="primary" :variant="course.updateFrom ? 'flat' : 'tonal'" rounded="pill"
+              v-else-if="canInstall && installable(course)" color="primary" :variant="course.updateFrom ? 'flat' : 'tonal'" rounded="pill"
               :prepend-icon="course.updateFrom ? icons.update : icons.download" :loading="stateOf(course)?.phase === 'installing'"
               :disabled="busy" @click="install(course)"
             >

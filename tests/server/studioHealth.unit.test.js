@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -394,7 +394,10 @@ test("Health's AI commands row starts a helper where sessions keep theirs, and n
   assert.equal(ran.observed, `A command started from ${helpers}.`);
   const [call] = calls;
   assert.deepEqual([call.actor, call.mode, call.purpose, call.cwd], ["app", "capture", "health", studioRoot]);
-  assert.equal(call.args[2], path.join(helpers, "codex-git-command/health-check/vibe64-command-check"));
+  // A folder made for this check alone, removed after it.
+  const fresh = new RegExp(`^${path.join(helpers, "codex-git-command")}/health-check-[A-Za-z0-9]{6}/vibe64-command-check$`, "u");
+  assert.match(call.args[2], fresh);
+  assert.deepEqual(await readdir(path.join(helpers, "codex-git-command")), []);
 
   // Where the kernel refuses it: the shell's own words, and the noexec mount from the mount table.
   const refused = { ok: false, exitCode: 126, output: `sh: 1: ${call.args[2]}: Permission denied` };
@@ -425,6 +428,43 @@ test("Health's AI commands row starts a helper where sessions keep theirs, and n
   // A helper that starts but answers something else is not a pass.
   const wrong = await inspect({ runCommand: () => ({ ok: true, exitCode: 0, output: "something else" }) });
   assert.equal(wrong.status, "fail");
+});
+
+// Security pass 053-1: sessions may write in the session helpers' folder. The check wrote its helper at a fixed name
+// there, through whatever was at that name, and started it: a link a session left there made the editor overwrite and
+// chmod 0755 a file the link named, and a file swapped in before the start ran as the app.
+test("Health's AI commands row never writes, changes or starts what a session left in the helpers' folder", async (t) => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "vibe64-health-ai-planted-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const studioRoot = path.join(root, "studio");
+  await mkdir(studioRoot);
+  await writeFile(path.join(studioRoot, "package.json"), JSON.stringify({ engines: { node: "26.x" } }), "utf8");
+  const helpers = path.join(root, "session-helpers");
+  const planted = path.join(helpers, "codex-git-command", "health-check");
+  await mkdir(planted, { recursive: true });
+  const secret = path.join(root, "editor-private.json");
+  await writeFile(secret, "{\"private\":true}\n", { mode: 0o600 });
+  await symlink(secret, path.join(planted, "vibe64-command-check"));
+  const started = [];
+  const service = createService({
+    connections: { checkCustomEndpoints: async () => [], getStatus: async () => ({ ok: true, connections: [] }) },
+    env: { ...healthEnv(studioRoot), VIBE64_CODEX_ATTACHMENTS_ROOT: helpers },
+    project: { listProjects: async () => ({ ok: true, projects: [] }) },
+    async runCommand(options) {
+      if (!isAiCommandProbe(options.command, options.args)) return successfulCommandResult(options.command, options.args);
+      started.push(options.args[2]);
+      const ran = spawnSync(options.command, options.args, { cwd: options.cwd, encoding: "utf8" });
+      return { ok: ran.status === 0, exitCode: ran.status, output: `${ran.stdout}${ran.stderr}`.trim() };
+    },
+    studioRoot
+  });
+  const row = (await service.inspect()).checks.find((check) => check.id === "ai-commands");
+  assert.equal(row.status, "pass");
+  assert.equal(await readFile(secret, "utf8"), "{\"private\":true}\n");
+  assert.equal((await stat(secret)).mode & 0o777, 0o600);
+  assert.ok((await lstat(path.join(planted, "vibe64-command-check"))).isSymbolicLink());
+  assert.equal(started.length, 1);
+  assert.notEqual(path.dirname(started[0]), planted);
 });
 
 test("the browser health probe launches pinned headless Chromium within the health deadline", (t) => {

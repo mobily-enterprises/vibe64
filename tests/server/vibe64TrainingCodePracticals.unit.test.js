@@ -114,12 +114,12 @@ test("an entered code step records its starting files and only the learner's own
   assert.equal(saved.entries.length, 1, "consecutive clean saves form one chain link");
   assert.equal(saved.entries[0].saves, 2);
   assert.equal(saved.entries[0].actorId, "42");
-  const progress = await readFile(path.join(f.systemRoot, "training/users/NDI/progress.json"));
+  const progress = await readFile(path.join(f.systemRoot, "editor-private/training/learners/NDI/progress.json"));
   const result = await f.checks().runCodeCheck(f.input);
   assert.deepEqual(result.checkResult, { check: "notes-title-required", observationId: f.input.observationId, outcome: "passed" });
   assert.equal(result.authorship, "learner");
   assert.deepEqual(result.files, [{ path: "notes.mjs", sha256: sha256(Buffer.from(solved)) }]);
-  assert.deepEqual(await readFile(path.join(f.systemRoot, "training/users/NDI/progress.json")), progress, "checking never writes progress");
+  assert.deepEqual(await readFile(path.join(f.systemRoot, "editor-private/training/learners/NDI/progress.json")), progress, "checking never writes progress");
   const command = f.calls[0];
   assert.equal(command.execution.operationId, "training-code-check");
   assert.equal(command.timeout, 15000); assert.equal(command.maxBuffer, 4096);
@@ -291,7 +291,7 @@ test("a v2 code step keys its ledger by the entered step and only the learner's 
   const direct = await f.checks().runCodeCheck(f.input);
   assert.deepEqual(direct.checkResult, { check: "notes-title-required", observationId: f.input.observationId, outcome: "passed" });
   assert.equal(direct.authorship, "learner");
-  const stepProgress = path.join(f.systemRoot, "training/users/NDI/step-progress.json");
+  const stepProgress = path.join(f.systemRoot, "editor-private/training/learners/NDI/step-progress.json");
   const byAssistant = await steps.runCheck({ actor: f.actor, attemptId: f.attemptId, stepId: "refuse-empty", requestId: "colleague-check",
     context: { channel: "automation" } });
   assert.equal(byAssistant.outcome, "passed");
@@ -386,7 +386,7 @@ test("a new attempt never counts code from an earlier one: its ledger ends with 
   const state = await f.learners.readState({ actor: f.actor });
   const ended = await f.learners.endAttempt({ actor: f.actor, attemptId: f.attemptId, expectedRevision: state.revision,
     requestId: "restart-end", reason: "archived" });
-  await assert.rejects(readFile(path.join(f.systemRoot, "training/users/NDI/code-ledgers", `${f.attemptId}.json`)), { code: "ENOENT" });
+  await assert.rejects(readFile(path.join(f.systemRoot, "editor-private/training/learners/NDI/code-ledgers", `${f.attemptId}.json`)), { code: "ENOENT" });
   assert.equal(await f.learners.activeAttemptForProject({ actor: f.actor, attemptId: f.attemptId }), null);
   await assert.rejects(f.learners.updateCodeLedger({ actor: f.actor, attemptId: f.attemptId }, async () => null),
     { code: "VIBE64_TRAINING_ATTEMPT_MISSING" });
@@ -486,7 +486,7 @@ test("an attempt that ends while a save holds its ledger's lock keeps no ledger 
   await f.learners.endAttempt({ ...ids, expectedRevision: revision, requestId: "end-while-saving", reason: "archived" });
   open();
   await saving;
-  await assert.rejects(readFile(path.join(f.systemRoot, "training/users/NDI/code-ledgers", `${f.attemptId}.json`)), { code: "ENOENT" });
+  await assert.rejects(readFile(path.join(f.systemRoot, "editor-private/training/learners/NDI/code-ledgers", `${f.attemptId}.json`)), { code: "ENOENT" });
 });
 
 // The code check's answer is trusted only when it is for this check and this exact observation, has an outcome the check

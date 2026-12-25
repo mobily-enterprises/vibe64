@@ -23,7 +23,7 @@ import { codexSessionWorktreeIsUnavailable } from "./codexSessionEnvironment.js"
 import { codexConversationIdForWorkdir, codexThreadIdForWorkdir, withCodexState } from "./codexConversationStorage.js";
 import { cleanupCodexAttachments, prepareCodexAttachmentRoot } from "./codexAttachments.js";
 import { executionEnvFingerprint, loadProjectExecutionEnv } from "./projectExecutionEnv.js";
-import { recordSessionGitCommandActor } from "./sessionGitCommandActor.js";
+import { recordSessionGitCommandActor, terminalInputGitActor } from "./sessionGitCommandActor.js";
 import { errorMessage } from "./codexStartupHealth.js";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
@@ -414,15 +414,15 @@ function createCodexInteractiveTerminals({
       };
     }
     const workdir = sessionSourcePath(session);
-    const vibe64User = input?.vibe64User || input?.request?.vibe64User || null;
+    // Typed input is its person's instruction, so its Git and gh commands run as them (terminalInputGitActor).
     const actorMetadata = await recordSessionGitCommandActor({
       env,
+      ...terminalInputGitActor(input?.vibe64User || input?.request?.vibe64User),
       reason: "codex-terminal-input",
       runtime,
       session,
       sourceRoot: executionRoot,
       threadId: codexThreadIdForWorkdir(session, workdir),
-      vibe64User,
       workdir
     });
     if (actorMetadata?.ok === false) {

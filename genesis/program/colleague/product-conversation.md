@@ -616,6 +616,13 @@ shared executor serves all supported engines.
 Unavailable autonomous commands remain excluded from the tool schemas. Their
 verified no-effect refusal is saved by the shared catalogue and returned to the
 model for a real final reply; provider failures and uncertain effects still stop.
+Colleague cannot upload a file and is never shown an attachment's id, so its view
+of the catalogue (`colleagueToolActions` in `colleagueRecords.js`) offers the
+temporary-chat turn (`vibe64.terminals.temporary-conversation.turn.start`)
+without `attachmentIds`, and refuses a call that sends them before it runs
+("Colleague cannot send attachments to a temporary chat.",
+`vibe64_colleague_attachments_unsupported`); the person's own temporary chat
+sends attachments through the same action unchanged.
 
 Product snapshots show user text, completed replies, commentary and the fixed
 completed watch notice; unfinished wakes remain hidden. Streaming uses JSKIT's
@@ -921,6 +928,10 @@ including cleanup of retained historical executions.
 The original retained Helper execution block now belongs to Terminals'
 `retainedConversationHelper` owner. Colleague supplies its unchanged private
 summary root, existing `summaryHelper` receipt publication and `summary` scope prefix.
+The owner and execution each summary turn reports, which alone its close uses
+(`helperExecutions.js`), are kept beside the history in the editor's private
+state (`conversation-summaries/`, or a Learn thread's `<thread>-summaries/`),
+never in the working folder below `colleague/`, which a session can write.
 The shared block retains the original tool-free profile, account connection,
 native ID publication, timeout, cancellation and cleanup-before-reuse contract.
 Excerpt/citation policy and Stop serialization remain in Colleague. This move

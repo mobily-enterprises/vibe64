@@ -4819,6 +4819,11 @@ test("R20 hidden renewal successor preserves the original invalid-ACK boundary t
       runtimeRoot: path.join(helperRoot, "runtime") }, conversationId: "r20-retained-helper",
       executionId: "r20-retained-helper-execution", selection: { engineId: "opencode", modelProviderId: "opencode", modelId: "big-pickle" } };
     await mkdir(helper.scope.workdir, { recursive: true });
+    // The editor kept the execution the helper's turn reported, which its cleanup alone stops (helperExecutions.js).
+    const { keepHelperExecution, keepHelperOwner, projectHelperExecutions } = await import("../../packages/vibe64-terminals/src/server/helperExecutions.js");
+    await keepHelperExecution(projectHelperExecutions(f.runtime.stateRoot), helperId, helper.executionId);
+    // And the helper's owner, its conversation and AI, which its cleanup alone uses.
+    await keepHelperOwner(projectHelperExecutions(f.runtime.stateRoot), helperId, helper);
     await f.store.mutateSessionForRenewal(successorId, () => f.store.writeAgentRunEvent(successorId, "opencode_server", {
       event: { kind: "reasoning-helper-created" }, patch: { reasoningSummaryHelper: helper } }));
     let deleteConfirmed = false;

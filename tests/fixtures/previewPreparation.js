@@ -5,8 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
-import { createStudioProjectContext } from "../../packages/vibe64-core/src/server/studioProjectContext.js";
-import { SESSION_SOURCE_PATH_AUTHORITY_MANAGED } from "../../packages/vibe64-core/src/server/sessionSourcePath.js";
+import { createStudioProjectContext, localProjectKeyFromTargetRoot } from "../../packages/vibe64-core/src/server/studioProjectContext.js";
+import { managedSessionSourcePath, SESSION_SOURCE_PATH_AUTHORITY_MANAGED } from "../../packages/vibe64-core/src/server/sessionSourcePath.js";
 import { initializeGenesisProject } from "../../packages/vibe64-genesis/src/server/index.js";
 import { createService as createProjectService } from "../../packages/vibe64-project/src/server/service.js";
 import { createService as createTerminalService } from "../../packages/vibe64-terminals/src/server/service.js";
@@ -45,7 +45,12 @@ async function startPreviewPreparationFixture(root, {
   publishSessionChanged = {}
 }, started) {
   const sessionId = path.basename(root);
-  const sourceRoot = path.join(root, "sessions", "active", sessionId, "source");
+  // The project, and the session's source where Vibe64 makes it for that project: below the folder of its sessions'
+  // sources in the editor's managed source root (Core's projectPaths.js and sessionSourcePath.js).
+  const targetRoot = path.join(root, "project");
+  await mkdir(targetRoot, { recursive: true });
+  await execFileAsync("git", ["init", "--initial-branch=main", targetRoot]);
+  const sourceRoot = managedSessionSourcePath(path.join(root, "managed", localProjectKeyFromTargetRoot(targetRoot)), sessionId);
   await mkdir(sourceRoot, { recursive: true });
   await execFileAsync("git", ["init", "--initial-branch=main", sourceRoot]);
   await initializeGenesisProject({ projectRoot: sourceRoot });
@@ -129,7 +134,7 @@ listen();
       env: process.env,
       explicitManagedSourceRoot: path.join(root, "managed"),
       explicitSystemRoot: path.join(root, "system"),
-      explicitTargetRoot: sourceRoot
+      explicitTargetRoot: targetRoot
     })
   });
   const runtime = await project.createRuntimeWithoutSource();

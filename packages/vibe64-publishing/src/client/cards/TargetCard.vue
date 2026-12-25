@@ -31,11 +31,22 @@ const proofFiles = computed(() => {
     .map((file) => ({ name: file.name, sha256: String(file.sha256).slice("sha256:".length) }));
 });
 const accountChoices = computed(() => props.accounts.filter((entry) => entry.kind === props.destination?.accountKind));
+// A destination names the pages its cards link to, and a hostile one could name a javascript: address: every card's
+// link goes through this one check, which keeps only an http or https address ("" otherwise, so no link shows). The
+// actions slot gets it as `link`.
+function webHref(value) {
+  try {
+    const url = new URL(String(value || ""));
+    return ["http:", "https:"].includes(url.protocol) ? url.href : "";
+  } catch {
+    return "";
+  }
+}
 // Only a page the destination itself named, or npmjs.com for a package it named.
 const pageUrl = computed(() => {
   const proofFacts = latest.value?.proof || {};
-  if (proofFacts.page) return proofFacts.page;
-  return proofFacts.package ? publicPageUrl(props.target.destination, { package: proofFacts.package, version: latest.value.version, settings: props.target.settings }) : "";
+  if (proofFacts.page) return webHref(proofFacts.page);
+  return proofFacts.package ? webHref(publicPageUrl(props.target.destination, { package: proofFacts.package, version: latest.value.version, settings: props.target.settings })) : "";
 });
 const failure = computed(() => props.activity?.failure || null);
 </script>
@@ -119,7 +130,7 @@ const failure = computed(() => props.activity?.failure || null);
     <slot name="setup" />
 
     <footer v-if="$slots.actions || pageUrl" class="publish-target__actions">
-      <slot name="actions" />
+      <slot name="actions" :link="webHref" />
       <v-btn v-if="pageUrl" append-icon="$openInNew" :href="pageUrl" rel="noopener" rounded="pill" size="small" target="_blank" variant="tonal">
         View {{ latest.version }}
       </v-btn>

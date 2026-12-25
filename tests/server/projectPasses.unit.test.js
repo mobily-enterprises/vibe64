@@ -136,7 +136,7 @@ test("the Passes list offers no Mark done: a plan's Review and Deslop never coun
   const result = await f.read();
   assert.equal(result.ok, true);
   assert.equal(Object.hasOwn(result, "markDone"), false, "nothing to mark done");
-  assert.deepEqual(Object.keys(f.passes).sort(), ["changePassRecommendation", "readSessionPasses"], "nothing records a pass");
+  assert.deepEqual(Object.keys(f.passes).sort(), ["changePassRecommendation", "decidePassFiles", "readSessionPasses"], "nothing records a pass");
 });
 
 test("the Passes list and a suggestion's Later give Genesis the session's connected copies, which a deep run is sized over too", async (t) => {

@@ -10,6 +10,7 @@
 import { createHash } from "node:crypto";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { logOperationalEvent, sanitizeLogText } from "@local/vibe64-core/server/logging";
+import { projectSessionKey } from "@local/vibe64-core/server/projectRequestContext";
 import { decodedCommand } from "./agentSessionCommandRun.js";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 
@@ -90,7 +91,11 @@ function personSummary(turn) {
  *   session's running turn, for a loop; without one a loop wakes nothing (doNothing)
  */
 function createAgentCommandRepeats({ limits = COMMAND_REPEAT_LIMITS, wake = doNothing } = {}) {
-  /** @type {Map<string, { turnId: string, commands: Map<string, { excerpt: string, runs: number, ms: number, woke: boolean }>, runs: number, totalMs: number, repeatedMs: number, crossed: boolean }>} */
+  /**
+   * Each session's counted turn, by project and session (projectSessionKey, of the project each call runs in, or the one
+   * a close names): a session's id is unique only within its project, so another project's session of the same id never
+   * restarts, ends or forgets this one's count.
+   * @type {Map<string, { turnId: string, commands: Map<string, { excerpt: string, runs: number, ms: number, woke: boolean }>, runs: number, totalMs: number, repeatedMs: number, crossed: boolean }>} */
   const turns = new Map();
 
   /**
@@ -104,10 +109,11 @@ function createAgentCommandRepeats({ limits = COMMAND_REPEAT_LIMITS, wake = doNo
   function record(sessionId, turnId, command, durationMs) {
     const text = normalizedCommand(command);
     if (!sessionId || !turnId || !text) return "";
-    let turn = turns.get(sessionId);
+    const slot = projectSessionKey(sessionId);
+    let turn = turns.get(slot);
     if (turn?.turnId !== turnId) {
       turn = { turnId, commands: new Map(), runs: 0, totalMs: 0, repeatedMs: 0, crossed: false };
-      turns.set(sessionId, turn);
+      turns.set(slot, turn);
     }
     const ms = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0;
     turn.runs += 1;
@@ -152,19 +158,23 @@ function createAgentCommandRepeats({ limits = COMMAND_REPEAT_LIMITS, wake = doNo
    * @returns {{ turnId: string, text: string } | null}
    */
   function endTurn(sessionId) {
-    const turn = turns.get(sessionId);
-    turns.delete(sessionId);
+    const key = projectSessionKey(sessionId);
+    const turn = turns.get(key);
+    turns.delete(key);
     return turn?.crossed ? { turnId: turn.turnId, text: personSummary(turn) } : null;
   }
 
-  /** @param {string} sessionId */
-  function forget(sessionId) {
-    turns.delete(sessionId);
+  /**
+   * @param {string} sessionId
+   * @param {string} [projectSlug] the session's project, for a close outside its request
+   */
+  function forget(sessionId, projectSlug = "") {
+    turns.delete(projectSessionKey(sessionId, projectSlug));
   }
 
   /** The session's counted turn, as numbers, or null. @param {string} sessionId */
   function read(sessionId) {
-    const turn = turns.get(sessionId);
+    const turn = turns.get(projectSessionKey(sessionId));
     return turn ? {
       turnId: turn.turnId,
       runs: turn.runs,
@@ -195,7 +205,8 @@ function createAgentCommandRepeats({ limits = COMMAND_REPEAT_LIMITS, wake = doNo
  * @param {(sessionId: string, payload: object) => Promise<unknown>} dependencies.publishSessionChanged
  * @param {(store: object, sessionId: string, binding: object) => Promise<{ actor: object | null, turnId: string }>} dependencies.requestTurn
  *   the person and the turn of the session's working Main chat request
- * @param {(sessionId: string, operation: (bound: { binding: object, store: object }) => Promise<unknown>) => Promise<unknown>} dependencies.runInSessionProject
+ * @param {(sessionId: string, operation: (bound: { binding: object, store: object }) => Promise<unknown>,
+ *   session?: { projectSlug?: string }) => Promise<unknown>} dependencies.runInSessionProject
  */
 function createTurnCommandRepeats({ commandRepeats, logger, noteAgent, now, publishSessionChanged, requestTurn, runInSessionProject }) {
   /** A failed count or note, only logged. */
@@ -215,28 +226,32 @@ function createTurnCommandRepeats({ commandRepeats, logger, noteAgent, now, publ
     }
   };
 
-  /** Counts one finished command in the session's working Main turn and tells its AI when the turn crosses the line. */
-  async function tally(sessionId, commandBase64, durationMs) {
+  /**
+   * Counts one finished command in the session's working Main turn and tells its AI when the turn crosses the line, in
+   * the project the command ran in (`projectSlug`): a session's id is unique only within its project.
+   */
+  async function tally(sessionId, commandBase64, durationMs, projectSlug) {
     const command = decodedCommand(commandBase64);
     if (!sessionId || !command) return;
     await runInSessionProject(sessionId, async ({ binding, store }) => {
       const { actor, turnId } = await requestTurn(store, sessionId, binding);
       const notice = turnId ? commandRepeats.record(sessionId, turnId, command, durationMs) : "";
       if (notice) await noteAgent(sessionId, notice, { actor: actor || null, projectSlug: binding.projectSlug });
-    });
+    }, { projectSlug });
   }
 
   /**
    * Starts timing a command; the function it returns counts the command once its answer is on its way.
    * @param {string} sessionId
    * @param {string} commandBase64
+   * @param {string} [projectSlug] the project the session's command server was prepared in
    */
-  function begin(sessionId, commandBase64) {
+  function begin(sessionId, commandBase64, projectSlug = "") {
     const startedAtMs = readClock();
     return () => {
       const durationMs = readClock() - startedAtMs;
       if (!Number.isFinite(durationMs)) return;
-      setImmediate(() => tally(sessionId, commandBase64, durationMs).catch(tallyFailed(sessionId)));
+      setImmediate(() => tally(sessionId, commandBase64, durationMs, projectSlug).catch(tallyFailed(sessionId)));
     };
   }
 
@@ -265,9 +280,12 @@ function createTurnCommandRepeats({ commandRepeats, logger, noteAgent, now, publ
     });
   }
 
-  /** @param {string} sessionId */
-  function forget(sessionId) {
-    commandRepeats.forget(toText(sessionId));
+  /**
+   * @param {string} sessionId
+   * @param {string} [projectSlug] the session's project, for a close outside its request
+   */
+  function forget(sessionId, projectSlug = "") {
+    commandRepeats.forget(toText(sessionId), projectSlug);
   }
 
   return Object.freeze({

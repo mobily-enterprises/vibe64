@@ -158,7 +158,7 @@
           >
             <!-- Links are handled here so they cannot navigate the editor itself. -->
             <div @click="openMarkdownLink">
-              <GithubMarkdown :html="renderedMarkdownHtml" />
+              <Vibe64SourceMarkdown :path="editor.selectedPath.value" :text="editor.text.value" />
             </div>
           </div>
           <Vibe64ImagePreview
@@ -243,12 +243,12 @@
 import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { useDisplay } from "vuetify";
 import Vibe64SourceInterface from "./Vibe64SourceInterface.vue";
-import GithubMarkdown from "@/components/studio/GithubMarkdown.vue";
 import Vibe64SourceEditorFinder from "@/components/studio/vibe64-session/Vibe64SourceEditorFinder.vue";
 import Vibe64SourceEditorHeader from "@/components/studio/vibe64-session/Vibe64SourceEditorHeader.vue";
 import Vibe64SourceEditorSideRail from "@/components/studio/vibe64-session/Vibe64SourceEditorSideRail.vue";
 import Vibe64SourceEditorSidebar from "@/components/studio/vibe64-session/Vibe64SourceEditorSidebar.vue";
 import Vibe64SourceExplanationPanel from "@/components/studio/vibe64-session/Vibe64SourceExplanationPanel.vue";
+import Vibe64SourceMarkdown from "@/components/studio/vibe64-session/Vibe64SourceMarkdown.vue";
 import Vibe64SourceNewFileDialog from "@/components/studio/vibe64-session/Vibe64SourceNewFileDialog.vue";
 import Vibe64ImagePreview from "@/components/studio/files/Vibe64ImagePreview.vue";
 import { useVibe64SourceEditor } from "@/composables/useVibe64SourceEditor.js";
@@ -317,7 +317,6 @@ const {
   openMarkdownLink,
   presentFileOverview,
   presentInterfaceSymbol,
-  renderedMarkdownHtml,
   selectInterfaceSymbol,
   svgRenderable,
   symbolPresentation

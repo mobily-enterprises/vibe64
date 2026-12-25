@@ -10,6 +10,8 @@ import { BOOT_DISK_GIB, MACHINES, SHAPES } from "./prices.js";
 // as the engine's inventory reads them, with the version of each Production secret it runs (`secretRevisions`).
 
 const MACHINE_SIZES = new Set(MACHINES.map((machine) => machine.name));
+// The role a caller's account needs on an internal Cloud Run service, whose invoker IAM is on.
+const INVOKER = "roles/run.invoker";
 // A release's rollout, as the engine's refresh: its id is the release it moves to, read back from the service's image or
 // template, and it is rolling from the start, since Cloud Build built the image before it began. So the engine links a
 // service's resources while the rollout runs (their credentials are in the release's settings already).
@@ -24,10 +26,10 @@ function ownLabels(labels) {
 
 function createGoogleServices(g) {
   const {
-    call, listAll, orNull, orExisting, project, region, P, networkUrl, subnetUrl, runSubnet, compute, run, secrets, ids, kindOf, failed,
+    call, listAll, orNull, orExisting, project, region, P, networkUrl, subnetUrl, runSubnetFor, compute, run, secrets, ids, kindOf, failed,
     computeDone, ensureCompute, deleteCompute, network, emailOf, account, shareSecret, putSecret, secretsOf, projectRole, shareRegistry, uploadRelease,
     builtImage, declarationOf, deleteBucketKey, linksEnv, putReaches, connectionsOf, frontend, deleteFrontend, internalFrontend,
-    internalNameOf
+    internalNameOf, isOwn, notOurs
   } = g;
 
   /**
@@ -67,20 +69,24 @@ function createGoogleServices(g) {
   // --- Services: Cloud Run, or a managed instance group --------------------------------------------------------------
 
   /**
-   * A Cloud Run service's body: its ingress, count, account, network, image, size, settings and readiness. The count is
-   * the service's own scaling, not its template's, so changing it makes no new revision and replaces no instance.
+   * A Cloud Run service's body: its ingress, invoker IAM, count, account, network, image, size, settings and readiness.
+   * A public one takes the load balancer's requests unauthenticated (invoker IAM off, as a site's visitors carry no
+   * Google identity); an internal one only calls whose identity Cloud Run checks against its invoker role, which the
+   * accounts of the services that reach it alone are given (putCallers). Its egress leaves from its deployment's own
+   * subnet (`subnet`). The count is the service's own scaling, not its template's, so changing it makes no new revision
+   * and replaces no instance.
    */
-  function runBody({ labels, exposure, size, instances, image, env, email, healthPath }) {
+  function runBody({ labels, exposure, size, instances, image, env, email, healthPath, subnet }) {
     const shape = SHAPES.find((one) => one.name === size);
     return {
       labels,
       ingress: exposure === "public" ? "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" : "INGRESS_TRAFFIC_INTERNAL_ONLY",
-      invokerIamDisabled: true,
+      invokerIamDisabled: exposure === "public",
       scaling: { minInstanceCount: instances, maxInstanceCount: instances },
       template: {
         labels,
         serviceAccount: email,
-        vpcAccess: { networkInterfaces: [{ network: NETWORK, subnetwork: runSubnet }], egress: "ALL_TRAFFIC" },
+        vpcAccess: { networkInterfaces: [{ network: NETWORK, subnetwork: subnet }], egress: "ALL_TRAFFIC" },
         executionEnvironment: "EXECUTION_ENVIRONMENT_GEN2",
         containers: [{
           image,
@@ -271,6 +277,23 @@ function createGoogleServices(g) {
     return groupThing(group, await orNull(() => compute("GET", `regions/${region}/instanceTemplates/${last(group.instanceTemplate)}`)), []);
   }
 
+  /**
+   * A service a step changes, read alone, or null once it is gone; refused when it isn't this deployment's (resources.js
+   * isOwn), before anything of it, or of the parts named from it, is changed.
+   */
+  async function ownService(id) {
+    const thing = await serviceOf(id);
+    if (thing && !isOwn(thing.labels)) throw notOurs(thing.name);
+    return thing;
+  }
+
+  /** The same, for a step that needs the service there. */
+  async function presentService(id) {
+    const thing = await ownService(id);
+    if (!thing) throw failed(`${last(id)} is gone at Google Cloud.`, "service_missing");
+    return thing;
+  }
+
   /** A service's refresh as the engine reads it, from what Cloud Run or the group reports now. */
   async function readRefresh(id, refreshId) {
     const kind = String(refreshId).split(":")[0];
@@ -281,9 +304,61 @@ function createGoogleServices(g) {
     return { kind, state: "succeeded" };
   }
 
+  // --- Who may call an internal Cloud Run service ---------------------------------------------------------------------
+
+  /** A Cloud Run service's invoker role given to, or taken from, an account. */
+  async function shareInvoker(id, email, grant) {
+    const policy = await run("GET", `${id}:getIamPolicy`);
+    const member = `serviceAccount:${email}`;
+    const bindings = (policy.bindings ?? []).map((binding) => ({ ...binding, members: [...(binding.members ?? [])] }));
+    let invokers = bindings.find((binding) => binding.role === INVOKER && !binding.condition);
+    if (grant === Boolean(invokers?.members.includes(member))) return;
+    if (!invokers) bindings.push(invokers = { role: INVOKER, members: [] });
+    invokers.members = grant ? [...invokers.members, member] : invokers.members.filter((one) => one !== member);
+    await run("POST", `${id}:setIamPolicy`, {
+      body: { policy: { bindings: bindings.filter((binding) => binding.members.length > 0), ...(policy.etag ? { etag: policy.etag } : {}) } }
+    });
+  }
+
+  /** The connections a service's Reaches rule names now. */
+  async function reachesNow(name) {
+    const rule = await orNull(() => compute("GET", `global/firewalls/${name}-reaches`));
+    return rule ? connectionsOf(name, [rule]) : [];
+  }
+
+  /**
+   * The invoker role of each Cloud Run service `name` reaches given to its account, and taken back from each it reached
+   * `before` and no longer does: a service calls an internal Cloud Run service only while its Reaches names it. A target
+   * not made yet is given its callers when it is (putInvokersOf); one that isn't this deployment's is refused.
+   */
+  async function putCallers(name, connections, before) {
+    const email = emailOf(name);
+    // A Cloud Run service of this project and region, by its id.
+    const isRun = (to) => String(to ?? "").startsWith(ids.run(""));
+    const reached = new Set(connections.map((one) => one.to).filter(isRun));
+    for (const to of reached) {
+      if (await ownService(to)) await shareInvoker(to, email, true);
+    }
+    for (const to of new Set(before.map((one) => one.to))) {
+      if (!isRun(to) || reached.has(to)) continue;
+      if (await ownService(to)) await shareInvoker(to, email, false);
+    }
+  }
+
+  /** An internal Cloud Run service just made given its callers: the accounts of the services whose Reaches name it. */
+  async function putInvokersOf(id) {
+    const firewalls = await listAll("compute", `compute/v1/${P}/global/firewalls`, "items", {}, { pageSize: "maxResults" });
+    for (const rule of firewalls) {
+      if (!rule.name?.endsWith("-reaches")) continue;
+      const caller = rule.name.slice(0, -"-reaches".length);
+      if (connectionsOf(caller, [rule]).some((one) => one.to === id)) await shareInvoker(id, emailOf(caller), true);
+    }
+  }
+
   /**
    * Makes a service, labelled: its account, settings (Production's secrets as `secretRefs`' versions), the resources'
-   * credentials, its rule, then Cloud Run or a group.
+   * credentials, its rule, then Cloud Run or a group; an internal Cloud Run service its callers, and every Cloud Run
+   * service it reaches its account as one.
    */
   async function createService({ name, exposure, size, instances, app, version, settings, secrets: values, secretRefs = [], domain, connections, labels }) {
     const image = await builtImage(app, version);
@@ -292,15 +367,19 @@ function createGoogleServices(g) {
     const written = googleLabels(labels);
     const email = await account(name, labels);
     const env = [...await settingsEnv(name, { settings, secrets: values, secretRefs }, written, email), ...await linksEnv(declaration.needs, labels, name, email)];
-    await putReaches(name, connections, !MACHINE_SIZES.has(size));
-    if (!MACHINE_SIZES.has(size)) {
+    const subnet = MACHINE_SIZES.has(size) ? null : await runSubnetFor(labels[LABEL.deployment]);
+    const before = await reachesNow(name);
+    await putReaches(name, connections, subnet);
+    if (subnet) {
       const id = ids.run(name);
       if (!(await orNull(() => run("GET", id)))) {
         await orExisting(() => run("POST", `${P}/locations/${region}/services`, {
-          query: { serviceId: name }, body: runBody({ labels: written, exposure, size, instances, image, env, email, healthPath: declaration.healthPath })
+          query: { serviceId: name }, body: runBody({ labels: written, exposure, size, instances, image, env, email, healthPath: declaration.healthPath, subnet })
         }));
       }
       if (exposure === "public") await frontend(name, { domain });
+      else await putInvokersOf(id);
+      await putCallers(name, connections, before);
       return { id, refreshId: rolloutOf(version).id };
     }
     await projectRole("roles/logging.logWriter", email, true);
@@ -317,6 +396,7 @@ function createGoogleServices(g) {
     });
     if (exposure === "public") await frontend(name, { group: group.instanceGroup, domain, health: health.selfLink });
     else await internalFrontend(name, { group: group.instanceGroup, health: health.selfLink });
+    await putCallers(name, connections, before);
     return { id: ids.group(name), refreshId: rolloutOf(version).id };
   }
 
@@ -329,6 +409,7 @@ function createGoogleServices(g) {
   async function releaseService(id, upload, { values = null, idempotencyKey = null } = {}) {
     const app = upload.declaration.name;
     const name = last(id);
+    await presentService(id);
     if (kindOf(id) === "group") await assertHealthPath(name, upload.declaration.healthPath);
     const { version } = await uploadRelease(app, upload, { attempt: idempotencyKey });
     const image = await builtImage(app, version);
@@ -356,6 +437,7 @@ function createGoogleServices(g) {
   /** Replaces a service's own settings and secrets (Production's as `values.secretRefs`' versions), its resources' kept. */
   async function putSettings(id, values) {
     const name = last(id);
+    await presentService(id);
     const email = emailOf(name);
     if (kindOf(id) === "run") {
       const current = await run("GET", id);
@@ -376,7 +458,12 @@ function createGoogleServices(g) {
   /** Changes a service's size (a refresh), its count (the group resized, the Cloud Run service's scaling) or what it reaches. */
   async function changeService(id, change) {
     const name = last(id);
-    if (change.connections) await putReaches(name, change.connections, kindOf(id) === "run");
+    const thing = await presentService(id);
+    if (change.connections) {
+      const before = await reachesNow(name);
+      await putReaches(name, change.connections, kindOf(id) === "run" ? await runSubnetFor(thing.labels[LABEL.deployment]) : null);
+      await putCallers(name, change.connections, before);
+    }
     if (change.size !== undefined) {
       const machine = MACHINE_SIZES.has(change.size);
       if (machine !== (kindOf(id) === "group")) {
@@ -412,8 +499,8 @@ function createGoogleServices(g) {
   async function deleteService(id) {
     const name = last(id);
     const kind = kindOf(id);
-    const thing = await serviceOf(id);
-    if (thing?.labels?.[LABEL.deployment]) {
+    const thing = await ownService(id);
+    if (thing) {
       const written = googleLabels(thing.labels);
       for (const secret of await secretsOf(written)) await orNull(() => secrets("DELETE", `/${last(secret.name)}`));
       // The bucket keys its account held go with it: an account made again under its name is another, and its keys new.
@@ -435,7 +522,9 @@ function createGoogleServices(g) {
     } else {
       await orNull(() => run("DELETE", id));
     }
-    await putReaches(name, [], kind === "run");
+    // The Cloud Run services it reached no longer take its account's calls.
+    if (thing) await putCallers(name, [], await reachesNow(name));
+    await putReaches(name, [], null);
     await orNull(() => call("iam", "DELETE", `v1/${P}/serviceAccounts/${emailOf(name)}`));
     return { removed: true };
   }

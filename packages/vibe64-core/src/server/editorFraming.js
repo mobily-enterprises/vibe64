@@ -9,10 +9,19 @@
 //
 // Development and test are left open: there an outer editor's Preview frames
 // this one (Vibe64 developed in Vibe64), from the Preview's own origin.
+//
+// The same policy refuses plugin content (object-src 'none') and a <base> that
+// points the page's relative addresses at another site (base-uri 'self'). It
+// restricts no scripts yet: the training visual player imports its diagram's
+// controller as a blob: module inside its frame, which would inherit an
+// editor's script-src, so that frame moves to an origin or route of its own
+// first (security pass 045-1/121a-3, 24 Dec 2026).
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 
 const FRAME_ANCESTORS_SELF = "frame-ancestors 'self'";
+// The editor's own policy, on every answer whose route sets none.
+const EDITOR_POLICY = `object-src 'none'; base-uri 'self'; ${FRAME_ANCESTORS_SELF}`;
 const X_FRAME_OPTIONS_SAMEORIGIN = "SAMEORIGIN";
 const FRAMEABLE_ENVIRONMENTS = Object.freeze(["development", "test"]);
 const FRAME_ANCESTORS_DIRECTIVE = /(?:^|;)\s*frame-ancestors(?:\s|;|$)/iu;
@@ -70,10 +79,11 @@ function replyHeader(reply, name) {
 
 /**
  * Every response the editor's server sends, its pages, files, API answers and
- * errors alike, carries `Content-Security-Policy: frame-ancestors 'self'` and
- * `X-Frame-Options: SAMEORIGIN` outside development and test. A route's own
- * policy gains the directive; one that already names its frame ancestors
- * keeps them, and its X-Frame-Options, as they are. Register it before any
+ * errors alike, carries `Content-Security-Policy: object-src 'none'; base-uri
+ * 'self'; frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN` outside
+ * development and test. A route's own policy (each starts from default-src
+ * 'none') gains frame-ancestors 'self'; one that already names its frame
+ * ancestors keeps them, and its X-Frame-Options, as they are. Register it before any
  * plugin, so every route inherits it.
  * @param {import("fastify").FastifyInstance} fastify
  * @param {{ env: RuntimeEnv }} options
@@ -88,7 +98,7 @@ function registerEditorFraming(fastify, { env }) {
     }
     const policy = replyHeader(reply, "content-security-policy");
     if (policy === undefined) {
-      reply.header("content-security-policy", FRAME_ANCESTORS_SELF);
+      reply.header("content-security-policy", EDITOR_POLICY);
     } else if (namesFrameAncestors(policy)) {
       return payload;
     } else {

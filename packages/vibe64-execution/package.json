@@ -14,13 +14,15 @@
     "./server/filesBeneath": "./src/server/filesBeneath.js",
     "./server/fileWake": "./src/server/fileWake.js",
     "./server/removeTree": "./src/server/removeTree.js",
+    "./server/gitConfigEnv": "./src/server/env/gitConfigEnv.js",
+    "./server/gitRepositoryConfigCheck": "./src/server/env/gitRepositoryConfigCheck.js",
     "./server/gitIdentityEnv": "./src/server/env/gitIdentityEnv.js",
     "./server/gitTurnCheckpoint": "./src/server/gitTurnCheckpoint.js",
     "./server/hostProfile": "./src/server/hostProfile.js",
     "./server/normalize": "./src/server/normalize.js",
     "./server/repositoryStorage": "./src/server/repositoryStorage.js",
     "./server/result": "./src/server/result.js",
-    "./server/connectedGradleEnv": "./src/server/env/connectedGradleEnv.js",
+    "./server/sessionGradleEnv": "./src/server/env/sessionGradleEnv.js",
     "./server/editorPrivateState": "./src/host/editorPrivateState.js",
     "./server/hostSettings": "./src/host/hostSettings.js",
     "./server/inheritedDescriptors": "./src/server/runtime/inheritedDescriptors.js",
@@ -62,12 +64,20 @@
             "summary": "Files below a folder a session can change, opened, read, listed, resolved, written, made, renamed and removed without following a link out of it (or, where asked, any link at all), never following the last name of a write, with one refusal that names the path."
           },
           {
+            "subpath": "./server/gitConfigEnv",
+            "summary": "The Git environment the editor's own Git on a repository a session can write runs with (editorGitProgramsOffEnv), which switches off every program that repository's own files could make Git run, and the refusal of repository config naming one that no environment can switch off."
+          },
+          {
+            "subpath": "./server/gitRepositoryConfigCheck",
+            "summary": "The refusal of the editor's own Git where the repository it finds names a program no environment can switch off, or is not the folder's own (a .git file, link or commondir, or a core.worktree): the gateway's, before each git command, and refuseEditorProgramGitRepositoryConfig, for a command that runs Git itself."
+          },
+          {
             "subpath": "./server/hostProfile",
             "summary": "What the machine running Vibe64 provides: tool packs, shared caches, a privileged helper and shared group access."
           },
           {
-            "subpath": "./server/connectedGradleEnv",
-            "summary": "A session's own Gradle user home and the shared read-only dependency cache, which every Gradle command in a session with a gradle connection gets."
+            "subpath": "./server/sessionGradleEnv",
+            "summary": "A session's own Gradle user home, which every Gradle command in a managed session or one with a gradle connection gets, and where an earlier Vibe64 kept read-only dependency caches."
           },
           {
             "subpath": "./server/hostSettings",

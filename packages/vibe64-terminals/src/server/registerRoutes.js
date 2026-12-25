@@ -14,6 +14,7 @@ import {
   vibe64RouteHttp
 } from "@local/vibe64-core/server/featureRoutes";
 import { registerTerminalWebSocketRoute } from "@local/vibe64-core/server/terminalWebSocketRoutes";
+import { requestScheme } from "@local/vibe64-core/server/localStudioRequest";
 import {
   ACTION_ARCHIVE_WORK_PLAN,
   ACTION_MOVE_QUEUED_PLAN,
@@ -38,6 +39,7 @@ import {
   ACTION_READ_AGENT_PLAN_USAGE,
   ACTION_READ_PASSES,
   ACTION_CHANGE_PASS_RECOMMENDATION,
+  ACTION_DECIDE_PASS_FILES,
   ACTION_READ_AGENT_TERMINAL,
   ACTION_READ_AGENT_TERMINAL_CONTROL,
   ACTION_READ_GLOBAL_TERMINAL,
@@ -66,6 +68,7 @@ import {
   ACTION_WRITE_GLOBAL_TERMINAL_TEXT
 } from "./terminalActions.js";
 import { registerTerminalTransferRoutes } from "./terminalTransferRoutes.js";
+import { terminalInputSubmits } from "./sessionGitCommandActor.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeHttp} RuntimeHttp */
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeFastify} RuntimeFastify */
@@ -227,6 +230,11 @@ function registerRoutes(http, { attachmentMaxBytes, fastify, localhostCheckBypas
     actionId: ACTION_CHANGE_PASS_RECOMMENDATION,
     buildInput: (request) => withoutVibe64User(bodyWithSessionId(request)),
     summary: "Snooze a pass suggestion for a week, or dismiss it until the pass completes again."
+  });
+  routes.actionRoute("POST", "/sessions/:sessionId/passes/ledger", {
+    actionId: ACTION_DECIDE_PASS_FILES,
+    buildInput: (request) => withoutVibe64User(bodyWithSessionId(request)),
+    summary: "The person's own Leave out or Add of files of the session's running pass."
   });
 
   routes.actionRoute("GET", "/sessions/:sessionId/work-plan", {
@@ -450,15 +458,19 @@ function vibe64UserOptions(request) {
   return request.vibe64User ? { vibe64User: request.vibe64User } : {};
 }
 
-function firstForwardedHeader(value) {
-  const rawValue = Array.isArray(value) ? value[0] : value;
-  return String(rawValue || "").split(",")[0]?.trim() || "";
-}
-
+/**
+ * The address the browser reached the editor at, which routes a Preview's public address: Fastify's request.host and
+ * requestScheme, each believing a proxy's X-Forwarded-Host or -Proto only from the proxies the server trusts (its
+ * trustProxy), never from whoever sends them, as they did until 24 Dec 2026. A scheme names the address only with its
+ * host: a request without one routes like a caller that sends neither (an assistant tool), leaving the configured
+ * public protocol, else https, to the Preview's origin, as before requestScheme's http default.
+ * @param {{ host?: string, headers?: Record<string, string | string[] | undefined>, protocol?: string }} request
+ */
 function requestPublicRouting(request) {
+  const publicHost = request.host || request.headers?.host || "";
   return {
-    publicHost: firstForwardedHeader(request.headers?.["x-forwarded-host"]) || request.headers?.host || "",
-    publicProtocol: firstForwardedHeader(request.headers?.["x-forwarded-proto"]) || request.protocol || ""
+    publicHost,
+    publicProtocol: publicHost ? requestScheme(request) : ""
   };
 }
 
@@ -514,10 +526,13 @@ function registerVibe64TerminalWebSocketRoutes(fastify, routes, terminals, { loc
     resize(service, { cols, rows, sessionId, terminalSessionId }) {
       return service.resizeAgentTerminal(sessionId, terminalSessionId, { cols, rows });
     },
+    // Typed input that submits is its typist's instruction, so the session's Git commands then run as them
+    // (sessionGitCommandActor.js); the manager lets only the terminal's opener or the workspace owner type.
     write(service, { data, request, sessionId, terminalSessionId }) {
       return service.writeAgentTerminal(sessionId, terminalSessionId, data, {
         originId: requestQueryValue(request, "originId"),
-        request
+        request,
+        ...(terminalInputSubmits(data) ? { trackGitActor: true } : {})
       });
     }
   });

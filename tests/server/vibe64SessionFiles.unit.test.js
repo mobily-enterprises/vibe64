@@ -18,6 +18,7 @@ import { createService } from "../../packages/vibe64-source-editor/src/server/se
 import { VIBE64_UPLOAD_BODY_LIMIT_BYTES, VIBE64_UPLOAD_MAX_BYTES } from "@local/vibe64-core/shared";
 import { registerRoutes } from "../../packages/vibe64-source-editor/src/server/registerRoutes.js";
 import { createSourceEditorActions } from "../../packages/vibe64-source-editor/src/server/sourceEditorActions.js";
+import { configureEditor } from "./editorOwnerContext.js";
 import { testRouteApp } from "./vibe64RouteTestHelpers.js";
 import { swapFolderAfterLookup } from "./swapBeforeOpening.js";
 
@@ -83,6 +84,23 @@ test("one Files boundary enforces project/session/area access for every operatio
   assert.equal((await call("tree", { sessionId: "../two-state" })).ok, false);
   assert.equal((await call("tree", { area: "/session" })).statusCode, 404);
   assert.equal((await call("save", { area: "repo" })).statusCode, 404);
+});
+
+test("on a host with people, a project request with no signed-in person never opens the owner's Session area", async (t) => {
+  const { root, service } = await fixture(t);
+  const nobody = (operation, input = {}) => runWithProjectRequestContext({ slug: "one", targetRoot: path.join(root, "one"), vibe64User: null },
+    () => service[AREA_METHODS[operation]]({ sessionId: "shared-id", area: "session", ...input }));
+  configureEditor(root, { standalone: false });
+  assert.deepEqual((await nobody("areas")).areas, ["repo", "drop-zone"]);
+  for (const operation of ["tree", "file", "download", "archive"]) {
+    const response = await nobody(operation, { path: "private.txt" });
+    assert.equal(response.statusCode, 403, operation);
+    assert.equal(JSON.stringify(response).includes("one private"), false, operation);
+  }
+  // The standalone editor's one person has no signed-in user and owns its Session area.
+  configureEditor(root, { standalone: true });
+  assert.deepEqual((await nobody("areas")).areas, ["repo", "drop-zone", "session"]);
+  assert.equal((await nobody("file", { path: "private.txt" })).file.text, "one private");
 });
 
 test("Drop Zone navigation, uploads, edits and deletes cannot escape their root", async (t) => {

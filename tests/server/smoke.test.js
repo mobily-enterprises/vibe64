@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { access, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, cp, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createServer as createNetServer } from "node:net";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { createInstalledRuntime } from "@jskit-ai/kernel/server/platform";
 import { LOCALHOST_CHECK_BYPASS_ENV } from "@local/vibe64-core/server/localhostCheckBypass";
 import {
@@ -22,6 +23,8 @@ import { resolveRuntimeEnv } from "../../server/lib/runtimeEnv.js";
 import { assertSafeLocalModeListenTarget } from "../../server/lib/runtimeProfile.js";
 
 process.env[VIBE64_RUNTIME_NAMESPACE_ENV] = "unit-owner";
+
+const sourceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 test("server defaults to loopback host", () => {
   const previousHost = process.env.HOST;
@@ -319,8 +322,12 @@ test("composed server startup removes the private state of a project whose names
   const root = await mkdtemp(path.join(tmpdir(), "vibe64-orphan-sweep-"));
   const systemRoot = path.join(root, "system");
   const projectsRoot = path.join(root, "projects");
-  const orphanRecord = path.join(systemRoot, "projects", "gone-app", "project.json");
-  const keptRecord = path.join(systemRoot, "projects", "kept-app", "project.json");
+  // Each project's record is in its private folder (Core's projectState.js), beside its runtime state's folder.
+  const orphanRuntime = path.join(systemRoot, "projects", "gone-app");
+  const orphanRecord = path.join(systemRoot, "editor-private", "projects", "gone-app", "project.json");
+  const keptRecord = path.join(systemRoot, "editor-private", "projects", "kept-app", "project.json");
+  await mkdir(orphanRuntime, { recursive: true });
+  await mkdir(path.join(systemRoot, "projects", "kept-app"), { recursive: true });
   await mkdir(path.dirname(orphanRecord), { recursive: true });
   await mkdir(path.dirname(keptRecord), { recursive: true });
   await mkdir(path.join(projectsRoot, "kept-app"), { recursive: true });
@@ -339,6 +346,7 @@ test("composed server startup removes the private state of a project whose names
       }),
       systemRoot
     });
+    await assert.rejects(access(orphanRuntime), { code: "ENOENT" });
     await assert.rejects(access(path.dirname(orphanRecord)), { code: "ENOENT" });
     await access(keptRecord);
   } finally {
@@ -416,11 +424,23 @@ test("a production start with Colleague starts, telling only its own features th
 });
 
 test("composed server does not redirect /app through local startup routing", async () => {
-  const systemRoot = await mkdtemp(path.join(tmpdir(), "vibe64-composed-system-"));
+  const root = await mkdtemp(path.join(tmpdir(), "vibe64-composed-system-"));
+  const systemRoot = path.join(root, "state");
   let app = null;
 
   try {
+    // An app root with a built page of its own: the checkout's dist/ is a build that a fresh checkout (a test
+    // machine's) does not have, and without one every page route answers 404.
+    const appRoot = path.join(root, "app");
+    await mkdir(appRoot);
+    for (const entry of ["app.json", "package.json", "server.js", "server", "bin", "config"]) {
+      await cp(path.join(sourceRoot, entry), path.join(appRoot, entry), { recursive: true });
+    }
+    await symlink(path.join(sourceRoot, "node_modules"), path.join(appRoot, "node_modules"));
+    await mkdir(path.join(appRoot, "dist"));
+    await writeFile(path.join(appRoot, "dist/index.html"), "<!doctype html><html><head><title>Vibe64</title></head><body></body></html>");
     app = await createServer({
+      appRoot,
       runtimeProfile: Object.freeze({
         authRequired: false,
         local: false,
@@ -440,7 +460,7 @@ test("composed server does not redirect /app through local startup routing", asy
     assert.equal(response.headers.location, undefined);
   } finally {
     await app?.close();
-    await rm(systemRoot, {
+    await rm(root, {
       force: true,
       recursive: true
     });

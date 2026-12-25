@@ -377,6 +377,10 @@ function resourceKindIsDatabase(kind = "") {
   return DATABASE_RESOURCE_KINDS.has(kind);
 }
 
+function absoluteFilename(value) {
+  return typeof value === "string" && path.isAbsolute(value) && !value.includes("\0");
+}
+
 function normalizedConnectionEndpoint(value = {}, kind = "") {
   const endpoint = objectRecord(value);
   if (!endpoint) {
@@ -384,12 +388,19 @@ function normalizedConnectionEndpoint(value = {}, kind = "") {
   }
   if (kind === "sqlite") {
     const database = toText(endpoint.database);
-    if (!database || !path.isAbsolute(database) || database.includes("\0") ||
-        typeof endpoint.readOnly !== "boolean" ||
-        Object.keys(endpoint).some((name) => !["database", "readOnly"].includes(name))) {
+    // roots: the folders a file the session chose must lie inside (its source); the sqlite worker holds the file's
+    // path and real path to them as it opens it. A host's own file (managed SQLite in its service data) carries none.
+    const roots = endpoint.roots === undefined ? [] : endpoint.roots;
+    if (!absoluteFilename(database) || typeof endpoint.readOnly !== "boolean" ||
+        !Array.isArray(roots) || roots.some((root) => !absoluteFilename(root)) ||
+        Object.keys(endpoint).some((name) => !["database", "readOnly", "roots"].includes(name))) {
       throw codedError("SQLite requires an absolute database filename and an explicit access mode.", "vibe64_database_tool_sqlite_endpoint_invalid");
     }
-    return { database: path.normalize(database), readOnly: endpoint.readOnly };
+    return {
+      database: path.normalize(database),
+      readOnly: endpoint.readOnly,
+      ...(roots.length ? { roots: Object.freeze(roots.map((root) => path.normalize(root))) } : {})
+    };
   }
   const url = toText(endpoint.url);
   if (url) {
@@ -442,7 +453,8 @@ function normalizeDatabaseToolEnvironment(value = {}, options = {}) {
   const read = normalizedConnectionEndpoint(environment.read, kind);
   const write = normalizedConnectionEndpoint(environment.write, kind);
   if (kind === "sqlite") {
-    if (read.database !== write.database || !read.readOnly || write.readOnly) {
+    if (read.database !== write.database || String(read.roots || "") !== String(write.roots || "") ||
+        !read.readOnly || write.readOnly) {
       throw codedError(
         "SQLite inspection requires a read-only connection to the same database.",
         "vibe64_database_tool_sqlite_reader_required"
@@ -753,15 +765,18 @@ function applicationDatabaseToolEnvironment(resources = [], environment = {}, so
   if (resource.kind === "sqlite") {
     const database = toText(values.database);
     if (!database || database === ":memory:" || Object.keys(values).some((key) => key !== "database") ||
-        (!path.isAbsolute(database) && !path.isAbsolute(sourceRoot))) {
+        !path.isAbsolute(sourceRoot)) {
       throw vibe64Error("SQLite database browsing requires a declared persistent database file.", "vibe64_session_database_file_required");
     }
+    // The session chose this file and the editor's own process opens it, so it opens only inside the session's source:
+    // neither an absolute path, ".." nor a folder linked out of the source reaches another file (sqliteWorker.js).
     const filename = path.resolve(sourceRoot, database);
+    const roots = [path.resolve(sourceRoot)];
     return normalizeDatabaseToolEnvironment({
       contract: DATABASE_TOOL_ENVIRONMENT_CONTRACT,
       kind: "sqlite",
-      read: { database: filename, readOnly: true },
-      write: { database: filename, readOnly: false }
+      read: { database: filename, readOnly: true, roots },
+      write: { database: filename, readOnly: false, roots }
     });
   } else if (values.url) {
     endpoint = { url: values.url };

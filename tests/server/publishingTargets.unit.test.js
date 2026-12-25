@@ -91,3 +91,26 @@ test("a target is refused for what cannot publish it, and changing its account t
 
   assert.equal(await refusal("createInstallKey", { targetId: added.target.id }), "vibe64_publishing_install_keys_target_invalid");
 });
+
+// 24 Dec 2026: a target's settings were taken from the request as they came, so whoever could add a target chose the
+// registry or API address the account's token went to, the read-back address the editor fetched, and the sign-in user,
+// for whoever published it next. A target's addresses are its account's; a person chooses only the destination's own
+// values (npm's access, PyPI's instance).
+test("a target added takes no address, command or sign-in from the request, only the destination's own choices", async (t) => {
+  const publish = await publishingFor(t);
+  for (const settings of [
+    { registry: "http://169.254.169.254/latest/" },
+    { api: "http://attacker.example/" },
+    { npm: "sh" },
+    { gh: "sh" },
+    { access: "everyone" },
+    { username: "someone-else" }
+  ]) {
+    const result = await publish("addTarget", { package: "sdk", destination: "npm", account: "npm-main", settings });
+    assert.equal(result.ok, false, JSON.stringify(settings));
+    assert.equal(result.code, "vibe64_publishing_target_setting_refused", JSON.stringify(settings));
+  }
+  const added = await publish("addTarget", { package: "sdk", destination: "npm", account: "npm-main", settings: { access: "public" } });
+  assert.equal(added.ok, true, JSON.stringify(added));
+  assert.deepEqual(added.target.settings, { access: "public", registry: "http://127.0.0.1:4873/" }, "the registry is still the account's own");
+});

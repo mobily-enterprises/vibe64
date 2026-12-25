@@ -189,4 +189,26 @@ describe("personal access tokens", () => {
     expect(mocks.request).toHaveBeenCalledWith(`${API}/tokens/revoke`, { method: "POST", body: { tokenId: "t1" } });
     expect(text(html)).not.toContain("ci runner");
   });
+
+  it("Never expires is sent only when chosen, and each token says when it expires, that it expired, or that it never does", async () => {
+    const expiresAt = "2027-03-24T00:00:00.000Z";
+    answers[`GET ${API}`] = () => ({ agents: [], tokens: [
+      { tokenId: "t1", name: "laptop", createdAt: null, lastUsedAt: null, expiresAt, expired: false },
+      { tokenId: "t2", name: "old runner", createdAt: null, lastUsedAt: null, expiresAt, expired: true },
+      { tokenId: "t3", name: "build server", createdAt: null, lastUsedAt: null, expiresAt: "", expired: false }
+    ] });
+    answers[`POST ${API}/tokens`] = () => ({ tokenId: "t4", token: "v64pat_secret", expiresAt: "" });
+    const html = text(await render(async (page) => {
+      page.tokenName = "build server";
+      page.neverExpires = true;
+      page.create();
+      await settled();
+    }));
+    expect(mocks.request).toHaveBeenCalledWith(`${API}/tokens`, { method: "POST", body: { name: "build server", neverExpires: true } });
+    const day = new Date(expiresAt).toLocaleDateString();
+    expect(html).toContain(`expires ${day} unless used`);
+    expect(html).toContain(`expired ${day}`);
+    expect(html).toContain("never expires");
+    expect(html).toContain("after 90 days without being used");
+  });
 });

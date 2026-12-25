@@ -334,7 +334,10 @@ function createService({
           canEdit: projectSettings.canEditProjectSettings(input),
           available: Boolean(projectGithubFullName(currentProject))
         },
-        developmentDatabase: await developmentDatabase.developmentDatabaseState(),
+        developmentDatabase: {
+          ...(await developmentDatabase.developmentDatabaseState()),
+          canEdit: projectSettings.canEditProjectSettings(input)
+        },
         ok: true,
         promptHints: {
           canEdit: projectSettings.canEditProjectSettings(input),
@@ -462,6 +465,7 @@ function createService({
     managedDevelopmentDatabaseDefaults,
     projectExecutionEnvironment: sessionEnvironment.projectExecutionEnvironment,
     projectInspectionEnvironment: sessionEnvironment.projectInspectionEnvironment,
+    projectEnvironmentSecretKeys: sessionEnvironment.projectEnvironmentSecretKeys,
     projectEnvironmentStatus: sessionEnvironment.projectEnvironmentStatus,
     localDatabaseServers: sessionEnvironment.localDatabaseServers,
     sessionDatabaseEnvironment: sessionEnvironment.sessionDatabaseEnvironment,

@@ -181,10 +181,26 @@ function parsePreviewIdentityCommandResponse(stdout = "", options = {}) {
 }
 
 /**
+ * The development Env's secret values: those marked secret, whatever their names, and those whose names say secret.
+ * When the marks can't be read, every value is, rather than one marked secret shown.
+ * @param {Record<string, string> | undefined} runtimeConfigEnv
+ * @param {() => Promise<string[]>} envSecretKeys
+ */
+async function developmentEnvSecrets(runtimeConfigEnv = {}, envSecretKeys) {
+  const keys = await Promise.resolve().then(envSecretKeys).catch(() => null);
+  if (!Array.isArray(keys)) return commandFailureSecrets(runtimeConfigEnv);
+  const marked = Object.fromEntries(Object.entries(runtimeConfigEnv).filter(([key]) => keys.includes(key)));
+  return [...commandFailureSecrets(marked), ...commandFailureSecrets(runtimeConfigEnv, { secretNamesOnly: true })];
+}
+
+/**
  * @param {object} dependencies
  * @param {string[]} [dependencies.allowedRoots]
  * @param {object | null} [dependencies.capability]
  * @param {RuntimeEnv} [dependencies.env]
+ * @param {() => Promise<string[]>} [dependencies.envSecretKeys] the names of `project.runtimeConfigEnv`'s values that
+ *   are secret (marked by the person or a managed resource's), read only when the command fails; without it every
+ *   value is hidden
  * @param {ProjectService} [dependencies.project]
  * @param {RunVibe64Command} dependencies.runCommand
  * @param {string[]} [dependencies.runtimes]
@@ -196,6 +212,7 @@ function createPreviewIdentityCommandRunner({
   allowedRoots = [],
   capability = null,
   env = {},
+  envSecretKeys,
   project = {},
   runCommand,
   runtimes = [],
@@ -248,7 +265,7 @@ function createPreviewIdentityCommandRunner({
         commandFailureMessage("Application preview identity command failed.", result, {
           secrets: [
             ...commandFailureSecrets(env),
-            ...commandFailureSecrets(project.runtimeConfigEnv, { secretNamesOnly: true })
+            ...await developmentEnvSecrets(project.runtimeConfigEnv, envSecretKeys)
           ]
         }),
         "vibe64_preview_identity_command_failed"

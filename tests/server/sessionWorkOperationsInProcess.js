@@ -5,6 +5,7 @@
 // about the child itself, and the integration tests, keep starting the real child.
 import path from "node:path";
 import { runCaptureCommand } from "../../packages/vibe64-execution/src/server/engines/capture.js";
+import { createSessionWorkLocalCommand } from "../../packages/vibe64-terminals/src/server/sessionWorkLocalCommand.js";
 import { performSessionWorkOperation } from "../../packages/vibe64-terminals/src/server/sessionWorkOperations.js";
 
 function isSessionWorkOperation(request) {
@@ -23,15 +24,8 @@ function withSessionWorkOperationsInProcess(runner, childEnv = {}, genesis = {})
     const env = { ...process.env, ...childEnv, ...(request.env || {}) };
     const response = await performSessionWorkOperation(JSON.parse(String(request.input || "{}")), {
       ...genesis,
-      runCommand: (command = {}) => runCaptureCommand(command.command, command.args, {
-        cwd: command.cwd || request.cwd,
-        env: { ...env, ...(command.env || {}) },
-        execution: command.execution,
-        input: command.input,
-        maxBuffer: command.maxBuffer,
-        outputEncoding: command.outputEncoding,
-        timeout: command.timeout
-      })
+      // The child's own runner, so its read before each git runs here too (sessionWorkLocalCommand.js).
+      runCommand: createSessionWorkLocalCommand({ runCapture: runCaptureCommand, env, cwd: request.cwd })
     });
     const stdout = JSON.stringify(response);
     return { ...(response.ok ? {} : { code: "git_failed" }), ok: response.ok, output: stdout, stderr: "", stdout };

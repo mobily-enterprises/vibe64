@@ -9,16 +9,18 @@
     @update:model-value="onOpenChange"
   >
     <template #activator="{ props: activatorProps }">
-      <v-btn
-        v-bind="activatorProps"
-        aria-haspopup="dialog"
-        aria-label="Passes"
-        class="vibe64-passes__trigger"
-        icon="$checklist"
-        size="small"
-        title="Passes: improve your app"
-        variant="text"
-      />
+      <!-- A dot while files the AI left out wait for the person: only they decide them, here. -->
+      <v-badge class="vibe64-passes__trigger" color="error" dot :model-value="waitingCount > 0">
+        <v-btn
+          v-bind="activatorProps"
+          aria-haspopup="dialog"
+          :aria-label="waitingCount ? `Passes: ${counted(waitingCount, 'file')} wait for you` : 'Passes'"
+          icon="$checklist"
+          size="small"
+          :title="waitingCount ? `Passes: ${counted(waitingCount, 'file')} wait for you` : 'Passes: improve your app'"
+          variant="text"
+        />
+      </v-badge>
     </template>
     <v-card class="vibe64-passes" rounded="lg" @keydown.esc.stop.prevent="opened = false">
       <div class="vibe64-passes__header">
@@ -47,6 +49,62 @@
           <v-btn :disabled="Boolean(passes.changing.value)" size="x-small" variant="text" @click="passes.snooze(suggested)">Later</v-btn>
           <v-btn :disabled="Boolean(passes.changing.value)" size="x-small" variant="text" @click="passes.dismiss(suggested)">Dismiss</v-btn>
         </div>
+        <!-- The running pass's files its AI left out on its own: they wait for the person's Leave out or Add, which only the
+             person does, and the pass completes once each is decided. -->
+        <section v-if="waiting.length" aria-labelledby="vibe64-passes-waiting" class="vibe64-passes__waiting">
+          <h3 id="vibe64-passes-waiting" class="text-title-small">{{ waitingTitle }}</h3>
+          <p class="text-body-small vibe64-passes__muted">
+            Leave out keeps a file out of the pass; Add has the AI read it. The pass completes once you decide each.
+          </p>
+          <ul aria-labelledby="vibe64-passes-waiting" class="vibe64-passes__list">
+            <li v-for="file in waiting" :key="file.path" class="vibe64-passes__line vibe64-passes__waiting-file">
+              <div class="vibe64-passes__text">
+                <span class="text-body-medium vibe64-passes__name" :title="file.path">{{ file.path }}</span>
+                <span class="text-label-small vibe64-passes__muted" :title="file.info">{{ file.info }}</span>
+              </div>
+              <v-btn
+                v-pending="passes.changing.value === `ledger:leave-out:${file.path}`"
+                :aria-label="`Leave out ${file.path}`"
+                :disabled="Boolean(passes.changing.value)"
+                size="small"
+                variant="text"
+                @click="passes.decideFiles([file.path], 'leave-out')"
+              >
+                Leave out
+              </v-btn>
+              <v-btn
+                v-pending="passes.changing.value === `ledger:add:${file.path}`"
+                :aria-label="`Add ${file.path}`"
+                :disabled="Boolean(passes.changing.value)"
+                size="small"
+                variant="tonal"
+                @click="passes.decideFiles([file.path], 'add')"
+              >
+                Add
+              </v-btn>
+            </li>
+          </ul>
+          <div v-if="waiting.length > 1" class="vibe64-passes__waiting-all">
+            <v-btn
+              v-pending="passes.changing.value === 'ledger:leave-out:all'"
+              :disabled="Boolean(passes.changing.value)"
+              size="small"
+              variant="text"
+              @click="passes.decideFiles(waiting.map(({ path }) => path), 'leave-out')"
+            >
+              Leave out {{ waiting.length === waitingCount ? "all" : `these ${waiting.length}` }}
+            </v-btn>
+            <v-btn
+              v-pending="passes.changing.value === 'ledger:add:all'"
+              :disabled="Boolean(passes.changing.value)"
+              size="small"
+              variant="text"
+              @click="passes.decideFiles(waiting.map(({ path }) => path), 'add')"
+            >
+              Add {{ waiting.length === waitingCount ? "all" : `these ${waiting.length}` }}
+            </v-btn>
+          </div>
+        </section>
         <!-- The full test suite, when it is not the suggestion: when it last passed, and its Run. -->
         <div v-if="suite && !suiteDue" class="vibe64-passes__line vibe64-passes__suite">
           <div class="vibe64-passes__text">
@@ -198,7 +256,8 @@
 // suggested now heads the list with Run, Later and Dismiss; the full test suite does when it is the suggestion ("Full
 // test suite is due"), and otherwise has its own row above the passes with when it last passed and its Run. Every run
 // is a request of its own: a pass never joins a plan, and nothing here marks a pass done (a plan's Review and Deslop
-// never count as a pass).
+// never count as a pass). Above them, while a pass runs, the files its AI left out on its own wait for the person's
+// Leave out or Add (the trigger shows a dot meanwhile): only the person settles them, and the pass completes once they do.
 import { computed, ref, watch } from "vue";
 import { useDisplay } from "vuetify";
 import { VBottomSheet, VMenu } from "vuetify/components";
@@ -219,6 +278,16 @@ const opened = ref(false);
 const about = ref("");
 const list = computed(() => props.passes.passes.value);
 const suggested = computed(() => props.passes.recommendation.value);
+// The running pass's files its AI left out, waiting for the person; its title as Genesis lists it. A Passes without a
+// running pass's files shows none.
+const runningLedger = computed(() => props.passes.ledger?.value || null);
+const waiting = computed(() => runningLedger.value?.waiting || []);
+const waitingCount = computed(() => runningLedger.value?.counts.waiting || 0);
+const waitingTitle = computed(() => {
+  const id = runningLedger.value?.pass;
+  const title = list.value.find((pass) => pass.id === id)?.title || id;
+  return `${title}: ${counted(waitingCount.value, "file")} the AI left out ${waitingCount.value === 1 ? "waits" : "wait"} for you`;
+});
 // The suggested pass's usual run: since its last completed run when it has one, otherwise the full codebase.
 const suggestedRun = computed(() => suggested.value && scopeRun(suggested.value, "since-last"));
 // The full test suite: when it last passed, and whether it is the suggestion.
@@ -530,5 +599,31 @@ async function startSeries(runId) {
 
 .vibe64-passes__muted {
   color: rgb(var(--v-theme-on-surface-variant));
+}
+
+/* The files waiting for the person: a tinted block above the passes, one line a file with its two buttons. */
+.vibe64-passes__waiting {
+  background: rgb(var(--v-theme-error-container));
+  border-radius: 0.5rem;
+  color: rgb(var(--v-theme-on-error-container));
+  margin-bottom: 0.5rem;
+  padding: 0.5rem 0.25rem 0.25rem 0.5rem;
+}
+
+.vibe64-passes__waiting .vibe64-passes__muted {
+  color: inherit;
+}
+
+.vibe64-passes__waiting p {
+  margin: 0.125rem 0 0.25rem;
+}
+
+.vibe64-passes__line.vibe64-passes__waiting-file {
+  cursor: default;
+}
+
+.vibe64-passes__waiting-all {
+  display: flex;
+  justify-content: flex-end;
 }
 </style>

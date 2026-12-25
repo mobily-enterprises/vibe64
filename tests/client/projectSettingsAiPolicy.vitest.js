@@ -267,6 +267,7 @@ function createResource({
     },
     developmentDatabase: {
       canChange: true,
+      canEdit,
       managed: true,
       openSessionCount: 0,
       scope: "session",
@@ -1482,6 +1483,22 @@ describe("ProjectSettingsPanel AI behaviour", () => {
     expect(findField(container, "One database shared by this project").props.disabled)
       .toBe(true);
     expect(projectSettingsMocks.resource.reload).toHaveBeenCalledOnce();
+
+    app.unmount();
+  });
+
+  it("shows a member the development database choice without letting them change it", () => {
+    projectSettingsMocks.resource = createResource({
+      developmentDatabase: { scope: "project", allowSharedDatabaseSessions: true }
+    });
+    projectSettingsMocks.resource.data.value.developmentDatabase.canEdit = false;
+    const { app, container } = mountPanel();
+
+    expect(findRadioGroup(container).props.modelValue).toBe("project");
+    expect(findRadioGroup(container).props.disabled).toBe(true);
+    expect(findField(container, "Allow multiple sessions with this shared database").props.disabled).toBe(true);
+    expect(findButton(container, "Save database choice").props.disabled).toBe(true);
+    expect(nodeText(container)).toContain("Only the project owner can change the development database.");
 
     app.unmount();
   });

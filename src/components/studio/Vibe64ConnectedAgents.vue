@@ -15,6 +15,8 @@ const {
   agents, tokens, pending, pendingError, loadError, busy, created, mcpAddress, load, loadRequest, answer, revoke, createToken, revokeToken
 } = useVibe64ConnectedAgents({ requestId: () => requestId.value });
 const tokenName = ref("");
+// A new token expires after 90 days unused, unless the person chooses that it never expires.
+const neverExpires = ref(false);
 // Which text the last copy put on the clipboard ("command" or "token"), or which one the browser refused to copy.
 const copied = ref("");
 const copyFailed = ref("");
@@ -24,6 +26,13 @@ const remoteAgent = computed(() => Boolean(pending.value) &&
   !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/u.test(String(pending.value.redirectHost || "")));
 
 const when = value => (value ? new Date(value).toLocaleString() : "never");
+const day = value => new Date(value).toLocaleDateString();
+/** A token's line: when it was made and last used, and when it expires (90 days after its last use) or that it never does. */
+function tokenSubtitle(token) {
+  const expiry = !token.expiresAt ? "never expires" : token.expired ? `expired ${day(token.expiresAt)}`
+    : `expires ${day(token.expiresAt)} unless used`;
+  return `Created ${when(token.createdAt)} · last used ${when(token.lastUsedAt)} · ${expiry}`;
+}
 
 async function copy(text, what) {
   copyFailed.value = "";
@@ -42,8 +51,11 @@ function create() {
   if (copied.value === "token") copied.value = "";
   if (copyFailed.value === "token") copyFailed.value = "";
   // A token that was not created keeps its name, for Create token again.
-  void createToken(name).then((createdToken) => {
-    if (createdToken) tokenName.value = "";
+  void createToken(name, { neverExpires: neverExpires.value }).then((createdToken) => {
+    if (createdToken) {
+      tokenName.value = "";
+      neverExpires.value = false;
+    }
   });
 }
 
@@ -157,7 +169,8 @@ watch(requestId, () => void loadRequest());
       <p class="mt-1 mb-0 text-body-medium text-medium-emphasis">
         Only for an agent that cannot sign in with OAuth: a personal access token, sent as
         <code>Authorization: Bearer</code> to {{ mcpAddress }}. It is shown once, acts with your access, and stops when
-        you revoke it. Never put it in an address.
+        you revoke it, or after 90 days without being used (each use moves that date), unless you make it never expire.
+        Never put it in an address.
       </p>
       <v-alert v-if="created" class="mt-3" type="success" variant="tonal" title="Copy it now: it is not shown again">
         <div class="vibe64-connected-agents__command mt-1">
@@ -179,6 +192,13 @@ watch(requestId, () => void loadRequest());
           maxlength="80"
           hide-details="auto"
         />
+        <v-checkbox
+          v-model="neverExpires"
+          label="Never expires"
+          density="comfortable"
+          hide-details
+          data-test="orchestrator-token-never-expires"
+        />
         <v-btn type="submit" variant="tonal" :loading="busy === 'token'" :disabled="Boolean(busy) || !tokenName.trim()">
           Create token
         </v-btn>
@@ -188,7 +208,7 @@ watch(requestId, () => void loadRequest());
           v-for="token in tokens"
           :key="token.tokenId"
           :title="token.name"
-          :subtitle="`Created ${when(token.createdAt)} · last used ${when(token.lastUsedAt)}`"
+          :subtitle="tokenSubtitle(token)"
         >
           <template #append>
             <v-btn

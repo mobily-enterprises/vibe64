@@ -618,7 +618,7 @@ Coordinates the selected project’s working conversations through the original 
 Sessions exposes explicit source pinning and its lifecycle guards. Browsing another session does not change a pinned server selection.
 Sessions also owns each person's last opened session per project, a small record under the project's runtime state (never inside a session) that the project page uses to reopen that session.
 
-Runtime owns the stored session descriptors and source workspaces, including archive recovery and renewal staging of each session's connected copies. Its session store keeps a session's trusted records (Core's `trustedSessionRecords.js` names them: the GitHub actor, routed request and goal, goal intent, creator, approval queue, consent questions, and each temporary chat's and AI task's record) in the editor's private state, and never reads one from the session's own folder, which the session's AI writes (`metadataFilePath`, `conversationRecordPath`). Sessions owns the session metadata records it writes through Runtime's session store (`main_chat_approvals`, `session_archive_operation`, `repository_update_check`) and the session renewal state record, and writes each finished Save's versions to Core's saved versions record. Terminals owns native conversation admission, provider preparation and execution, including the `main_chat_note` session metadata record that holds a note from Update for the main chat's next message. Training may supply an admitted immutable learning scope; that does not give the session UI authority to change lesson content, access or grading.
+Runtime owns the stored session descriptors and source workspaces, including archive recovery and renewal staging of each session's connected copies. Its session store keeps a session's trusted records (Core's `trustedSessionRecords.js` names them: the GitHub actor, routed request and goal, goal intent, creator, approval queue, consent questions, where its Save pushes and its Git fetches, its connected copies, and each temporary chat's and AI task's record) in the editor's private state, and never reads one from the session's own folder, which the session's AI writes (`metadataFilePath`, `conversationRecordPath`). Sessions owns the session metadata records it writes through Runtime's session store (`main_chat_approvals`, `session_archive_operation`, `repository_update_check`) and the session renewal state record (kept by Runtime's session store in the project's private folder, as the editor's alone), and writes each finished Save's versions to Core's saved versions record. Terminals owns native conversation admission, provider preparation and execution, including the `main_chat_note` session metadata record that holds a note from Update for the main chat's next message. Training may supply an admitted immutable learning scope; that does not give the session UI authority to change lesson content, access or grading.
 Sessions creates, links and changes no session of another project for connected
 repositories; each session's own copies belong to Terminals' Save work owner.
 
@@ -692,7 +692,8 @@ dark modes and ready components, and the page design guide the agent reads with
 A page can keep itself up to date: its refresh, set by the agent command and
 kept in the project's private folder of the editor's private state (not beside the page, where a session's AI could
 name another person to run it as), writes it a new `data.json` on a
-schedule, as the person who set it, from the project as last saved. One server
+schedule, as the person who set or last resumed it, from the project as last saved; Refresh now runs as the
+person who pressed it, and a change to the page by anyone else pauses an AI refresh until someone resumes it. One server
 timer waits for the next refresh due; a command refresh runs its script in a
 throwaway checkout through the execution gateway, and a prompt refresh is an AI
 task that AI tasks run in the session it was set from, through a scheduler seam
@@ -796,6 +797,14 @@ native Codex context-usage metadata. Sessions' renewal advice consumes that same
 reader; persisted session metadata remains in Session runtime. Native usage comes
 from JSKIT's existing provider owners. The transfer changes neither saved history
 nor process sharing and allocates no new persistence.
+
+Owns which sessions a unit of a session sees (`sessionViewResolver.js`, installed into Execution's session view where
+managed execution and the project catalog are on): every open catalog session its own session's person made, from
+each session's trusted `created_by`, and none of another person's; a session with no record is placed with the
+workspace owner's but never takes the owner's credentials. Owns the owners of tool-less helpers
+(`helperExecutions.js`): the conversation, AI selection and profile each helper's own turn reported, kept in the
+project's private folder beside its execution (or beside the Colleague history or learner records it serves), which
+alone its close uses; a record a session can write never names what a close deletes.
 
 Owns direct conversations, the person's temporary chats and the conversations of
 AI tasks with connected coding agents,
@@ -932,7 +941,10 @@ plan's finish (`assistantRoutingPlanFinish.js`: archive, automatic save, then th
 (`workPlanQueue.js`, the plans folder's `queue/`: plans waiting after the current one, and whether the queue is paused
 and why; `assistantRoutingPlanQueue.js` puts a plan there with Vibe64's line in the chat and starts the next one
 after a completion that is saved (or archived, with automatic save off), or on Resume queue, on Senior first, as its
-queuer; Stop, Pause, a save that didn't run and the rest pause
+queuer, the person and session Vibe64 recorded when it queued it (`planQueueQueuers.js`, the session's trusted
+record `plan_queue_queuers`), never the names in the queue's own file, which a session's AI writes; a plan with no
+such record pauses the queue;
+Stop, Pause, a save that didn't run and the rest pause
 it until the person's Resume queue; `projectPlanQueue.js` queues one in another session of the project and tells the
 session it came from what becomes of it), which the plan view's Queued tab reorders, removes and resumes, and its
 final check after the Review and Deslop (`assistantRoutingPlanChecks.js`; skipped, the plan Done at once, when the
@@ -958,8 +970,11 @@ Owns pass ledgers (`passLedger.js`, `passLedgerStart.js`, `passLedgerReads.js`, 
 `passLedgerDone.js`): a pass's files kept beside its plan, one line a file, made by `vibe64-helper pass start` (every
 file of the session's source with what is left out and why, or, for a next run, only what changed since the pass's
 recorded commit), ticked only by reads of the session's agents that read coverage saw received the file whole since the
-pass started, never undone, with files added or left out at the person's word; a plan read's first page carries the
-open ledger's counts, and its plan completes only once nothing on it is unread. No plan command gates or recounts a
+pass started, never undone, with files added or left out by the AI (`vibe64-helper pass leave-out`, recorded as "the AI",
+or "the AI, at the person's word" with `--person`, never as the person's, each with its reason); a file the AI leaves
+out waits for the person's own Leave out (or Add) in the chat's Passes (`passLedgerPerson.js`, a person's act and no
+tool), and only that and the ledger's declared rules (`LEFT_OUT_RULES`) settle a left-out file; a plan read's first page
+carries the open ledger's counts, and its plan completes only once nothing on it is unread or waiting. No plan command gates or recounts a
 pass's reads (24 Dec 2026: the deep-run gate that did took 80 s and more and is gone).
 Owns the Master pass's request (task `master-pass`: Colleague's `genesisTask`, Passes' Run with every pass selected, or
 a typed "Master pass", which admission sends as Genesis's run request). While it runs, also while it waits for the
@@ -1211,7 +1226,7 @@ Persisted-state upgrades use the existing numbered registry, preflight, backups 
 
 Owns the learning space (`learningSpace.js` with the Project context): practice projects live only in their learner's namespace `<root>/<learnerKey>/<practiceId>/<slug>`, apart from the catalogue, on both hosts, with their runtime roots in the shared `<systemRoot>/projects` inventory. It owns the practice slug and ID, the immutable schema-2 training marker, the one practice scope, the learning-space listing and the one admission rule: a person opens only their own practice project, and work without a person is admitted as the marker's learner. A catalogue entry with a retired training marker is skipped with a one-time warning and never fails the normal projects' listing. The host supplies only the space root; Training owns lessons, attempts and the Practice list.
 
-Owns the editor server's crash records (`crashRecords.js`, Node only, read by hosts' own reports too) and the crash watch that writes them (`crashWatch.js`): one private JSON file per abnormal end under `<systemRoot>/crashes/records/`, the newest 100 kept and the removed ones counted, running markers whose process died without a trace recorded at the next start, and who acknowledged each and when.
+Owns the editor server's crash records (`crashRecords.js`, Node only, read by hosts' own reports too) and the crash watch that writes them (`crashWatch.js`): one private JSON file per abnormal end under `<systemRoot>/editor-private/crashes/records/` (the editor's private state, since `20261224-crash-records-private`), the newest 100 kept and the removed ones counted, running markers whose process died without a trace recorded at the next start, and who acknowledged each and when.
 
 Owns held work (`heldWork.js`, `@local/vibe64-core/server/heldWork`): work a request starts and answers before it ends, so a slow dependency never keeps a request past a hosted edge's minute. One work runs per key and later runs join it; a run answers with the work's result when it ends within two seconds, and otherwise held, with an operation id and the stage it waits on, readable with its outcome for 15 minutes after it ends; each work's timing is logged when it ends, with each stage's start from arrival (`stages`) and its duration (`stageMs`; the held answer's `answered` mark is no stage), and the fields its caller names, such as the archive's `sessionId` and `requestId` (`createHeldRequests`'s `scopeNames`); a failed outcome also names its error's code and the first lines of its message (`error`), never its output. The Main chat send (`heldMessages.js`) is built on it; a host's long routes can use it too. The caller owns the key, what the page reads and any record that must outlive a restart.
 
@@ -1219,13 +1234,15 @@ Owns the project's saved versions record (`savedVersions.js`, `@local/vibe64-cor
 
 Owns the session timeline (`sessionTimeline.js`) and its reader, `vibe64 timeline` (`sessionTimelineCli.js`): one bounded, private JSON-lines file per session under `<projectRuntimeRoot>/timeline/`, holding event metadata only; it makes only that folder, never a removed project's runtime folder. Each package records its own events through it (Sessions the browser connections, Terminals the turns, conversations, engine processes and server stop, AI tasks their windows, and the route wrapper here the failed session requests); none reads it back.
 
+Owns the editor's outbound requests to an address a person or a session names (`outboundFetch.js`, `createOutboundFetch`): it resolves the name itself, refuses an address by its policy (`public`: no loopback, private, link-local or own-network address; `notMetadata`: only where clouds answer their metadata), connects only to the address it checked, follows no redirect and reads a bounded answer; custom AI endpoints, Health's probe, integration discovery and Packages' registries go through it. Owns the one secret-name rule (`shared/secretFieldNames.js`: field names and text assignments) that the server log, problem reports, Preview diagnostics and failed commands' details use, and when a rule that ends unused records first ran on this editor (`ruleStart.js`), so personal access tokens and sign-ins from before it count from that moment.
+
 Owns where the stores that may hold secrets live (`privateStores.js`, `@local/vibe64-core/server/privateStores`, with what an entry below the state root is in `privateStoreEntries.js`): AI connection keys, Development Env values, Colleague's transcripts, archived Learn transcripts, the state upgrades' backups, finished project archives and the person's publishing store are in the editor's private state (`<systemRoot>/editor-private`), each store a folder of its own holding the paths it had below the state root, through `privateStatePath` and `privateProjectRoot`; it moves what earlier editors kept below the state root by rename on the same filesystem, never a copy (`moveFormerStores`: the backups' folder and each finished bundle whole, the other stores' files gathered once into a fixed-name folder renamed into place whole, a link, a special file, a second name or another filesystem refused by name), run by `20261201-private-secret-stores` and the editor's start; and deletes, unread, the old copies release 20's copy recorded, gathering by rename what its archiver left part way (`removeFormerCopies`), run by `20261202-former-secret-stores-removed`; and moves each archived Learn transcript Training kept in its practice archive bundle below the state root to the same path in the private state, by rename, refusing as the stores' move does (`moveArchivedLearnTranscripts`), run by `20261203-archived-learn-transcripts`; and moves the person's publishing store Publishing kept below the state root (`publishing/`) whole into the private state by one rename, every path in it checked first and refused as the stores' move refuses, each folder 0700 and file 0600 (`movePublishingStore`), run by `20261203-publishing-private-store`; and moves each open or closing session's trusted records (`trustedSessionRecords.js`, `@local/vibe64-core/server/trustedSessionRecords`: the metadata values and conversation records the editor trusts to pick a person, a credential or a permission, which it keeps at `editor-private/projects/<key>/sessions/<id>/`) from the session's own folder there, file by file by rename, a link or a second name left unread and another filesystem or a taken place refused (`moveTrustedRecords`), with each project's publishing records (`publishing/`, whole), each page's refresh record and script, and `ai-connections/routing.json`, run by `20261203-trusted-records`, before which the upgrade command runs earlier upgrades with the records in their former place (`inTrustedRecordsFormerPlace`). Each store's owner reads and writes only there; engine homes and runtime folders stay where the engines run.
 
 Owns the project record's deletion marker (`projectDeletion.js`, written through `workspaceProjectRecords.js`): when a deletion started, the steps it finished, and, once it fails, why (`failure`: code, the message's first lines, time) until a Retry begins it again; Projects' archive lifecycle drives it and a host's Projects page shows the reason.
 
 Owns the project runtime's open state (`projectRuntimeOpenState.js`): `runtime/open.json` under a project's runtime root while it is open, and `runtime/closed.json` with the reason and time of its last close, kept until it opens again. A missing or unreadable close record reads as no reason (`closeReason: ""`) and never blocks an open; Terminals decides when to open and close. `projectRuntimeStatePath` names the place of any small record in that `runtime/` folder, for its other owners too: Terminals keeps the project's sleeping Previews there (`runtime/sleeping-previews.json`).
 
-Owns the planned restart reader (`plannedRestart.js`, `plannedRestartNotice.js`): the host's notice file and its validity rules, the one list of crucial operations and their refusal, and each notice's durable record under `<systemRoot>/planned-restarts/`. Each owner refuses its own crucial operation through it; Terminals steers the running AI turns and resumes them, Studio Health serves the banner's status, and a host gates its own operations through the `vibe64.planned-restart` token.
+Owns the planned restart reader (`plannedRestart.js`, `plannedRestartNotice.js`): the host's notice file and its validity rules, the one list of crucial operations and their refusal, and each notice's durable record under `<systemRoot>/editor-private/planned-restarts/`, which no session can write. Each owner refuses its own crucial operation through it; Terminals steers the running AI turns and resumes them, Studio Health serves the banner's status, and a host gates its own operations through the `vibe64.planned-restart` token.
 
 ### Source
 - Directory `packages/vibe64-core`
@@ -1255,6 +1272,13 @@ engines consume this host facility; JSKIT owns their command/protocol setup.
 The existing runtime registry owns language-toolchain paths, managed command
 guards and dependency fingerprints. Hosts install the packs; project operations
 declare their commands and required tools.
+Owns a session unit's view of the workspace (`host/sessionView.js`): each project's `sessions/active`, the session
+helpers' folders and the sessions' secrets folder are empty and read-only in it, with the folders of the sessions
+the request's `sessionView` names bound back (Terminals answers it), other sessions' temporary folders hidden and,
+of the per-project service folders, only those of the projects the view names; root checks each folder, and only an
+owner session gets the owner's credentials bind. Owns the editor's Git rules for its own Git commands
+(`gitRepositoryConfigCheck.js`, `gitRepositoryLayout.js`): a repository whose own config names a program Git
+cannot switch off, or that is not its folder's own, is refused before the command runs.
 
 Terminal orchestration supplies workspace preparation policy; Genesis supplies declared operation recipes. This subsystem runs admitted finite or managed commands and owns their process, PTY and resource lifetime. It reports execution evidence without interpreting Program descriptions or admitting application work.
 
@@ -1290,6 +1314,9 @@ run status from its log (`inspectGenesisPassRun`, `inspect run`). The pass
 prompt it composes, and the session guidance, tell a pass's AI to work through
 the pass's ledger in place of the checklist parts, `Files:` lines and
 `Deep run:` line Genesis's DEEP RUN asks for (`passLedgerGuidance.js`).
+Its process starter (`genesisProcessStarter.js`) starts each Genesis command through Execution's spawner and gives
+each `git` command the editor's Git rules first; a Stack's Verification commands never reach it: the boundary's
+verify takes the caller's project command runner and refuses a call without one.
 The boundary validates Connected development declarations with the existing
 Workspace setup command grammar. It returns an exact recipe identity; it does
 not allocate source, run treatment commands or certify source consumption.

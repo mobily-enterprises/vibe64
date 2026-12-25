@@ -43,6 +43,7 @@ import {
   runsFullTestSuite
 } from "./assistantRoutingRequests.js";
 import { continuable, createAssistantRoutingContinue } from "./assistantRoutingContinue.js";
+import { refuseContinuingForOthers } from "./assistantRoutingCancellation.js";
 import { personName } from "./assistantRoutingPlanQueue.js";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
@@ -105,6 +106,12 @@ function settleNotSent(state) {
   delete state.attemptedMessageId;
   state.delivery = state.followup ? "pending" : "failed";
   moveRequest(state, "refuse");
+}
+// A retried message the conversation already holds reached the AI: its request goes on, accepted.
+function settleDuplicate(state) {
+  moveRequest(state, "continue");
+  state.delivery = "accepted";
+  delete state.error;
 }
 // How a refusal names the plan's running full test suite, in the one wording for background work.
 const PLAN_SUITE_RUNNING = "The plan is waiting on background commands (its full test suite)";
@@ -717,6 +724,7 @@ function createAssistantRoutingAdmission({
         if (state?.messageId !== input.messageId || !continuable(state) && requestView(state, { busy }) !== "unreported") {
           throw failure("There is no pending workflow to resume.", "vibe64_assistant_routing_nothing_to_resume");
         }
+        refuseContinuingForOthers(state, context.vibe64User);
         direct = await continueRequest(sessionId, context, state);
         return;
       }
@@ -731,9 +739,7 @@ function createAssistantRoutingAdmission({
       records.mark(input.messageId, "duplicate-checked");
       if (duplicate) {
         if (state?.messageId === input.messageId && ["uncertain", "sending"].includes(state.delivery)) {
-          moveRequest(state, "continue");
-          state.delivery = "accepted";
-          delete state.error;
+          settleDuplicate(state);
           await records.save(context, state);
         }
         direct = { ok: true, delivered: true, duplicate: true, messageId: input.messageId };
@@ -744,6 +750,7 @@ function createAssistantRoutingAdmission({
         if (state.input.message !== input.message) {
           throw failure("A retry must keep the original message. Cancel it to send an edited request.", "vibe64_assistant_routing_retry_message_changed");
         }
+        refuseContinuingForOthers(state, context.vibe64User);
         try {
           direct = await delivery.deliver(sessionId, context, state);
         } catch (error) {

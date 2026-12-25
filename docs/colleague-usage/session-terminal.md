@@ -22,6 +22,19 @@ If an input error appears, inspect the terminal before entering the command agai
 the error does not mean that earlier input was discarded or rolled back.
 Colleague can explain the error, but terminal commands remain your interaction.
 
+## Who can type into an AI terminal
+
+Only the person who opened a session's AI terminal, and the workspace owner,
+can type into it. Anyone else in the project can open **AI Terminal** and watch
+it, but what they type is refused with "Only the person who opened this AI
+terminal, or the workspace owner, can type into it. You can still watch it."
+Each session has one AI terminal, so to type yourself ask its opener (or the
+owner) to **Close terminal**, then select **Start** again: the terminal is then
+yours. Typed input is its typist's instruction: when you press Enter, the AI's
+next GitHub command uses your GitHub sign-in (see
+[What the AI's Git does with your GitHub sign-in](ai-save-and-update.md#what-the-ais-git-does-with-your-github-sign-in)).
+Colleague can explain this, but cannot type into a terminal for you.
+
 A resumed Codex terminal keeps the shared server's saved permissions. Codex may
 still show its own OpenAI sign-in screen when Main chat uses an external model:
 its terminal checks the shared server's account before opening the conversation.

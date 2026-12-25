@@ -405,6 +405,12 @@ function controlHealthRequest() {
   });
 }
 
+// Compared over equal-length digests, so the time it takes says nothing of how much of the token matched.
+function workerTokenMatches(value) {
+  const digest = (text) => crypto.createHash("sha256").update(String(text || "")).digest();
+  return crypto.timingSafeEqual(digest(value), digest(workerToken));
+}
+
 function closeServerAndExit() {
   if (closing) {
     return;
@@ -429,7 +435,7 @@ const server = http.createServer(async (request, response) => {
     send(response, 400, { error: redact(error?.message || error), ok: false });
     return;
   }
-  if (String(input.token || "") !== workerToken) {
+  if (!workerTokenMatches(input.token)) {
     send(response, 403, { error: "Managed browser token is invalid.", ok: false });
     return;
   }
@@ -462,7 +468,9 @@ const server = http.createServer(async (request, response) => {
   }
 });
 
-server.listen(socketPath);
+// Only this account may connect: /command runs code in the signed-in browser, and the umask would leave the socket
+// open to the group. Synchronous, in the listen callback, so no request is served before the mode is set.
+server.listen(socketPath, () => chmodSync(socketPath, 0o600));
 scheduleIdleExpiry();
 
 const controlHealthTimer = setInterval(async () => {

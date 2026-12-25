@@ -9,8 +9,8 @@ import { VIBE64_SURFACE_ID } from "@/lib/vibe64RequestConfig.js";
 
 /**
  * The project's development database choice in Project settings: a database per session or one
- * shared by the project, and whether several sessions may use the shared one. A choice can be saved
- * only when it changed and the installation allows it.
+ * shared by the project, and whether several sessions may use the shared one. Only the owner changes it
+ * (`canEdit`), and a choice can be saved only when it changed and the installation allows it.
  * @param {{
  *   resource: {
  *     data: import("vue").Ref<{ developmentDatabase?: object } | null>,
@@ -46,6 +46,7 @@ function useVibe64DevelopmentDatabaseSettings({ resource }) {
   const developmentDatabase = computed(() => resource.data.value?.developmentDatabase || {});
   const managed = computed(() => developmentDatabase.value.managed === true);
   const canChange = computed(() => developmentDatabase.value.canChange === true);
+  const canEdit = computed(() => developmentDatabase.value.canEdit === true);
   const disabledReason = computed(() => String(developmentDatabase.value.disabledReason || ""));
   const sessionScopeOption = computed(() => developmentDatabase.value.options?.session || {});
   const projectScopeOption = computed(() => developmentDatabase.value.options?.project || {});
@@ -61,8 +62,8 @@ function useVibe64DevelopmentDatabaseSettings({ resource }) {
     managed.value && (scopeDraft.value !== developmentDatabase.value.scope ||
       sharedSessionsDraft.value !== (developmentDatabase.value.allowSharedDatabaseSessions === true))
   ));
-  const databaseSaveAllowed = computed(() => scopeDraft.value === developmentDatabase.value.scope ||
-    canChange.value && scopeDraftAvailable.value);
+  const databaseSaveAllowed = computed(() => canEdit.value && (scopeDraft.value === developmentDatabase.value.scope ||
+    canChange.value && scopeDraftAvailable.value));
   // Leaving a shared database while sessions are open: each gets its own database at its next setup.
   const leavingSharedDatabase = computed(() => developmentDatabase.value.scope === "project" &&
     scopeDraft.value === "session" && Number(developmentDatabase.value.openSessionCount) > 0);
@@ -97,6 +98,7 @@ function useVibe64DevelopmentDatabaseSettings({ resource }) {
   }
 
   return {
+    canEdit,
     databaseChanged,
     databaseSaveAllowed,
     databaseSaving,

@@ -23,6 +23,13 @@ import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
  */
 
 /**
+ * The session's running pass as Passes shows it: its id, its ledger's counts, and the files its AI left out on its own,
+ * which wait for the person's Leave out or Add (each with the AI's reason); null while no pass runs.
+ * @typedef {{ pass: string, counts: { read: number, unread: number, leftOut: number, waiting: number, total: number },
+ *   waiting: { path: string, info: string }[] }} Vibe64PassLedger
+ */
+
+/**
  * When the project's full test suite last passed (an ISO time, or null when no pass is recorded), the commits since, and
  * its reminder's snooze and dismissal.
  * @typedef {{ lastPassedAt: string | null, commitsSince: number | null, snoozedUntil: string, dismissed: boolean }} Vibe64FullTestSuite
@@ -71,8 +78,9 @@ const runTime = (at) => RUN_TIME_FORMAT.format(new Date(at));
 const seriesMessage = (titles, runId) => `Run ${titleList(titles)} ${SERIES_WORDS[runId]}.`;
 
 /**
- * The chat's Passes: the passes Genesis offers with their runs, the one the server's rule suggests now, and the
- * suggestion's Later and Dismiss. Nothing here marks a pass done: a pass's last completed run moves only when the pass
+ * The chat's Passes: the passes Genesis offers with their runs, the one the server's rule suggests now, the
+ * suggestion's Later and Dismiss, and the running pass's files its AI left out, with the person's own Leave out and Add
+ * (the one way such a file is settled: no AI does it). Nothing here marks a pass done: a pass's last completed run moves only when the pass
  * itself runs, never for a plan's Review and Deslop. Run and a series of ticked passes each send the person's own message,
  * a request of its own that never joins a plan; so does the full test suite's Run, which the server may suggest in place
  * of a pass; the plan's Pause and Resume act on the plan alone.
@@ -111,6 +119,8 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   const unavailable = computed(() => resource.data.value?.unavailable || "");
   /** @type {import("vue").ComputedRef<Vibe64FullTestSuite | null>} */
   const fullTestSuite = computed(() => resource.data.value?.fullTestSuite || null);
+  /** @type {import("vue").ComputedRef<Vibe64PassLedger | null>} */
+  const ledger = computed(() => resource.data.value?.ledger || null);
   // The one suggestion: a pass, or the full test suite as a pass-shaped suggestion of its own, which has no runs.
   const recommendation = computed(() => {
     const id = resource.data.value?.recommendation;
@@ -206,10 +216,11 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   }
 
   /**
-   * One change to the list, saved through the session's passes and read again: Later or Dismiss. changing holds key
-   * meanwhile, and nothing else changes the list until it settles.
+   * One change to the list, saved through the session's passes and read again: Later or Dismiss, or the person's Leave
+   * out or Add of a running pass's files. changing holds key meanwhile, and nothing else changes the list until it
+   * settles.
    * @param {string} key
-   * @param {"recommendation"} route
+   * @param {"recommendation" | "ledger"} route
    * @param {object} body
    * @param {string} failed what the error says when the server gives no reason
    */
@@ -238,6 +249,20 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
     return changePasses(action, "recommendation", { passId: pass.id, action }, "The suggestion could not be changed.");
   }
 
+  /**
+   * The person's own Leave out or Add of files of the running pass: Leave out keeps each out of the pass, recorded as
+   * theirs; Add puts it back for the AI to read. changing holds `ledger:<decision>:<path>` (or `:all`) meanwhile.
+   * @param {string[]} files paths from the source's root
+   * @param {"leave-out" | "add"} decision
+   */
+  function decideFiles(files, decision) {
+    const running = ledger.value;
+    if (!running || !files.length) return Promise.resolve(false);
+    const key = `ledger:${decision}:${files.length === 1 ? files[0] : "all"}`;
+    const failed = decision === "add" ? "The files could not be added." : "The files could not be left out.";
+    return changePasses(key, "ledger", { pass: running.pass, decision, files }, failed);
+  }
+
   return {
     passes,
     unavailable,
@@ -245,6 +270,8 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
     order,
     master,
     fullTestSuite,
+    ledger,
+    decideFiles,
     loading: resource.isLoading,
     loadError: resource.loadError,
     starting,

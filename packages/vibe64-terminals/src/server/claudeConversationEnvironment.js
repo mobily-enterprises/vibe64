@@ -12,6 +12,7 @@ import { AI_PURPOSE_AGENT_TURN, AI_PURPOSE_HELPER_SHARED, aiHelperPurpose } from
 import { readFileBeneath, realPathBeneath, writeFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { claudeFlagSettings } from "./claudeCodeProcess.js";
 import { loadProjectExecutionEnv } from "./projectExecutionEnv.js";
+import { terminalInputGitActor } from "./sessionGitCommandActor.js";
 import {
   readTestMachineChecks, reportGenesisGuidanceUnavailable, reportHostGuidanceCut, sessionGuidanceInput, withTestMachineChecks
 } from "./sessionGuidanceInput.js";
@@ -406,10 +407,29 @@ function createClaudeConversationEnvironment({
       );
     }
 
-    function writeTerminal(
+    /**
+     * Typed input is its person's instruction, so its Git and gh commands run as them, as a new turn's do; never as
+     * whoever opened the terminal (sessionGitCommandActor.js, terminalInputGitActor).
+     */
+    async function writeTerminal(
       context,
       input
     ) {
+      if (input.input?.trackGitActor) {
+        const entry = await conversations.acquire(context);
+        const ctx = entry.context;
+        const actor = await recordGitActor({
+          env,
+          ...terminalInputGitActor(ctx.vibe64User),
+          reason: "claude-terminal-input",
+          runtime: ctx.runtime,
+          session: ctx.session,
+          sourceRoot: ctx.workdir,
+          threadId: entry.id,
+          workdir: ctx.workdir
+        });
+        if (actor?.ok === false) return actor;
+      }
       return writeTerminalSessionText(input.terminalSessionId, input.data, { namespace: claudeTerminalNamespace(context.sessionId) });
     }
 

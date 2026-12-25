@@ -313,15 +313,18 @@ async function newSourceUpkeep(project, input, sourcePath) {
 /**
  * Answers `work`'s result once it has finished, and then starts Git's upkeep of the session's repositories
  * (sessionRepositoryUpkeep.js) with the session's own Git runner: the editor's tracked work, which the answer never
- * waits for, and which holds no project lock.
+ * waits for, and which holds no project lock. Its Git waits for `input.repositoryWorkDone`, the caller's own Git work
+ * after the answer (a Save retiring its prepared ref): a Git command still running in the repository would keep the
+ * upkeep from clearing a dead run's lock.
  * @param {{ project: ProjectService, sessionWorkExecution: Function, upkeep: { start: Function } }} dependencies
  * @param {string} sessionId
- * @param {{ vibe64User?: object | null }} input
+ * @param {{ repositoryWorkDone?: Promise<unknown>, vibe64User?: object | null }} input
  * @param {Promise<object>} work
  */
 async function upkeepAfterSessionWork({ project, sessionWorkExecution, upkeep }, sessionId, input, work) {
   const result = await work;
   upkeep.start(sessionId, async () => {
+    await input.repositoryWorkDone;
     const { execution, session } = await sessionWorkExecution(sessionId, { vibe64User: input.vibe64User || null }, "git-upkeep");
     return { project: await project.readCurrentProject(), runCommand: execution.runCommand, session };
   });

@@ -1,5 +1,6 @@
 import vm from "node:vm";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -15,6 +16,8 @@ import {
   PREVIEW_RECORDING_MESSAGE_TYPE
 } from "../../packages/vibe64-terminals/src/shared/launchPreviewProtocol.js";
 import { injectLaunchPreviewBridge } from "../../packages/vibe64-terminals/src/server/launchPreviewBridge.js";
+import { shouldRedactLogField } from "../../packages/vibe64-core/src/server/logging.js";
+import { isSecretFieldName } from "../../packages/vibe64-core/src/shared/secretFieldNames.js";
 
 // Runs the real injected bridge, and the project locator it inlines, against a
 // small fake page: Pick and recorded interactions, as the editor drives them.
@@ -588,6 +591,83 @@ test("network entries are updated in place without serializing the log", async (
   assert.equal(network.droppedEntryCount, 51);
   assert.match(network.entries.at(-1).url, /\/api\/notes\/last$/u);
   assert.equal(network.entries.at(-1).status, 200);
+});
+
+test("the network log keeps no secret the app sends: secret-named headers and body fields lose their values", async () => {
+  const page = bridgePage();
+  await page.fetch("/api/login", {
+    method: "POST",
+    headers: { authorization: "Bearer sign-in-bearer", "content-type": "application/json", "x-api-key": "app-api-key" },
+    body: "{\"email\":\"person@example.com\",\"password\":\"hunter2\",\"profile\":{\"refresh_token\":\"refresh-1\"}}"
+  });
+  await page.fetch("/api/reset", {
+    method: "POST",
+    body: "email=person%40example.com&new%5Fpassword=hunter3&otp_secret=otp-seed-1"
+  });
+  const request = new page.context.window.XMLHttpRequest();
+  request.open("POST", "/api/legacy");
+  request.setRequestHeader("Cookie", "app_session=cookie-session");
+  request.setRequestHeader("Accept", "application/json");
+  request.send("user=ada&api_key=legacy-key");
+  await nextTask();
+
+  const entries = page.diagnostics().network.entries;
+  const text = JSON.stringify(entries);
+  for (const secret of ["sign-in-bearer", "app-api-key", "hunter2", "refresh-1", "hunter3", "otp-seed-1", "cookie-session", "legacy-key"]) {
+    assert.equal(text.includes(secret), false, `${secret} stays out of the network log`);
+  }
+  const [login, reset, legacy] = entries;
+  // The page's records are objects of its own realm: copied, they compare as plain records.
+  assert.deepEqual({ ...login.requestHeaders }, {
+    authorization: "[redacted]",
+    "content-type": "application/json",
+    "x-api-key": "[redacted]"
+  });
+  assert.equal(
+    login.requestBody,
+    "{\"email\":\"person@example.com\",\"password\":\"[redacted]\",\"profile\":{\"refresh_token\":\"[redacted]\"}}"
+  );
+  assert.equal(reset.requestBody, "email=person%40example.com&new%5Fpassword=[redacted]&otp_secret=[redacted]");
+  assert.deepEqual({ ...legacy.requestHeaders }, { accept: "application/json", cookie: "[redacted]" });
+  assert.equal(legacy.requestBody, "user=ada&api_key=[redacted]");
+});
+
+test("the bridge and the diagnostics attachment redact by the server log's rule, and cookies", () => {
+  const bridge = readFileSync(
+    new URL("../../packages/vibe64-terminals/src/server/launchPreviewBridgeScript.txt", import.meta.url),
+    "utf8"
+  );
+  const diagnostics = readFileSync(new URL("../../src/lib/vibe64PreviewDiagnostics.js", import.meta.url), "utf8");
+  const literal = bridge.match(/\/\(\?:authorization\|[^\n]*?\)\/iu/u)?.[0] || "";
+  assert.ok(literal, "the bridge script, which runs in the app's page, keeps the secret-name rule as one literal");
+  const bridgeRule = new RegExp(literal.slice(1, -3), "iu");
+  assert.match(
+    diagnostics,
+    /import \{ isSecretFieldName \} from "@local\/vibe64-core\/shared\/secretFieldNames";/u,
+    "the diagnostics attachment uses the shared rule"
+  );
+  assert.doesNotMatch(diagnostics, /\/\(\?:authorization\|/u, "the diagnostics attachment keeps no copy of the rule");
+  const names = [
+    "authorization", "proxy-authorization", "cookie", "set-cookie", "password", "new_password", "passphrase", "token",
+    "x-csrf-token", "client_secret", "credentials", "x-api-key", "apiToken", "accessToken", "refresh_token",
+    "database_url", "dsn", "email", "content-type", "accept", "name", "user",
+    "PRIVATE_KEY", "privateKey", "SMTP_PASS", "db-pass", "DB_PASSWD", "MYSQL_PWD", "session_cookie",
+    "compass", "bypass_mode", "passenger", "pass_through"
+  ];
+  // Secrets whose names the rule missed (L144): a private key, a *_PASS or *_PWD, a cookie by any name. Words that only
+  // contain "pass" stay readable.
+  for (const name of ["PRIVATE_KEY", "privateKey", "SMTP_PASS", "db-pass", "DB_PASSWD", "MYSQL_PWD", "passphrase",
+    "session_cookie", "cookie"]) {
+    assert.equal(isSecretFieldName(name), true, `${name} is a secret's name`);
+  }
+  for (const name of ["compass", "bypass_mode", "passenger", "pass_through", "email"]) {
+    assert.equal(isSecretFieldName(name), false, `${name} is not a secret's name`);
+  }
+  for (const name of names) {
+    assert.equal(shouldRedactLogField(name), isSecretFieldName(name), `the server log judges ${name} by the shared rule`);
+    const expected = isSecretFieldName(name) || /cookie/iu.test(name);
+    assert.equal(bridgeRule.test(name), expected, `the bridge judges ${name} as the shared rule, and cookies`);
+  }
 });
 
 test("the network log is also held to a size, dropping the oldest entries once its characters pass the cap", async () => {

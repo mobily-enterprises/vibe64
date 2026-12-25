@@ -1,6 +1,7 @@
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isMissingPathError } from "@local/vibe64-core/server/core";
+import { createOutboundFetch } from "@local/vibe64-core/server/outboundFetch";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { runVibe64Command } from "@local/vibe64-execution/server";
 import { sourceEditorFilePolicy, sourceEditorPathExcluded } from "./filePolicy.js";
@@ -56,10 +57,15 @@ import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 /** @typedef {import("@local/vibe64-terminals/server/types").TerminalsService} TerminalsService */
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
 
+// OAuth metadata and a client registration's answer are a few kilobytes; a server any member names sends no more.
+const INTEGRATION_ANSWER_MAX_BYTES = 1024 * 1024;
+
 /**
  * @param {object} dependencies
  * @param {typeof runVibe64Command} [dependencies.integrationCommandRunner]
- * @param {typeof fetch} [dependencies.integrationDiscoveryFetch]
+ * @param {typeof fetch} [dependencies.integrationDiscoveryFetch] how integration discovery and client registration
+ *   reach the server a person typed: only at a public address, the one checked (createOutboundFetch's `public` policy),
+ *   each answer read to at most INTEGRATION_ANSWER_MAX_BYTES
  * @param {() => number} [dependencies.explanationCacheNow]
  * @param {RuntimeLogger} dependencies.logger
  * @param {ProjectService} dependencies.project
@@ -70,7 +76,7 @@ import { toText } from "@jskit-ai/kernel/shared/support/normalize";
  */
 function createService({
   integrationCommandRunner = runVibe64Command,
-  integrationDiscoveryFetch = globalThis.fetch,
+  integrationDiscoveryFetch = createOutboundFetch({ policy: "public", maxResponseBytes: INTEGRATION_ANSWER_MAX_BYTES }),
   explanationCacheNow = Date.now,
   logger,
   project,

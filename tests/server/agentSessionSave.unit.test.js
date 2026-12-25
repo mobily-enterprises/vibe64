@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
+import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 
 import { createAgentSessionCommandService } from "../../packages/vibe64-terminals/src/server/agentSessionCommand.js";
 import { writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
@@ -34,7 +35,7 @@ async function scriptedSave(t, {
   t.after(() => rm(root, { force: true, recursive: true }));
   const metadata = {
     assistant_routing: routing(true),
-    assistant_routing_request: JSON.stringify({ submittedBy: PERSON }),
+    assistant_routing_request: JSON.stringify({ status: "working", submittedBy: PERSON }),
     source_kind: "session_clone",
     source_path_authority: "managed_session_source",
     ...extra
@@ -74,6 +75,29 @@ async function scriptedSave(t, {
   });
   return { calls, helper: await sessionHelper(t, commandService, session) };
 }
+
+// The session's commands were prepared by the owner's request: a Save after that request ended, or with none, acted as
+// the owner, so a member's later instruction in a native terminal saved with the owner's authority.
+test("session save acts for the person whose open request the AI works on, never whoever prepared the session's commands", async (t) => {
+  const OWNER = { id: "owner" };
+  const MEMBER = { id: "member" };
+  const saved = { ok: true, status: "saved", reconciled: true, saveCommit: OWN_COMMIT, changedPaths: ["a.txt"] };
+  for (const [request, person] of [
+    [{ status: "working", submittedBy: MEMBER }, MEMBER],
+    [{ status: "complete", submittedBy: MEMBER }, null],
+    [{ status: "working", stopped: true, submittedBy: MEMBER }, null],
+    [null, null]
+  ]) {
+    // Bound while the owner's request prepared the session's commands.
+    const f = await runWithProjectRequestContext({ vibe64User: OWNER }, () => scriptedSave(t, {
+      metadata: { assistant_routing_request: request ? JSON.stringify(request) : "" },
+      results: [saved]
+    }));
+    await f.helper(["save"]);
+    assert.deepEqual(f.calls, [{ input: { requestedByAgent: true, vibe64User: person }, sessionId: "session-1" }],
+      `request: ${JSON.stringify(request)}`);
+  }
+});
 
 test("session save runs the session's own Save for the person the AI works for, and says what it saved and what follows", async (t) => {
   const f = await scriptedSave(t, {

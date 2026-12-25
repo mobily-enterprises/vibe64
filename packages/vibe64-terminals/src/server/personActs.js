@@ -12,7 +12,9 @@ import { messageWithMainChatNote } from "./mainChatNote.js";
 // buttons stay, as the person's own act. Each act names what does it: the action, run as the person with { asked: the
 // AI's words after the question's opening }, or, for Save, Vibe64's own (save below). Accepting a deep run's part as it
 // is was one until 24 Dec 2026, when a pass's files moved to its ledger with no parts: a file the person wants out the
-// AI leaves out for them (`vibe64-helper pass leave-out --person`), so no question asks it. The packages' is the Packages page's
+// AI leaves out for them (`vibe64-helper pass leave-out --person`, recorded as "the AI, at the person's word", never as the
+// person's: passLedgerCommands.js), so no question asks it; the file then waits for the person's own Leave out in Passes,
+// itself a PERSON_ACT (passLedgerPerson.js). The packages' is the Packages page's
 // (vibe64-publishing, or a host's own publishing in its place); Staging's and Production's are a host's, and an action
 // this editor doesn't have says so. Each such action is a PERSON_ACT (actionContext.js): the action policy runs it only
 // for the person's own request, whatever access another caller has, and none is an assistant tool

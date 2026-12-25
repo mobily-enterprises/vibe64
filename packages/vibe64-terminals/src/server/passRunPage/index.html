@@ -72,7 +72,8 @@
         "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(view.progress.percent), "aria-label": view.progress.label },
       element("i", { style: `width: ${view.progress.percent}%` })),
       element("div", { class: "barlabel" }, element("span", {}, view.progress.label), element("span", {}, `${view.progress.percent}%`)),
-      view.lastRead ? element("p", { class: "last-read" }, view.lastRead.stalled ? pill({ status: "error", label: view.lastRead.text }) : view.lastRead.text) : null
+      view.lastRead ? element("p", { class: "last-read" }, view.lastRead.stalled ? pill({ status: "error", label: view.lastRead.text }) : view.lastRead.text) : null,
+      view.waiting ? element("p", { class: "last-read" }, pill({ status: "error", label: view.waiting })) : null
     ].filter(Boolean) : []));
     document.querySelector("#passes").replaceChildren(...view.passes.map((pass) => element("li", {},
       element("div", { class: "v64-card-head" }, element("span", { class: "v64-card-title" }, pass.title), pill(pass.pill)),

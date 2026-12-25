@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { configureEditor } from "./editorOwnerContext.js";
 import { createSessionsService as createService, withMainChatOperations } from "./vibe64SessionsTestHelpers.js";
 import {
   ACTION_APPROVE_MAIN_CHAT_APPROVAL,
@@ -23,6 +24,8 @@ import { runWithPracticeProjectContext } from "../../packages/vibe64-core/src/se
 
 const { MAIN_CHAT_APPROVALS_METADATA } = __testables;
 
+// Only named, never created: configuring the editor touches no disk.
+const EDITOR_ROOTS = path.join(os.tmpdir(), "vibe64-main-chat-approvals-editor");
 const owner = Object.freeze({ username: "tony", role: "owner", preferredName: "Tony" });
 const ana = Object.freeze({ username: "ana", role: "member", preferredName: "Ana" });
 const bob = Object.freeze({ username: "bob", role: "member", preferredName: "Bob" });
@@ -248,7 +251,22 @@ test("everyone with access reads the queue with their own viewer facts", async (
   assert.deepEqual(asBob.viewer, { id: "bob", username: "bob", displayName: "Bob" });
   assert.equal(asBob.ownerName, "Tony");
   assert.equal(asBob.entries.length, 1);
-  assert.equal((await service.readMainChatApprovals("s1", {})).owner, true);
+  configureEditor(EDITOR_ROOTS, { standalone: true });
+  assert.equal((await service.readMainChatApprovals("s1", {})).owner, true, "the standalone editor's one person owns it");
+  configureEditor(EDITOR_ROOTS, { standalone: false });
+  assert.equal((await service.readMainChatApprovals("s1", {})).owner, false, "on a host with people, no person is nobody");
+});
+
+test("on a host with people, a caller with no signed-in person neither approves nor declines", async () => {
+  configureEditor(EDITOR_ROOTS, { standalone: false });
+  const { service, entries, sent } = harness();
+  await service.sendAgentMessage("s1", { message: "Delete the database", messageId: "message-0009", vibe64User: ana });
+  await assert.rejects(service.approveMainChatApproval("s1", "message-0009", { expectedRevision: 1 }, {}),
+    { statusCode: 403, code: "vibe64_main_chat_approval_owner_only" });
+  await assert.rejects(service.declineMainChatApproval("s1", "message-0009", { expectedRevision: 1 }),
+    { statusCode: 403, code: "vibe64_main_chat_approval_owner_only" });
+  assert.equal(entries()[0].status, "waiting");
+  assert.equal(sent.length, 0);
 });
 
 test("approval operations are people's actions, not assistant tools", () => {

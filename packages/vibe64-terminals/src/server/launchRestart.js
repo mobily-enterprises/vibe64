@@ -53,6 +53,8 @@ function parseNullSeparatedPaths(output = "") {
     .filter(Boolean);
 }
 
+// The editor's own Git on the session's source, which the session writes (purpose source): it runs no program the
+// source's .git names, an fsmonitor among them, which `git diff` would otherwise start as the editor.
 async function gitOutput(root = "", args = [], {
   runCommand = runVibe64Command
 } = {}) {
@@ -64,7 +66,7 @@ async function gitOutput(root = "", args = [], {
     cwd: root,
     envPolicy: "preview",
     mode: "capture",
-    purpose: "preview",
+    purpose: "source",
     runtimes: ["git"],
     timeout: 10000
   });

@@ -97,10 +97,13 @@ function createTrainingStepReviewer({ learners, terminals }) {
    * Helper's private root and its receipt.
    */
   async function review({ actor, lesson, step, evidence, context = {} } = {}) {
-    return learners.runReviewExclusive({ actor }, async ({ root, receipt }) => {
+    return learners.runReviewExclusive({ actor }, async ({ root, executionRoot, receipt }) => {
       const helper = createRetainedConversationHelper({
         terminals,
         root,
+        // The receipt is in the learner's records, in the editor's private state; the execution its cleanup stops is
+        // kept there too, where no session writes, while the Helper's own folder (root) is where its execution reaches.
+        executionRoot,
         receipt,
         scopePrefix: "review"
       });

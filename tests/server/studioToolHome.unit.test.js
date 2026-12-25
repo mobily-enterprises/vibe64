@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
@@ -74,7 +74,7 @@ test("studio mysql client config falls back to the runtime dir before global tem
 
   assert.match(script, new RegExp(`\\$\\{${STUDIO_MYSQL_CLIENT_CONFIG_DIR_ENV}:-\\}`, "u"));
   assert.match(script, /export MYSQL_HOME="\$XDG_RUNTIME_DIR\/vibe64\/mysql-client"/u);
-  assert.match(script, /export MYSQL_HOME="\$\{TMPDIR:-\/tmp\}\/vibe64-mysql-client-\$\(id -u\)"/u);
+  assert.match(script, /MYSQL_HOME="\$\{TMPDIR:-\/tmp\}\/vibe64-mysql-client-\$\(id -u\)"/u);
   assert.doesNotMatch(script, /export MYSQL_HOME=\/tmp\/vibe64-mysql-client/u);
 });
 
@@ -116,4 +116,42 @@ test("database command startup reaches the requested command with workspace TMPD
       recursive: true
     });
   }
+});
+
+// Security pass 053-3: the shared temporary folder's name is one anyone can guess. Another account that made it first,
+// as a link to a folder of its choosing, got that folder chmod 700 and the database password written into it (and, as
+// root, the whole tree it named chowned to the host user).
+test("database command startup never writes the database settings where another account chose", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "v64-database-command-planted-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const workspaceTempDir = path.join(root, "workspace-tmp");
+  const chosen = path.join(root, "chosen");
+  await mkdir(workspaceTempDir, { mode: 0o1777 });
+  await mkdir(chosen);
+  const chosenMode = (await stat(chosen)).mode;
+  const guessed = path.join(workspaceTempDir, `vibe64-mysql-client-${process.getuid()}`);
+  await symlink(chosen, guessed);
+  const env = { DB_HOST: "127.0.0.1", DB_PASSWORD: "test-password", DB_USER: "app_test", HOME: path.join(root, "home"),
+    PATH: process.env.PATH, TMPDIR: workspaceTempDir };
+  const run = (extra = {}) => execFileAsync("bash", ["-lc", studioUserStartupScript(["bash", "-lc", "printf '%s\\n' \"$MYSQL_HOME\""])],
+    { encoding: "utf8", env: { ...env, ...extra } });
+
+  const { stdout } = await run();
+  const used = stdout.trim();
+  assert.notEqual(used, guessed);
+  assert.match(path.basename(used), /^vibe64-mysql-client-[A-Za-z0-9]{8}$/u);
+  assert.match(await readFile(path.join(used, "my.cnf"), "utf8"), /password=test-password/u);
+  assert.equal((await stat(used)).mode & 0o777, 0o700);
+  assert.deepEqual(await readdir(chosen), []);
+  assert.equal((await stat(chosen)).mode, chosenMode);
+  assert.ok((await lstat(guessed)).isSymbolicLink());
+
+  // A configured folder that is a link stops the command, saying why, and writes nothing.
+  await assert.rejects(run({ [STUDIO_MYSQL_CLIENT_CONFIG_DIR_ENV]: guessed }), (error) => {
+    assert.equal(error.code, 1);
+    assert.equal(error.stdout, "");
+    assert.match(error.stderr, /Vibe64 will not write the database settings in .*: it is a link or another account's folder\./u);
+    return true;
+  });
+  assert.deepEqual(await readdir(chosen), []);
 });

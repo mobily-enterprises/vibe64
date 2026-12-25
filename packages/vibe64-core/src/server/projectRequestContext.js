@@ -265,6 +265,20 @@ function currentProjectScopeKey({
   return String(fallback || "global").trim() || "global";
 }
 
+/**
+ * The key of one project's session in an editor-wide in-memory map. One editor serves every project and a session's id
+ * (its start time) is unique only within its project, so state kept by session id alone would let one project's session
+ * join, wait for, interrupt or lose another's of the same id. The project is the one named, else the current request's
+ * (currentProjectScopeKey); with neither, "global".
+ * @param {string} sessionId
+ * @param {string} [projectSlug] the session's project, when the caller knows it outside its request
+ * @returns {string}
+ */
+function projectSessionKey(sessionId, projectSlug = "") {
+  const slug = String(projectSlug || "").trim();
+  return `${slug ? `project:${slug}` : currentProjectScopeKey()}\0${String(sessionId ?? "")}`;
+}
+
 async function runWithProjectRequestContext(context, operation, options = {}) {
   if (typeof operation !== "function") {
     throw new TypeError("runWithProjectRequestContext requires operation().");
@@ -329,6 +343,7 @@ export {
   currentProjectRuntimeRoot,
   currentProjectSessionSourceRoot,
   currentProjectScopeKey,
+  projectSessionKey,
   currentProjectSourceConfigRoot,
   currentProjectSourceRoot,
   currentProjectTargetRoot,

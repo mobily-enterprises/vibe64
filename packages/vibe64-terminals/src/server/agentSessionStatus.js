@@ -18,6 +18,27 @@ import { planCopyPins } from "./sessionConnectedRelease.js";
 import { SESSION_SAVE_TASK_ID, SESSION_UPDATE_TASK_ID } from "./sessionWorkTasks.js";
 
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
+
+/**
+ * The read-only Git questions a typed connection's `locked` asks of a connected copy (whether it differs from what was
+ * published), as the editor's own Git on a tree the session writes: purpose source, as workspace setup's connected
+ * command runs them, so it runs no program the copy's .git names.
+ * @param {{ command: string, args: string[], cwd: string, timeout?: number }} request
+ */
+function connectedStatusGit({ command, args, cwd, timeout }) {
+  return runVibe64Command({
+    actor: "app",
+    allowedRoots: [cwd],
+    args,
+    command,
+    cwd,
+    gitSafeDirectories: [cwd],
+    mode: "capture",
+    purpose: "source",
+    runtimes: ["git"],
+    timeout
+  });
+}
 /** @typedef {import("@local/vibe64-runtime/server/types").Vibe64SessionStore} Vibe64SessionStore */
 
 /**
@@ -67,7 +88,7 @@ async function readAgentSessionStatus({ descriptor, project, projectRecord, sess
   // Whether Vibe64 has each typed dependency in effect in this session's trees, or why not.
   const proofs = copies.length
     // Git answers whether a copy differs from what was published at the locked version.
-    ? await project.inspectConnectedAdapters({ session, runCommand: runVibe64Command })
+    ? await project.inspectConnectedAdapters({ session, runCommand: connectedStatusGit })
       .catch((error) => ({ error: toText(error?.message) }))
     : [];
   const connected = (await inspectConnectedCopies({
@@ -146,4 +167,4 @@ async function readAgentSessionStatus({ descriptor, project, projectRecord, sess
   };
 }
 
-export { readAgentSessionStatus };
+export { connectedStatusGit, readAgentSessionStatus };

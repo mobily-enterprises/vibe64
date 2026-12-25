@@ -13,6 +13,7 @@ import {
   readSourceEditorExplanationCleanupRecord,
   readSourceEditorExplanationRecord,
   removeSourceEditorExplanationCleanupRecord,
+  removeSourceEditorHelper,
   shouldCleanupSourceEditorExplanationRecord,
   sourceEditorCleanupActiveIds,
   sourceEditorExplanationMemoryKey,
@@ -22,7 +23,6 @@ import {
 import { sourceEditorExplanationWithMessage, withSourceEditorExplanationFreshness } from "./explanationStream.js";
 import { isRecord, toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { sourceEditorError } from "./sourceFiles.js";
-import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 // Stopping, cleaning up and deleting source explanations, with the helper
 // threads they used.
@@ -63,14 +63,17 @@ async function stopSourceEditorExplanation(context = {}, explanationId = "", {
   const threadId = toText(explanation.agentThreadId);
   const turnId = toText(explanation.agentTurnId);
   if (!pendingTurn && threadId && turnId && cleanupRecord?.helper) {
+    // Its execution id is the one the helper's turn reported, or none, and its conversation, AI and profile its kept
+    // owner's (readSourceEditorExplanationCleanupRecord): a helper with no kept owner has no conversation to stop, and
+    // the record's own conversation and AI are never used.
     const helper = cleanupRecord.helper;
     sourceEditorHelperRoot(context, helper);
-    const stopped = await terminals.stopEphemeralAgentConversation(helper.scope, {
+    const stopped = helper.conversationId ? await terminals.stopEphemeralAgentConversation(helper.scope, {
       conversationId: helper.conversationId,
       runId: helper.runId,
       cleanupExecutionId: helper.executionId,
       executionProfile: helper.executionProfile
-    }, { assistantSelection: helper.selection, vibe64User: context.vibe64User });
+    }, { assistantSelection: helper.selection, vibe64User: context.vibe64User }) : { ok: true };
     if (stopped?.ok !== true) {
       throw sourceEditorError(
         stopped?.error || "The source explanation could not be stopped.",
@@ -188,7 +191,7 @@ async function cleanupSourceEditorExplanations(context = {}, input = {}, {
     return nextRecords;
   });
 
-  for (const helper of cleanedHelpers) await removeTree(sourceEditorHelperRoot(context, helper));
+  for (const helper of cleanedHelpers) await removeSourceEditorHelper(context, helper);
   return {
     activeIds: [...activeIds],
     cleaned,

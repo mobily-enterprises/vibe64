@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import os from "node:os";
 import mysql2 from "mysql2";
 import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
+import { keepHelperOwner, projectHelperExecutions } from "../../packages/vibe64-terminals/src/server/helperExecutions.js";
 
 async function databaseHelperRuntime(t) {
   const stateRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-database-helper-"));
@@ -723,6 +724,34 @@ test("MySQL assistant queries use the adapter's read-only transaction and row mo
     "ROLLBACK"
   ]);
   assert.deepEqual(options, [{ resultRowLimit: 501, rowsAsArray: true }]);
+});
+
+// Security pass 060-1: the database copilot's read query ran any statement inside a read-only transaction, and on
+// MySQL and MariaDB a statement that commits implicitly (DROP TABLE) ends that transaction before it runs.
+test("every read-only run refuses a statement that may write before it reaches the database, on every engine", async () => {
+  for (const engine of ["mysql", "postgresql", "sqlite"]) {
+    for (const sql of ["DROP TABLE users", "TRUNCATE users", "ALTER TABLE users ADD COLUMN x INT",
+      "SELECT * FROM users INTO OUTFILE '/tmp/users.csv'", "DELETE FROM users"]) {
+      let acquired = false;
+      const knex = {
+        client: {
+          async acquireConnection() {
+            acquired = true;
+            return {};
+          }
+        },
+        raw() {
+          throw new Error("No statement may reach the database.");
+        }
+      };
+      await assert.rejects(
+        executeDatabaseQuery({ connection: { engine }, knex, readOnly: true, schema: { tables: [] }, sql }),
+        (error) => error.code === "vibe64_database_read_only_statement_writes",
+        `${engine}: ${sql}`
+      );
+      assert.equal(acquired, false, `${engine}: ${sql}`);
+    }
+  }
 });
 
 test("database values restore binary payloads and serialize JSON for Knex bindings", () => {
@@ -2611,6 +2640,10 @@ test("session close tries every database copilot receipt and names each one that
   await writeFile(path.join(tasks, `${"a".repeat(20)}.json`), "{");
   await writeFile(path.join(tasks, `${"b".repeat(20)}.json`), JSON.stringify(receipt("bbbb", "stuck-thread")));
   await writeFile(path.join(tasks, `${"c".repeat(20)}.json`), JSON.stringify(receipt("cccc", "closable-thread")));
+  // Each question's turn kept its owner where no session writes; its cleanup deletes with that alone.
+  for (const [id, conversationId] of [["bbbb", "stuck-thread"], ["cccc", "closable-thread"]]) {
+    await keepHelperOwner(projectHelperExecutions(runtime.stateRoot), `database_${id}`, { conversationId, selection: sharedDatabaseSelection });
+  }
   const deleted = [];
   const terminals = {
     async deleteEphemeralAgentConversation(_scope, input) {

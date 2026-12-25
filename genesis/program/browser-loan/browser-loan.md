@@ -101,7 +101,10 @@ hooks; everything else is the same in every editor.
   `404 vibe64_browser_not_lent` when the loan is not this session's. The extension's popup Stop, and closing the
   group's last tab, send the extension's `stop`, which ends the loan as `stopped` too. `vibe64.browser-loan.current`,
   `GET /api/vibe64/browser-loan`, shows the lender where the loan is, wherever they look from, for Your browser's Stop.
-- **Ending.** The loan ends (`stopped`, `expired`, `disconnected`, `session-archived`, `editor-restart`) at its time if
+- **Ending.** The loan ends (`stopped`, `expired`, `disconnected`, `session-archived`, `signed-out`, `editor-restart`)
+  when the sign-in that lent it ends, where the host's lender policy holds it to one (the lender's `whileSignedIn(end)`,
+  `lenderPolicy.js`; a loan that ends first releases it, and one whose sign-in is already gone answers
+  `401 vibe64_browser_signed_out`), at its time if
   it has one (the editor's timer, and the extension's own alarm at `endsAt`), at Stop from either side, when the
   extension's socket closes or stops answering pings for 45 s, when the session it is lent to is archived (a public
   `session` change of that project and session), and when the editor shuts down, paired or not; a new editor starts

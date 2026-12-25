@@ -4,9 +4,6 @@ import {
   logOperationalEvent
 } from "@local/vibe64-core/server/logging";
 import {
-  currentProjectRequestContext
-} from "@local/vibe64-core/server/projectRequestContext";
-import {
   normalizeRuntimeConfigKey,
   runtimeConfigKeyLooksSecret
 } from "@local/vibe64-core/server/runtimeConfig";
@@ -24,6 +21,8 @@ import {
   writeExecutableFileIfChanged
 } from "./writeExecutableFileIfChanged.js";
 import { createAgentCommandProjectBinding } from "./agentCommandProjectBinding.js";
+import { openRequestPerson, readSessionMaker, readSessionRequest } from "./sessionRequestPerson.js";
+import { requestIsOpen } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { createEnvScopes } from "./envScopes.js";
 import { offersStagingEnvironment } from "./stagingEnvironment.js";
 import { NO_PRODUCTION_ENVIRONMENT, offersProductionEnvironment } from "./productionEnvironment.js";
@@ -111,22 +110,41 @@ const commandServers = createSessionCommandServers({
  * @param {ProductionEnvironmentProvider} [dependencies.productionEnvironmentProvider] a host's Production Env, which
  *   the command writes and lists by name, never reading a value back
  * @param {SavedEnvValueLinks} dependencies.savedEnvValueLinks a host's saved values to link
+ * @param {(person: { username: string }) => Promise<object | null>} dependencies.resolvePerson the person as the
+ *   assistant host resolves them now (terminals.resolvePerson), refusing one who has lost workspace access
  */
 function createAgentEnvCommandService({
   logger,
   project,
   stagingEnvironmentProvider,
   productionEnvironmentProvider = NO_PRODUCTION_ENVIRONMENT,
-  savedEnvValueLinks
+  savedEnvValueLinks,
+  resolvePerson
 }) {
-  // The person whose request prepared this agent; a host's saved values
-  // apply that person's permissions.
   const projectBinding = createAgentCommandProjectBinding(project, {
     sessionRequired: ["Vibe64 Env command session id is required.", "vibe64_agent_env_command_session_required"],
     projectRequired: ["Vibe64 Env command could not bind this session to a project.", "vibe64_agent_env_command_project_required"],
     unbound: ["Vibe64 Env command is not bound to this session project.", "vibe64_agent_env_command_project_binding_missing"],
     changed: ["Vibe64 Env command session project no longer matches its bound project.", "vibe64_agent_env_command_project_binding_changed"]
-  }, { capture: () => ({ actor: currentProjectRequestContext()?.vibe64User || null }) });
+  });
+
+  /**
+   * Whom a command acts for, read for each command: the person whose open request the session's AI works on
+   * (sessionRequestPerson.js), never whoever's request prepared the session's commands. With no request open (a
+   * session used only through its AI terminal), the person who made the session, by its trusted record
+   * (readSessionMaker), as the host resolves them now: the owner's own session keeps the owner's permissions, a
+   * member's session has the member's. Nobody when the session has no such record, its maker is no longer a member
+   * (the host refuses them), or its last request was someone else's, whose work may still be running.
+   * @param {string} sessionId
+   */
+  async function requestPerson(sessionId) {
+    const store = await project.createSessionStore({ sessionId });
+    const request = await readSessionRequest(store, sessionId);
+    if (requestIsOpen(request)) return openRequestPerson(request);
+    const maker = await readSessionMaker(store, sessionId);
+    if (!maker || (request?.submittedBy && toText(request.submittedBy.username) !== maker)) return null;
+    return resolvePerson({ username: maker }).catch(() => null);
+  }
   async function bindSession(sessionId = "") {
     const binding = await projectBinding.bind(sessionId);
     return {
@@ -434,8 +452,8 @@ function createAgentEnvCommandService({
     let result;
     try {
       // The session's binding is checked before its input is: a session the command does not serve hears that alone.
-      result = await projectBinding.run(sessionId, (binding) => (
-        validateParsedCommand(parsed, input) || execute(parsed, input, binding)
+      result = await projectBinding.run(sessionId, async (binding) => (
+        validateParsedCommand(parsed, input) || execute(parsed, input, { ...binding, actor: await requestPerson(sessionId) })
       ), { projectSlug });
     } catch (error) {
       const payload = vibe64ErrorResponse(error, {

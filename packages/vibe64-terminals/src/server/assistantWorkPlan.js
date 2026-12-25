@@ -5,6 +5,7 @@ import { PLAN_STATES } from "../shared/planState.js";
 import { refuseUnreadFields } from "@local/vibe64-core/server/commandInput";
 import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
+import { trustedConversationFolder } from "@local/vibe64-core/server/trustedSessionRecords";
 import { readThroughOf, refuseUnprovenAgentWrite, refuseUnreadLinesDropped } from "./assistantWorkPlanAgentWrites.js";
 import { refuseClaimedChecks, refuseUncoveredItems, refuseUnprovenTicks, unprovenItemsError } from "./assistantWorkPlanProofs.js";
 import { endPassLedger, followPassPlan, openPassCounts, refuseUnreadPassLedger } from "./passLedgerDone.js";
@@ -29,21 +30,45 @@ const HISTORY_SUMMARY_LIMIT = 4096;
 // readable-check: allow no-process-state - per-process: archived plans' summaries, kept while their files keep their identity
 const historySummaries = new Map();
 
-function workPlanPath(context) {
-  const paths = context.runtime.store.paths(context.session.sessionId);
+const PLANS_FOLDER = "plans";
+
+/** The routed conversation whose plan the context is, or none for the session's. @param {object} context */
+function planConversationId(context) {
   const id = context.routingConversationId;
   if (id && !/^[a-zA-Z0-9_-]{1,128}$/u.test(id)) throw planError("Invalid plan conversation.", "vibe64_work_plan_conversation_invalid");
-  return path.join(id ? path.join(paths.conversationsRoot, id) : paths.sessionRoot, "plans", "current.md");
+  return id;
+}
+
+function workPlanPath(context) {
+  const paths = context.runtime.store.paths(context.session.sessionId);
+  const id = planConversationId(context);
+  return path.join(id ? path.join(paths.conversationsRoot, id) : paths.sessionRoot, PLANS_FOLDER, "current.md");
 }
 
 /**
- * The folder of a session's (or a routed conversation's) plan files, `plans/`: where its `current.md` is, and its
- * passes' ledgers (passLedger.js).
+ * The folder of a session's (or a routed conversation's) plan files, `plans/`: where its `current.md` is.
  * @param {object} context
  */
 function planDirectory(context) {
   return path.dirname(workPlanPath(context));
 }
+
+/**
+ * The folder of a session's (or a routed conversation's) passes' ledgers (passLedger.js keeps each in its `passes/`):
+ * `plans/` in the session's trusted records, a routed conversation's in its folder beside its record (Core's
+ * trustedSessionRecords.js), so only the editor writes them: the session's AI, commands and Preview, which write its plan
+ * folder as the editor's own account, have the editor's private state hidden, and a line one appends beside its plan,
+ * where the ledgers were until 25 Dec 2026, is never read. A store whose session keeps its trusted records in its own
+ * folder (a test's) keeps them beside its plan.
+ * @param {object} context
+ */
+function passLedgerDirectory(context) {
+  const { trustedRecordsRoot } = context.runtime.store.paths(context.session.sessionId);
+  if (!trustedRecordsRoot) return planDirectory(context);
+  const id = planConversationId(context);
+  return path.join(id ? trustedConversationFolder(trustedRecordsRoot, id) : trustedRecordsRoot, PLANS_FOLDER);
+}
+
 function pairPath(context, id = "") {
   if (id && !/^[a-f0-9]{64}$/u.test(id)) throw planError("Invalid archived plan identity.", "vibe64_work_plan_archive_id_invalid");
   return id ? path.join(planDirectory(context), "archive", id + ".json") : path.join(planDirectory(context), "current.json");
@@ -759,7 +784,7 @@ async function manageWorkPlan(context, input, role, options = {}) {
 async function readPlanFirstPage(context, input) {
   const page = await readWorkPlanPageUnlocked(context, input);
   if (!page.available || input.archiveId || input.queueId || input.summary || Number(input.offset) > 0) return page;
-  return { ...page, pass: await openPassCounts(planDirectory(context)) };
+  return { ...page, pass: await openPassCounts(passLedgerDirectory(context)) };
 }
 
 /**
@@ -845,7 +870,7 @@ async function prepareWorkPlanChange(context, input, role, { agent = false, queu
       if (unproven.length) throw unprovenItemsError(unproven);
       refuseUncoveredItems(current);
       // A pass's plan completes only once its ledger has no unread line (passLedgerDone.js).
-      await refuseUnreadPassLedger(planDirectory(context), current.title);
+      await refuseUnreadPassLedger(passLedgerDirectory(context), current.title);
       next = current.text.replace(/^Status: active\r?$/mu, "Status: completed");
       break;
     }
@@ -883,7 +908,7 @@ async function publishWorkPlanChange(context, input, role, { queuedOrigin = null
   const archivedId = current && ending ? await archiveCurrent(context, current) : "";
   // A completed plan archived ends its pass's ledger, keyed by the archive's identity, so a retry names the same pass.
   const pass = operation === "archive" && current?.status === "completed"
-    ? await endPassLedger(planDirectory(context), archivedId, current.title) : null;
+    ? await endPassLedger(passLedgerDirectory(context), archivedId, current.title) : null;
   // The mark and the plan's state belong to the plan they were made for. Its callers publish the state's change.
   const endedOrigin = ending ? queuedOriginOf(await readPlanRecord(queuedOriginPath(context))) : null;
   if (ending) {
@@ -897,7 +922,7 @@ async function publishWorkPlanChange(context, input, role, { queuedOrigin = null
   else await publishPair(context, next, progressText);
   // The open pass's plan: the first made current since the pass started, by its title (passLedgerDone.js).
   if (["new", "write", "reopen"].includes(operation)) {
-    await followPassPlan(planDirectory(context), { operation, from: operation === "new" ? "" : current?.title || "", to: planTitle(next) });
+    await followPassPlan(passLedgerDirectory(context), { operation, from: operation === "new" ? "" : current?.title || "", to: planTitle(next) });
   }
   const origin = role === "queue" ? queuedOriginOf({ schemaVersion: 1, ...queuedOrigin }) : null;
   if (origin) await writePlan(queuedOriginPath(context), JSON.stringify({ schemaVersion: 1, ...origin }) + "\n");
@@ -1071,6 +1096,7 @@ export {
   writeItemCheck,
   writePlanState,
   planDirectory,
+  passLedgerDirectory,
   readWorkPlan,
   readWorkPlanMark,
   carryWorkPlanMark,

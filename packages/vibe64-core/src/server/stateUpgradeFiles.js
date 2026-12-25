@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, statfs, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rm, rmdir, stat, statfs, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { EDITOR_PRIVATE_STATE_FOLDER } from "@local/vibe64-execution/server/editorPrivateState";
 import { syncDirectory, writeFileAtomic } from "./atomicFile.js";
@@ -26,6 +25,48 @@ const UPGRADES_OWN_FOLDERS = Object.freeze(["upgrades", path.join(EDITOR_PRIVATE
 
 function upgradesOwn(relative) {
   return UPGRADES_OWN_FOLDERS.some(folder => relative === folder || relative.startsWith(`${folder}${path.sep}`));
+}
+
+/**
+ * Where an upgrade stages what it prepares: a folder of its own below the editor's private state, which every session
+ * has hidden. Until 24 Dec 2026 it was in the temporary folder, which every session's commands write as the editor's
+ * own user, so a session could replace a staged file before the apply copied it into the state; a 0700 folder there
+ * cannot keep out the same user. stateRoot is the state root, never the filesystem's root (an upgrade that publishes
+ * files outside its state, the provider credentials' clearing, still stages in its own state). A state root with no
+ * private state yet (a new one) gets it, 0700, for the run, and loses it again, with each folder made for it, with the
+ * last staging folder (removeStaging). A check that publishes nothing (create false) makes nothing for a state root that
+ * does not exist: it gets the folder it would have, which is not there, since there is no state to read into it.
+ * @param {string} stateRoot
+ * @param {{ create: boolean }} run
+ * @returns {Promise<{ temporaryRoot: string, privateRoot: string, madeRoot: string | null, made: boolean }>}
+ */
+async function makeStaging(stateRoot, { create }) {
+  if (typeof stateRoot !== "string" || !path.isAbsolute(stateRoot) || path.resolve(stateRoot) === path.parse(stateRoot).root) {
+    throw new Error(`A state upgrade stages below its state root's private state, and was given no state root (${JSON.stringify(stateRoot)}). ` +
+      "Give it the absolute state root it upgrades.");
+  }
+  const privateRoot = path.join(stateRoot, EDITOR_PRIVATE_STATE_FOLDER);
+  if (!create && !await lstat(stateRoot).then(() => true, (error) => {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  })) return { temporaryRoot: path.join(privateRoot, "state-upgrade-staging-none"), privateRoot, madeRoot: null, made: false };
+  const madeRoot = await mkdir(privateRoot, { recursive: true, mode: 0o700 }) ?? null;
+  const temporaryRoot = await mkdtemp(path.join(privateRoot, "state-upgrade-staging-"));
+  return { temporaryRoot, privateRoot, madeRoot, made: true };
+}
+
+/** Removes a staging folder, and each folder makeStaging made for it once nothing else is in it. */
+async function removeStaging({ temporaryRoot, privateRoot, madeRoot = null, made = true }) {
+  if (!made) return;
+  await removeTree(temporaryRoot);
+  if (!madeRoot) return;
+  for (let folder = privateRoot; folder.startsWith(madeRoot); folder = path.dirname(folder)) {
+    const removed = await rmdir(folder).then(() => true, (error) => {
+      if (["ENOENT", "ENOTEMPTY", "EEXIST"].includes(error.code)) return false;
+      throw error;
+    });
+    if (!removed || folder === madeRoot) return;
+  }
 }
 
 export async function verifyUpgradeParents(root, filePath) {
@@ -85,9 +126,9 @@ async function syncMadeFolders(folder, made) {
  * Refuses, in the check before an apply's first change, an apply whose writes do not fit: what each pending upgrade's
  * check says its apply copies into its backups (upgradeWrites, each changed file before and after), what its
  * publication adds to the state (publishedBytes: what its files grow by, and the largest copy it writes beside the
- * file it replaces), and the most any one of them stages again in the temporary folder, against the free space statfs
+ * file it replaces), and the most any one of them stages again below the private state, against the free space statfs
  * reports on each filesystem. Otherwise a full disk would stop the apply after it has begun, every rerun the same.
- * @param {{ backupRoot: string, backupBytes: number, stagedBytes: number, stateRoot?: string, publishedBytes?: number }[]} upgradeWrites
+ * @param {{ backupRoot: string, backupBytes: number, stagedBytes: number, stateRoot?: string, stagingRoot?: string, publishedBytes?: number }[]} upgradeWrites
  */
 export async function refuseShortSpace(upgradeWrites) {
   const needs = new Map();
@@ -103,11 +144,16 @@ export async function refuseShortSpace(upgradeWrites) {
     need.bytes += bytes;
     needs.set(dev, need);
   };
-  for (const { backupRoot, backupBytes, stateRoot, publishedBytes } of upgradeWrites) {
+  const staging = new Map();
+  for (const { backupRoot, backupBytes, stateRoot, stagingRoot = stateRoot, publishedBytes, stagedBytes } of upgradeWrites) {
     await add(backupRoot, backupBytes);
-    if (stateRoot) await add(stateRoot, publishedBytes);
+    if (!stateRoot) continue;
+    await add(stateRoot, publishedBytes);
+    // Staged where makeStaging stages it.
+    const folder = path.join(stagingRoot, EDITOR_PRIVATE_STATE_FOLDER);
+    staging.set(folder, Math.max(staging.get(folder) ?? 0, stagedBytes));
   }
-  await add(os.tmpdir(), Math.max(0, ...upgradeWrites.map((write) => write.stagedBytes)));
+  for (const [folder, bytes] of staging) await add(folder, bytes);
   const mib = (bytes) => Math.ceil(bytes / (1024 * 1024));
   for (const { folder, bytes } of needs.values()) {
     const { bavail, bsize } = await statfs(folder);
@@ -215,7 +261,7 @@ export function createStateUpgradePlan() {
   const kept = new Map();
   // A preparation is what an upgrade's check made: staged files below its temporaryRoot, or, for an upgrade that
   // stages nothing (the stores' move keeps its plan of renames), none to remove.
-  const remove = (preparation) => preparation?.temporaryRoot ? removeTree(preparation.temporaryRoot) : undefined;
+  const remove = (preparation) => preparation?.temporaryRoot ? removeStaging(preparation) : undefined;
   async function keep(backupRoot, preparation) {
     if (kept.has(backupRoot)) await remove(kept.get(backupRoot));
     kept.set(backupRoot, preparation);
@@ -256,7 +302,7 @@ export function createStateUpgradePlan() {
  * re-verifies each file it changes against what the check read, and backs it up, before the first change.
  */
 export async function publishStateUpgradeFiles({
-  systemRoot, apply, backupRoot, report, prepareUpdates, inputs = null, plan = null, upgradeWrites = null
+  systemRoot, stateRoot = systemRoot, apply, backupRoot, report, prepareUpdates, inputs = null, plan = null, upgradeWrites = null
 }) {
   const manifestPath = path.join(backupRoot, "manifest.json");
   await verifyUpgradeParents(systemRoot, manifestPath);
@@ -271,9 +317,10 @@ export async function publishStateUpgradeFiles({
   const fingerprint = async () => stateFingerprint(systemRoot, await inputs());
   async function prepare(withFingerprint) {
     const read = withFingerprint ? await fingerprint() : null;
-    const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-state-upgrade-"));
+    const stage = apply || handsOver;
+    const staging = await makeStaging(stateRoot, { create: stage });
+    const { temporaryRoot } = staging;
     try {
-      const stage = apply || handsOver;
       const prepared = await prepareUpdates(temporaryRoot, { stage });
       const { updates, reusable = true } = Array.isArray(prepared) ? { updates: prepared } : prepared;
       const changed = updates.filter((entry) => entry.replacementPath || entry.unstaged || entry.original !== entry.contents);
@@ -320,9 +367,11 @@ export async function publishStateUpgradeFiles({
       }
       const published = publishedBytes + publishingBytes;
       const usable = reusable !== false;
-      return { changed, fingerprint: read, reusable: usable, temporaryRoot, backupBytes, stagedBytes, publishedBytes: published };
+      return {
+        ...staging, changed, fingerprint: read, reusable: usable, backupBytes, stagedBytes, publishedBytes: published
+      };
     } catch (error) {
-      await removeTree(temporaryRoot);
+      await removeStaging(staging);
       throw error;
     }
   }
@@ -335,7 +384,7 @@ export async function publishStateUpgradeFiles({
           preparation = checked;
           report("info", `Publishing the ${checked.changed.length} state file(s) the check prepared: nothing it read has changed since.`);
         } else {
-          await removeTree(checked.temporaryRoot);
+          await removeStaging(checked);
           report("info", "What the check read has changed since (an earlier upgrade wrote there): preparing again.");
         }
       }
@@ -344,7 +393,7 @@ export async function publishStateUpgradeFiles({
     const { changed, temporaryRoot } = preparation;
     if (!apply) {
       const { backupBytes, stagedBytes, publishedBytes } = preparation;
-      upgradeWrites?.push({ backupRoot, backupBytes, stagedBytes, stateRoot: systemRoot, publishedBytes });
+      upgradeWrites?.push({ backupRoot, backupBytes, stagedBytes, stateRoot: systemRoot, stagingRoot: stateRoot, publishedBytes });
     }
     try {
       if (!apply && handsOver && preparation.reusable) {
@@ -388,7 +437,7 @@ export async function publishStateUpgradeFiles({
       await atomicCopy(stagedManifest, manifestPath);
     } finally {
       // A preparation kept for the apply stays until the apply takes it or the runner discards it.
-      if (preparation) await removeTree(temporaryRoot);
+      if (preparation) await removeStaging(preparation);
     }
   }
   if (manifest.version !== 1 || !Array.isArray(manifest.files) || !manifest.files.length ||

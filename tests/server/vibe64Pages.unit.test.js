@@ -399,12 +399,56 @@ test("a viewing link serves only its page's files, sandboxed to them, and nothin
     assert.equal((await get(filesRoute, { token: "x".repeat(43), "*": "index.html" })).statusCode, 404);
     assert.equal((await get(filesRoute, { token, "*": "index.html" }, {})).statusCode, 400, "no Host, no origin to confine it to");
     assert.equal(requestOrigin({ headers: { host: "evil.test/x" } }), "");
-    assert.equal(requestOrigin({ headers: { host: "vibe64.example", "x-forwarded-proto": "https" } }), "https://vibe64.example");
+    // The scheme a proxy in front reports is believed only from a proxy the server trusts (loopback by default): a
+    // page's sender naming https itself is still the plain HTTP it arrived as (security pass, 24 Dec 2026).
+    const forwarded = (remoteAddress) => ({ headers: { host: "vibe64.example", "x-forwarded-proto": "https" }, socket: { remoteAddress } });
+    assert.equal(requestOrigin(forwarded("127.0.0.1")), "https://vibe64.example");
+    assert.equal(requestOrigin(forwarded("203.0.113.9")), "http://vibe64.example", "a visitor's own X-Forwarded-Proto is not believed");
+    assert.equal(requestOrigin({ ...forwarded("127.0.0.1"), protocol: "http" }), "http://vibe64.example",
+      "Fastify's request.protocol, whose trustProxy has decided, answers");
 
     now += 16 * 60 * 1000;
     const lapsed = await get(filesRoute, { token, "*": "index.html" });
     assert.equal(lapsed.statusCode, 404, "a link lapses after 15 idle minutes");
     assert.match(String(lapsed.payload), /link has ended/u);
+  }, { clock: () => now });
+});
+
+test("a viewing link stays its member's: once they may no longer open the project, it ends within a minute", async () => {
+  let now = Date.UTC(2026, 10, 6, 9);
+  await withPages(async ({ pages, inProject }) => {
+    const asked = [];
+    let refusal = "";
+    let unanswered = false;
+    pages.setRefreshHost({
+      async runAs(person, slug) {
+        asked.push([person.id, slug]);
+        if (unanswered) throw new Error("The access check did not answer.");
+        return { user: null, blocked: refusal };
+      },
+      scriptRefusal: ""
+    });
+    const { page } = await inProject(() => pages.publishPage({ title: "Board", files: files("<p>Board</p>"), by: alice, sessionId: "s" }));
+    const token = (await inProject(() => pages.openPageView({ pageId: page.id, vibe64User: { username: "carol", displayName: "Carol" } })))
+      .viewPath.split("/").at(-1);
+    assert.ok(await pages.viewedPage(token), "the member who opened it sees the page");
+    assert.deepEqual(asked, [], "within a minute of the check that opened it, nothing is asked again");
+
+    now += 2 * 60 * 1000;
+    unanswered = true;
+    assert.equal(await pages.viewedPage(token), null, "an access check that cannot answer shows nothing");
+    unanswered = false;
+    assert.ok(await pages.viewedPage(token), "and is asked again on the next use");
+    assert.deepEqual(asked, [["carol", SLUG], ["carol", SLUG]], "asked about the member who opened it, in its project");
+
+    // Carol is removed from the project: the link she kept ends.
+    refusal = "Carol can no longer open this project.";
+    now += 2 * 60 * 1000;
+    assert.equal(await pages.viewedPage(token), null, "a member who lost access sees nothing through the link they kept");
+    refusal = "";
+    now += 2 * 60 * 1000;
+    assert.equal(await pages.viewedPage(token), null, "the link ended for good");
+    assert.equal(asked.length, 3, "an ended link asks nothing more");
   }, { clock: () => now });
 });
 
@@ -573,7 +617,7 @@ test("a command refresh's new data.json is announced with the page's new version
       await inProject(() => pages.setPageRefresh({
         pageId: page.id, kind: "command", every: "30m", script: { name: "refresh.mjs", base64: Buffer.from("// played").toString("base64") }, by: alice, sessionId: "s"
       }));
-      await inProject(() => pages.runRefreshNow({ pageId: page.id }));
+      await inProject(() => pages.runRefreshNow({ pageId: page.id, by: alice }));
       // The run ends by recording itself, after its new version is written and announced, or as soon as it fails.
       const runs = await endedRuns(() => inProject(() => pages.refreshRuns({ pageId: page.id })));
       await pages.closeRefreshes();

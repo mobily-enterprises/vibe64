@@ -15,6 +15,7 @@ import {
 import { text } from "./actionSchemas.js";
 import { conflictFailure } from "./errors.js";
 import { learnerIdentity } from "./learnerRecords.js";
+import { isWorkspaceOwner } from "@local/vibe64-core/server/actionContext";
 import { createHeldWork } from "@local/vibe64-core/server/heldWork";
 
 /** @typedef {import("./types.js").InstalledTrainingCatalogue} InstalledTrainingCatalogue */
@@ -213,11 +214,13 @@ function createTrainingOperations({
     };
   }
 
-  async function listAvailableCoursesForLearner() {
+  async function listAvailableCoursesForLearner(_input, actor) {
     const result = await courseInstaller.listAvailable();
     return {
       ok: true,
       available: true,
+      // course.install is the owner's (WORKSPACE_OWNER_OPERATION); everyone else browses the catalogue.
+      canInstall: isWorkspaceOwner(actor),
       repository: result.repository,
       catalogueCommit: result.commit,
       domains: result.domains,

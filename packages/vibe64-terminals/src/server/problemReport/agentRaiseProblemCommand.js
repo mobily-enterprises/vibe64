@@ -1,6 +1,7 @@
 import { refuseUnreadFields } from "@local/vibe64-core/server/commandInput";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { agentControlIdentitySource } from "@local/vibe64-execution/server";
+import { RAISES_PER_PERSON, RAISES_PER_SESSION } from "./problemReportService.js";
 
 /** @typedef {import("../types.js").ProblemReportsRaise} ProblemReportsRaise */
 
@@ -19,7 +20,9 @@ const RAISE_PROBLEM_USAGE = [
   "words) goes to whoever hosts this editor, with your title and details, for the person you work for; the host may",
   "turn it into a ticket, and may ask the person for access on a card in the session. You are told its reference and",
   "link: tell the person in your reply, then carry on with whatever you can. You are not told of replies. Every raise",
-  "is a new problem. Where nothing hosts this editor, nothing is sent: tell the person what is wrong and what you need."
+  `is a new problem: a session raises at most ${RAISES_PER_SESSION} in an hour, and its person ${RAISES_PER_PERSON},`,
+  "and the same title and details again within the hour are refused. Where nothing hosts this editor, nothing is sent:",
+  "tell the person what is wrong and what you need."
 ].join("\n");
 
 /**

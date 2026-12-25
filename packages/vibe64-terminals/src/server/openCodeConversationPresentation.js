@@ -11,6 +11,14 @@ import { renewalCleanupContext } from "./sessionRenewalHandover.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
+import {
+  forgetHelperExecution,
+  helperCleanupRequest,
+  keepHelperExecution,
+  keepHelperOwner,
+  projectHelperExecutions
+} from "./helperExecutions.js";
+import { projectSessionKey } from "@local/vibe64-core/server/projectRequestContext";
 
 /** @typedef {import("./types.js").OpenCodeSharedRuntime} OpenCodeSharedRuntime */
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
@@ -54,8 +62,12 @@ function createOpenCodeConversationPresentation({
   temporaryConversations,
   logger
 }) {
+  // Each session's progress publish waiting and its last, by project and session (projectSessionKey): one editor serves
+  // every project, and a session's id is unique only within its project, so another project's session of the same id
+  // never publishes its progress as this one's.
   const progressPublishes = new Map();
   const progressPublishedAt = new Map();
+  const progressKey = (sessionId) => projectSessionKey(sessionId);
 
   function reasoningSummaryInstruction(value = "") {
     const trimmed = String(value ?? "").trim().slice(0, OPENCODE_REASONING_SUMMARY_MAX_INPUT_CHARS);
@@ -104,10 +116,18 @@ function createOpenCodeConversationPresentation({
         stableContext: "Return only a short progress summary of the supplied text. You have no tools or project access."
       }
     };
-    const retain = () => context.runtime.store.writeAgentRunEvent(context.sessionId, OPENCODE_AGENT_RUN_ID, {
-      event: { kind: "reasoning-helper" },
-      patch: { reasoningSummaryHelper: helper }
-    });
+    // Its owner is kept before its record is written, and again with each fact its turn reports.
+    const retain = async () => {
+      await keepHelperOwner(projectHelperExecutions(context.runtime.stateRoot), id, {
+        conversationId: helper.conversationId,
+        selection: helper.selection,
+        executionProfile: helper.executionProfile ?? null
+      });
+      await context.runtime.store.writeAgentRunEvent(context.sessionId, OPENCODE_AGENT_RUN_ID, {
+        event: { kind: "reasoning-helper" },
+        patch: { reasoningSummaryHelper: helper }
+      });
+    };
     await retain();
     const options = {
       assistantSelection: helper.selection,
@@ -119,6 +139,9 @@ function createOpenCodeConversationPresentation({
         else if (event.type === "turn") helper.runId = toText(event.turnId);
         else if (event.type === "helper-execution") helper.executionId = toText(event.executionId);
         else return;
+        if (event.type === "helper-execution" && helper.executionId) {
+          await keepHelperExecution(projectHelperExecutions(context.runtime.stateRoot), id, helper.executionId);
+        }
         await retain();
       }
     };
@@ -169,17 +192,22 @@ function createOpenCodeConversationPresentation({
       const root = path.join(context.runtime.stateRoot, "assistant-helpers", helper.scope.id);
       if (!/^reasoning_[a-f0-9-]+$/u.test(helper.scope.id) || helper.scope.workdir !== path.join(root, "workdir") ||
           helper.scope.runtimeRoot !== path.join(root, "runtime")) throw new Error("The progress summary has invalid cleanup paths.");
-      const result = await agent.deleteEphemeralConversation(helper.scope, {
-        conversationId: helper.conversationId,
-        cleanupExecutionId: helper.executionId,
-        ...(helper.executionProfile ? { executionProfile: helper.executionProfile } : {})
-      }, { assistantSelection: helper.selection, vibe64User: context.vibe64User });
+      // The helper's record is in the session's agent run history, which the session can write: it deletes only the
+      // conversation, with the AI and profile, its turn reported, and stops only the execution it reported, each kept
+      // where no session writes (helperExecutions.js). One whose owner was never kept there makes no native call.
+      const kept = projectHelperExecutions(context.runtime.stateRoot);
+      const cleanup = await helperCleanupRequest(kept, helper.scope.id, helper.executionId);
+      const result = cleanup ? await agent.deleteEphemeralConversation(helper.scope, cleanup.input, {
+        assistantSelection: cleanup.assistantSelection,
+        vibe64User: context.vibe64User
+      }) : { ok: true };
       if (result?.ok !== true) throw new Error(result?.error || "The progress summary could not be closed.");
       await context.runtime.store.writeAgentRunEvent(context.sessionId, OPENCODE_AGENT_RUN_ID, {
         event: { kind: "reasoning-helper-closed" },
         patch: { reasoningSummaryHelper: null }
       });
       await removeTree(root);
+      await forgetHelperExecution(kept, helper.scope.id);
     };
     // The existing renewal lease authorizes the same event writer only for this session.
     return renewal
@@ -203,10 +231,11 @@ function createOpenCodeConversationPresentation({
   }
 
   function publishOpenCodeProgress(sessionId, summary) {
+    const key = progressKey(sessionId);
     const now = Date.now();
-    const last = progressPublishedAt.get(sessionId) || 0;
-    if (!progressPublishes.has(sessionId) && now - last >= OPENCODE_PROGRESS_PUBLISH_INTERVAL_MS) {
-      progressPublishedAt.set(sessionId, now);
+    const last = progressPublishedAt.get(key) || 0;
+    if (!progressPublishes.has(key) && now - last >= OPENCODE_PROGRESS_PUBLISH_INTERVAL_MS) {
+      progressPublishedAt.set(key, now);
       void publishSessionChanged(sessionId, {
         payload: { assistantProgress: summary },
         reason: "opencode-server-progress"
@@ -219,15 +248,15 @@ function createOpenCodeConversationPresentation({
       }, "OpenCode progress could not be published; the next update publishes it."));
       return;
     }
-    if (progressPublishes.has(sessionId)) {
-      progressPublishes.get(sessionId).summary = summary;
+    if (progressPublishes.has(key)) {
+      progressPublishes.get(key).summary = summary;
       return;
     }
     const timer = setTimeout(() => {
-      const pending = progressPublishes.get(sessionId);
-      progressPublishes.delete(sessionId);
+      const pending = progressPublishes.get(key);
+      progressPublishes.delete(key);
       if (pending) {
-        progressPublishedAt.set(sessionId, Date.now());
+        progressPublishedAt.set(key, Date.now());
         void publishSessionChanged(sessionId, {
           payload: { assistantProgress: pending.summary },
           reason: "opencode-server-progress"
@@ -240,16 +269,17 @@ function createOpenCodeConversationPresentation({
         }, "OpenCode progress could not be published; the next update publishes it."));
       }
     }, OPENCODE_PROGRESS_PUBLISH_INTERVAL_MS - (now - last));
-    progressPublishes.set(sessionId, { summary, timer });
+    progressPublishes.set(key, { summary, timer });
   }
 
   function dropOpenCodeProgress(sessionId) {
-    const pending = progressPublishes.get(sessionId);
+    const key = progressKey(sessionId);
+    const pending = progressPublishes.get(key);
     if (pending) {
       clearTimeout(pending.timer);
-      progressPublishes.delete(sessionId);
+      progressPublishes.delete(key);
     }
-    progressPublishedAt.delete(sessionId);
+    progressPublishedAt.delete(key);
   }
 
   async function publishConversationTurn(context = {}, turn = null, reason = "") {

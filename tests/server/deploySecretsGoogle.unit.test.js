@@ -32,8 +32,11 @@ function secretsWorld() {
   const standIn = createGoogleStandIn();
   const reports = [];
   const client = createGoogleClient({ credential: standIn.token(), fetch: standIn.fetch, onRequest: (entry) => reports.push(entry) });
-  const adapter = createGoogleAdapter({ client, project: standIn.project, region: standIn.region, nixpkgs: NIXPKGS, pause: async () => standIn.advance() });
-  return { standIn, client, adapter, reports, secrets: adapter.secretsOf({ deploymentId: DEPLOYMENT, app: "shop" }) };
+  const adapterFor = (id) => createGoogleAdapter({
+    client, project: standIn.project, region: standIn.region, nixpkgs: NIXPKGS, pause: async () => standIn.advance(), deployment: { id, app: "shop", environment: "production" }
+  });
+  const adapter = adapterFor(DEPLOYMENT);
+  return { standIn, client, adapter, adapterFor, reports, secrets: adapter.secretsOf({ deploymentId: DEPLOYMENT, app: "shop" }) };
 }
 
 const secretNamed = (standIn, id) => standIn.platform.secrets().find((secret) => last(secret.name) === id) ?? null;
@@ -66,7 +69,7 @@ secretsContract("Google", async () => {
 });
 
 test("Google: each Production secret is a Secret Manager secret of its own, named and labelled by its deployment; a removal labels it and keeps its versions", async () => {
-  const { standIn, adapter, secrets } = secretsWorld();
+  const { standIn, adapter, adapterFor, secrets } = secretsWorld();
   const first = await secrets.set("STRIPE_KEY", "stripe-1", { idempotencyKey: "google-1" });
   assert.equal(first.revision, "1");
   const made = secretNamed(standIn, idOf("STRIPE_KEY"));
@@ -88,7 +91,7 @@ test("Google: each Production secret is a Secret Manager secret of its own, name
   assert.deepEqual((await secrets.list()).map((one) => [one.name, one.revision]), [["STRIPE_KEY", "2"]]);
 
   // Another deployment's secrets, in the same project, are its own: neither listed, read nor removed here.
-  const other = adapter.secretsOf({ deploymentId: OTHER_DEPLOYMENT, app: "shop" });
+  const other = adapterFor(OTHER_DEPLOYMENT).secretsOf({ deploymentId: OTHER_DEPLOYMENT, app: "shop" });
   await other.set("OTHER_KEY", "other-1", { idempotencyKey: "google-other" });
   assert.deepEqual((await secrets.list()).map((one) => one.name), ["STRIPE_KEY"]);
   assert.equal((await refusal(secrets.read("OTHER_KEY"))).code, "secret_not_found");

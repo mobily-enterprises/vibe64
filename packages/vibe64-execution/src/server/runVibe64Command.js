@@ -27,12 +27,14 @@ import {
   runPtyCommand
 } from "./engines/pty.js";
 import {
+  hostIsManaged
+} from "./hostProfile.js";
+import {
   assertCwdAllowed
 } from "./policy/cwdPolicy.js";
 import {
   assertActorHomeEnv,
   assertManagedSourceFilesystemActor,
-  hostIsManaged,
   processMatchesActor,
   processRunsAsActorAccount,
   realUserActorRequiresInstalledHelper

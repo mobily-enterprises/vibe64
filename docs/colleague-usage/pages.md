@@ -50,7 +50,9 @@ browser blocks the tab, allow pop-ups for Vibe64 and choose it again.
 
 A page link you open in a tab works for 15 minutes without use and 4 hours at
 most; after that, or after Vibe64 restarts, the tab says the link has ended.
-Open the page again from Vibe64 to get a new one.
+Open the page again from Vibe64 to get a new one. A link is yours alone: it
+ends within a minute once you can no longer open the project, even if someone
+else has it.
 
 ## Star a page to reach it quickly
 
@@ -131,7 +133,14 @@ how it stands. An open page shows the same beside its version.
 
 Under it:
 
-- **Refresh now** runs a refresh at once; the schedule carries on as before.
+- **Refresh now** runs a refresh at once, as you: an AI refresh runs on your
+  AI account and with your access to the project, whoever set the refresh, and
+  a refreshed version is yours. If you can't run it (for example, you can no
+  longer open the project), it says why and nothing runs. The schedule carries
+  on as before, as the person who set it. Like a schedule, it refreshes a page
+  at most every 15 minutes: within 15 minutes of the last refresh it says how
+  many minutes to wait. Once you **Pause** and **Resume** it, the refresh is
+  yours, and you can run it at once.
 - **Cancel**, while a refresh runs, stops it. The page keeps the version it has.
 - **Pause** stops the refreshes until **Resume**. Resuming runs them as you
   from then on.
@@ -145,6 +154,12 @@ Under it:
 - An AI refresh's AI account isn't available. Sign in again, then **Resume**.
 - An AI refresh's session is no longer open. Ask the AI in an open session to
   set the refresh again.
+- Someone other than the person an AI refresh runs as changed the page (their
+  AI updated it, or they brought back an earlier version): the AI would read
+  their change on that person's AI account and with their access, so it waits.
+  **Paused:** names who changed it. Look at the change, then **Resume**: the
+  refresh then runs as you. The refresh's own run never pauses it, and a
+  script refresh doesn't pause, since it reads only the saved project.
 - Someone chose **Pause**.
 
 When another AI task is open in an AI refresh's session at refresh time, that

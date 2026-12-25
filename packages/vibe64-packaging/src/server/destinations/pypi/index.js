@@ -152,10 +152,11 @@ function indexFiles(response) {
  * The files the index itself lists for a project: only its own origin is read, so a project it sends elsewhere (to
  * its fallback, public PyPI) has none here.
  */
-async function readIndex({ index, project }) {
+async function readIndex({ index, project, addressPolicy }) {
   const response = await httpJson(new URL(`${normalizeProjectName(project)}/`, index).href, {
     accept: `${SIMPLE_JSON}, text/html;q=0.1`,
-    sameOrigin: true
+    sameOrigin: true,
+    addressPolicy
   });
   if (response.status === 404 || (response.status >= 300 && response.status < 400)) return [];
   if (!response.ok) throw publishError("VIBE64_PUBLISH_PYPI_INDEX_FAILED", `The Python index answered ${response.status} for ${project}.`);
@@ -169,10 +170,11 @@ function releaseFiles(listed, release) {
   });
 }
 
-async function readBack({ target, version, artifacts }) {
+async function readBack({ target, version, artifacts, addressPolicy }) {
   const settings = pypiSettings(target);
   const release = distributions(artifacts, version);
-  return publishedState({ settings, release, indexed: await readIndex({ index: settings.index, project: release.project }) });
+  const indexed = await readIndex({ index: settings.index, project: release.project, addressPolicy });
+  return publishedState({ settings, release, indexed });
 }
 
 /**
@@ -251,13 +253,13 @@ async function credentialToken(credentials) {
   return file ? readCredentialText(file, CREDENTIAL.label) : "";
 }
 
-async function upload({ target, version, artifacts, credentials, baseEnvironment, tempRoot }) {
+async function upload({ target, version, artifacts, credentials, baseEnvironment, tempRoot, addressPolicy }) {
   const settings = pypiSettings(target);
   const release = distributions(artifacts, version);
   const token = await credentialToken(credentials);
   if (!token) throw publishError("VIBE64_PUBLISH_PYPI_TOKEN_ABSENT", "PyPI publishing needs a PyPI token.");
   // Resuming after a partial upload sends only the files the index does not list yet.
-  const listed = new Set((await readIndex({ index: settings.index, project: release.project })).map((file) => file.name));
+  const listed = new Set((await readIndex({ index: settings.index, project: release.project, addressPolicy })).map((file) => file.name));
   const pending = release.files.filter((file) => !listed.has(file.name));
   const result = await runTwine(settings, ["upload", "--non-interactive", "--disable-progress-bar", ...pending.map((file) => file.path)], {
     token,
@@ -272,7 +274,7 @@ async function upload({ target, version, artifacts, credentials, baseEnvironment
 /**
  * `twine check --strict` on the exact files, and what the index already holds.
  */
-async function dryRun({ target, version, artifacts, baseEnvironment, tempRoot }) {
+async function dryRun({ target, version, artifacts, baseEnvironment, tempRoot, addressPolicy }) {
   const settings = pypiSettings(target);
   const release = distributions(artifacts, version);
   const check = await runTwine(settings, ["check", "--strict", ...release.files.map((file) => file.path)], {
@@ -281,7 +283,7 @@ async function dryRun({ target, version, artifacts, baseEnvironment, tempRoot })
     failureCode: "VIBE64_PUBLISH_PYPI_CHECK_REFUSED",
     failureMessage: `twine check refused ${release.project} ${release.version}.`
   });
-  const listed = await readIndex({ index: settings.index, project: release.project });
+  const listed = await readIndex({ index: settings.index, project: release.project, addressPolicy });
   // The same version with other files is the conflict the publish would refuse, told now.
   const before = publishedState({ settings, release, indexed: listed });
   assertPublishedContents({ destination: pypiDestination, target, version, artifacts, result: before });

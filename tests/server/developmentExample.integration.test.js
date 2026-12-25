@@ -148,6 +148,19 @@ process.exit(1);
     const behindHostProxy = await fetch(`${origin}/api/vibe64/accounts/ai-connections`,
       { headers: { "x-forwarded-for": "203.0.113.7" } });
     assert.equal(behindHostProxy.status, 200, logs);
+    // A page on another site is no owner: the backend sees its Origin, as the browser sent it, and refuses it.
+    const foreignPage = await fetch(`${origin}/api/app/hello-node/vibe64/project-runtime/open`, {
+      method: "POST", headers: { "content-type": "application/json", origin: "https://evil.example" },
+      body: JSON.stringify({ reason: "project-open" })
+    });
+    assert.equal(foreignPage.status, 403, await foreignPage.clone().text());
+    assert.equal((await foreignPage.json()).errors[0].code, "studio_local_request_required");
+    // The backend's own port lets in only what carries this start's access key, which only the preview's proxy sends.
+    const backend = /Vibe64 development backend: (\S+)/u.exec(logs)?.[1];
+    assert.ok(backend, logs);
+    const withoutKey = await fetch(`${backend}/api/vibe64/accounts/ai-connections`);
+    assert.equal(withoutKey.status, 403);
+    assert.equal((await withoutKey.json()).errors[0].code, "vibe64_local_access_required");
     const aiState = await aiAccounts.json();
     assert.equal(aiState.ok, true);
     assert.deepEqual(aiState.connections, [], "Vibe64 includes no AI connection of its own");

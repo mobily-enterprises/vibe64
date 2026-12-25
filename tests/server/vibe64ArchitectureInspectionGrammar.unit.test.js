@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -101,6 +101,38 @@ test("a Preview locator file is a regular file of at most 64 KiB inside the sour
 
     await rejects("../outside.js", /Preview locator must be a canonical project-relative path\./u);
     await rejects("src/locator.mjs", /Preview locator must name a \.js file\./u);
+  });
+});
+
+// 24 Dec 2026, security pass: the locator's size was taken, then the file read to its end, so one the session grew in
+// between was read whole, however large. Here the size taken says the file is small, as it was a moment before.
+test("a Preview locator grown after its size was taken is refused, read no further than one byte past the limit", async () => {
+  await withSource(async ({ sourceRoot }) => {
+    await writeFile(path.join(sourceRoot, "grown.js"), "x".repeat(4 * ARCHITECTURE_PREVIEW_LOCATOR_MAX_BYTES));
+    const probe = await open(path.join(sourceRoot, "grown.js"));
+    const FileHandle = Object.getPrototypeOf(probe);
+    await probe.close();
+    const { stat, read, readFile } = FileHandle;
+    let bytesRead = 0;
+    FileHandle.stat = async function smallStat(...args) {
+      return Object.assign(await stat.apply(this, args), { size: 16 });
+    };
+    FileHandle.read = async function countedRead(...args) {
+      const result = await read.apply(this, args);
+      bytesRead += result.bytesRead;
+      return result;
+    };
+    FileHandle.readFile = async function countedReadFile(...args) {
+      const result = await readFile.apply(this, args);
+      bytesRead += Buffer.byteLength(result);
+      return result;
+    };
+    try {
+      await rejectsLocator(sourceRoot)("grown.js", /must be at most 65536 bytes/u);
+    } finally {
+      Object.assign(FileHandle, { stat, read, readFile });
+    }
+    assert.ok(bytesRead <= ARCHITECTURE_PREVIEW_LOCATOR_MAX_BYTES + 1, `read ${bytesRead} bytes`);
   });
 });
 

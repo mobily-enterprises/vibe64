@@ -212,7 +212,7 @@ function previewIdentityCommandRunnerForLaunchTerminal({
   if (!previewAuthIdentityAvailable(previewAuth || {})) {
     return null;
   }
-  const runner = (runtimeConfigEnv) => createPreviewIdentityCommandRunner({
+  const runner = (runtimeConfigEnv, envSecretKeys) => createPreviewIdentityCommandRunner({
     allowedRoots: [
       context.sessionSourceRoot,
       capability.sourceRoot
@@ -222,6 +222,7 @@ function previewIdentityCommandRunnerForLaunchTerminal({
       ...previewAuth,
       previewIdentity: capability
     }),
+    envSecretKeys,
     project: launchExecutionProject(context, {
       runtimeConfigEnv
     }),
@@ -242,13 +243,14 @@ function previewIdentityCommandRunnerForLaunchTerminal({
   // On a test-data target the command's own process gets the target's test database in every name the Stack's
   // databases bind, as the target's browser suite does (browserSuiteDatabaseEnvironment.js), so a command that opens
   // the database itself never reaches the development one through the app's generated .env.
+  // A failed command's message hides the Env's values marked secret, whatever their names; they are read only then.
+  const envInput = { sessionId: terminal.metadata.sessionId, target: "preview" };
+  const envSecretKeys = () => context.project.runInProjectContext(context.projectSlug, () => (
+    context.project.projectEnvironmentSecretKeys(envInput)
+  ));
   return async (selection) => runner(await context.project.runInProjectContext(context.projectSlug, () => (
-    context.project.projectInspectionEnvironment({
-      browserSuiteData: "test",
-      sessionId: terminal.metadata.sessionId,
-      target: "preview"
-    })
-  )))(selection);
+    context.project.projectInspectionEnvironment({ ...envInput, browserSuiteData: "test" })
+  )), envSecretKeys)(selection);
 }
 
 export {

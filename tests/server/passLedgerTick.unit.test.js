@@ -65,7 +65,7 @@ test("a tick asks coverage only about the named unticked files, once, and append
   assert.deepEqual(result.ticked, ["src/a.js", "src/ranged.js"]);
   assert.deepEqual(result.stillUnread, { count: 2, paths: ["src/b.js", "src/short.js"] });
   assert.deepEqual([result.alreadyRead, result.leftOut, result.notListed], [["src/c.js"], ["package-lock.json"], ["src/elsewhere.js"]]);
-  assert.deepEqual(result.counts, { read: 3, unread: 3, leftOut: 1, total: 7 });
+  assert.deepEqual(result.counts, { read: 3, unread: 3, leftOut: 1, waiting: 0, total: 7 });
   // The earlier tick, then one line per newly read file, with the read's time, agent and transcript.
   assert.deepEqual((await f.ticksText()).split("\n").filter(Boolean), [
     `src/c.js\t${at(1)}\tmain\tmain.jsonl`,
@@ -96,7 +96,7 @@ test("a tick with no files sweeps every unread line in batches of 300, and the l
   assert.ok(!f.queries.some((query) => query.files.includes(files[1]) || query.files.includes("src/skip.png")));
   assert.equal(result.ticked.length, read.length);
   assert.equal((await f.ticksText()).split("\n").filter(Boolean).length, read.length + 1);
-  assert.deepEqual(result.counts, { read: read.length + 1, unread: 700 - read.length - 1, leftOut: 1, total: 701 });
+  assert.deepEqual(result.counts, { read: read.length + 1, unread: 700 - read.length - 1, leftOut: 1, waiting: 0, total: 701 });
   assert.equal(result.stillUnread.count, 700 - read.length - 1);
   assert.equal(result.stillUnread.paths.length, 50);
 });
@@ -107,7 +107,7 @@ test("status counts come from the ledger alone, with up to 50 unread paths", asy
   await appendPassTicks(f.planFolder, "review", files.slice(0, 20).map((file) => ({ path: file, at: at(4), agent: "main" })));
   const status = await passStatus(f.context, {});
   assert.deepEqual({ ...status, unread: status.unread.length }, {
-    pass: "review", request: RUN.request, run: "first", start: START, counts: { read: 20, unread: 100, leftOut: 1, total: 121 }, unread: 50
+    pass: "review", request: RUN.request, run: "first", start: START, counts: { read: 20, unread: 100, leftOut: 1, waiting: 0, total: 121 }, unread: 50, waiting: []
   });
   assert.deepEqual(status.unread.slice(0, 2), ["src/s020.js", "src/s021.js"]);
   await assert.rejects(passStatus(f.context, { pass: "speed" }), { code: "vibe64_pass_ledger_missing" });
@@ -122,7 +122,7 @@ test("add appends an unticked line for each existing file not listed yet, and na
     files: ["src/new.js", "src/a.js", "src/missing.js", "src/folder", "src/new.js"], by: "the person", sourceRoot: f.sourceRoot
   });
   assert.deepEqual(result, { pass: "review", added: ["src/new.js"], listed: ["src/a.js"], missing: ["src/missing.js", "src/folder"],
-    counts: { read: 0, unread: 2, leftOut: 0, total: 2 } });
+    counts: { read: 0, unread: 2, leftOut: 0, waiting: 0, total: 2 } });
   assert.equal(await f.ledgerText(), "src/a.js\tunread\t\nsrc/new.js\tunread\tadded by the person\n");
   const ledger = await readPassLedger(f.planFolder, "review");
   assert.deepEqual(ledger.unreadPaths, ["src/a.js", "src/new.js"]);
@@ -146,22 +146,42 @@ test("add puts a left-out file back on the ledger, unread, and never a file reac
   // The start said it left dist/app.js out, and the person wants it read after all.
   const result = await addToPass(f.context, { files: ["dist/app.js", "linked/secret.txt", "empty.js"], by: "the person", sourceRoot: f.sourceRoot });
   assert.deepEqual(result, { pass: "review", added: ["dist/app.js"], listed: [], missing: ["linked/secret.txt", "empty.js"],
-    counts: { read: 0, unread: 2, leftOut: 0, total: 2 } });
+    counts: { read: 0, unread: 2, leftOut: 0, waiting: 0, total: 2 } });
   assert.deepEqual((await readPassLedger(f.planFolder, "review")).files.get("dist/app.js"),
     { state: "unread", info: "added by the person", tick: null });
 });
 
-test("leave-out appends a left-out line with the reason and who left it out, for listed unread files only", async (t) => {
+test("leave-out appends a left-out line with the reason and who left it out, for listed unread files only, waiting for the person", async (t) => {
   const f = await fixture(t, [{ path: "src/a.js" }, { path: "src/b.js" }, { path: "data/seed.json" }]);
   await appendPassTicks(f.planFolder, "review", [{ path: "src/a.js", at: at(1), agent: "main" }]);
   const result = await leaveOutOfPass(f.context, { files: ["data/seed.json", "src/a.js", "src/other.js"], reason: "seed data", by: "the person" });
   assert.deepEqual(result, { pass: "review", leftOut: ["data/seed.json"], read: ["src/a.js"], alreadyLeftOut: [], notListed: ["src/other.js"],
-    counts: { read: 1, unread: 1, leftOut: 1, total: 3 } });
+    counts: { read: 1, unread: 1, leftOut: 0, waiting: 1, total: 3 } });
   const again = await leaveOutOfPass(f.context, { files: ["data/seed.json"], reason: "still seed data", by: "the AI" });
   assert.deepEqual([again.leftOut, again.alreadyLeftOut], [[], ["data/seed.json"]]);
   assert.match(await f.ledgerText(), /\ndata\/seed\.json\tleft-out\tseed data \(the person\)\n$/u);
   assert.deepEqual((await readPassLedger(f.planFolder, "review")).files.get("data/seed.json"), { state: "left-out", info: "seed data (the person)", tick: null });
   await assert.rejects(leaveOutOfPass(f.context, { files: ["src/b.js"], reason: " ", by: "the AI" }), { code: "vibe64_pass_command_reason_required" });
+});
+
+// 24 Dec 2026, security pass: the command line is the AI's, and `--person` wrote "(the person)" on the ledger the
+// person reads, so the AI could close a pass over unread files in the person's name. Its changes are the AI's, with
+// --person saying it acted at the person's word, and nothing it sends records one as the person's own.
+test("vibe64-helper pass never records the AI's change as the person's, --person or not", async (t) => {
+  const f = await fixture(t, [{ path: "src/a.js" }, { path: "src/b.js" }, { path: "src/c.js" }]);
+  await writeFile(path.join(f.sourceRoot, "added.md"), "# Added\n");
+  const command = createAgentPassCommand({
+    runInSessionProject: (_sessionId, operation) => operation({ store: f.store, sourceRoot: f.sourceRoot }),
+    coverageFor: async () => f.coverage,
+    ledgerChanged: () => {}
+  });
+  await command("session-1", { args: ["leave-out", "--person", "--reason", "not needed", "src/a.js"] });
+  await command("session-1", { args: ["leave-out", "--reason", "not needed (the person)", "--person", "src/b.js"] });
+  await command("session-1", { args: ["add", "--person", "added.md"] });
+  const ledger = await readPassLedger(f.planFolder, "review");
+  assert.deepEqual([ledger.files.get("src/a.js").info, ledger.files.get("src/b.js").info, ledger.files.get("added.md").info],
+    ["not needed (the AI, at the person's word)", "not needed (the person) (the AI, at the person's word)", "added by the AI, at the person's word"]);
+  assert.doesNotMatch(await f.ledgerText(), /\(the person\)\n|added by the person\n/u);
 });
 
 test("vibe64-helper pass runs through the session control: status never reaches coverage, refusals name the usage", async (t) => {
@@ -187,8 +207,13 @@ test("vibe64-helper pass runs through the session control: status never reaches 
   const added = await command("session-1", { args: ["add", "--person", "added.md"] });
   assert.match(added.text, /^The review pass: read 1 of 3, unread 2\.\nAdded: added\.md$/u);
   const left = await command("session-1", { args: ["leave-out", "src/b.js", "--reason", "vendored"] });
-  assert.match(left.text, /^The review pass: read 1 of 2, unread 1, left out 1\.\nLeft out: src\/b\.js$/u);
-  assert.match(await f.ledgerText(), /\tadded by the person\nsrc\/b\.js\tleft-out\tvendored \(the AI\)\n$/u);
+  // A file the AI leaves out waits for the person, and the answer tells the AI to say so (the owner's decision 34).
+  assert.equal(left.text, "The review pass: read 1 of 2, unread 1, left out by the AI and waiting for the person 1.\n" +
+    "Left out, waiting for the person: src/b.js\n" +
+    "These wait for the person: the pass can't complete until they Leave out or Add each in the chat's Passes. Tell them.");
+  const waiting = await command("session-1", { args: ["status"] });
+  assert.match(waiting.text, /\nWaiting for the person: src\/b\.js\nThese wait for the person: /u);
+  assert.match(await f.ledgerText(), /\tadded by the AI, at the person's word\nsrc\/b\.js\tleft-out\tvendored \(the AI\)\n$/u);
   for (const [args, code] of [[["frobnicate"], "vibe64_pass_command_operation_invalid"], [["leave-out", "src/b.js"], "vibe64_pass_command_reason_required"],
     [["add"], "vibe64_pass_command_files_required"], [["status", "src/a.js"], "vibe64_pass_command_files_unread"],
     [["tick", "--verbose"], "vibe64_pass_command_option_unknown"], [["tick", "--pass"], "vibe64_pass_command_option_value_missing"]]) {

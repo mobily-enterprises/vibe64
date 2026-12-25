@@ -15,6 +15,7 @@ import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { execFileCommand } from "../../packages/vibe64-execution/src/server/engines/commandSpawner.js";
 import {
   forgetVibe64Execution,
+  forgetVibe64SessionExecutions,
   installVibe64ManagedExecutionProvider,
   noteVibe64SessionExecution,
   noteVibe64SharedExecution,
@@ -409,6 +410,28 @@ test("an execution noted for a session serves that session alone, a shared one s
   forgetVibe64Execution(shared);
   assert.equal(vibe64ExecutionServesSession(own, "session-a"), false);
   assert.equal(vibe64ExecutionServesSession(shared, "session-a"), false);
+});
+
+// 24 Dec 2026 (security pass): executions were noted by session id alone, and one editor serves every project, whose
+// session ids (start times) are unique only within it. A unit of project B's session "same-second" passed the caller
+// check of project A's session "same-second"'s controls, and acted in A as A's requester with A's copied tokens; and
+// either session's close forgot the other's executions.
+test("an execution serves its own project's session alone, never another project's session of the same id, and a close forgets its own project's", (t) => {
+  const inA = "c7a1e0b2-0000-4000-8000-000000000011";
+  const inB = "c7a1e0b2-0000-4000-8000-000000000012";
+  t.after(() => { forgetVibe64Execution(inA); forgetVibe64Execution(inB); });
+  noteVibe64SessionExecution({ id: inA, projectSlug: "project-a", sessionId: "same-second" });
+  noteVibe64SessionExecution({ id: inB, projectSlug: "project-b", sessionId: "same-second" });
+  assert.equal(vibe64ExecutionServesSession(inA, "same-second", "project-a"), true);
+  assert.equal(vibe64ExecutionServesSession(inB, "same-second", "project-b"), true);
+  assert.equal(vibe64ExecutionServesSession(inB, "same-second", "project-a"), false, "B's unit is refused on A's control");
+  assert.equal(vibe64ExecutionServesSession(inA, "same-second", "project-b"), false, "A's unit is refused on B's control");
+  assert.equal(vibe64ExecutionServesSession(inB, "same-second"), false, "a control that names no project admits no project's unit");
+  forgetVibe64SessionExecutions("same-second", "project-a");
+  assert.equal(vibe64ExecutionServesSession(inA, "same-second", "project-a"), false);
+  assert.equal(vibe64ExecutionServesSession(inB, "same-second", "project-b"), true, "B's session keeps its executions");
+  forgetVibe64SessionExecutions("same-second");
+  assert.equal(vibe64ExecutionServesSession(inB, "same-second", "project-b"), false, "a close that knows no project forgets every one of that id");
 });
 
 test("a cgroup's execution id is read from its 0:: line's first .service unit, when that unit is a Vibe64 execution's", () => {

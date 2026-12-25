@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
+import { projectSessionKey } from "@local/vibe64-core/server/projectRequestContext";
 import { outsideSessionLocks } from "@local/vibe64-runtime/server/sessionStoreLocks";
 import {
   INTERRUPTION_CAUSE,
@@ -137,6 +138,8 @@ function createAiTaskRunner({
   writeBusyRetryMs = 2_000,
   waitingRecheckMs = 30_000
 }) {
+  // A session's drive and wake timer, by project and session (projectSessionKey): one editor serves every project,
+  // and a session id is unique only within its project. A drive and its timers run in the project context they began in.
   const drives = new Map();
   const timers = new Map();
   // Each running check's stop, by task: Cancel aborts it.
@@ -225,13 +228,14 @@ function createAiTaskRunner({
   }
 
   function wakeLater(sessionId, delayMs) {
-    if (closed || timers.has(sessionId)) return;
+    const key = projectSessionKey(sessionId);
+    if (closed || timers.has(key)) return;
     const timer = setTimeout(() => {
-      timers.delete(sessionId);
+      timers.delete(key);
       void wake(sessionId);
     }, delayMs);
     timer.unref();
-    timers.set(sessionId, timer);
+    timers.set(key, timer);
   }
 
   async function send(sessionId, record, drive) {
@@ -357,7 +361,7 @@ function createAiTaskRunner({
     return settleTurn(sessionId, record, drive);
   }
 
-  async function run(sessionId, drive) {
+  async function run(sessionId, key, drive) {
     try {
       while (drive.again && !closed) {
         drive.again = false;
@@ -369,7 +373,7 @@ function createAiTaskRunner({
         }
       }
     } finally {
-      drives.delete(sessionId);
+      drives.delete(key);
     }
   }
 
@@ -381,14 +385,15 @@ function createAiTaskRunner({
    */
   function wake(sessionId) {
     if (closed) return Promise.resolve();
-    const running = drives.get(sessionId);
+    const key = projectSessionKey(sessionId);
+    const running = drives.get(key);
     if (running) {
       running.again = true;
       return running.finished;
     }
     const drive = { again: true, finished: Promise.resolve() };
-    drives.set(sessionId, drive);
-    drive.finished = outsideSessionLocks(() => run(sessionId, drive)).catch((error) => {
+    drives.set(key, drive);
+    drive.finished = outsideSessionLocks(() => run(sessionId, key, drive)).catch((error) => {
       warn(sessionId, "resume_failed", error, "An AI task could not continue; the next turn or read tries again.");
     });
     return drive.finished;

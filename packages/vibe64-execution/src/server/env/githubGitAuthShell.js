@@ -10,6 +10,11 @@ function githubGitAuthScript() {
     "      ;;",
     "  esac;",
     "};",
+    "vibe64_remove_github_git_askpass() {",
+    "  if [ -n \"${VIBE64_GIT_ASKPASS_DIR:-}\" ]; then",
+    "    rm -rf -- \"$VIBE64_GIT_ASKPASS_DIR\";",
+    "  fi;",
+    "};",
     "vibe64_enable_github_git_auth_for_url() {",
     "  VIBE64_GIT_AUTH_REMOTE_URL=\"$1\";",
     "  if ! vibe64_git_remote_url_is_github \"$VIBE64_GIT_AUTH_REMOTE_URL\"; then",
@@ -28,7 +33,12 @@ function githubGitAuthScript() {
     "    return 1;",
     "  fi;",
     "  export VIBE64_GIT_AUTH_TOKEN;",
-    "  VIBE64_GIT_ASKPASS=\"${TMPDIR:-/tmp}/vibe64-git-askpass-$$\";",
+    // A folder of its own that mktemp makes, unguessable and private, so nothing planted ahead at a known name (a link,
+    // or a file another account can write) is written through or run; removed when the script exits. A caller that
+    // sets its own EXIT trap afterwards calls vibe64_remove_github_git_askpass in it.
+    "  VIBE64_GIT_ASKPASS_DIR=\"$(mktemp -d \"${TMPDIR:-/tmp}/vibe64-git-askpass.XXXXXX\")\" || return 1;",
+    "  trap vibe64_remove_github_git_askpass EXIT;",
+    "  VIBE64_GIT_ASKPASS=\"$VIBE64_GIT_ASKPASS_DIR/askpass\";",
     "  printf '%s\\n' '#!/bin/sh' 'case \"$1\" in' '*Username*) printf \"%s\\\\n\" \"x-access-token\" ;;' '*) printf \"%s\\\\n\" \"$VIBE64_GIT_AUTH_TOKEN\" ;;' 'esac' > \"$VIBE64_GIT_ASKPASS\" || return 1;",
     // Each step returns its failure: called from if or ||, set -e stops nothing inside the function, which returned 0
     // with GIT_ASKPASS naming no helper.

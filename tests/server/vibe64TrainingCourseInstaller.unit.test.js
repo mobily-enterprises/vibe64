@@ -249,7 +249,7 @@ test("a concurrent catalogue change is retried once against a fresh revision", a
   assert.equal(always, 2);
 });
 
-test("catalogue actions require a signed-in user and report install results", async (t) => {
+test("catalogue actions require a signed-in user, install only for the owner and report install results", async (t) => {
   const f = await fixture(t);
   const auth = { user: null };
   const actions = createActionCatalogue({ policy: createVibe64ActionPolicy({ localhostCheckBypassed: false }) });
@@ -262,10 +262,16 @@ test("catalogue actions require a signed-in user and report install results", as
   await assert.rejects(execute("course.install", { courseId: "first-course", release: "0.1.0" }), { code: "vibe64_auth_required" });
   assert.deepEqual((await f.catalogue.readCatalogue()).courses, []);
   auth.user = { uid: 42, username: "member", role: "member" };
-  await assert.rejects(execute("course.install", { courseId: "first-course", release: "0.1.0", repository: "evil/learn-x" }), { code: "ACTION_VALIDATION_FAILED" });
   const listed = await execute("available.list");
   assert.equal(listed.ok, true);
+  assert.equal(listed.canInstall, false, "a member browses the catalogue but may not install from it");
   assert.equal(listed.courses[0].installed, "not-installed");
+  // Installs, enables and updates fill the server's shared course places: only the owner's.
+  await assert.rejects(execute("course.install", { courseId: "first-course", release: "0.1.0" }), { code: "vibe64_owner_required", statusCode: 403 });
+  assert.deepEqual((await f.catalogue.readCatalogue()).courses, [], "a member's install changed nothing");
+  auth.user = { uid: 1, username: "owner", role: "owner" };
+  assert.equal((await execute("available.list")).canInstall, true);
+  await assert.rejects(execute("course.install", { courseId: "first-course", release: "0.1.0", repository: "evil/learn-x" }), { code: "ACTION_VALIDATION_FAILED" });
   const installed = await execute("course.install", { courseId: "first-course", release: "0.1.0" });
   assert.deepEqual({ ...installed, catalogueCommit: undefined }, { ok: true, available: true, changed: true, catalogueCommit: undefined, retired: [], revision: 1,
     course: { courseId: "first-course", release: "0.1.0", title: "First course", status: "released", enabled: true } });

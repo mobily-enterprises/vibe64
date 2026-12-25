@@ -2,8 +2,8 @@
 # Proves Vibe64's gradle treatment with real Gradle, offline: the init script Vibe64 writes into the
 # session's own Gradle user home makes the consumer a composite that builds the connected checkout
 # from source in every ordinary Gradle command of the session (Vibe64 gives each one that home as
-# GRADLE_USER_HOME; no flag), the person's gradle.properties still applies there, the shared
-# read-only dependency cache is a lock-free copy of the default home's, no tracked file changes, the
+# GRADLE_USER_HOME; no flag), the person's gradle.properties still applies there, nothing the default
+# home downloaded reaches the session's Gradle, no tracked file changes, the
 # proof fails when the wiring is removed or the checkout's module does not match, and on Save a
 # version the build's repository publishes moves into the build script while an unpublished one does not.
 #
@@ -18,7 +18,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ADAPTER="$HERE/../vibe64-adapter.mjs"
-GRADLE_ENV="$HERE/../../../packages/vibe64-execution/src/server/env/connectedGradleEnv.js"
+GRADLE_ENV="$HERE/../../../packages/vibe64-execution/src/server/env/sessionGradleEnv.js"
 if [[ -n "${PROOF_CACHE_DIR:-}" ]]; then
   CACHE="$PROOF_CACHE_DIR"; OWN_CACHE=""
 else
@@ -39,14 +39,14 @@ INIT=$SESSION_HOME/init.d/vibe64-connected.init.gradle.kts
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/connected-gradle-proof.XXXXXX")"
 cleanup() { rm -rf "$WORK"; [[ -z "$OWN_CACHE" ]] || rm -rf "$OWN_CACHE"; }
 trap cleanup EXIT
-# The shared read-only dependency cache follows the login's cache folder: this proof's own.
+# Where an earlier Vibe64 kept its read-only dependency caches follows the login's cache folder: this proof's own.
 export XDG_CACHE_HOME="$WORK/xdg-cache"
 
 step() { printf '\n== %s\n' "$*"; }
 fail() { printf 'PROVE FAIL: %s\n' "$*" >&2; exit 1; }
 connected() { node "$ADAPTER" "$@" .development/connected.json; }
-# What Vibe64 adds to every command of the session (vibe64-execution's connectedGradleEnv), one NAME=value a line.
-session_env() { node --input-type=module -e "const { connectedGradleEnv } = await import('$GRADLE_ENV'); for (const [k, v] of Object.entries(connectedGradleEnv(process.cwd()))) console.log(k + '=' + v);"; }
+# What Vibe64 adds to every command of the session (vibe64-execution's sessionGradleEnv), one NAME=value a line.
+session_env() { node --input-type=module -e "const { sessionGradleEnv } = await import('$GRADLE_ENV'); for (const [k, v] of Object.entries(sessionGradleEnv(process.cwd()))) console.log(k + '=' + v);"; }
 # An ordinary Gradle command of the session: no flag, only the environment Vibe64 gives it.
 # The environment is read first, so its failure fails the command: read as < <( ), it was no environment at all.
 session_gradle() {
@@ -93,7 +93,7 @@ cat > "$APP/.development/connected.json" <<JSON
 ]}
 JSON
 
-step "the default home downloads a module from a remote repository (localhost), which the shared read-only cache will hold"
+step "the default home downloads a module from a remote repository (localhost), which no session's Gradle will read"
 # A tiny Maven repository served over HTTP stands in for a remote one: Gradle caches what it downloads
 # from it in the default home's caches/modules-2, as from Maven Central.
 REPO="$WORK/http-repo"; mkdir -p "$REPO/com/example/extra/1.0.0"
@@ -138,22 +138,19 @@ cat "$INIT"
 step "proof"
 connected proof
 
-step "the session's commands get its Gradle home, with the person's settings and the shared read-only cache"
+step "the session's commands get its Gradle home, with the person's settings and nothing the default home downloaded"
 session_env | tee "$WORK/session.env"
 grep -qx "GRADLE_USER_HOME=$APP/$SESSION_HOME" "$WORK/session.env" || fail "a session command does not get the session's Gradle home"
-RO="$(sed -n 's/^GRADLE_RO_DEP_CACHE=//p' "$WORK/session.env")"
-[[ -n "$RO" && -d "$RO/modules-2/files-2.1" ]] || fail "a session command does not get the shared read-only cache"
-# Each read is assigned before it is tested, so a find or node that fails stops the proof: inside [[ ]] it was empty, a pass.
-held="$(find -L "$RO/modules-2" \( -name '*.lock' -o -name gc.properties \) -print -quit)"
-[[ -z "$held" ]] || fail "the read-only cache carries locks or cleanup state"
+! grep -q '^GRADLE_RO_DEP_CACHE=' "$WORK/session.env" || fail "a session command gets a read-only cache filled from the default home"
 [[ "$(readlink "$SESSION_HOME/gradle.properties")" == "$GRADLE_USER_HOME/gradle.properties" ]] || fail "the default home's gradle.properties is not linked"
+# Each read is assigned before it is tested, so a node that fails stops the proof: inside [[ ]] it was empty, a pass.
 outside="$(cd "$WORK" && session_env)"
 [[ -z "$outside" ]] || fail "a command outside the session got its Gradle home"
-# The repository is gone and Gradle is offline: the session's Gradle finds the module only in the shared cache.
-out="$(session_gradle -p "$WORK/seeder" -Prepo="http://127.0.0.1:$PORT/" resolveExtra)"
-grep -qx "EXTRA extra-1.0.0.jar" <<<"$out" || fail "a session command did not read the module from the shared read-only cache"
-downloaded="$(find "$SESSION_HOME" -path '*files-2.1/com.example/extra*' -print -quit)"
-[[ -z "$downloaded" ]] || fail "the session downloaded the module again"
+# The repository is gone and Gradle is offline: the module is only in the default home, which every session can
+# write, so the session's Gradle does not find it.
+if session_gradle -p "$WORK/seeder" -Prepo="http://127.0.0.1:$PORT/" resolveExtra > "$WORK/extra.out" 2>&1; then
+  cat "$WORK/extra.out"; fail "a session command read a module the default home downloaded"
+fi
 
 step "run the app with the ordinary gradle command, as a session command"
 out="$(session_gradle run)"

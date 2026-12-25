@@ -3,6 +3,7 @@ import { lstat, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { VIBE64_UPLOAD_MAX_LABEL } from "@local/vibe64-core/shared";
+import { actsAsWorkspaceOwner } from "@local/vibe64-core/server/actionContext";
 import { isMissingPathError } from "@local/vibe64-core/server/core";
 import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
@@ -275,7 +276,7 @@ function createFileArea(project, { repoChanged }) {
       if (!requestContext) {
         throw sourceEditorError("Files require a project request.", "vibe64_files_access_required", {}, 403);
       }
-      const owner = !requestContext.vibe64User || requestContext.vibe64User.role === "owner";
+      const owner = actsAsWorkspaceOwner(requestContext.vibe64User);
       const sessionId = toText(input.sessionId);
       const runtime = await project.createRuntime({ sessionId });
       if (operation === "areas") {

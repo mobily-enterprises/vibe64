@@ -1,4 +1,5 @@
-import { lstat } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
+import path from "node:path";
 import { DatabaseSync, constants } from "node:sqlite";
 import { closeInheritedDescriptors } from "@local/vibe64-execution/server/inheritedDescriptors";
 
@@ -19,12 +20,30 @@ process.on("disconnect", () => {
   process.exit(0);
 });
 
-process.on("message", async ({ id, operation, filename, readOnly, sql, bindings = [], resultSet = false }) => {
+// The file a connection opens. It is an existing regular file, never a symbolic link, and when roots are given (a file
+// the session chose) both its path and its real path lie inside one of them, so neither "..", an absolute path nor a
+// linked folder reaches a file outside them; the real path is what opens.
+function within(roots, filename) {
+  return roots.some((root) => {
+    const relative = path.relative(root, filename);
+    return relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  });
+}
+
+async function databaseFile(filename, roots = []) {
+  const outside = () => Object.assign(new Error("SQLite database must be a file inside the session."), { code: "SQLITE_OUTSIDE_ROOTS" });
+  if (roots.length && !within(roots.map((root) => path.resolve(root)), path.resolve(filename))) throw outside();
+  if (!(await lstat(filename)).isFile()) throw new Error("SQLite database must be an existing regular file.");
+  const real = await realpath(filename);
+  if (roots.length && !within(await Promise.all(roots.map((root) => realpath(root))), real)) throw outside();
+  return real;
+}
+
+process.on("message", async ({ id, operation, filename, readOnly, roots, sql, bindings = [], resultSet = false }) => {
   try {
     let result;
     if (operation === "open") {
-      if (!(await lstat(filename)).isFile()) throw new Error("SQLite database must be an existing regular file.");
-      database = new DatabaseSync(filename, { readOnly, allowExtension: false, timeout: 5_000 });
+      database = new DatabaseSync(await databaseFile(filename, roots), { readOnly, allowExtension: false, timeout: 5_000 });
       database.exec("PRAGMA foreign_keys = ON");
       database.limits.length = 4 * 1024 * 1024;
       database.limits.sqlLength = 512 * 1024;

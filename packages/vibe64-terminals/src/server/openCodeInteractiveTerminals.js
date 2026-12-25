@@ -5,6 +5,7 @@ import {
 import { opencodeTerminalNamespace, vibe64Result } from "./terminalShared.js";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+import { terminalInputGitActor } from "./sessionGitCommandActor.js";
 
 /** @typedef {import("./types.js").OpenCodeSharedRuntime} OpenCodeSharedRuntime */
 /** @typedef {import("./types.js").OpenCodeHostPreparation} OpenCodeHostPreparation */
@@ -97,15 +98,16 @@ function createOpenCodeInteractiveTerminals({
     if (input.trackGitActor) {
       const context = await contextFor(sessionId, options);
       const target = processes.get(context.key);
+      // Typed input is its person's instruction, so its Git and gh commands run as them, as a new turn's do; never as
+      // whoever last started a turn (sessionGitCommandActor.js, terminalInputGitActor).
       const actor = await recordGitActor({
         env,
-        overwrite: false,
+        ...terminalInputGitActor(options.vibe64User),
         reason: "opencode-terminal-input",
         runtime: context.runtime,
         session: context.session,
         sourceRoot: sessionSourcePath(context.session),
         threadId: target?.upstreamSessionId || storedUpstreamSessionId(context),
-        vibe64User: options.vibe64User || null,
         workdir: context.workdir
       });
       if (actor?.ok === false) {

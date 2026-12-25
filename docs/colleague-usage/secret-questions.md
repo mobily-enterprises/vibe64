@@ -54,11 +54,12 @@ renewed session asks again if it still needs one.
 
 ## What to know
 
-- The file is private to your workspace, not to this session: the workspace's
-  sessions are one another's, so the commands, Previews and agents of its other
-  sessions can read it too, while the services it runs (such as its database)
-  never see it. The value stays out of the chat, history, logs and Git. Give a
-  value here only if every session of the workspace may use it.
+- The file is private to you, not to this session: your own sessions are one
+  another's, so the commands, Previews and agents of the other sessions you
+  started in this workspace can read it too. Sessions other people started
+  never see it, nor do the services a session runs (such as its database). The
+  value stays out of the chat, history, logs and Git. Give a value here only if
+  every session of yours may use it.
 - If the AI ever prints the file, the value is in that AI's own transcript.
   Ask it not to, and change the value if it happened.
 

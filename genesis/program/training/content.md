@@ -303,8 +303,10 @@ each course's failure; a host chooses when to call it. The 16-release limit, cou
 before the older release is removed, fails closed before downloading. Installs are serialized in
 process and identical requests share one operation. Scratch directories are
 removed in `finally`; the managed exec helper admits Git only in exactly that
-one-level scratch shape. `available.list` and `course.install` are ordinary
-signed-in Training actions. A disabled release is refused for everyone
+one-level scratch shape. `available.list` is an ordinary signed-in Training
+action, which reports `canInstall` (the owner); `course.install` (install,
+enable and update) is `WORKSPACE_OWNER_OPERATION`, because each install fills
+one of the server's shared places. A disabled release is refused for everyone
 (`VIBE64_TRAINING_COURSE_DISABLED`); only the operator's `enable-course`
 re-enables it.
 

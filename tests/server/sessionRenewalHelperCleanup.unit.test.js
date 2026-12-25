@@ -6,6 +6,7 @@ import path from "node:path";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { createSessionPromptHintsService } from "../../packages/vibe64-terminals/src/server/sessionPromptHints.js";
 import { createService as createDatabaseService } from "../../packages/vibe64-database-tools/src/server/service.js";
+import { keepHelperExecution, keepHelperOwner, projectHelperExecutions } from "../../packages/vibe64-terminals/src/server/helperExecutions.js";
 
 for (const kind of ["hints", "database"]) {
   for (const retained of [false, true]) {
@@ -25,6 +26,10 @@ for (const kind of ["hints", "database"]) {
         selection: { engineId: "codex", modelId: "observed-model" } };
       if (retained) {
         await mkdir(helper.scope.workdir, { recursive: true });
+        // The editor kept the execution the helper's turn reported, which its cleanup alone stops.
+        await keepHelperExecution(projectHelperExecutions(runtime.stateRoot), helper.scope.id, helper.executionId);
+        // And the helper's owner, its conversation and AI, which its cleanup alone uses.
+        await keepHelperOwner(projectHelperExecutions(runtime.stateRoot), helper.scope.id, helper);
         await store.writeJsonArtifact(sessionId, artifact, helper);
       }
       await store.writeMetadataValue(sessionId, "renewal_id", "exact-renewal");

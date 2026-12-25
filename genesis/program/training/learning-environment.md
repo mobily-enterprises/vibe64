@@ -204,7 +204,8 @@ A change of viewer resets every part.
   which opens it.
 - Learn mode (server): Vibe64 has two modes, Develop and Learn, with the same
   screens. Learn mode is a saved per-learner flag
-  (`<sys>/training/users/<key>/learning-mode.json`, `{on}`), separate from any
+  (`<sys>/editor-private/training/learners/<key>/learning-mode.json`, `{on}`,
+  in the editor's private state, which no session reads or writes), separate from any
   lesson; absent means Develop. The current lesson is the one in progress (the
   learner's active attempt), so it is derived, not stored.
   `learning-mode.read` and `learningMode` in `learning.read` expose
@@ -356,7 +357,11 @@ which reopens `Vibe64LearningFinished`. That screen finishes the attempt with
 with Colleague's current-step dialog. A passed choice
 question is not compared again (the server keeps the pass), so the reader says
 so and disables **Check answer**. Links in lesson Markdown to another origin open
-in a new tab (`openLessonLink`), keeping the app and L open.
+in a new tab (`openLessonLink`), keeping the app and L open. Lesson text and
+teacher notes show no image: a Markdown image becomes its alt text, and the
+shared sanitizer runs without `img` for them (`GithubMarkdown`'s
+`images: false`), so raw `<img>` HTML, which an AI writing teacher notes could
+aim anywhere, loads nothing (`tests/client/learningMarkdownImages.vitest.js`).
 
 Evidence: `tests/server/vibe64TrainingLearningSpace.unit.test.js`,
 `tests/server/vibe64TrainingLearningMode.unit.test.js`,

@@ -5,18 +5,23 @@ import { writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { isMissingPathError } from "@local/vibe64-core/server/core";
 import { currentProjectScopeKey } from "@local/vibe64-core/server/projectRequestContext";
 
-import {
-  sourceEditorAgentOperationOptions,
-  sourceEditorExecutionProfileRequest,
-  sourceEditorExecutionProfileSnapshot
-} from "./explanationProfile.js";
+import { sourceEditorExecutionProfileSnapshot } from "./explanationProfile.js";
 import { positiveInteger, SOURCE_EDITOR_EXPLANATION_PROMPT_VERSION, sourceEditorExplanationMessageId } from "./explanationText.js";
-import { isRecord, toText } from "@jskit-ai/kernel/shared/support/normalize";
+import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { normalizeSourceEditorRelativePath, sourceEditorError, sourceEditorLanguageForPath } from "./sourceFiles.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
+import {
+  forgetHelperExecution,
+  keepHelperExecution,
+  keepHelperOwner,
+  keptHelperOwner,
+  projectHelperExecutions,
+  provenHelperExecution
+} from "@local/vibe64-terminals/server/helperExecutions";
 
 /** @typedef {import("@local/vibe64-terminals/server/types").TerminalsService} TerminalsService */
 /** @typedef {Map<string, object>} SourceEditorExplanationChats - each explanation in memory, by project, session and explanation id */
+/** @typedef {Map<string, string>} SourceEditorExplanationOwners - the identity of each explanation's owner, by the same key */
 
 // Saved source explanations and their cleanup ledger: the record each
 // explanation keeps, normalization, and the helper threads still to delete.
@@ -37,6 +42,95 @@ function normalizeSourceEditorExplanationId(value = "") {
 
 function sourceEditorExplanationMemoryKey(context = {}, explanationId = "") {
   return `${currentProjectScopeKey()}\0${toText(context.sessionId)}:${normalizeSourceEditorExplanationId(explanationId)}`;
+}
+
+function sourceEditorExplanationNotFound(explanationId = "") {
+  return sourceEditorError("Source explanation was not found.", "vibe64_source_explanation_not_found", {
+    explanationId
+  }, 404);
+}
+
+// An explanation belongs to the person who started it, decided from the signed-in person
+// (`context.agentAccountIdentity`), never from the ids the browser sends. Its owner is kept in
+// memory while it lives (`explanationOwners`, by its memory key) and on its helper in the cleanup
+// ledger, which outlives a restart. A person's request sees and changes only their own
+// explanations; only closing the session (`context.allExplanations`) reaches every one.
+function sourceEditorExplanationOwnedBy(context = {}, owner = "") {
+  return context.allExplanations === true || toText(owner) === toText(context.agentAccountIdentity);
+}
+
+function sourceEditorCleanupRecordOwner(record = {}) {
+  return toText(record.helper?.actorIdentity);
+}
+
+/**
+ * Refuses, as not found, an explanation that another person owns, then records the caller as the
+ * owner of the explanation it starts or continues.
+ * @param {object} context
+ * @param {string} explanationId
+ * @param {object} stores
+ * @param {SourceEditorExplanationChats} stores.explanationChats
+ * @param {SourceEditorExplanationOwners} stores.explanationOwners
+ * @param {Map<string, object>} stores.explanationTurns
+ * @param {boolean} [stores.claim]
+ */
+async function requireSourceEditorExplanationOwner(context = {}, explanationId = "", {
+  claim = false,
+  explanationChats,
+  explanationOwners,
+  explanationTurns
+} = {}) {
+  const key = sourceEditorExplanationMemoryKey(context, explanationId);
+  const id = normalizeSourceEditorExplanationId(explanationId);
+  const ledgerRecord = (await readSourceEditorExplanationCleanupRecords(context)).find((record) => record.id === id);
+  if (explanationOwners.has(key) && !explanationChats.has(key) && !explanationTurns.has(key) && !ledgerRecord) {
+    explanationOwners.delete(key);
+  }
+  const owners = [
+    ...(explanationOwners.has(key) ? [explanationOwners.get(key)] : []),
+    ...(explanationTurns.has(key) ? [explanationTurns.get(key).actorIdentity] : []),
+    ...(ledgerRecord ? [sourceEditorCleanupRecordOwner(ledgerRecord)] : [])
+  ];
+  if (owners.some((owner) => !sourceEditorExplanationOwnedBy(context, owner))) {
+    throw sourceEditorExplanationNotFound(explanationId);
+  }
+  if (claim) {
+    explanationOwners.set(key, toText(context.agentAccountIdentity));
+  }
+}
+
+/**
+ * The caller's own explanation turns, for a cleanup that may stop only those.
+ * @param {object} context
+ * @param {Map<string, object>} explanationTurns
+ * @param {SourceEditorExplanationOwners} explanationOwners
+ */
+function ownedSourceEditorExplanationTurns(context = {}, explanationTurns, explanationOwners) {
+  return new Map([...explanationTurns].filter(([key, task]) => (
+    sourceEditorExplanationOwnedBy(context, task.actorIdentity) &&
+    (!explanationOwners.has(key) || sourceEditorExplanationOwnedBy(context, explanationOwners.get(key)))
+  )));
+}
+
+/**
+ * Forgets the owners of this session's explanations that are gone from memory and from the turns.
+ * @param {object} context
+ * @param {object} stores
+ * @param {SourceEditorExplanationChats} stores.explanationChats
+ * @param {SourceEditorExplanationOwners} stores.explanationOwners
+ * @param {Map<string, object>} stores.explanationTurns
+ */
+function forgetSourceEditorExplanationOwners(context = {}, {
+  explanationChats,
+  explanationOwners,
+  explanationTurns
+} = {}) {
+  const sessionPrefix = `${currentProjectScopeKey()}\0${toText(context.sessionId)}:`;
+  for (const key of [...explanationOwners.keys()]) {
+    if (key.startsWith(sessionPrefix) && !explanationChats.has(key) && !explanationTurns.has(key)) {
+      explanationOwners.delete(key);
+    }
+  }
 }
 
 function sourceEditorExplanationCleanupPath(context = {}) {
@@ -154,9 +248,16 @@ function mutateSourceEditorExplanationCleanupRecords(context = {}, transform = (
   const queued = previous
     .catch(() => null)
     .then(async () => {
-      const records = await readSourceEditorExplanationCleanupRecords(context);
+      // The caller sees and rewrites only its own records; every other person's stays as it is.
+      const allRecords = await readSourceEditorExplanationCleanupRecords(context);
+      const owned = (record) => sourceEditorExplanationOwnedBy(context, sourceEditorCleanupRecordOwner(record));
+      const records = allRecords.filter(owned);
       const nextRecords = await transform(records);
-      return writeSourceEditorExplanationCleanupRecords(context, Array.isArray(nextRecords) ? nextRecords : records);
+      const written = await writeSourceEditorExplanationCleanupRecords(context, [
+        ...(Array.isArray(nextRecords) ? nextRecords : records),
+        ...allRecords.filter((record) => !owned(record))
+      ]);
+      return written.filter(owned);
     });
   const stored = queued
     .catch(() => null)
@@ -173,6 +274,19 @@ async function upsertSourceEditorExplanationCleanupRecord(context = {}, explanat
   const cleanupRecord = sourceEditorCleanupRecordFromExplanation(context, explanation);
   if (!cleanupRecord) {
     return;
+  }
+  // The helper is this request's own: its execution id is the one its turn reported, or one the ledger's reader proved,
+  // and its conversation and AI the ones its turn reported or its kept owner named (provenSourceEditorHelper). Its
+  // owner is kept before the ledger names it.
+  const helper = cleanupRecord.helper;
+  if (helper) {
+    const kept = projectHelperExecutions(context.runtime.stateRoot);
+    await keepHelperOwner(kept, helper.scope.id, {
+      conversationId: helper.conversationId,
+      selection: helper.selection,
+      executionProfile: helper.executionProfile ?? null
+    });
+    if (helper.executionId) await keepHelperExecution(kept, helper.scope.id, helper.executionId);
   }
   await mutateSourceEditorExplanationCleanupRecords(context, (records) => [
     ...records.filter((record) => record.id !== cleanupRecord.id),
@@ -192,7 +306,45 @@ async function removeSourceEditorExplanationCleanupRecord(context = {}, explanat
     removed = records.find((record) => record.id === normalizedId);
     return records.filter((record) => record.id !== normalizedId);
   });
-  if (removed?.helper) await removeTree(sourceEditorHelperRoot(context, removed.helper));
+  if (removed?.helper) await removeSourceEditorHelper(context, removed.helper);
+}
+
+/**
+ * Removes a closed helper's folder and forgets its execution.
+ */
+async function removeSourceEditorHelper(context, helper) {
+  await removeTree(sourceEditorHelperRoot(context, helper));
+  await forgetHelperExecution(projectHelperExecutions(context.runtime.stateRoot), helper.scope.id);
+}
+
+/**
+ * The helper a ledger record names, with its execution id only when it is the one the helper's turn reported, and the
+ * conversation, AI selection and profile its kept owner names in place of the record's. The ledger is in the editor's
+ * temporary folder, which every session can write, as the editor's own account: a record naming another session's
+ * execution, or another conversation or AI, or one the session made up, stops and deletes nothing of theirs (Terminals'
+ * helperExecutions.js). With no kept owner the helper has no conversation, and keeps the record's selection only for
+ * a follow-up, which checks it against the person's own AI before it runs.
+ */
+async function provenSourceEditorHelper(context, helper) {
+  const stateRoot = context.runtime?.stateRoot;
+  const kept = stateRoot ? projectHelperExecutions(stateRoot) : "";
+  const id = toText(helper.scope?.id);
+  const executionId = kept ? await provenHelperExecution(kept, id, toText(helper.executionId)) : "";
+  const owner = kept ? await keptHelperOwner(kept, id) : null;
+  return {
+    ...helper,
+    executionId,
+    conversationId: owner?.conversationId || "",
+    ...(owner ? { selection: owner.selection, executionProfile: owner.executionProfile } : {})
+  };
+}
+
+/**
+ * The kept owner of a ledger record's helper (Terminals' helperExecutions.js), or null when none is kept: such a
+ * helper is closed with no native call.
+ */
+function sourceEditorHelperOwner(context, helper) {
+  return keptHelperOwner(projectHelperExecutions(context.runtime.stateRoot), toText(helper.scope?.id));
 }
 
 function sourceEditorHelperRoot(context, helper) {
@@ -206,8 +358,10 @@ function sourceEditorHelperRoot(context, helper) {
 
 async function readSourceEditorExplanationCleanupRecord(context = {}, explanationId = "") {
   const normalizedId = normalizeSourceEditorExplanationId(explanationId);
-  return (await readSourceEditorExplanationCleanupRecords(context))
-    .find((record) => record.id === normalizedId) || null;
+  const record = (await readSourceEditorExplanationCleanupRecords(context))
+    .find((entry) => entry.id === normalizedId &&
+      sourceEditorExplanationOwnedBy(context, sourceEditorCleanupRecordOwner(entry))) || null;
+  return record?.helper ? { ...record, helper: await provenSourceEditorHelper(context, record.helper) } : record;
 }
 
 /**
@@ -220,13 +374,16 @@ async function deleteSourceEditorExplanationAgentThread(context = {}, record = {
   terminals
 } = {}) {
   if (record.helper) {
-    const helper = record.helper;
-    sourceEditorHelperRoot(context, helper);
+    sourceEditorHelperRoot(context, record.helper);
+    // Only the conversation, with the AI, its own turn reported: a helper with no kept owner makes no native call.
+    const owner = await sourceEditorHelperOwner(context, record.helper);
+    if (!owner) return { ok: true, status: "notFound", threadId: "" };
+    const helper = await provenSourceEditorHelper(context, record.helper);
     const deleted = await terminals.deleteEphemeralAgentConversation(helper.scope, {
-      conversationId: helper.conversationId,
+      conversationId: owner.conversationId,
       cleanupExecutionId: helper.executionId,
-      ...(helper.executionProfile ? { executionProfile: helper.executionProfile } : {})
-    }, { assistantSelection: helper.selection, vibe64User: context.vibe64User });
+      ...(owner.executionProfile ? { executionProfile: owner.executionProfile } : {})
+    }, { assistantSelection: owner.selection, vibe64User: context.vibe64User });
     if (deleted?.ok !== true) {
       const reason = String(deleted?.error || "").trim().slice(0, 512).replace(/[.\s]+$/u, "");
       throw sourceEditorError(
@@ -236,30 +393,9 @@ async function deleteSourceEditorExplanationAgentThread(context = {}, record = {
     }
     return deleted;
   }
-  const threadId = toText(record.agentThreadId);
-  if (!threadId) {
-    return {
-      ok: true,
-      status: "notFound",
-      threadId
-    };
-  }
-  const agentCleanup = await terminals.deleteDetachedAgentChatThread(context.sessionId, {
-    executionProfile: sourceEditorExecutionProfileSnapshot(record.executionProfile) ||
-      sourceEditorExecutionProfileRequest(),
-    threadId
-  }, sourceEditorAgentOperationOptions(context, {}, {
-    providerId: record.executionProfile?.providerId
-  }));
-  if (agentCleanup?.ok !== true) {
-    throw sourceEditorError(
-      agentCleanup?.error || "The agent service did not confirm that the temporary source explanation chat was deleted.",
-      agentCleanup?.code || "vibe64_source_explanation_agent_cleanup_unconfirmed",
-      isRecord(agentCleanup) ? agentCleanup : { cleanupResult: agentCleanup ?? null },
-      agentCleanup?.statusCode || 502
-    );
-  }
-  return agentCleanup;
+  // A record with no helper (one naming only a thread) has no kept owner, so nothing the editor kept names a
+  // conversation to delete: the ledger's own thread id, a session's to write, is never handed to the session's agent.
+  return { ok: true, status: "notFound", threadId: "" };
 }
 
 /**
@@ -438,15 +574,19 @@ function shouldCleanupSourceEditorExplanationRecord(record = {}, options = {}) {
 
 export {
   deleteSourceEditorExplanationAgentThread,
+  forgetSourceEditorExplanationOwners,
   mutateSourceEditorExplanationCleanupRecords,
   normalizeSourceEditorExplanation,
   normalizeSourceEditorExplanationId,
   normalizeSourceEditorFollowups,
   normalizeSourceEditorMessages,
+  ownedSourceEditorExplanationTurns,
   readSourceEditorExplanationCleanupRecord,
   readSourceEditorExplanationRecord,
   readStoppedSourceEditorExplanation,
   removeSourceEditorExplanationCleanupRecord,
+  removeSourceEditorHelper,
+  requireSourceEditorExplanationOwner,
   shouldCleanupSourceEditorExplanationRecord,
   sourceEditorCleanupActiveIds,
   sourceEditorExplanationMemoryKey,

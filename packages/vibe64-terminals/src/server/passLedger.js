@@ -1,12 +1,21 @@
-// A pass's ledger: the files a pass reads, kept beside the session's plan (its plan folder, `plans/` of the session or
-// conversation) in `passes/<pass>/`, outside the plan, so a tick is one appended line and never a rewrite of the plan
-// (the owner's design, 24 Dec 2026: a project's 103 KB plan was rewritten whole on every tick, so plan commands took 80 s
-// and more). Three files:
+// A pass's ledger: the files a pass reads, kept in `passes/<pass>/` of the session's (or conversation's) ledgers' folder
+// (assistantWorkPlan.js passLedgerDirectory: with the session's trusted records in the editor's private state, which
+// its AI, commands and Preview have hidden), outside the plan, so a tick is one appended line and never a rewrite of
+// the plan (the owner's design, 24 Dec 2026: a project's 103 KB plan was rewritten whole on every tick, so plan
+// commands took 80 s and more). Three files:
 // - `pass.json`: the run, `{ schemaVersion, pass, request, run: "first"|"since", base, since, start }`, written last
 //   when the ledger is made, so a folder with it holds a whole ledger.
 // - `ledger.tsv`: one line per file, `path\tstate\tinfo`, state `unread` or `left-out`, info a reason, a note
-//   (`added by the person`) or the ranges `a-b,c-d` a run since a commit reads (passLedgerReads.js ledgerLineRanges
+//   (`added by the AI`) or the ranges `a-b,c-d` a run since a commit reads (passLedgerReads.js ledgerLineRanges
 //   tells them apart); files added later are appended. A path's latest line is its state.
+// A left-out line is settled, and counts as left out, only when a declared rule left it out (its info is one of
+//   LEFT_OUT_RULES' keys, as a pass's start writes them: generated files, binaries, Genesis's own files and the rest)
+//   or the person did, on the pass's page (its info ends with BY_THE_PERSON's mark, which no AI command can write: the
+//   AI's own lines always end with who it was, passLedgerCommands.js). Any other left-out line, the AI's own leave-out
+//   (`--person` or not, or one stored before 24 Dec 2026 that said "(the person)"), waits for the person: it keeps the
+//   pass from completing until they Leave it out or Add it (security pass, 24 Dec 2026, the owner's decision 34).
+//   Only the editor writes the ledger: a mark or a tick the AI appends by hand beside its plan, where the ledgers were
+//   until 25 Dec 2026, is never read (20261225-pass-ledgers-private moved them).
 // - `ticks.tsv`: one line per tick, `path\tat\tagent\ttranscript`, appended only. A path's first tick wins.
 // A pass run again in the session (the person's next run, alone or in a Master pass run again) gets a new ledger once its plan ended
 // the last one (passLedgerDone.js): removePassLedger takes the ended one away first.
@@ -30,6 +39,25 @@ const RECORD = "pass.json";
 const LEDGER = "ledger.tsv";
 const TICKS = "ticks.tsv";
 const STATES = Object.freeze(["unread", "left-out"]);
+/**
+ * The rules a pass's ledger leaves files out by, declared when the pass starts (passLedgerStart.js judges a file in
+ * this order), each with the words the person reads; a left-out line whose info is one of these keys is settled
+ * without the person, so a pass never stalls overnight on them (the owner's condition, 24 Dec 2026).
+ */
+const LEFT_OUT_RULES = Object.freeze({
+  deleted: ["file deleted in the session", "files deleted in the session"],
+  link: ["link", "links"],
+  "not-a-file": ["entry that is not a file (a submodule)", "entries that are not files (submodules)"],
+  lockfile: ["lockfile", "lockfiles"],
+  genesis: ["Genesis file", "Genesis's own files"],
+  pass: ["file the pass leaves out", "files the pass leaves out"],
+  generated: ["generated or vendored file", "generated or vendored files"],
+  empty: ["empty file", "empty files"],
+  binary: ["binary file", "binary files"]
+});
+// Who a decision on the pass's page is recorded as: the person's own, through a person-only action (passLedgerPerson.js).
+const BY_THE_PERSON = "the person, on the pass's page";
+const PERSON_MARK = ` (${BY_THE_PERSON})`;
 const RUNS = Object.freeze(["first", "since"]);
 const PASS_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/u;
 const APPEND_FLAGS = constants.O_RDWR | constants.O_APPEND | constants.O_NOFOLLOW;
@@ -52,8 +80,8 @@ function passId(pass) {
 }
 
 /**
- * A pass's ledger folder beside the session's plan: `<plan folder>/passes/<pass>`.
- * @param {string} planFolder the folder holding the session's (or conversation's) `current.md`
+ * A pass's ledger folder: `<ledgers' folder>/passes/<pass>`.
+ * @param {string} planFolder the session's (or conversation's) ledgers' folder (assistantWorkPlan.js passLedgerDirectory)
  * @param {string} pass the pass's id
  */
 function passLedgerFolder(planFolder, pass) {
@@ -104,7 +132,7 @@ function emptyState(record, ledgerIdentity, ticksIdentity) {
     files: new Map(),
     // Ticks of paths no line lists yet: a tick written after a listing this reader has not yet read counts once it does.
     pending: new Map(),
-    counts: { read: 0, unread: 0, leftOut: 0 },
+    counts: { read: 0, unread: 0, leftOut: 0, waiting: 0 },
     // What readers get, made once per change: unchanged files answer the same object.
     view: null,
     ledger: { identity: ledgerIdentity, size: 0, offset: 0 },
@@ -112,7 +140,21 @@ function emptyState(record, ledgerIdentity, ticksIdentity) {
   };
 }
 
-const countOf = (file) => file.state === "left-out" ? "leftOut" : file.tick ? "read" : "unread";
+/**
+ * What settled a left-out line: "rule" (a declared rule, LEFT_OUT_RULES), "person" (the person, on the pass's page), or
+ * null for one that waits for the person (the AI's own leave-out).
+ * @param {string} info the line's info
+ * @returns {"rule" | "person" | null}
+ */
+function leftOutSettledBy(info) {
+  if (Object.hasOwn(LEFT_OUT_RULES, info)) return "rule";
+  return String(info).endsWith(PERSON_MARK) ? "person" : null;
+}
+
+/** The info of a line the person leaves out on the pass's page: their reason, and that it was theirs. @param {string} reason */
+const personLeftOutInfo = (reason) => `${String(reason || "").trim() || "left out"}${PERSON_MARK}`;
+
+const countOf = (file) => file.state === "left-out" ? (leftOutSettledBy(file.info) ? "leftOut" : "waiting") : file.tick ? "read" : "unread";
 
 function changeFile(state, file, change) {
   state.counts[countOf(file)] -= 1;
@@ -195,14 +237,18 @@ async function refresh(folder) {
 }
 
 function view(state) {
-  const unreadPaths = () => [...state.files].filter(([, file]) => countOf(file) === "unread").map(([file]) => file);
-  state.view ||= { record: state.record, files: state.files, ...state.counts, unreadPaths: unreadPaths() };
+  if (state.view) return state.view;
+  // One walk of the files for both lists.
+  const paths = { unread: [], waiting: [] };
+  for (const [file, entry] of state.files) paths[countOf(entry)]?.push(file);
+  state.view = { record: state.record, files: state.files, ...state.counts, unreadPaths: paths.unread, waitingPaths: paths.waiting };
   return state.view;
 }
 
 /**
  * A pass's ledger as its files say now: every listed path's latest state and info and its first tick, the counts, and
- * the unread paths in listing order; null when the pass has no ledger. The answer is this process's own folded state,
+ * the unread paths and the left-out paths waiting for the person, in listing order; null when the pass has no ledger.
+ * `leftOut` counts the settled left-out lines only (leftOutSettledBy), `waiting` the others. The answer is this process's own folded state,
  * the same object while the files are unchanged (one stat each): read it, never change it, and read it again for
  * later counts (its `files` keep following the ledger).
  * @param {string} planFolder
@@ -210,7 +256,7 @@ function view(state) {
  * @returns {Promise<null | {
  *   record: { pass: string, request: string, run: string, base: string, since: string|null, start: string },
  *   files: Map<string, { state: "unread"|"left-out", info: string, tick: null | { at: string, agent: string, transcript: string } }>,
- *   read: number, unread: number, leftOut: number, unreadPaths: string[]
+ *   read: number, unread: number, leftOut: number, waiting: number, unreadPaths: string[], waitingPaths: string[]
  * }>}
  */
 function readPassLedger(planFolder, pass) {
@@ -280,20 +326,23 @@ async function addPassLedgerLines(planFolder, pass, lines) {
 
 /**
  * Leaves files of a pass's ledger out, each as one more line (left-out, its info the reason), in one append: only
- * listed files still unread (as this process last read the ledger), each once. A file already read stays read: the
- * person leaves out what the pass has yet to read (the owner's design, 24 Dec 2026). Answers the paths it left out.
+ * listed files still unread (as this process last read the ledger), each once, and with `settling` also files left out
+ * that wait for the person, which the person's own decision settles. A file already read stays read: the person leaves
+ * out what the pass has yet to read (the owner's design, 24 Dec 2026). Answers the paths it left out.
  * @param {string} planFolder
  * @param {string} pass
  * @param {string[]} files paths from the source's root
  * @param {string} info the reason, and who gave it
+ * @param {{ settling?: boolean }} [options] settling: the person's Leave out (passLedgerPerson.js), never the AI's
  * @returns {Promise<string[]>}
  */
-async function leavePassLedgerFilesOut(planFolder, pass, files, info) {
+async function leavePassLedgerFilesOut(planFolder, pass, files, info, { settling = false } = {}) {
+  const leavable = settling ? ["unread", "waiting"] : ["unread"];
   const added = await appendTo(planFolder, pass, LEDGER, (state) => {
     const seen = new Set();
     return files.filter((file) => {
       const entry = state.files.get(file);
-      return entry && countOf(entry) === "unread" && !seen.has(file) && seen.add(file);
+      return entry && leavable.includes(countOf(entry)) && !seen.has(file) && seen.add(file);
     }).map((file) => [file, "left-out", info]);
   });
   return added.map(([file]) => file);
@@ -365,6 +414,6 @@ async function currentPass(planFolder) {
 }
 
 export {
-  addPassLedgerLines, appendPassTicks, createPassLedger, currentPass, leavePassLedgerFilesOut, passLedgerFolder, readPassLedger,
-  removePassLedger, startedPasses
+  BY_THE_PERSON, LEFT_OUT_RULES, addPassLedgerLines, appendPassTicks, createPassLedger, currentPass, leavePassLedgerFilesOut,
+  leftOutSettledBy, passLedgerFolder, personLeftOutInfo, readPassLedger, removePassLedger, startedPasses
 };

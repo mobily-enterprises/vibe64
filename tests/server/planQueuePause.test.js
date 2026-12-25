@@ -10,12 +10,13 @@ import { fixture, publishPlanFixture } from "../fixtures/assistantRouting.js";
 import { completePlan, end, finish, noticeTexts, planWith, request } from "../fixtures/assistantPlanFlow.js";
 import { terminalsServiceCollaborators } from "../fixtures/terminalsServiceCollaborators.js";
 import {
-  __testables, manageWorkPlan, queueAdd, queueList, queuePause, readPlanState, readWorkPlan, writePlanState
+  __testables, manageWorkPlan, queueList, queuePause, readPlanState, readWorkPlan, writePlanState
 } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { eventually } from "./eventually.js";
 import { createService } from "../../packages/vibe64-terminals/src/server/service.js";
 import { createAssistantRoutingPlanQueue } from "../../packages/vibe64-terminals/src/server/assistantRoutingPlanQueue.js";
 import { planWaiting } from "../../packages/vibe64-terminals/src/shared/planState.js";
+import { queuePlanEntry } from "../../packages/vibe64-terminals/src/server/planQueueQueuers.js";
 
 // The server configures the Studio project context before any feature reads it.
 await configureIsolatedStudioProjectContext();
@@ -45,8 +46,8 @@ const queued = async (f) => {
 
 /** Katia's plan, then the owner's after it. */
 async function queueTwo(context) {
-  await queueAdd(context, { text: queuedText("Registers, part 2"), queuedBy: KATIA });
-  await queueAdd(context, { text: queuedText("Registers, part 3"), queuedBy: OWNER });
+  await queuePlanEntry(context, { text: queuedText("Registers, part 2"), queuedBy: KATIA });
+  await queuePlanEntry(context, { text: queuedText("Registers, part 3"), queuedBy: OWNER });
 }
 
 /**
@@ -350,7 +351,13 @@ test("a temporary chat's finished plan leaves its queue as it is, and its chat s
   // The plan queue as a temporary chat's routing makes it: its lock needs the chat's id, which a finished plan's follow
   // has none of, so taking it fails.
   const notices = [];
-  const context = { runtime: { store: { readMetadataValue: async () => null } }, session: { sessionId: "session-1" } };
+  // Its store keeps the session's records as the fixture's does: Vibe64's record of each plan's queueing among them.
+  const records = {};
+  const context = { runtime: { store: {
+    mutateSession: async (_id, operation) => operation(),
+    readMetadataValue: async (_id, name) => records[name] ?? null,
+    writeMetadataValue: async (_id, name, value) => { records[name] = value; }
+  } }, session: { sessionId: "session-1" } };
   const queue = createAssistantRoutingPlanQueue({
     routingState: { allowAuto: false },
     records: { writeNotice: async (_context, _state, notice) => { notices.push(notice); } },

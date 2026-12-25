@@ -32,16 +32,18 @@ function catalogue(terminals, projectContext, { resolveUser, authorizeProject } 
 }
 
 // The owner, 13 Dec 2026: a plan's Review and Deslop never count as a pass, so no route or action marks a pass done; a
-// pass's mark moves only when the pass itself runs.
-test("no route or action marks a pass done: the passes have only their list and a suggestion's Later and Dismiss", async () => {
+// pass's mark moves only when the pass itself runs. The person's Leave out and Add of a running pass's files settle its
+// ledger, never mark it done (passLedgerPerson.js).
+test("no route or action marks a pass done: the passes have their list, a suggestion's Later and Dismiss, and Leave out and Add", async () => {
   await withRouteProject(async ({ apiRouteBase, projectContext }) => {
     const app = testRouteApp();
     registerRoutes(app.http, { localhostCheckBypassed: true, fastify: { get() {} }, projectContext, terminals: {} });
     assert.equal(findRegisteredRoute(app, { method: "POST", path: `${apiRouteBase}/vibe64/sessions/:sessionId/passes/done` }), null);
     assert.deepEqual(app.registeredRoutes.filter(({ path: route }) => route.includes("/passes")).map(({ method, path: route }) => `${method} ${route}`),
-      [`GET ${apiRouteBase}/vibe64/sessions/:sessionId/passes`, `POST ${apiRouteBase}/vibe64/sessions/:sessionId/passes/recommendation`]);
+      [`GET ${apiRouteBase}/vibe64/sessions/:sessionId/passes`, `POST ${apiRouteBase}/vibe64/sessions/:sessionId/passes/recommendation`,
+        `POST ${apiRouteBase}/vibe64/sessions/:sessionId/passes/ledger`]);
     assert.deepEqual(createTerminalActions({ terminals: {} }).map(({ id }) => id).filter((id) => /\.pass/u.test(id)),
-      ["vibe64.terminals.passes.read", "vibe64.terminals.pass-recommendation.change"]);
+      ["vibe64.terminals.passes.read", "vibe64.terminals.pass-recommendation.change", "vibe64.terminals.pass-files.decide"]);
   });
 });
 
@@ -121,7 +123,7 @@ test("terminal and output HTTP operations share validated actions and fresh auth
       "global-terminal.control.snapshot", "global-terminal.control.text", "global-terminal.read", "global-terminal.start",
       "global-terminal.status", "main-goal.block", "main-goal.pause", "main-goal.resume", "master-pass.record-retry", "output-result.read",
       "output-target.open", "output-target.start", "output-target.stop", "output-terminal.close",
-      "output-terminal.read", "outputs.read", "pass-recommendation.change", "passes.read", "preview-diagnostics.record", "preview-identity.select",
+      "output-terminal.read", "outputs.read", "pass-files.decide", "pass-recommendation.change", "passes.read", "preview-diagnostics.record", "preview-identity.select",
       "project-runtime.close", "project-runtime.open", "prompt-hints.cancel", "prompt-hints.generate", "read-coverage.read",
       "temporary-conversation.create", "temporary-conversation.delete", "temporary-conversation.list", "temporary-conversation.read",
       "temporary-conversation.stop", "temporary-conversation.turn.start", "temporary-conversation.update",
@@ -146,6 +148,12 @@ test("terminal and output HTTP operations share validated actions and fresh auth
       const reply = testReply();
       await route.handler(request, reply);
       assert.equal(reply.payload.ok, true, operation);
+      // The request names https itself, from no proxy the server trusts: a Preview is routed by the scheme and Host the
+      // request arrived with (security pass, 24 Dec 2026).
+      if (operation === "outputs.read" || operation === "preview-identity.select") {
+        assert.equal(actionInput.publicProtocol, "http", operation);
+        assert.equal(actionInput.publicHost, "owner.example.test", operation);
+      }
       const fromHttp = calls.at(-1);
       assert.equal(fromHttp.method, serviceMethod);
       assert.equal(fromHttp.actor, owner);

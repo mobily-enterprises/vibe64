@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { upstreamMessageId } from "./openCodeConversationStorage.js";
 import { recordOpenCodeTurnPerson } from "./openCodeTurnPeople.js";
 import { vibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
-import { recordSessionGitCommandActor, sessionGitCommandActorFromMetadata } from "./sessionGitCommandActor.js";
+import { recordSessionGitCommandActor, sessionGitCommandActorFromMetadata, terminalInputGitActor } from "./sessionGitCommandActor.js";
 import { openCodeModel } from "@jskit-ai/assistant-core/server/opencode-process";
 import { conversationActorMetadata, conversationReviewActorMetadata } from "./conversationActor.js";
 import { VIBE64_ASSISTANT_ENGINE_IDS } from "@local/vibe64-runtime/shared";
@@ -70,14 +70,16 @@ function createCodexMainMessagePreparation(sessionId, env, nativePreparation) {
         ? sessionGitCommandActorFromMetadata(currentSession)
         : null;
       if (actorMetadata?.ok !== true) {
+        // A steer is its person's instruction to the running turn: its Git and gh commands run as them from now on, as
+        // a terminal's typed input's do (terminalInputGitActor), never as whoever started the turn.
         actorMetadata = await recordSessionGitCommandActor({
           env,
+          ...terminalInputGitActor(vibe64User),
           reason: "agent-message",
           runtime,
           session: currentSession,
           sourceRoot: executionRoot,
           threadId,
-          vibe64User,
           workdir
         });
       } else {
@@ -277,15 +279,16 @@ function createClaudeConversationMessagePolicy({
     const learningRoot = await learningSessionExecutionRoot(ctx.runtime, ctx.sessionId);
     if (!deliveryTiming) mark("learning-root");
     if (!ctx.assistantScope && !entry.profile && !learningRoot) {
+      // A new turn makes its sender the session's Git actor; a steer makes its person the actor too, as a terminal's
+      // typed input does (terminalInputGitActor), never leaving the person who started the turn.
       const actor = await recordGitActor({
         env,
-        overwrite: !steering,
+        ...(steering ? terminalInputGitActor(ctx.vibe64User) : { overwrite: true, vibe64User: ctx.vibe64User }),
         reason: "agent-message",
         runtime: ctx.runtime,
         session: ctx.session,
         sourceRoot: ctx.workdir,
         threadId: entry.id,
-        vibe64User: ctx.vibe64User,
         workdir: ctx.workdir
       });
       mark("git-actor");
@@ -585,15 +588,16 @@ function createOpenCodeMainMessagePreparation({
         async prepare({ overwrite, threadId }) {
           starting = overwrite === true;
           const learningRoot = await learningSessionExecutionRoot(context.runtime, context.sessionId);
+          // A message that joins the running turn is its person's steer: they become the Git actor, as a terminal's
+          // typed input makes them (terminalInputGitActor), never leaving the person who started the turn.
           const actor = learningRoot ? null : await recordGitActor({
             env,
-            overwrite,
+            ...(overwrite ? { overwrite, vibe64User: options.vibe64User } : terminalInputGitActor(options.vibe64User)),
             reason: "agent-message",
             runtime: context.runtime,
             session: context.session,
             sourceRoot: sessionSourcePath(context.session),
             threadId,
-            vibe64User: options.vibe64User,
             workdir: context.workdir
           });
           // The person a restored turn acts as, kept by the editor itself (openCodeTurnPeople.js).

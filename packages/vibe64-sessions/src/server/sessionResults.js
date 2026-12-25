@@ -41,7 +41,10 @@ const SERVER_ONLY_METADATA = new Set([
   "connected_copies",
   "connected_copies_recovery",
   // Vibe64's note for the main chat's next message, which the send reads (vibe64-terminals' mainChatNote.js).
-  "main_chat_note"
+  "main_chat_note",
+  // Who queued each plan and the session it came from, up to 100 with each queuer's email, which only a plan's start
+  // and its notes read (vibe64-terminals' planQueueQueuers.js).
+  "plan_queue_queuers"
 ]);
 
 // Workspace preparation's record of what a successful run prepared, which only the next preparation reads, to skip the

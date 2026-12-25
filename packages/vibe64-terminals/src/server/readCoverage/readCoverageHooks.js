@@ -5,9 +5,11 @@
 // checks the lines against the file at that moment and appends what they prove to the session's read log, beside the
 // coverage index (`hook-reads.jsonl`), which readCoverage.js reads as it reads transcripts. Transcripts stay read too
 // (readCoverageReads.js): history from before the hooks, and output too large for the model to have seen whole, which
-// only a transcript shows as the model got it.
+// only a transcript shows as the model got it. An event's files and folders are the session's AI's to name, so each is
+// looked at only inside the session's source and its connected copies (coveragePlaces.js).
 import { appendFile, mkdir, open, stat } from "node:fs/promises";
 import path from "node:path";
+import { coveragePlaces } from "./coveragePlaces.js";
 import { fileLines, returnedRange, shellReads } from "./readCoverageReads.js";
 import { text } from "../../shared/metadataValues.js";
 
@@ -57,9 +59,10 @@ function openCodeReturned(output) {
  * they are now.
  * @param {string} engine claude, codex or opencode
  * @param {object} event the hook's payload (OpenCode's as the plugin sends it)
+ * @param {object} places where files are read (coveragePlaces.js)
  * @returns {Promise<{ transcript: string, agent: string, ranges: object[] } | null>}
  */
-async function hookEventReads(engine, event) {
+async function hookEventReads(engine, event, places) {
   if (!event || typeof event !== "object") return null;
   if (engine === "claude" || engine === "codex") {
     const main = text(event.transcript_path);
@@ -76,7 +79,7 @@ async function hookEventReads(engine, event) {
       const file = response?.file;
       if (!file || typeof file.content !== "string") return null;
       const name = text(file.filePath) || text(event.tool_input?.file_path);
-      const range = await returnedRange(name, Number(file.startLine), file.content === "" ? [] : fileLines(file.content));
+      const range = await returnedRange(name, Number(file.startLine), file.content === "" ? [] : fileLines(file.content), places);
       return { transcript, agent, ranges: range ? [range] : [] };
     }
     if (event.tool_name !== "Bash") return null;
@@ -84,7 +87,7 @@ async function hookEventReads(engine, event) {
       ? [text(response?.stdout), text(response?.stderr)].filter(Boolean).join("\n")
       : typeof response === "string" ? response : text(response?.output);
     if (!shownWhole(engine, output) || !path.isAbsolute(text(event.cwd))) return { transcript, agent, ranges: [] };
-    return { transcript, agent, ranges: await shellReads(ordinaryCommand(event.tool_input?.command), event.cwd, output) };
+    return { transcript, agent, ranges: await shellReads(ordinaryCommand(event.tool_input?.command), event.cwd, output, places) };
   }
   if (engine === "opencode") {
     const session = text(event.sessionID);
@@ -96,12 +99,12 @@ async function hookEventReads(engine, event) {
     if (metadata.truncated === true || metadata.display?.truncated === true) return { transcript, agent, ranges: [] };
     if (event.tool === "read") {
       const { start, returned } = openCodeReturned(event.output);
-      const range = start ? await returnedRange(path.resolve(event.directory, text(args.filePath)), start, returned) : null;
+      const range = start ? await returnedRange(path.resolve(event.directory, text(args.filePath)), start, returned, places) : null;
       return { transcript, agent, ranges: range ? [range] : [] };
     }
     if (["bash", "shell"].includes(text(event.tool))) {
       const cwd = path.resolve(event.directory, text(args.workdir) || ".");
-      return { transcript, agent, ranges: await shellReads(text(args.command), cwd, text(event.output)) };
+      return { transcript, agent, ranges: await shellReads(text(args.command), cwd, text(event.output), places) };
     }
   }
   return null;
@@ -109,12 +112,15 @@ async function hookEventReads(engine, event) {
 
 /**
  * Appends what a hook event proves to the session's read log: one line per range, a read's transcript offset where the
- * engine keeps one (its size now, so a marker taken before counts it after).
- * @param {{ directory: string, engine: string, event: object, now?: () => Date }} input directory: the coverage index's
+ * engine keeps one (its size now, so a marker taken before counts it after). Only files inside the session's source
+ * and its connected copies are read; without a source, nothing is.
+ * @param {{ directory: string, sourceRoot: string, connectedRoots?: string[], engine: string, event: object,
+ *   now?: () => Date }} input directory: the coverage index's
  * @returns {Promise<number>} the reads recorded
  */
-async function recordHookEvent({ directory, engine, event, now = () => new Date() }) {
-  const found = await hookEventReads(text(engine), event);
+async function recordHookEvent({ directory, sourceRoot, connectedRoots = [], engine, event, now = () => new Date() }) {
+  if (typeof sourceRoot !== "string" || !path.isAbsolute(sourceRoot)) return 0;
+  const found = await hookEventReads(text(engine), event, await coveragePlaces(sourceRoot, connectedRoots));
   if (!found) return 0;
   const at = now().toISOString();
   const offset = path.isAbsolute(found.transcript) ? (await stat(found.transcript).catch(() => null))?.size ?? 0 : null;

@@ -1,6 +1,7 @@
 import os from "node:os";
 import path from "node:path";
-import { hostIsManaged, processRunsAsActorAccount } from "../policy/permissionPolicy.js";
+import { hostIsManaged } from "../hostProfile.js";
+import { processRunsAsActorAccount } from "../policy/permissionPolicy.js";
 import {
   homeEnvForUser
 } from "../actor/userIdentity.js";
@@ -18,8 +19,11 @@ import {
   credentialEnv
 } from "./credentialEnv.js";
 import {
+  EDITOR_GIT_PURPOSES,
   gitEnv
 } from "./gitEnv.js";
+import { editorGitGlobalConfigEnv } from "./gitConfigEnv.js";
+import { refuseEditorGitRepositoryConfig } from "./gitRepositoryConfigCheck.js";
 import {
   gitIdentityEnv,
   gitIdentityEnvSync
@@ -34,7 +38,7 @@ import {
   sharedToolEnv,
   VIBE64_SETUP_CACHE_DIR_ENV
 } from "./sharedToolEnv.js";
-import { connectedGradleEnv, withoutStaleConnectedGradleHome } from "./connectedGradleEnv.js";
+import { sessionGradleEnv, withoutStaleConnectedGradleHome } from "./sessionGradleEnv.js";
 import {
   npmToolBinDirs,
   npmToolEnv
@@ -298,8 +302,8 @@ function commandEnvWithoutGitIdentity({
     ...databaseEnv(...databaseEnvRecordsForPolicy(ownBaseEnv, request)),
     ...commandProjectEnv(request),
     ...gitEnv({ actor, request }),
-    // A session with a gradle connection runs Gradle in its own user home; a command's own env still wins.
-    ...connectedGradleEnv(request.cwd),
+    // A managed session, or one with a gradle connection, runs Gradle in its own user home; a command's own env still wins.
+    ...sessionGradleEnv(request.cwd),
     ...callerEnv,
     ...credentialEnv({ actor, request }),
     ...sharedEnv,
@@ -328,7 +332,15 @@ function commandEnvWithoutGitIdentity({
   const PATH = tools.path.length ? withoutHomeLocalBins(runtimePath, [finalEnv.HOME, os.homedir()]) : runtimePath;
   // A login shell (Launch runs `bash -lc`) may reorder PATH; with the person's
   // own tools its script restores this one, so Launch finds what setup found.
-  return { ...finalEnv, PATH, ...(runtimePackRoot() ? {} : { VIBE64_TOOL_PATH: PATH }) };
+  return editorGitCommandEnv(request, { ...finalEnv, PATH, ...(runtimePackRoot() ? {} : { VIBE64_TOOL_PATH: PATH }) });
+}
+
+/**
+ * The editor's own Git reads no global config a session can write (editorGitGlobalConfigEnv), checked once the
+ * command's HOME and XDG folders are known: its login's, its tool homes' or its credential home's.
+ */
+function editorGitCommandEnv(request = {}, env = {}) {
+  return EDITOR_GIT_PURPOSES.has(request.purpose) ? editorGitGlobalConfigEnv(env) : env;
 }
 
 /**
@@ -371,11 +383,14 @@ function commandHasOwnGitIdentity(options) {
 
 /**
  * The command env, awaiting the person's Git identity without holding the
- * server's thread. The execution gateway resolves every command with this.
+ * server's thread. The execution gateway resolves every command with this, and
+ * refuses here the editor's own Git whose repository config names a program
+ * (gitRepositoryConfigCheck.js).
  * @param {CommandEnvOptions} options
  */
 async function resolveCommandEnvAsync(options) {
   const commandEnv = commandEnvWithoutGitIdentity(options);
+  await refuseEditorGitRepositoryConfig(options, commandEnv);
   if (commandHasOwnGitIdentity(options)) return commandEnv;
   return { ...commandEnv, ...await gitIdentityEnv(gitIdentityInput(options, commandEnv)) };
 }

@@ -94,7 +94,7 @@
             v-model="scopeDraft"
             aria-labelledby="development-database-title"
             class="project-settings__options"
-            :disabled="databaseSaving"
+            :disabled="!databaseCanEdit || databaseSaving"
             hide-details
           >
             <div class="project-settings__option">
@@ -135,7 +135,7 @@
             <v-checkbox
               v-model="sharedSessionsDraft"
               label="Allow multiple sessions with this shared database"
-              :disabled="databaseSaving"
+              :disabled="!databaseCanEdit || databaseSaving"
               hide-details
             />
             <p>
@@ -145,7 +145,8 @@
           </div>
 
           <div class="project-settings__action text-body-small">
-            <p v-if="disabledReason">{{ disabledReason }}</p>
+            <p v-if="!databaseCanEdit">Only the project owner can change the development database.</p>
+            <p v-else-if="disabledReason">{{ disabledReason }}</p>
             <p v-else-if="leavingSharedDatabase">
               Each open session gets its own database at its next workspace setup, prepared from its own code.
               The shared database stays as it is.
@@ -400,6 +401,7 @@ const resource = useEndpointResource({
 });
 
 const {
+  canEdit: databaseCanEdit,
   databaseChanged,
   databaseSaveAllowed,
   databaseSaving,

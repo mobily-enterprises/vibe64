@@ -96,7 +96,8 @@ function createSourceEditorFileObserver({
       logger.warn({ directoryPath, error }, "Source file watcher failed.");
       for (const target of [...entry.targets.values()]) {
         broadcast(target, {
-          error: String(error?.message || error || "Source file watcher failed."),
+          // The watcher's own words name the host's paths; they go to the log above, the person reads these.
+          error: "Source file watcher failed.",
           kind: "error"
         });
       }

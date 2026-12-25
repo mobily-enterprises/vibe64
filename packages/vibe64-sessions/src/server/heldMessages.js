@@ -1,6 +1,7 @@
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { createHeldWork, HELD_ANSWER_MS, HELD_OUTCOME_MS } from "@local/vibe64-core/server/heldWork";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
+import { projectSessionKey } from "@local/vibe64-core/server/projectRequestContext";
 
 /**
  * A held message's delivery check: still on its way (with what it waits for), or the outcome its request would have
@@ -49,9 +50,12 @@ function heldReceipt(messageId, operation) {
  * @param {number} [dependencies.outcomeMs]
  */
 function createHeldMessages({ records, logger = silentLogger, answerMs = HELD_ANSWER_MS, outcomeMs = HELD_OUTCOME_MS }) {
-  const key = (sessionId, messageId) => `${sessionId}\0${messageId}`;
+  // One editor serves every project, and a session id is unique only within its project: the project is in the key, so
+  // one project's send never joins, or answers the delivery check of, another's with the same session and message ids.
+  const key = (sessionId, messageId) => `${projectSessionKey(sessionId)}\0${messageId}`;
   const identity = (operation) => {
-    const [sessionId, messageId] = operation.key.split("\0");
+    // projectSessionKey is "<project>\0<session id>".
+    const [, sessionId, messageId] = operation.key.split("\0");
     return { sessionId, messageId };
   };
   // Each operation's record writes, in order.

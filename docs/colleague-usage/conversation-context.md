@@ -51,6 +51,20 @@ failed or repeat a request whose outcome is unknown.
 Use **Add to message** or drop/paste files into the conversation. Each file may
 be up to 500 MiB. Wait for its upload to finish before sending; an oversized
 file remains marked as failed so you can remove it and choose a smaller file.
+
+Uploads that are not sent yet have limits, so they cannot fill the workspace's
+disk: a session holds at most 50 of them, taking at most 5 GiB together; one
+person, across all the sessions they upload in, at most 200, taking at most
+10 GiB together, so one person never uses up the room everyone shares; and
+all sessions of the workspace at most 500, taking at most 20 GiB together.
+Uploading also stops while the disk has less than 1 GiB free. An upload past a
+limit is marked as failed with what was reached (for example "This session
+already holds 50 unsent attachments", or "You already have 200 unsent
+attachments in this workspace's sessions"): send the message, or remove
+attachments you no longer need, in that session or in your other sessions,
+then attach the file again. An upload that is neither sent
+nor still in a composer expires 30 minutes after its last use, which frees its
+room too. Files already sent stay with their conversation and do not count.
 For a directory, upload an archive through Files → Session Dropzone. Uploading
 does not itself send a message. Colleague can explain these steps; choosing a
 file from the person's computer requires their interaction.

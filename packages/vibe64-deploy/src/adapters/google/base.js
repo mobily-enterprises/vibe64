@@ -11,10 +11,12 @@ const SERVICE_PORT = 3000;
 const REPOSITORY = "vibe64";
 // Google's front ends: the load balancer's requests and health checks come from these.
 const HEALTH_RANGES = Object.freeze(["35.191.0.0/16", "130.211.0.0/22"]);
-// Each region's two subnets (its machines', Cloud Run's egress) are the first /20s of this space that nothing on the
-// network holds yet: Google refuses a subnet overlapping another of its network, whatever its region.
+// Each region's machines' subnet is the first /20 of this space that nothing on the network holds yet, and each
+// deployment's Cloud Run egress subnet in a region the first such /23 (room for some 250 instances): Google refuses a
+// subnet overlapping another of its network, whatever its region.
 const SUBNET_SPACE = "10.64.0.0/12";
 const SUBNET_BITS = 20;
+const RUN_SUBNET_BITS = 23;
 const PEERING_RANGE = "vibe64-services";
 const PEERING = "services/servicenetworking.googleapis.com/connections";
 const HEALTH_FIREWALL = "vibe64-health-checks";
@@ -43,7 +45,6 @@ function createGoogleBase({ client, project, region, buildServiceAccount, pause 
   const networkUrl = `${P}/global/networks/${NETWORK}`;
   const subnet = subnetOf(region);
   const subnetUrl = `${P}/regions/${region}/subnetworks/${subnet}`;
-  const runSubnet = runSubnetOf(region);
   const buildBucketName = `vibe64-builds-${hashOf(project, 12)}`;
   const compute = (method, path, request) => call("compute", method, `compute/v1/${P}/${path}`, request);
   const run = (method, path, request) => call("run", method, `v2/${path}`, request);
@@ -141,10 +142,11 @@ function createGoogleBase({ client, project, region, buildServiceAccount, pause 
   };
 
   /**
-   * The first /20 of SUBNET_SPACE that no subnet of the network (in any region) and no private services range of it
-   * holds: a region's new subnet's range.
+   * The first range of `bits` in SUBNET_SPACE that no subnet of the network (in any region) and no private services range
+   * of it holds: a new subnet's range.
+   * @param {number} [bits]
    */
-  async function freeRange() {
+  async function freeRange(bits = SUBNET_BITS) {
     const { subnetworks = [] } = await compute("GET", `global/networks/${NETWORK}`);
     const held = [];
     for (const url of subnetworks) held.push((await compute("GET", String(url).slice(String(url).indexOf(`${P}/`) + P.length + 1))).ipCidrRange);
@@ -152,24 +154,23 @@ function createGoogleBase({ client, project, region, buildServiceAccount, pause 
     if (services?.address && services.prefixLength) held.push(`${services.address}/${services.prefixLength}`);
     const spans = held.filter(Boolean).map(spanOf);
     const [first, end] = spanOf(SUBNET_SPACE);
-    const size = 2 ** (32 - SUBNET_BITS);
+    const size = 2 ** (32 - bits);
     for (let start = first; start + size - 1 <= end; start += size) {
-      if (!spans.some(([from, to]) => from <= start + size - 1 && start <= to)) return `${addressOf(start)}/${SUBNET_BITS}`;
+      if (!spans.some(([from, to]) => from <= start + size - 1 && start <= to)) return `${addressOf(start)}/${bits}`;
     }
-    throw failed(`The network ${NETWORK} has no /${SUBNET_BITS} left in ${SUBNET_SPACE} for ${region}'s subnets.`, "network_full");
+    throw failed(`The network ${NETWORK} has no /${bits} left in ${SUBNET_SPACE} for ${region}'s subnets.`, "network_full");
   }
 
   /**
-   * The network, its subnets in the region (the machines', Cloud Run's egress, each a range of its own; Private Google
-   * Access on both, which an internal Cloud Run service is reached through), its NAT for the internet, and the health
-   * checks' way in.
+   * The network, its machines' subnet in the region (Private Google Access on, which an internal Cloud Run service is
+   * reached through), its NAT for the internet (every subnet's, each deployment's Cloud Run egress subnet too), and the
+   * health checks' way in.
    */
   const network = once(async () => {
     await ensureCompute(`global/networks/${NETWORK}`, "global/networks", { name: NETWORK, autoCreateSubnetworks: false, description: DESCRIPTION });
-    for (const name of [subnet, runSubnet]) {
-      if (await orNull(() => compute("GET", `regions/${region}/subnetworks/${name}`))) continue;
-      await ensureCompute(`regions/${region}/subnetworks/${name}`, `regions/${region}/subnetworks`, {
-        name, network: networkUrl, ipCidrRange: await freeRange(), privateIpGoogleAccess: true, description: DESCRIPTION
+    if (!(await orNull(() => compute("GET", `regions/${region}/subnetworks/${subnet}`)))) {
+      await ensureCompute(`regions/${region}/subnetworks/${subnet}`, `regions/${region}/subnetworks`, {
+        name: subnet, network: networkUrl, ipCidrRange: await freeRange(), privateIpGoogleAccess: true, description: DESCRIPTION
       });
     }
     await ensureCompute(`regions/${region}/routers/${subnet}`, `regions/${region}/routers`, {
@@ -181,6 +182,34 @@ function createGoogleBase({ client, project, region, buildServiceAccount, pause 
       allowed: [{ IPProtocol: "tcp", ports: [String(SERVICE_PORT)] }], description: DESCRIPTION
     });
   });
+
+  const runSubnets = new Map();
+  /**
+   * The subnet a deployment's Cloud Run services leave from in the region (Direct VPC egress), made once: a /23 of its
+   * own, Private Google Access on, so a Reaches rule from one of its Cloud Run services names its range alone, never
+   * another deployment's services. It is the deployment's, kept while the project's network is (a subnet costs nothing).
+   * @param {string} deploymentId
+   * @returns {Promise<string>} its name
+   */
+  function runSubnetFor(deploymentId) {
+    if (!runSubnets.has(deploymentId)) {
+      const made = (async () => {
+        await network();
+        const name = runSubnetOf(region, deploymentId);
+        if (!(await orNull(() => compute("GET", `regions/${region}/subnetworks/${name}`)))) {
+          await ensureCompute(`regions/${region}/subnetworks/${name}`, `regions/${region}/subnetworks`, {
+            name, network: networkUrl, ipCidrRange: await freeRange(RUN_SUBNET_BITS), privateIpGoogleAccess: true, description: DESCRIPTION
+          });
+        }
+        return name;
+      })().catch((error) => {
+        runSubnets.delete(deploymentId);
+        throw error;
+      });
+      runSubnets.set(deploymentId, made);
+    }
+    return runSubnets.get(deploymentId);
+  }
 
   /** The private services range and the peering Cloud SQL's private addresses are on. */
   const peering = once(async () => {
@@ -305,7 +334,7 @@ function createGoogleBase({ client, project, region, buildServiceAccount, pause 
 
   return {
     call, listAll, orNull, orExisting, project, region, buildServiceAccount, P, networkUrl, subnet, subnetUrl,
-    runSubnet, compute, run, sql, secrets, certificates, ids, kindOf, slow, failed, computeDone, operationDone, sqlDone,
+    runSubnetFor, compute, run, sql, secrets, certificates, ids, kindOf, slow, failed, computeDone, operationDone, sqlDone,
     ensureCompute, deleteCompute, network, peering, registry, buildBucket, emailOf, account, shareSecret, putSecret,
     secretValue, secretsOf, projectRole, shareRegistry
   };

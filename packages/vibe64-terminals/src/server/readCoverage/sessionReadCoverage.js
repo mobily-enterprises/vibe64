@@ -1,13 +1,15 @@
 // A session's read coverage (readCoverage.js): its files named from its source's root, the transcripts of its Main
 // chat's native conversations and their helper agents, found by each engine's reader, its index kept with the session's
 // own state, and a turn's start read from the session's timeline. An engine in use that has no reader (OpenCode) is
-// named as one Vibe64 cannot measure.
+// named as one Vibe64 cannot measure. Its files are its source's and its connected copies' only (coveragePlaces.js).
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { sessionConnectedRoots } from "@local/vibe64-core/server/projectRepository";
 import { sessionTimelinePaths } from "@local/vibe64-core/server/sessionTimeline";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { nativeConversationBindings } from "../nativeConversationRetirement.js";
 import { createReadCoverage } from "./readCoverage.js";
+import { recordHookEvent } from "./readCoverageHooks.js";
 import { claudeTranscripts, codexTranscripts } from "./readCoverageReads.js";
 
 const UNMEASURED_ENGINES = Object.freeze({ opencode: "OpenCode" });
@@ -71,11 +73,25 @@ async function turnStart(timelineRoot, sessionId, turn) {
 function sessionReadCoverage({ session, sessionRoot, homes }) {
   const runtimeRoot = path.resolve(sessionRoot, "..", "..", "..");
   return createReadCoverage({
-    sourceRoot: sessionSourcePath(session),
+    ...sessionPlaces(session),
     transcripts: () => sessionTranscripts(session, homes),
     stateDirectory: sessionReadCoverageDirectory(sessionRoot),
     resolveTurn: (turn) => turnStart(runtimeRoot, path.basename(sessionRoot), turn)
   });
+}
+
+/** The places a session's read coverage looks at: its source and its connected copies. @param {object} session */
+function sessionPlaces(session) {
+  return { sourceRoot: sessionSourcePath(session), connectedRoots: sessionConnectedRoots(session) };
+}
+
+/**
+ * Records what an engine's hook event proves in the session's read log (readCoverageHooks.js), reading only the
+ * session's own files.
+ * @param {{ session: object, sessionRoot: string, engine: string, event: object }} input
+ */
+function recordSessionHookEvent({ session, sessionRoot, engine, event }) {
+  return recordHookEvent({ directory: sessionReadCoverageDirectory(sessionRoot), ...sessionPlaces(session), engine, event });
 }
 
 /** Where a session's read coverage keeps its index and its read log. @param {string} sessionRoot */
@@ -83,4 +99,4 @@ function sessionReadCoverageDirectory(sessionRoot) {
   return path.join(sessionRoot, STATE_DIRECTORY);
 }
 
-export { sessionReadCoverage, sessionReadCoverageDirectory, sessionTranscripts, turnStart };
+export { recordSessionHookEvent, sessionReadCoverage, sessionReadCoverageDirectory, sessionTranscripts, turnStart };

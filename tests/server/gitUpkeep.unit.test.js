@@ -420,3 +420,70 @@ test("nothing is cleaned while a process holds the repository: a held lock, or a
     assert.equal(await exists(source.expired), false);
   });
 });
+
+/** One commit, a dead run's pack lock and gc.pid: what a link test needs, without growing packs. */
+async function smallSource(root) {
+  const sourcePath = path.join(root, "source");
+  await mkdir(sourcePath, { recursive: true });
+  await git(sourcePath, ["init", "--initial-branch=main"]);
+  await writeFile(path.join(sourcePath, "app.txt"), "one\n");
+  await git(sourcePath, ["add", "app.txt"]);
+  await git(sourcePath, ["-c", "maintenance.auto=false", "commit", "-m", "one"]);
+  const gitDir = path.join(sourcePath, ".git");
+  const lock = path.join(gitDir, "objects", "pack", "multi-pack-index.lock");
+  await mkdir(path.dirname(lock), { recursive: true });
+  await writeFile(lock, "");
+  await writeFile(path.join(gitDir, "gc.pid"), "999999999 elsewhere\n");
+  return { gitDir, lock, sourcePath };
+}
+
+// A session can write its source's .git, and the upkeep runs as the editor: a link it plants there, or a .git file
+// naming another repository, must never make the editor list or remove anything outside the repository's own Git folder.
+for (const linked of [["objects", "pack"], ["objects"]]) {
+  test(`upkeep refuses a source whose .git/${linked.join("/")} is a link, and removes nothing where it leads`, async () => {
+    await withTemporaryRoot(async (root) => {
+      const { gitDir, sourcePath } = await smallSource(root);
+      const outside = path.join(root, "editor-state");
+      const target = linked.length === 2 ? outside : path.join(root, "editor-objects");
+      const lockFolder = linked.length === 2 ? outside : path.join(target, "pack");
+      await mkdir(lockFolder, { recursive: true });
+      const theirs = [path.join(lockFolder, "mutation.lock"), path.join(lockFolder, "tmp_theirs")];
+      for (const file of theirs) {
+        await writeFile(file, "theirs\n");
+        await age(file, 2 * HOUR_MS);
+      }
+      if (linked.length === 1) {
+        await writeFile(path.join(target, "bitmap-ref-tips_theirs"), "theirs\n");
+        await age(path.join(target, "bitmap-ref-tips_theirs"), 2 * HOUR_MS);
+        theirs.push(path.join(target, "bitmap-ref-tips_theirs"));
+      }
+      // The repository's own objects move aside, so Git still reads the repository through the link.
+      const own = path.join(gitDir, ...linked);
+      await rm(own, { force: true, recursive: true });
+      await symlink(target, own);
+      const runGit = (args, options) => runCommand({ args, command: "git", cwd: options.cwd });
+      await assert.rejects(upkeepGitRepository({ repositoryPath: sourcePath, runGit }), { code: "vibe64_path_link" });
+      for (const file of theirs) assert.equal(await exists(file), true, file);
+    });
+  });
+}
+
+test("upkeep refuses a source whose .git names another repository's Git folder, and leaves that one alone", async () => {
+  await withTemporaryRoot(async (root) => {
+    const other = await smallSource(path.join(root, "other"));
+    const sourcePath = path.join(root, "session-source");
+    await mkdir(sourcePath, { recursive: true });
+    await writeFile(path.join(sourcePath, ".git"), `gitdir: ${other.gitDir}\n`);
+    const requests = [];
+    const runGit = (args, options) => {
+      requests.push(args);
+      return runCommand({ args, command: "git", cwd: options.cwd });
+    };
+    await assert.rejects(upkeepGitRepository({ repositoryPath: sourcePath, runGit }),
+      { code: "vibe64_git_upkeep_foreign_git_folder" });
+    assert.equal(await exists(other.lock), true);
+    assert.equal(await exists(path.join(other.gitDir, "gc.pid")), true);
+    // Only the read that names the folder ran there: no config written, no maintenance, no prune.
+    assert.deepEqual(requests.map((args) => args[0]), ["rev-parse"]);
+  });
+});

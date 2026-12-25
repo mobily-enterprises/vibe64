@@ -4,6 +4,7 @@ import { sendVibe64EventStream } from "@local/vibe64-core/server/eventStream";
 import { VIBE64_SOURCE_EDITOR_SYNC_ERROR_EVENT } from "@local/vibe64-core/server/sourceEditorRealtimeEvents";
 import { explanationFollowupStreamSchema, explanationStreamSchema } from "./inputSchemas.js";
 import { sourceInput } from "./routeInputs.js";
+import { sourceEditorErrorResponse } from "./sourceFiles.js";
 
 /** @typedef {import("./types.js").ActionRouteScope} ActionRouteScope */
 /** @typedef {import("./types.js").SourceEditorService} SourceEditorService */
@@ -106,8 +107,10 @@ function registerStreamRoutes(routes, { sourceEditor }) {
       });
     }, {
       errorEvent: VIBE64_SOURCE_EDITOR_SYNC_ERROR_EVENT,
+      // In the editor's words: a missing file is named as gone and a server fault as the generic failure, never
+      // with the host's own paths (sourceEditorErrorResponse).
       errorPayload: (error) => ({
-        error: String(error?.message || error || "Source file observation failed."),
+        error: sourceEditorErrorResponse(error).error,
         fatal: true,
         path: String(query.path || ""),
         sessionId: request.params.sessionId

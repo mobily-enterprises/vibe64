@@ -671,6 +671,41 @@ test("renewal runtime materializes a private successor through the explicit stor
   });
 });
 
+test("a renewal's successor is its predecessor's person's session (created_by), whose sessions alone its units see", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const runtime = new Vibe64SessionRuntime({
+      createSessionSource: async ({ session, store }) => {
+        const metadata = sourceMetadata(targetRoot, session.sessionId);
+        await mkdir(metadata.source_path, { recursive: true });
+        await Promise.all(Object.entries(metadata).map(([name, value]) => (
+          store.writeMetadataValueForRenewal(session.sessionId, name, value)
+        )));
+      },
+      projectContextRoot: targetRoot,
+      projectRuntimeRoot: projectRuntimeRoot(targetRoot),
+      projectSessionSourceRoot: managedSessionSourceRoot(targetRoot)
+    });
+    await mkdir(sourcePath(targetRoot, "member-source"), { recursive: true });
+    await runtime.store.createSession({
+      metadata: { ...sourceMetadata(targetRoot, "member-source"), created_by: "bob" },
+      runtimeKind: "genesis",
+      sessionId: "member-source"
+    });
+    await runtime.quiesceSessionForRenewal({ renewalId: "member-renewal", sourceSessionId: "member-source" });
+    await runtime.createRenewalSession({
+      actorDisplayName: "Bob",
+      actorId: "bob",
+      confirmedAt: "2026-08-24T01:01:00.000Z",
+      renewalId: "member-renewal",
+      renewedFrom: "member-source",
+      sessionId: "member-successor",
+      startedAt: "2026-08-24T01:00:00.000Z"
+    });
+    // A successor with no created_by would count as the workspace owner's (sessionViewResolver.js).
+    assert.equal((await runtime.store.readSessionForRenewal("member-successor")).metadata.created_by, "bob");
+  });
+});
+
 test("renewal runtime replaces only an exact partial managed successor clone", async () => {
   await withTemporaryRoot(async (targetRoot) => {
     const calls = [];
@@ -1020,7 +1055,7 @@ test("plain runtime cannot expose or use a private renewal successor", async () 
       promptEnvironment: process.env,
       projectContextRoot: targetRoot,
       projectRuntimeRoot: projectRuntimeRoot(targetRoot),
-      projectSessionSourceRoot: targetRoot
+      projectSessionSourceRoot: managedSessionSourceRoot(targetRoot)
     });
     await Promise.all([
       mkdir(sourcePath(targetRoot, "renewal-source"), { recursive: true }),

@@ -200,7 +200,8 @@ test("terminals service reports an unavailable Codex authentication as a refusal
     });
 
     try {
-      const result = await terminals.startGlobalCodexTerminal();
+      // The owner: a personal connection is theirs alone, and no person is the owner only on the standalone editor.
+      const result = await terminals.startGlobalCodexTerminal({ vibe64User: { role: "owner", username: "owner" } });
       assert.equal(result.ok, false);
       assert.match(result.error, /test Codex authentication unavailable/u);
       assert.doesNotMatch(result.error, /toolchain|image/u);

@@ -68,7 +68,7 @@ export async function fixture(t, { published = true, noExercise = false, secondL
   const secondPin = secondLesson ? pinFor(1) : null;
   const actor = { uid: 42, username: "learner" };
   const state = createTrainingLearnerState({ logger: silentLogger, systemRoot, preparationBusyWaitMs });
-  const userRoot = value => path.join(systemRoot, "training", "users", Buffer.from(String(value.uid ?? value.username)).toString("base64url"));
+  const userRoot = value => path.join(systemRoot, "editor-private", "training", "learners", Buffer.from(String(value.uid ?? value.username)).toString("base64url"));
   const paths = { root: userRoot(actor), progress: path.join(userRoot(actor), "progress.json"), active: path.join(userRoot(actor), "active-lesson.json"),
     mode: path.join(userRoot(actor), "learning-mode.json"), lock: path.join(userRoot(actor), "state.lock") };
   const reserve = options => state.reserveAttempt({ actor, requestId: "start-1", expectedRevision: 0, pin, ...options });

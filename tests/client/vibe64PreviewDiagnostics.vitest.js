@@ -103,4 +103,43 @@ describe("Vibe64 preview diagnostics attachments", () => {
     expect(text.length).toBeLessThanOrEqual(PREVIEW_DIAGNOSTICS_MAX_TEXT_CHARACTERS);
     expect(text).toContain("[attachment truncated by Vibe64]");
   });
+
+  it("leaves out every secret-named header and body field a page sends, keeping their names", () => {
+    const text = previewDiagnosticsText({
+      network: {
+        entries: [{
+          kind: "fetch",
+          method: "POST",
+          requestBody: "{\"email\":\"person@example.com\",\"password\":\"hunter2\",\"profile\":{\"apiKey\":\"key-1\"}}",
+          requestHeaders: {
+            Authorization: "Bearer sign-in-bearer",
+            "Content-Type": "application/json",
+            Cookie: "app_session=cookie-session"
+          },
+          responseBody: "{\"accessToken\":\"issued-access\",\"user\":\"Ada\"}",
+          responseHeaders: {
+            "set-cookie": "app_session=issued-session",
+            "x-request-id": "r-1"
+          },
+          url: "http://127.0.0.1:4103/api/login"
+        }, {
+          kind: "xhr",
+          method: "POST",
+          requestBody: "email=person%40example.com&client_secret=form-secret",
+          url: "http://127.0.0.1:4103/api/reset"
+        }]
+      }
+    });
+
+    for (const secret of ["sign-in-bearer", "cookie-session", "hunter2", "key-1", "issued-access", "issued-session", "form-secret"]) {
+      expect(text).not.toContain(secret);
+    }
+    expect(text).toContain("\"Authorization\": \"[redacted]\"");
+    expect(text).toContain("\"Cookie\": \"[redacted]\"");
+    expect(text).toContain("\"Content-Type\": \"application/json\"");
+    expect(text).toContain("{\"email\":\"person@example.com\",\"password\":\"[redacted]\",\"profile\":{\"apiKey\":\"[redacted]\"}}");
+    expect(text).toContain("{\"accessToken\":\"[redacted]\",\"user\":\"Ada\"}");
+    expect(text).toContain("\"x-request-id\": \"r-1\"");
+    expect(text).toContain("email=person%40example.com&client_secret=[redacted]");
+  });
 });

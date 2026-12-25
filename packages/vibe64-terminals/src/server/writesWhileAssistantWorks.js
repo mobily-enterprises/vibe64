@@ -1,3 +1,5 @@
+import { projectSessionKey } from "@local/vibe64-core/server/projectRequestContext";
+
 /**
  * The writes that run while the AI works (Save, Update, Save's recovery), each holding its session's agent-write
  * lock for its whole run. Stop and steers never wait for one: they run without the lock (`withoutLock`), and the
@@ -9,6 +11,9 @@
 const LOCK_FREE_WAIT_MS = 30_000;
 
 function createWritesWhileAssistantWorks() {
+  // Each map is kept by project and session (projectSessionKey, of the project each call runs in): a session's id is
+  // unique only within its project, so another project's session of the same id never waits for, or runs beside, this
+  // session's write.
   // Per session: the write holding its lock now, with the lock-free work it waits for.
   const holding = new Map();
   // Per session: how many such writes have held its lock.
@@ -17,7 +22,7 @@ function createWritesWhileAssistantWorks() {
   const waiters = new Map();
 
   function started(sessionId) {
-    return starts.get(sessionId) || 0;
+    return starts.get(projectSessionKey(sessionId)) || 0;
   }
 
   /**
@@ -29,13 +34,14 @@ function createWritesWhileAssistantWorks() {
    */
   async function hold(sessionId, operation) {
     const write = { lockFree: new Set() };
-    holding.set(sessionId, write);
-    starts.set(sessionId, started(sessionId) + 1);
-    for (const wake of [...(waiters.get(sessionId) || [])]) wake();
+    const key = projectSessionKey(sessionId);
+    holding.set(key, write);
+    starts.set(key, started(sessionId) + 1);
+    for (const wake of [...(waiters.get(key) || [])]) wake();
     try {
       return await operation();
     } finally {
-      holding.delete(sessionId);
+      holding.delete(key);
       let timer;
       await Promise.race([
         Promise.allSettled([...write.lockFree]),
@@ -55,7 +61,7 @@ function createWritesWhileAssistantWorks() {
    * @returns {Promise<T> | null}
    */
   function withoutLock(sessionId, operation) {
-    const write = holding.get(sessionId);
+    const write = holding.get(projectSessionKey(sessionId));
     if (!write) return null;
     const running = operation();
     write.lockFree.add(running);
@@ -71,13 +77,14 @@ function createWritesWhileAssistantWorks() {
    * @returns {Promise<void>}
    */
   function nextHold(sessionId, signal) {
+    const key = projectSessionKey(sessionId);
     return new Promise((resolve) => {
-      const wakes = waiters.get(sessionId) || new Set();
-      waiters.set(sessionId, wakes);
+      const wakes = waiters.get(key) || new Set();
+      waiters.set(key, wakes);
       const forget = () => {
         wakes.delete(wake);
         // Only this set: once it emptied, a later Stop may have registered a set of its own.
-        if (!wakes.size && waiters.get(sessionId) === wakes) waiters.delete(sessionId);
+        if (!wakes.size && waiters.get(key) === wakes) waiters.delete(key);
       };
       const wake = () => {
         forget();
@@ -93,7 +100,7 @@ function createWritesWhileAssistantWorks() {
    * @param {string} sessionId
    */
   function holds(sessionId) {
-    return holding.has(sessionId);
+    return holding.has(projectSessionKey(sessionId));
   }
 
   return Object.freeze({

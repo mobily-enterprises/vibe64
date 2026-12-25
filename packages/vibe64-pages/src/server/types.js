@@ -77,9 +77,10 @@
  * What a host decides about scheduled refreshes, through the pages service's setRefreshHost; with
  * none, nothing is refused and an AI refresh's task starts with no person.
  * @typedef {object} PageRefreshHost
- * @property {(person: PageAuthor, slug: string) => Promise<{ user: object | null, blocked: string }>} runAs
- *   whom a refresh this person set runs as now: the user its AI task starts as (null for none), or why
- *   it can't run, which pauses the schedule
+ * @property {(person: PageAuthor, slug: string, ask?: { pressed?: boolean }) => Promise<{ user: object | null,
+ *   blocked: string }>} runAs whom a refresh this person set, or pressed Refresh now on (`pressed`), runs as now: the
+ *   user its AI task starts as (null for none), or why it can't run, which pauses the schedule (a scheduled turn) or
+ *   refuses the press, worded for whichever it is
  * @property {string} scriptRefusal why refresh scripts don't run on this host, or ""
  */
 

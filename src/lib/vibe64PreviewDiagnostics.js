@@ -1,8 +1,17 @@
 import { normalizeObject } from "@jskit-ai/kernel/shared/support/normalize";
+import { isSecretFieldName } from "@local/vibe64-core/shared/secretFieldNames";
 import { PREVIEW_PROXY_TOKEN_QUERY_PARAM } from "@local/vibe64-terminals/shared/launchPreviewProtocol";
 
 const PREVIEW_DIAGNOSTICS_MAX_TEXT_CHARACTERS = 700000;
 const PREVIEW_DIAGNOSTICS_MAX_VALUE_CHARACTERS = 24000;
+// The attachment goes to the session's AI and is kept with the conversation, so it carries no secret the app sent
+// or got: a header or body field whose name looks like one (the server log's rule, isSecretFieldName, cookies
+// included) keeps its name and loses its value. The Preview's bridge records its network log by the same rule; this
+// applies it again to whatever the page sent.
+const PREVIEW_DIAGNOSTICS_REDACTED_VALUE = "[redacted]";
+// A JSON member: its name (no escapes), and a string value (closed or cut off) or a bare one.
+const PREVIEW_DIAGNOSTICS_JSON_MEMBER_PATTERN = /"([^"\\]*)"(\s*:\s*)("(?:[^"\\]|\\.)*"?|[^,{}[\]\s"]*)/gu;
+const PREVIEW_DIAGNOSTICS_FORM_FIELD_PATTERN = /(^|&)([^=&]*)=([^&]*)/gu;
 
 function clippedDiagnosticsValue(value, limit = PREVIEW_DIAGNOSTICS_MAX_VALUE_CHARACTERS) {
   const text = String(value ?? "");
@@ -22,13 +31,38 @@ function diagnosticsUrl(value = "") {
   }
 }
 
+function diagnosticsNameIsSecret(name = "") {
+  let text = String(name);
+  try {
+    text = decodeURIComponent(text.replace(/\+/gu, " "));
+  } catch {
+    // A malformed escape is judged as written.
+  }
+  return isSecretFieldName(text);
+}
+
 function diagnosticsHeaders(value = {}) {
   return Object.fromEntries(Object.entries(normalizeObject(value))
     .slice(0, 100)
     .map(([name, headerValue]) => [
       clippedDiagnosticsValue(name, 500),
-      clippedDiagnosticsValue(headerValue, 4000)
+      diagnosticsNameIsSecret(name) ? PREVIEW_DIAGNOSTICS_REDACTED_VALUE : clippedDiagnosticsValue(headerValue, 4000)
     ]));
+}
+
+/** A request or response body with the value of each JSON member or form field whose name looks secret redacted. */
+function diagnosticsBody(value = "") {
+  const body = clippedDiagnosticsValue(value);
+  if (/^\s*[[{]/u.test(body)) {
+    return body.replace(PREVIEW_DIAGNOSTICS_JSON_MEMBER_PATTERN, (member, name, separator, memberValue) => (
+      diagnosticsNameIsSecret(name) && memberValue
+        ? `"${name}"${separator}"${PREVIEW_DIAGNOSTICS_REDACTED_VALUE}"`
+        : member
+    ));
+  }
+  return body.replace(PREVIEW_DIAGNOSTICS_FORM_FIELD_PATTERN, (field, start, name) => (
+    diagnosticsNameIsSecret(name) ? `${start}${name}=${PREVIEW_DIAGNOSTICS_REDACTED_VALUE}` : field
+  ));
 }
 
 function diagnosticsJson(value = {}) {
@@ -71,14 +105,14 @@ function previewNetworkEntryText(entry = {}) {
     details.push(`  Request headers:\n${indentedDiagnosticsValue(diagnosticsJson(requestHeaders))}`);
   }
   if (entry.requestBody !== undefined && String(entry.requestBody || "")) {
-    details.push(`  Request body:\n${indentedDiagnosticsValue(entry.requestBody)}`);
+    details.push(`  Request body:\n${indentedDiagnosticsValue(diagnosticsBody(entry.requestBody))}`);
   }
   const responseHeaders = diagnosticsHeaders(entry.responseHeaders);
   if (Object.keys(responseHeaders).length > 0) {
     details.push(`  Response headers:\n${indentedDiagnosticsValue(diagnosticsJson(responseHeaders))}`);
   }
   if (entry.responseBody !== undefined && String(entry.responseBody || "")) {
-    details.push(`  Response body:\n${indentedDiagnosticsValue(entry.responseBody)}`);
+    details.push(`  Response body:\n${indentedDiagnosticsValue(diagnosticsBody(entry.responseBody))}`);
   }
   if (Number(entry.transferSize) > 0) {
     details.push(`  Transfer size: ${Number(entry.transferSize)} bytes`);

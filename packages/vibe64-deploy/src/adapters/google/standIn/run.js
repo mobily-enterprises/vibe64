@@ -7,6 +7,8 @@ import { labelsProblem } from "./platform.js";
 // operation. A revision starts at the next advance and, at the one
 // after, as Cloud Run takes a while to start one, gets ready when it could start: its image built into the registry, its service account there and allowed to read every secret its settings
 // name (each version named there and enabled), its Direct VPC egress network and subnet there; otherwise it fails, the revision before it still serving.
+// Each service has its own IAM policy (getIamPolicy, setIamPolicy), emptied when it is deleted; `admits` reads whether a
+// caller's account gets past its identity check (invoker IAM off, or the account holding its invoker role).
 
 const SERVICE_ID = /^[a-z]([-a-z0-9]{0,47}[a-z0-9])?$/u;
 const INGRESS = new Set(["INGRESS_TRAFFIC_ALL", "INGRESS_TRAFFIC_INTERNAL_ONLY", "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER", "INGRESS_TRAFFIC_NONE"]);
@@ -122,13 +124,26 @@ function createStandInRun(world) {
       services.set(id, service);
       return answer(200, world.operation(`projects/${project}/locations/${region}/operations/${randomUUID()}`, () => view(service)));
     }
-    const one = /^v2\/projects\/([^/]+)\/locations\/([^/]+)\/services\/([^/:]+)$/u.exec(path);
+    const one = /^v2\/projects\/([^/]+)\/locations\/([^/]+)\/services\/([^/:]+)(:getIamPolicy|:setIamPolicy)?$/u.exec(path);
     if (!one || !world.isProject(one[1]) || one[2] !== region) return null;
     const service = services.get(one[3]);
     if (!service) return error(404, "NOT_FOUND", `Resource '${one[3]}' of kind 'SERVICE' in region '${region}' in project '${project}' does not exist.`);
+    // The service's own IAM policy, as Cloud Run keeps it: who holds its invoker role.
+    if (one[4] === ":getIamPolicy" && method === "GET") {
+      const { etag, bindings } = world.policy(`services/${one[3]}`);
+      return answer(200, { version: 1, etag, ...(bindings.length > 0 ? { bindings: structuredClone(bindings) } : {}) });
+    }
+    if (one[4] === ":setIamPolicy" && method === "POST") {
+      const written = world.setPolicy(`services/${one[3]}`, body?.policy);
+      if (!written) return error(409, "ABORTED", "There were concurrent policy changes. Please retry the whole read-modify-write with exponential backoff.");
+      return answer(200, { version: 1, ...structuredClone(written) });
+    }
+    if (one[4]) return null;
     if (method === "GET") return answer(200, view(service));
     if (method === "DELETE") {
       services.delete(one[3]);
+      // A service made again under its name is another, with a policy of its own.
+      world.setPolicy(`services/${one[3]}`, { bindings: [] });
       return answer(200, world.operation(`projects/${project}/locations/${region}/operations/${randomUUID()}`, () => view(service)));
     }
     if (method === "PATCH") {
@@ -177,6 +192,15 @@ function createStandInRun(world) {
     controls: Object.freeze({
       services: () => [...services.values()].map(view),
       service: (name) => (services.has(name) ? view(services.get(name)) : null),
+      /**
+       * Whether a call from the service account `email` gets past a Cloud Run service's identity check: always while its
+       * invoker IAM is off, else only with its invoker role.
+       */
+      admits: (name, email) => {
+        const service = services.get(name);
+        if (!service) return false;
+        return service.invokerIamDisabled === true || world.allows(`services/${name}`, `serviceAccount:${email}`, "roles/run.invoker");
+      },
       /** The subnet a service's Direct VPC egress leaves from, as a path, or null. */
       egressSubnetOf: (name) => {
         const subnetwork = services.get(name)?.template?.vpcAccess?.networkInterfaces?.[0]?.subnetwork;

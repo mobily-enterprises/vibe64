@@ -73,7 +73,7 @@ async function fixture(t, { lessonVersion = 2 } = {}) {
   const project = { runInProjectContext() { throw new Error("no code step in this fixture"); } };
   const authorship = createTrainingCodeAuthorship({ learners, content, project });
   const owner = createTrainingStepChecks({ learners, content, checks, authorship, actions });
-  const userRoot = path.join(systemRoot, "training/users/NDI");
+  const userRoot = path.join(systemRoot, "editor-private/training/learners/NDI");
   const files = { stepProgress: path.join(userRoot, "step-progress.json"), reader: path.join(userRoot, "reader.json"),
     progress: path.join(userRoot, "progress.json"), stepLock: path.join(userRoot, "step-progress.lock") };
   return { systemRoot, actor, learners, content, owner, start, end, files, checkCalls, actionCalls,

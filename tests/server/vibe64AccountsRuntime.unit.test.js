@@ -90,6 +90,9 @@ for (const name of Object.keys(process.env)) {
 
 // The server configures the Studio project context before any feature reads it.
 configureStudioProjectContext({ env: process.env });
+// A host with people: a caller with no signed-in person is nobody (actsAsWorkspaceOwner), so the owner's own AI
+// management names the owner.
+const WORKSPACE_OWNER = Object.freeze({ role: "owner", username: "owner" });
 
 // These tests describe a host with runtime packs.
 const RUNTIME_PACK_ROOT = mkdtempSync(path.join(os.tmpdir(), "vibe64-test-packs-"));
@@ -2132,7 +2135,7 @@ test("cancelled Codex auth sessions do not clear reconnect-required state", asyn
       }
     });
 
-    const session = await service.startAuth({
+    const session = await service.startAuth({ vibe64User: WORKSPACE_OWNER,
       accountId: "codex",
       mode: "device"
     });
@@ -2143,7 +2146,7 @@ test("cancelled Codex auth sessions do not clear reconnect-required state", asyn
       assert.equal(terminalRequests[0].purpose, "account");
     } finally {
       // The sign-in's terminal runs for 60 s: it ends here whether or not the checks above held.
-      cancel = await service.cancelAuthSession({
+      cancel = await service.cancelAuthSession({ vibe64User: WORKSPACE_OWNER,
         sessionId: session.id
       });
     }
@@ -2248,7 +2251,7 @@ test("Codex auth marker generation invalidates app-server runtimes without rotat
     assert.equal(secondMarkerText, firstMarkerText);
     assert.equal(invalidations.length, 1);
 
-    const logout = await service.logout({
+    const logout = await service.logout({ vibe64User: WORKSPACE_OWNER,
       accountId: "codex"
     });
 
@@ -2372,7 +2375,7 @@ test("Codex creates a new local identity once per successful sign-in and preserv
         env: {}
       })
     });
-    const successful = await service.startAuth({ accountId: "codex", mode: "device" });
+    const successful = await service.startAuth({ vibe64User: WORKSPACE_OWNER, accountId: "codex", mode: "device" });
     assert.equal(successful.ok, true);
     await waitForAccountRuntimeCondition(
       () => published.some((session) => session.id === successful.id && session.terminalStatus === "exited"),
@@ -2382,7 +2385,7 @@ test("Codex creates a new local identity once per successful sign-in and preserv
     assert.notEqual(loginId, initialId);
     assert.equal(invalidations, 1);
     const probesAtFinish = statusProbes;
-    const completed = await service.readAuthSession({ sessionId: successful.id });
+    const completed = await service.readAuthSession({ vibe64User: WORKSPACE_OWNER, sessionId: successful.id });
     assert.equal(statusProbes, probesAtFinish, "Reading a finished sign-in reuses the status found when it finished");
     assert.equal(completed.status, "connected", "Routing setup failure does not undo successful authentication");
     assert.equal(completed.account.routing.ok, false);
@@ -2393,12 +2396,12 @@ test("Codex creates a new local identity once per successful sign-in and preserv
     assert.equal(invalidations, 1, "Polling a completed sign-in must not rotate its ID again");
 
     exitCode = 1;
-    const failed = await service.startAuth({ accountId: "codex", mode: "device" });
+    const failed = await service.startAuth({ vibe64User: WORKSPACE_OWNER, accountId: "codex", mode: "device" });
     await waitForAccountRuntimeCondition(
       () => published.some((session) => session.id === failed.id && session.terminalStatus === "exited"),
       "Failed Codex sign-in did not finalize."
     );
-    const failedSession = await service.readAuthSession({ sessionId: failed.id });
+    const failedSession = await service.readAuthSession({ vibe64User: WORKSPACE_OWNER, sessionId: failed.id });
     assert.equal(failedSession.account.routing, undefined, "A failed attempt does not reuse an earlier setup result");
     assert.equal(await readCodexLoginId(systemRoot), loginId);
     assert.equal(invalidations, 1);
@@ -2425,7 +2428,7 @@ test("a finished sign-in is forgotten once a later sign-in finishes or the accou
       })
     });
     async function signIn() {
-      const started = await service.startAuth({ accountId: "codex", mode: "device" });
+      const started = await service.startAuth({ vibe64User: WORKSPACE_OWNER, accountId: "codex", mode: "device" });
       assert.equal(started.ok, true, JSON.stringify(started));
       await waitForAccountRuntimeCondition(
         () => published.some((session) => session.id === started.id && session.terminalStatus === "exited"),
@@ -2434,15 +2437,15 @@ test("a finished sign-in is forgotten once a later sign-in finishes or the accou
       return started.id;
     }
     const first = await signIn();
-    assert.equal((await service.readAuthSession({ sessionId: first })).status, "connected");
+    assert.equal((await service.readAuthSession({ vibe64User: WORKSPACE_OWNER, sessionId: first })).status, "connected");
     const second = await signIn();
-    assert.equal((await service.readAuthSession({ sessionId: first })).code, "unknown_auth_session",
+    assert.equal((await service.readAuthSession({ vibe64User: WORKSPACE_OWNER, sessionId: first })).code, "unknown_auth_session",
       "a later finished sign-in supersedes the earlier one");
     assert.equal(readTerminalSession(first, { namespace: ACCOUNT_AUTH_NAMESPACE }).ok, false);
-    assert.equal((await service.readAuthSession({ sessionId: second })).status, "connected");
-    const loggedOut = await service.logout({ accountId: "codex" });
+    assert.equal((await service.readAuthSession({ vibe64User: WORKSPACE_OWNER, sessionId: second })).status, "connected");
+    const loggedOut = await service.logout({ vibe64User: WORKSPACE_OWNER, accountId: "codex" });
     assert.equal(loggedOut.ok, true, JSON.stringify(loggedOut));
-    assert.equal((await service.readAuthSession({ sessionId: second })).code, "unknown_auth_session",
+    assert.equal((await service.readAuthSession({ vibe64User: WORKSPACE_OWNER, sessionId: second })).code, "unknown_auth_session",
       "signing out forgets the finished sign-in instead of reporting it connected");
     assert.equal(readTerminalSession(second, { namespace: ACCOUNT_AUTH_NAMESPACE }).ok, false);
   });
@@ -2701,14 +2704,14 @@ test("Codex API-key sign-in refuses an empty key and hands the key to the login 
     });
 
     for (const blank of [undefined, "", "   "]) {
-      const refused = await service.startAuth({ accountId: "codex", mode: "api_key", apiKey: blank });
+      const refused = await service.startAuth({ vibe64User: WORKSPACE_OWNER, accountId: "codex", mode: "api_key", apiKey: blank });
       assert.equal(refused.ok, false);
       assert.equal(refused.code, "codex_api_key_required");
       assert.equal(refused.error, "OpenAI API key is required.");
     }
     assert.equal(requests.length, 0, "a refused start launches no login");
 
-    const started = await service.startAuth({ accountId: "codex", mode: "api_key", apiKey: `  ${apiKey}  ` });
+    const started = await service.startAuth({ vibe64User: WORKSPACE_OWNER, accountId: "codex", mode: "api_key", apiKey: `  ${apiKey}  ` });
     assert.equal(started.ok, true, JSON.stringify(started));
     assert.equal(requests.length, 1);
     const [request] = requests;
@@ -2725,7 +2728,7 @@ test("Codex API-key sign-in refuses an empty key and hands the key to the login 
       () => published.some((session) => session.id === started.id && session.terminalStatus === "exited"),
       "The Codex API-key sign-in did not finalize."
     );
-    const finished = await service.readAuthSession({ sessionId: started.id });
+    const finished = await service.readAuthSession({ vibe64User: WORKSPACE_OWNER, sessionId: started.id });
     assert.match(finished.output, /key \[redacted-openai-api-key\]/u);
     assert.equal(JSON.stringify(finished).includes(apiKey), false, "the finished session shows no key");
     assert.equal(await readCodexSignInKind(systemRoot), "api-key", "who the sign-in is open to follows from the way it was made");
@@ -2754,12 +2757,12 @@ test("a Codex sign-in mode the host does not allow is refused before any login s
       }
     });
     for (const input of [{ mode: "device" }, { mode: "api_key", apiKey: "sk-fixture-codex-key-0123456789" }]) {
-      const refused = await service.startAuth({ accountId: "codex", ...input });
+      const refused = await service.startAuth({ vibe64User: WORKSPACE_OWNER, accountId: "codex", ...input });
       assert.equal(refused.ok, false, input.mode);
       assert.equal(refused.code, "unsupported_auth_mode", input.mode);
     }
     assert.equal(requests.length, 0, "no login started for a mode the host disallows");
-    assert.equal((await service.startAuth({ accountId: "codex", mode: "browser" })).code, "fixture_terminal",
+    assert.equal((await service.startAuth({ vibe64User: WORKSPACE_OWNER, accountId: "codex", mode: "browser" })).code, "fixture_terminal",
       "the allowed mode still starts");
     assert.equal(requests.length, 1);
   });
@@ -2977,7 +2980,12 @@ test("one default AI management policy refuses a team member for every AI settin
     const member = { role: "member", username: "member" };
     const owner = { role: "owner", username: "owner" };
     assert.equal(runtime.requireAiManagement({ vibe64User: owner }), null);
-    assert.equal(runtime.requireAiManagement({}), null, "a request without a signed-in user is the owner");
+    assert.equal(runtime.requireAiManagement({}).code, "vibe64_owner_required", "on a host with people, no signed-in person is nobody");
+    configureStudioProjectContext({ env: {}, explicitSystemRoot: path.join(root, "system"), explicitProjectsRoot: path.join(root, "projects"),
+      home: root, runtimeProfile: { local: true, projectCatalogEnabled: false } });
+    try {
+      assert.equal(runtime.requireAiManagement({}), null, "the standalone editor's request with no signed-in person is its owner");
+    } finally { configureStudioProjectContext({ env: process.env }); }
     assert.equal(runtime.requireAiManagement({ vibe64User: member }).code, "vibe64_owner_required");
     for (const [method, input] of [["readCodexProviders", {}], ["saveCodexProvider", { modelProviderId: "deepseek", apiKey: "never-sent" }],
       ["removeCodexProvider", { modelProviderId: "deepseek" }], ["previewModelRouting", { revision: 0, owner: {} }],

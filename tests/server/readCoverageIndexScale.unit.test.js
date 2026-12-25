@@ -42,7 +42,7 @@ async function session(t, count) {
   const { size, ino } = await stat(main);
   await writeFile(path.join(state, "index.json"), JSON.stringify({ schemaVersion: 2, transcripts: { [main]: { offset: size, ino, kind: "main" } },
     hooks: { offset: 0, ino: null, engines: [] }, reads }));
-  const coverage = createReadCoverage({ sourceRoot: source, transcripts: async () => ({ main: [main], helpers: [] }),
+  const coverage = createReadCoverage({ sourceRoot: source, connectedRoots: [], transcripts: async () => ({ main: [main], helpers: [] }),
     stateDirectory: state, resolveTurn: async () => null });
   const full = async (files) => (await coverage.read({ files })).files.filter((file) => file.status === "full").map((file) => file.path);
   return { source, main, state, full };

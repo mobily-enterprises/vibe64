@@ -1,6 +1,6 @@
 import { appCredentialContext, GITHUB_ACCOUNT_MODE_LOCAL, githubCredentialContext } from "@local/vibe64-execution/server";
 import { codexRuntimeContext, codexRuntimeContextRequiringSystemRoot } from "@local/studio-terminal-core/server/codexRuntimeContext";
-import { isAssistantRoutingOwner } from "@local/vibe64-runtime/shared/assistantRouting";
+import { actsAsWorkspaceOwner } from "@local/vibe64-core/server/actionContext";
 import { projectServiceNamespaceRoot } from "@local/vibe64-core/server/projectServiceSelection";
 import { resolveStudioTargetRoot, resolveVibe64SystemRoot } from "@local/vibe64-core/server/studioRoots";
 
@@ -79,12 +79,12 @@ function noPreviousGithub() {
 
 /**
  * Who may manage AI here: Claude and Codex sign-in, saved provider keys, model
- * access and model routing. By default only the workspace owner may. No actor
- * reaches here only in a standalone editor (a host's action context refuses a
- * missing user first), whose one person is its owner on every lane.
+ * access and model routing. By default only the workspace owner may
+ * (actsAsWorkspaceOwner: a caller with no person only on the standalone editor,
+ * whose one person is its owner on every lane).
  */
 function ownerManagesAi(input = {}) {
-  return isAssistantRoutingOwner(input.vibe64User) ? null
+  return actsAsWorkspaceOwner(input.vibe64User) ? null
     : authError("vibe64_owner_required", "Only the workspace owner can manage AI connections and models.");
 }
 

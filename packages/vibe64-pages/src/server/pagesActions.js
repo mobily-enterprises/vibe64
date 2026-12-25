@@ -119,7 +119,7 @@ function createPagesActions({ pages }) {
       id: PAGES_ACTIONS.REFRESH_RUN,
       input: pageInput,
       extensions: PAGE_OPERATION,
-      execute: (input) => pages.runRefreshNow(input)
+      execute: ({ pageId, vibe64User }) => pages.runRefreshNow({ pageId, by: memberAuthor(vibe64User) })
     }),
     Object.freeze({
       ...VIBE64_COMMAND,

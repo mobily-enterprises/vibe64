@@ -49,7 +49,7 @@ async function fixture(t) {
     assert.equal(result.ok, true, JSON.stringify(result));
     return result.result;
   };
-  const userRoot = actor => path.join(systemRoot, "training/users", learnerIdentity(actor).key);
+  const userRoot = actor => path.join(systemRoot, "editor-private/training/learners", learnerIdentity(actor).key);
   return { systemRoot, learners, definitions, toolSet, execute, tool, published, auth, userRoot };
 }
 

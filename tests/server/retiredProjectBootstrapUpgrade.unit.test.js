@@ -4,6 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import upgrade from "../../packages/vibe64-core/src/server/stateUpgrades/20261025-retired-project-bootstrap.js";
+import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
+
+// This upgrade runs on state from before 20261203-trusted-records (and so before 20261224-project-records-private), which
+// kept each project's record beside its runtime state: the upgrade command runs it so (inTrustedRecordsFormerPlace), and
+// so does this file.
+enterTrustedRecordsFormerPlace();
 
 async function fixture(t) {
   const systemRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-retired-bootstrap-"));

@@ -9,7 +9,7 @@ import path from "node:path";
 
 import { COMMIT_ID, releaseGit } from "@local/vibe64-packaging/server/git";
 import { tagSavedCommit } from "@local/vibe64-packaging/server/tagSavedCommit";
-import { readSourceVersion } from "@local/vibe64-packaging/server/release";
+import { exportSavedCommit, readSourceVersion } from "@local/vibe64-packaging/server/release";
 import { inspectVibe64Packaging } from "@local/vibe64-genesis/server";
 
 import { publishingError } from "./publishingError.js";
@@ -36,8 +36,10 @@ function githubRepositoryOf(url = "") {
 /**
  * @param {object} dependencies
  * @param {ProjectService["readCurrentProject"]} dependencies.readProject
+ * @param {() => Promise<string>} [dependencies.tempFolder] the editor's own temporary folder, in its private state
+ *   (service.js's privateFolderOf), where the editor's checkouts are made
  */
-function createProjectRepository({ readProject }) {
+function createProjectRepository({ readProject, tempFolder }) {
   async function baseline() {
     const project = await readProject();
     const mode = project?.repositoryMode || project?.repository?.mode || "";
@@ -122,10 +124,30 @@ function createProjectRepository({ readProject }) {
   }
 
   /**
-   * A real Git checkout of exactly the saved commit (shared objects, so cheap),
-   * for reading Packaging and versions and for running the project's checks.
+   * The saved commit's files, for what the editor reads itself (Packaging, versions, Android facts): written from Git's
+   * objects by the editor (exportSavedCommit) into a fresh folder of its private state, which no session reaches, so
+   * nothing a session writes meanwhile changes what the editor reads or sends a write elsewhere. Git writes nothing
+   * there: on a managed host it runs where the private state is hidden. Removed when `operation` ends.
    */
   async function withCheckout(repositoryRoot, commit, operation) {
+    if (!COMMIT_ID.test(commit || "")) throw repositoryError("A checkout needs a full commit id.");
+    if (!tempFolder) throw new TypeError("The editor's checkouts need its private temporary folder.");
+    const parent = await mkdtemp(path.join(await tempFolder(), "release-checkout-"));
+    try {
+      await exportSavedCommit({ projectRoot: repositoryRoot, commit, directory: path.join(parent, "project") });
+      return await operation(path.join(parent, "project"));
+    } finally {
+      await removeTree(parent);
+    }
+  }
+
+  /**
+   * A real Git checkout of exactly the saved commit (shared objects, so cheap), with its Git folder, for the project's
+   * own commands (Run checks): in a fresh folder of the workspace's temporary folder, where those commands run, made by
+   * the release Git helper through the command gateway, like the project's other commands' Git. The editor reads
+   * nothing of it. Removed when `operation` ends.
+   */
+  async function withProjectCheckout(repositoryRoot, commit, operation) {
     if (!COMMIT_ID.test(commit || "")) throw repositoryError("A checkout needs a full commit id.");
     const parent = await mkdtemp(path.join(os.tmpdir(), "vibe64-release-checkout-"));
     const root = path.join(parent, "project");
@@ -139,11 +161,13 @@ function createProjectRepository({ readProject }) {
   }
 
   /**
-   * Packaging and every versioned package's version at the saved commit.
+   * Packaging and every versioned package's version at the saved commit. The checkout is the commit's files with no
+   * Git folder (withCheckout), so Genesis reads it as exactly that folder ("directory"), never asking Git for a
+   * worktree around it, which there is none of.
    */
   async function readRelease(repositoryRoot, commit) {
     return withCheckout(repositoryRoot, commit, async (root) => {
-      const packaging = await inspectVibe64Packaging({ projectRoot: root });
+      const packaging = await inspectVibe64Packaging({ projectRoot: root, rootMode: "directory" });
       const versions = {};
       for (const entry of packaging.status === "ready" ? packaging.packages : []) {
         if (!entry.versionFrom) continue;
@@ -223,7 +247,8 @@ function createProjectRepository({ readProject }) {
     pushTags,
     readRelease,
     subjectsSince,
-    withCheckout
+    withCheckout,
+    withProjectCheckout
   });
 }
 

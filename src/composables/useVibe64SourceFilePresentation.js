@@ -1,5 +1,4 @@
 import { computed, ref, toRef, watch } from "vue";
-import { Marked } from "marked";
 import { useVibe64SystemGraph } from "@local/vibe64-system-graph/client";
 import { filePreviewImageType } from "@local/vibe64-source-editor/shared/fileTypes";
 import { markdownDocumentLinkTarget } from "@/lib/vibe64SourceEditorLinks.js";
@@ -74,24 +73,11 @@ function useVibe64SourceFilePresentation({
     void editor.explainSelection({ scope: 'selection', symbolId: symbol.id, presentation, force, expectedHash: editor.savedHash.value, startLine: symbol.start.line, startColumn: symbol.start.column, endLine: symbol.end.line, endColumn: symbol.end.column });
   }
   // The file browser opens Markdown formatted; the header switches to its source.
-  // GithubMarkdown sanitizes the HTML against its allowlist before display.
+  // Vibe64SourceMarkdown formats it, loading no image.
   // Embedded single-file views keep Interface/Code, which their host records.
   const markdownRenderable = computed(() => !props.singleFile && sourceEditorPathIsMarkdown(editor.selectedPath.value));
   // SVG opens as the image it draws (from the saved file), with its source a click away.
   const svgRenderable = computed(() => !props.singleFile && filePreviewImageType(editor.selectedPath.value) === 'image/svg+xml');
-  const markdownRenderer = new Marked({
-    async: false,
-    gfm: true,
-    walkTokens(token) {
-      // Images in the document load from this session's files, like the image preview.
-      const path = token.type === 'image' && markdownDocumentLinkTarget(editor.selectedPath.value, token.href);
-      if (path) token.href = scopedDevelopmentApiUrl(
-        vibe64SourceEditorDownloadPath(readRefOrGetterValue(props.sessionsApiPath), props.sessionId, path),
-        props.projectSlug
-      );
-    }
-  });
-  const renderedMarkdownHtml = computed(() => filePresentation.value === 'rendered' && markdownRenderable.value ? markdownRenderer.parse(editor.text.value) : '');
   watch(editor.selectedPath, () => {
     const codeRequested = props.codeFocusMode || props.openRequest?.presentation === 'code' && props.openRequest?.path === editor.selectedPath.value;
     filePresentation.value = codeRequested ? 'code' : markdownRenderable.value || svgRenderable.value ? 'rendered' : 'interface';
@@ -152,7 +138,6 @@ function useVibe64SourceFilePresentation({
     openMarkdownLink,
     presentFileOverview,
     presentInterfaceSymbol,
-    renderedMarkdownHtml,
     selectInterfaceSymbol,
     svgRenderable,
     symbolPresentation

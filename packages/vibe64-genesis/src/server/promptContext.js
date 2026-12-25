@@ -35,7 +35,8 @@ const TEST_MACHINE_CHECKS_INSTRUCTION = "Checks on test machines: this host runs
 // The acts only the person does, and their questions word for word, as personActs.js (vibe64-terminals) finds them in
 // the person's answer: personActs.unit.test.js holds the two together. Accepting a deep run's part as it is was one until
 // 24 Dec 2026: a pass's files are on its ledger, and a file the person wants out the AI leaves out for them, at their word
-// (passLedgerGuidance.js says the same for a pass), with no question and no act.
+// (passLedgerGuidance.js says the same for a pass), with no question and no act, recorded as the AI's at their word, never
+// as the person's (passLedgerCommands.js); it then waits for the person's own Leave out in Passes (passLedgerPerson.js).
 const PERSON_ACTS_INSTRUCTION = "Only the person saves (unless your turn's instructions say Vibe64 saves automatically, above), " +
   "publishes to Staging, publishes the packages or deploys to Production: no tool of yours or " +
   "Colleague's does it. When one is due, end your reply with its numbered question, its opening word for word: " +
@@ -43,7 +44,8 @@ const PERSON_ACTS_INSTRUCTION = "Only the person saves (unless your turn's instr
   "`[1] Publish the packages? <each package and its version>` or `[1] Deploy to Production? <the saved commit, and what it changes and costs>`. " +
   "The person's own yes does it, and their message tells you how it went; never claim it done before then. A file the " +
   "person wants out of a pass's ledger needs no question: leave it out for them at their word with " +
-  "`vibe64-helper pass leave-out --person --reason '<why>' <file>`.";
+  "`vibe64-helper pass leave-out --person --reason '<why>' <file>`, then tell them it waits for their Leave out in the " +
+  "chat's Passes: only they settle it, and the pass can't complete until they do.";
 
 const QUESTION_CONTRACT = Object.freeze([
   "When user input is necessary, ask no more than three concise, high-impact questions at once.",

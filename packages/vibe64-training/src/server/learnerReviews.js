@@ -4,8 +4,9 @@ import { writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { byteSize, failure, inspectPath, MAX_REVIEW_HELPER_BYTES, readRecord } from "./learnerRecords.js";
 
 /**
- * One step review at a time per learner, with its Helper's private root and
- * receipt.
+ * One step review at a time per learner, with its Helper's private root,
+ * receipt and the folder in the editor's private state where its turns keep
+ * their executions.
  * @param {object} dependencies
  * @param {(paths: object) => Promise<void>} dependencies.createNamespace
  * @param {(actor: object) => object} dependencies.userPaths
@@ -51,7 +52,7 @@ function createLearnerReviews({ createNamespace, userPaths }) {
           await writeJsonFileAtomic(paths.reviewHelper, record, { directoryMode: 0o700, fileMode: 0o600 });
         }
       };
-      return await operation({ root: paths.reviewHelpers, receipt });
+      return await operation({ root: paths.reviewHelpers, executionRoot: paths.reviewExecutions, receipt });
     } finally {
       await release();
     }

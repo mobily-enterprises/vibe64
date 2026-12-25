@@ -1,20 +1,30 @@
-// The crash records of one Vibe64 installation: every abnormal end of its editor server, kept in its system root for
-// the people who can fix what caused it (the editor's red banner and Crashes page) and for a host's own reports
-// (a host's report on the machine it runs reads them with readVibe64CrashRecords, as it reads working turns).
+// The crash records of one Vibe64 installation: every abnormal end of its editor server, kept in its editor's private
+// state for the people who can fix what caused it (the editor's red banner and Crashes page) and for a host's own
+// reports (a host's report on the machine it runs reads them with readVibe64CrashRecords, as it reads working turns).
 //
-//   <systemRoot>/crashes/records/<id>.json   one record per abnormal end; ids sort by the time they were recorded
-//   <systemRoot>/crashes/running/<pid>-<instance>.json
+//   <systemRoot>/editor-private/crashes/records/<id>.json
+//                                            one record per abnormal end; ids sort by the time they were recorded
+//   <systemRoot>/editor-private/crashes/running/<pid>-<instance>.json
 //                                            one marker per running editor server, removed when it stops cleanly or
 //                                            has recorded its crash: one left by a process that is gone is a process
 //                                            that died without a trace (SIGKILL, an out-of-memory kill, power loss)
-//   <systemRoot>/crashes/removed.json        how many of the oldest records the cap removed, so none goes silently
-//   <systemRoot>/crashes/last-exit.json      optional: how the previous process ended, written by a host whose
+//   <systemRoot>/editor-private/crashes/removed.json
+//                                            how many of the oldest records the cap removed, so none goes silently
+//   <systemRoot>/editor-private/crashes/last-exit.json
+//                                            optional: how the previous process ended, written by a host whose
 //                                            supervisor knows (systemd's ExecStopPost has SERVICE_RESULT, EXIT_CODE
 //                                            and EXIT_STATUS), taken into the next record of a process with no trace
 //
-// Folders are 0700 and files 0600, as the rest of the system root's state. A record is written whole (a temporary
-// file renamed into place, synced) and only ever changed to add how many interrupted turns were resumed or who
-// acknowledged it. This file imports only Node, so a host's tool can read the records under a small memory bound.
+// The editor trusts them: a record says which crash stopped a turn, how many turns it stopped and who acknowledged it,
+// and a running marker left behind makes the next start record a crash. The editor's private state (Execution's
+// editorPrivateState.js) is hidden from every session, agent and Preview, though each runs as the editor's own account;
+// until 24 Dec 2026 the records were directly below the state root (<systemRoot>/crashes), where any of them could
+// plant a crash, a marker or an acknowledgement. 20261224-crash-records-private renamed that folder here once, and
+// nothing reads the old place.
+//
+// Folders are 0700 and files 0600. A record is written whole (a temporary file renamed into place, synced) and only
+// ever changed to add how many interrupted turns were resumed or who acknowledged it. This file imports only Node, so a
+// host's tool can read the records under a small memory bound.
 
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync, rmSync } from "node:fs";
@@ -23,7 +33,8 @@ import path from "node:path";
 import { crashWaitsForAcknowledgement } from "../shared/crashText.js";
 import { serializeByKey, writeFileAtomic, writeFileAtomicSync, writeJsonFileAtomic } from "./atomicFile.js";
 
-const CRASHES_DIR = "crashes";
+// Execution's EDITOR_PRIVATE_STATE_FOLDER and the records' folder in it, named here so this file imports only Node.
+const CRASHES_PARTS = Object.freeze(["editor-private", "crashes"]);
 const RECORDS_DIR = "records";
 const RUNNING_DIR = "running";
 const REMOVED_FILE = "removed.json";
@@ -46,7 +57,7 @@ const pendingUpdates = new Map();
 
 function crashesRoot(systemRoot) {
   if (!path.isAbsolute(String(systemRoot || ""))) throw new Error("Crash records live in an absolute system root.");
-  return path.join(systemRoot, CRASHES_DIR);
+  return path.join(systemRoot, ...CRASHES_PARTS);
 }
 
 const recordsFolder = (systemRoot) => path.join(crashesRoot(systemRoot), RECORDS_DIR);

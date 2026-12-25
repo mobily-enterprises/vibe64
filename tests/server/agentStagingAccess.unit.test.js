@@ -14,13 +14,15 @@ import {
 import { NO_STAGING_ENVIRONMENT } from "../../packages/vibe64-terminals/src/server/stagingEnvironment.js";
 import { NO_SAVED_ENV_VALUE_LINKS } from "../../packages/vibe64-terminals/src/server/savedEnvValueLinks.js";
 import { runWithProjectRequestContext } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
+import { openRequest, withSessionRequests } from "../fixtures/agentEnvRequests.js";
 
 const OWNER = Object.freeze({ role: "owner", username: "owner" });
 const MEMBER = Object.freeze({ role: "member", username: "member" });
 const REFUSAL = "AI sessions may not use this project's staging: the workspace owner turns it on in Staging.";
 
-function projectService() {
-  return {
+// The session's AI works on the request `actor` sent.
+function projectService(sessionId, actor) {
+  return withSessionRequests({
     async readCurrentProject() {
       return { projectRoot: "/srv/projects/demo", slug: "demo" };
     },
@@ -30,7 +32,7 @@ function projectService() {
     async runInProjectContext(_slug, operation) {
       return operation();
     }
-  };
+  }, new Map([[sessionId, openRequest(actor)]]));
 }
 
 // A host that lets only the owner's sessions use staging, while its tick is on.
@@ -79,7 +81,7 @@ async function boundCommand(staging, actor = OWNER, sessionId = "owner-session")
   const command = createAgentEnvCommandService({
     logger: silentLogger,
     stagingEnvironmentProvider: staging,
-    project: projectService(),
+    project: projectService(sessionId, actor),
     savedEnvValueLinks: NO_SAVED_ENV_VALUE_LINKS
   });
   await runWithProjectRequestContext({ slug: "demo", vibe64User: actor }, () => command.bindSession(sessionId));

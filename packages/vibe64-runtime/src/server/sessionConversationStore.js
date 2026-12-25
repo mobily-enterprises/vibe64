@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from "node:crypto";
-import { rm } from "node:fs/promises";
 import path from "node:path";
 import {
   conversationMessageIdentity,
@@ -16,7 +15,7 @@ import {
   vibe64AssistantSelectionFromMetadata
 } from "../shared/assistantSelection.js";
 import { normalizeVibe64ConversationAttachments } from "../shared/conversationAttachments.js";
-import { writeJsonFile, writePrivateTextFile, writeTextFile } from "./sessionFiles.js";
+import { writePrivateTextFile } from "./sessionFiles.js";
 import {
   CONVERSATION_MESSAGE_FILE_PATTERN,
   CONVERSATION_TURN_ATTACHMENTS_FILE,
@@ -29,7 +28,11 @@ import {
   isoFromConversationTimestamp,
   readDirectoryEntries,
   readTextIfExists,
-  sortedFileNames
+  removeSessionFile,
+  SESSION_FOLDER_FILES,
+  sessionFolderPath,
+  sortedFileNames,
+  writeSessionFile
 } from "./sessionStoreLayout.js";
 import {
   HISTORY_DIRECTORY,
@@ -49,7 +52,9 @@ import {
 } from "./sessionTranscriptLog.js";
 import { enqueueSessionMutation } from "./sessionStoreLocks.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+import { rmBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
+import { trustedConversationFolder } from "@local/vibe64-core/server/trustedSessionRecords";
 
 /** @typedef {import("./types.js").SessionStoreState} SessionStoreState */
 /** @typedef {import("./types.js").SessionStorePaths} SessionStorePaths */
@@ -129,7 +134,7 @@ function normalizeConversationTurnMetadata(value = null) {
  */
 async function readConversationRecord(sessionPaths) {
   try {
-    const saved = await readTranscriptLog(path.join(sessionPaths.conversationLogRoot, TRANSCRIPT_LOG_FILE));
+    const saved = await readTranscriptLog(path.join(sessionPaths.conversationLogRoot, TRANSCRIPT_LOG_FILE), sessionPaths.sessionRoot);
     return { saved, record: saved.record };
   } catch (error) {
     if (!isMissingPathError(error)) throw error;
@@ -142,6 +147,15 @@ async function readConversationRecord(sessionPaths) {
   // History without the current file that names it is damage, never an empty chat.
   if (entries.some((entry) => entry.name === HISTORY_DIRECTORY)) throw unsupportedTranscript();
   return { saved: null, record: emptyTranscriptRecord() };
+}
+
+/** Writes a JSON file of a chat's turn, in the session's own folder, through its folders held open (writeSessionFile). */
+function writeTurnJson(sessionPaths, turnId, fileName, value) {
+  return writeSessionFile(
+    sessionPaths.sessionRoot,
+    path.join(conversationTurnRoot(sessionPaths, turnId), fileName),
+    `${JSON.stringify(value, null, 2)}\n`
+  );
 }
 
 /**
@@ -170,7 +184,7 @@ function createSessionConversationStore({
     return {
       at: isoFromConversationTimestamp(match[2]),
       role: match[1],
-      text: toText(await readTextIfExists(path.join(conversationTurnRoot(sessionPaths, turnId), fileName))),
+      text: toText(await readTextIfExists(path.join(conversationTurnRoot(sessionPaths, turnId), fileName), sessionPaths.sessionRoot)),
       ...(messageId ? { messageId } : {})
     };
   }
@@ -198,7 +212,8 @@ function createSessionConversationStore({
     const request = parseIntegrationSetupRequest(assistant);
     if (!request) return null;
     const requestId = createHash("sha256").update(assistant.text).digest("hex");
-    const text = await readTextIfExists(path.join(conversationTurnRoot(sessionPaths, turnId), "integration-setup.json"));
+    const file = path.join(conversationTurnRoot(sessionPaths, turnId), "integration-setup.json");
+    const text = await readTextIfExists(file, sessionPaths.sessionRoot);
     let decision = { outcome: "pending" };
     if (text) {
       let saved;
@@ -296,7 +311,7 @@ function createSessionConversationStore({
       }
       const updated = { ...saved, continuation };
       const { integrationId, ...record } = updated;
-      await writeJsonFile(path.join(conversationTurnRoot(sessionPaths, turnId), "integration-setup.json"), record);
+      await writeTurnJson(sessionPaths, turnId, "integration-setup.json", record);
       return { changed: true, integrationSetup: { ...record, integrationId } };
     });
   }
@@ -323,10 +338,7 @@ function createSessionConversationStore({
       }
       // The first saved decision wins, including across independent store instances.
       if (turn.integrationSetup.outcome !== "pending") return turn.integrationSetup;
-      await writeJsonFile(path.join(conversationTurnRoot(sessionPaths, turnId), "integration-setup.json"), {
-        requestId,
-        ...decision
-      });
+      await writeTurnJson(sessionPaths, turnId, "integration-setup.json", { requestId, ...decision });
       return { ...turn.integrationSetup, ...decision };
     });
   }
@@ -335,7 +347,7 @@ function createSessionConversationStore({
     const source = await readTextIfExists(path.join(
       conversationTurnRoot(sessionPaths, turnId),
       CONVERSATION_TURN_ATTACHMENTS_FILE
-    ));
+    ), sessionPaths.sessionRoot);
     if (!source) {
       return [];
     }
@@ -358,7 +370,7 @@ function createSessionConversationStore({
     const text = await readTextIfExists(path.join(
       conversationTurnRoot(sessionPaths, turnId),
       CONVERSATION_TURN_METADATA_FILE
-    ));
+    ), sessionPaths.sessionRoot);
     if (!text) {
       return null;
     }
@@ -403,13 +415,14 @@ function createSessionConversationStore({
         ...next,
         rewound: next.rewound ?? loaded.record.rewound,
         ...(summary ? { summary } : {})
-      }, history);
+      }, history, sessionPaths.sessionRoot);
       committed = true;
     }
     const storage = createConversationStorage({
       async readRecord() {
         loaded = await readConversationRecord(sessionPaths);
-        history = createChatHistory(sessionPaths.conversationLogRoot, loaded.record, loaded.saved?.identity || "");
+        const { conversationLogRoot, sessionRoot } = sessionPaths;
+        history = createChatHistory(conversationLogRoot, loaded.record, loaded.saved?.identity || "", sessionRoot);
         return { ...loaded.record, revision: await history.chatRevision() };
       },
       async writeRecord(_scope, next) {
@@ -575,7 +588,8 @@ function createSessionConversationStore({
   async function readFirstUserMessage(sessionId) {
     return archiveAccess.withReadableSessionPaths(sessionId, (paths) => readOnceMoreIfHistoryMoved(async () => {
       const { record, saved } = await readConversationRecord(paths);
-      const first = await createChatHistory(paths.conversationLogRoot, record, saved?.identity || "").firstUserMessage();
+      const first = await createChatHistory(paths.conversationLogRoot, record, saved?.identity || "", paths.sessionRoot)
+        .firstUserMessage();
       if (first) return first;
       for (const turn of record.turns.values()) {
         const user = turn.messages.find((message) => message.role === "user");
@@ -587,7 +601,7 @@ function createSessionConversationStore({
 
   async function readSessionConversation(sessionId, conversationId) {
     return archiveAccess.withReadableSessionPaths(sessionId, async (paths) => {
-      const text = await readTextIfExists(recordFiles.conversationRecordPath(paths, conversationId));
+      const text = await readTextIfExists(recordFiles.conversationRecordPath(paths, conversationId), paths.sessionRoot);
       return text ? JSON.parse(text) : null;
     });
   }
@@ -599,7 +613,7 @@ function createSessionConversationStore({
   async function writeSessionConversation(sessionId, conversationId, patch) {
     return sessionRecords.mutateSession(sessionId, async (paths) => {
       const file = recordFiles.conversationRecordPath(paths, conversationId);
-      const text = await readTextIfExists(file);
+      const text = await readTextIfExists(file, paths.sessionRoot);
       const previous = text ? JSON.parse(text) : {};
       const record = {
         ...previous,
@@ -609,15 +623,20 @@ function createSessionConversationStore({
         updatedAt: state.now().toISOString()
       };
       const recordText = `${JSON.stringify(record, null, 2)}\n`;
-      await (paths.trustedRecordsRoot ? writePrivateTextFile : writeTextFile)(file, recordText);
+      if (paths.trustedRecordsRoot) await writePrivateTextFile(file, recordText);
+      else await writeSessionFile(paths.sessionRoot, file, recordText);
       return record;
     });
   }
 
   async function deleteSessionConversation(sessionId, conversationId) {
     return sessionRecords.mutateSession(sessionId, async (paths) => {
-      await removeTree(recordFiles.conversationPaths(paths, conversationId).conversationRoot);
-      await rm(recordFiles.conversationRecordPath(paths, conversationId), { force: true });
+      // Removed through its folders held open: a link the session left in place of one is refused, never followed.
+      const below = sessionFolderPath(paths.sessionRoot, recordFiles.conversationPaths(paths, conversationId).conversationRoot);
+      await rmBeneath(paths.sessionRoot, below, { ...SESSION_FOLDER_FILES, recursive: true, force: true });
+      await removeSessionFile(paths.sessionRoot, recordFiles.conversationRecordPath(paths, conversationId));
+      // Its own folder beside its record in the private state, with its passes' ledgers.
+      if (paths.trustedRecordsRoot) await removeTree(trustedConversationFolder(paths.trustedRecordsRoot, conversationId));
     });
   }
 

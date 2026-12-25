@@ -1,10 +1,15 @@
 import crypto from "node:crypto";
 import { createWriteStream } from "node:fs";
 import {
+  lstat,
   lutimes,
   mkdir,
   readdir,
-  rename
+  readFile,
+  rename,
+  rm,
+  statfs,
+  writeFile
 } from "node:fs/promises";
 import path from "node:path";
 import { Transform } from "node:stream";
@@ -20,6 +25,7 @@ import { mkdirBeneath, openFileBeneath, rmBeneath, withFolderBeneath } from "@lo
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import {
   ATTACHMENT_FILES,
+  ATTACHMENT_ID_PATTERN,
   acquireAttachmentDirectoryLock,
   acquireAttachmentSessionLock,
   attachmentFolderBeneath,
@@ -29,6 +35,7 @@ import {
   attachmentFilesRoot,
   attachmentHostDirectory,
   attachmentLockWaitMs,
+  attachmentSessionKey,
   attachmentUploadValidationError,
   isSuggestionPin,
   readDirectoryEntries,
@@ -53,6 +60,28 @@ import { doNothing } from "@local/vibe64-core/shared/doNothing";
 
 const CODEX_ATTACHMENT_MAX_BYTES = VIBE64_UPLOAD_MAX_BYTES;
 const CODEX_ATTACHMENT_REQUEST_BODY_LIMIT_BYTES = VIBE64_UPLOAD_BODY_LIMIT_BYTES;
+const GIB = 1024 * 1024 * 1024;
+/**
+ * What unsent uploads may hold, so repeated uploads cannot fill the disk the editor's own state lives on: in one
+ * session, for one person (in all their sessions), in all sessions together (every person's, below the attachment
+ * root), and the free space the attachment root's disk keeps. A person's limit is below the workspace's, so no one
+ * person's uploads take all of the room the others share. An upload past a limit is refused before it is written, and
+ * one that would cross a limit while it streams stops there. They count every upload until it expires, 30 minutes
+ * after its last use (a sent attachment's copy kept with its conversation is not counted).
+ */
+const CODEX_ATTACHMENT_LIMITS = Object.freeze({
+  sessionCount: 50,
+  sessionBytes: 5 * GIB,
+  personCount: 200,
+  personBytes: 10 * GIB,
+  totalCount: 500,
+  totalBytes: 20 * GIB,
+  freeBytesFloor: 1 * GIB
+});
+// Who uploaded each unsent attachment: one file per attachment, named by its id, holding its person's key, in a folder
+// of the editor's own beside the files root. Never in the attachment's folder, which holds exactly its one file (renew
+// and read refuse any other entry), and which the session can write.
+const ATTACHMENT_OWNERS_DIRECTORY = "owners";
 function sanitizeAttachmentFileName(fileName = "") {
   const baseName = path.basename(String(fileName || "attachment").replaceAll("\\", "/"));
   const sanitized = baseName
@@ -64,6 +93,7 @@ function sanitizeAttachmentFileName(fileName = "") {
 }
 
 function attachmentLimitLabel(maxBytes = CODEX_ATTACHMENT_MAX_BYTES) {
+  if (maxBytes % GIB === 0) return `${maxBytes / GIB} GiB`;
   if (maxBytes % (1024 * 1024) === 0) return `${maxBytes / (1024 * 1024)} MiB`;
   const megabytes = maxBytes / 1_000_000;
   return Number.isInteger(megabytes) && megabytes >= 1
@@ -71,18 +101,32 @@ function attachmentLimitLabel(maxBytes = CODEX_ATTACHMENT_MAX_BYTES) {
     : `${maxBytes} bytes`;
 }
 
-function attachmentByteCounter(maxBytes = CODEX_ATTACHMENT_MAX_BYTES) {
+function fileTooLargeError(maxBytes) {
+  return attachmentUploadValidationError(
+    "vibe64_agent_attachment_too_large",
+    `Attachment file is too large. Maximum allowed size is ${attachmentLimitLabel(maxBytes)}.`,
+    413
+  );
+}
+
+/**
+ * Counts an upload's bytes and stops it past `maxBytes`, with the error `tooLarge` makes, or past `limit.maxBytes`
+ * (a room left that is smaller than one file's maximum) with `limit.error()`.
+ * @param {number} maxBytes
+ * @param {{ maxBytes: number, error: () => Error } | null} [limit]
+ */
+function attachmentByteCounter(maxBytes = CODEX_ATTACHMENT_MAX_BYTES, limit = null) {
   let size = 0;
   const counter = new Transform({
     transform(chunk, encoding, callback) {
       const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding);
       size += bytes.length;
       if (size > maxBytes) {
-        callback(attachmentUploadValidationError(
-          "vibe64_agent_attachment_too_large",
-          `Attachment file is too large. Maximum allowed size is ${attachmentLimitLabel(maxBytes)}.`,
-          413
-        ));
+        callback(fileTooLargeError(maxBytes));
+        return;
+      }
+      if (limit && size > limit.maxBytes) {
+        callback(limit.error());
         return;
       }
       callback(null, bytes);
@@ -93,6 +137,201 @@ function attachmentByteCounter(maxBytes = CODEX_ATTACHMENT_MAX_BYTES) {
     get: () => size
   });
   return counter;
+}
+
+/** The folder of the attachments' owners index, beside the files root. @param {string} filesRoot */
+function attachmentOwnersRoot(filesRoot) {
+  return path.join(path.dirname(filesRoot), ATTACHMENT_OWNERS_DIRECTORY);
+}
+
+/** The key an attachment's person is indexed by, "" for an upload no person made. @param {unknown} person */
+function attachmentOwnerKey(person) {
+  const id = String(person ?? "").trim();
+  return id ? crypto.createHash("sha256").update(id).digest("hex").slice(0, 32) : "";
+}
+
+/**
+ * The owners index: each indexed attachment's id and its person's key, with when its entry was written.
+ * @param {string} filesRoot
+ * @returns {Promise<Map<string, { owner: string, writtenAt: number }>>}
+ */
+async function readAttachmentOwners(filesRoot) {
+  const owners = new Map();
+  const root = attachmentOwnersRoot(filesRoot);
+  for (const entry of await readDirectoryEntries(root)) {
+    if (!entry.isFile() || !ATTACHMENT_ID_PATTERN.test(entry.name)) continue;
+    const file = path.join(root, entry.name);
+    const [owner, stats] = await Promise.all([readFile(file, "utf8").catch(() => ""), lstat(file).catch(() => null)]);
+    if (stats) owners.set(entry.name.toLowerCase(), { owner: owner.trim(), writtenAt: stats.mtimeMs });
+  }
+  return owners;
+}
+
+// An index entry whose attachment is gone (expired, removed or sent and released) goes at the next count, once it is
+// older than any upload that may be making its folder.
+const ATTACHMENT_OWNER_STALE_MS = 60_000;
+
+/**
+ * The unsent uploads below the files root: how many, and the bytes their files hold, in one session, for one person
+ * (by the owners index) and in all. The index is read before the folders, so an entry whose attachment the walk does
+ * not find is one whose attachment is gone: it is removed. Only real folders and files count, never through a link
+ * (lstat), so a link a session put in its folder counts nothing.
+ * @param {string} filesRoot
+ * @param {string} sessionFolder the session's folder below the files root ("<project key>/<session key>")
+ * @param {string} [owner] the uploading person's key (attachmentOwnerKey), "" for none
+ */
+async function attachmentStorageUse(filesRoot, sessionFolder, owner = "") {
+  const owners = await readAttachmentOwners(filesRoot);
+  const found = new Set();
+  const use = { sessionCount: 0, sessionBytes: 0, personCount: 0, personBytes: 0, totalCount: 0, totalBytes: 0 };
+  for (const projectEntry of await readDirectoryEntries(filesRoot)) {
+    if (!projectEntry.isDirectory() || !ATTACHMENT_HASH_PATTERN.test(projectEntry.name)) continue;
+    for (const sessionEntry of await readDirectoryEntries(path.join(filesRoot, projectEntry.name))) {
+      if (!sessionEntry.isDirectory() || !ATTACHMENT_HASH_PATTERN.test(sessionEntry.name)) continue;
+      const ownSession = `${projectEntry.name}/${sessionEntry.name}` === sessionFolder;
+      const sessionDirectory = path.join(filesRoot, projectEntry.name, sessionEntry.name);
+      for (const attachmentEntry of await readDirectoryEntries(sessionDirectory)) {
+        if (!attachmentEntry.isDirectory() || !ATTACHMENT_ID_PATTERN.test(attachmentEntry.name)) continue;
+        let bytes = 0;
+        const attachmentDirectory = path.join(sessionDirectory, attachmentEntry.name);
+        for (const fileEntry of await readDirectoryEntries(attachmentDirectory)) {
+          if (!fileEntry.isFile()) continue;
+          bytes += (await lstat(path.join(attachmentDirectory, fileEntry.name)).catch(() => null))?.size || 0;
+        }
+        use.totalCount += 1;
+        use.totalBytes += bytes;
+        if (ownSession) {
+          use.sessionCount += 1;
+          use.sessionBytes += bytes;
+        }
+        const id = attachmentEntry.name.toLowerCase();
+        found.add(id);
+        if (owner && owners.get(id)?.owner === owner) {
+          use.personCount += 1;
+          use.personBytes += bytes;
+        }
+      }
+    }
+  }
+  const staleBefore = Date.now() - ATTACHMENT_OWNER_STALE_MS;
+  for (const [id, entry] of owners) {
+    if (!found.has(id) && entry.writtenAt < staleBefore) {
+      await rm(path.join(attachmentOwnersRoot(filesRoot), id), { force: true });
+    }
+  }
+  return use;
+}
+
+/**
+ * Records who uploaded an attachment, in the owners index, or nothing for an upload no person made.
+ * @param {string} filesRoot @param {string} attachmentId @param {string} owner the person's key
+ */
+async function writeAttachmentOwner(filesRoot, attachmentId, owner) {
+  if (!owner) return;
+  const root = attachmentOwnersRoot(filesRoot);
+  await mkdir(root, { mode: vibe64SharedModes().directory, recursive: true });
+  await writeFile(path.join(root, attachmentId), `${owner}\n`, { flag: "wx", mode: vibe64SharedModes().file });
+}
+
+/** Removes an attachment's entry from the owners index. @param {string} filesRoot @param {string} attachmentId */
+function removeAttachmentOwner(filesRoot, attachmentId) {
+  return rm(path.join(attachmentOwnersRoot(filesRoot), attachmentId), { force: true });
+}
+
+/**
+ * The bytes free for an unprivileged writer on the disk that holds `directory` (or its nearest folder that exists).
+ * @param {string} directory
+ */
+async function attachmentFreeBytes(directory) {
+  let folder = path.resolve(directory);
+  while (true) {
+    try {
+      const { bavail, bsize } = await statfs(folder);
+      return Number(bavail) * Number(bsize);
+    } catch (error) {
+      const parent = path.dirname(folder);
+      if (error?.code !== "ENOENT" || parent === folder) throw error;
+      folder = parent;
+    }
+  }
+}
+
+function storageRefusal(code, error, statusCode) {
+  return { code, error, ok: false, statusCode };
+}
+
+/**
+ * Whether one more upload fits the limits (CODEX_ATTACHMENT_LIMITS), and the most bytes it may then take: a refusal
+ * when nothing fits, else `{ limit }` for the byte counter, null when one file's maximum fits everywhere. An upload no
+ * person made (`owner` "") has no person's limit.
+ * @param {{ filesRoot: string, sessionFolder: string, owner: string, limits: typeof CODEX_ATTACHMENT_LIMITS,
+ *   maxBytes: number, freeBytes: (directory: string) => Promise<number> }} input
+ */
+async function attachmentStorageRoom({ filesRoot, sessionFolder, owner, limits, maxBytes, freeBytes }) {
+  const use = await attachmentStorageUse(filesRoot, sessionFolder, owner);
+  if (use.sessionCount >= limits.sessionCount) {
+    return storageRefusal(
+      "vibe64_agent_attachment_session_count",
+      `This session already holds ${limits.sessionCount} unsent attachments, the most it may hold. ` +
+        "Send or remove some, then attach this file again.",
+      429
+    );
+  }
+  if (owner && use.personCount >= limits.personCount) {
+    return storageRefusal(
+      "vibe64_agent_attachment_person_count",
+      `You already have ${limits.personCount} unsent attachments in this workspace's sessions, the most one person may have. ` +
+        "Send or remove some, or wait for unused ones to expire, then attach this file again.",
+      429
+    );
+  }
+  if (use.totalCount >= limits.totalCount) {
+    return storageRefusal(
+      "vibe64_agent_attachment_storage_count",
+      `This workspace already holds ${limits.totalCount} unsent attachments, the most it may hold. ` +
+        "Send or remove some, or wait for unused ones to expire, then attach this file again.",
+      429
+    );
+  }
+  const free = await freeBytes(filesRoot);
+  const rooms = [
+    {
+      bytes: limits.sessionBytes - use.sessionBytes,
+      code: "vibe64_agent_attachment_session_full",
+      error: `This session's unsent attachments may take at most ${attachmentLimitLabel(limits.sessionBytes)} together. ` +
+        "Send or remove some, then attach this file again.",
+      statusCode: 413
+    },
+    ...(owner ? [{
+      bytes: limits.personBytes - use.personBytes,
+      code: "vibe64_agent_attachment_person_full",
+      error: `Your unsent attachments in this workspace's sessions may take at most ${attachmentLimitLabel(limits.personBytes)} ` +
+        "together. Send or remove some, or wait for unused ones to expire, then attach this file again.",
+      statusCode: 413
+    }] : []),
+    {
+      bytes: limits.totalBytes - use.totalBytes,
+      code: "vibe64_agent_attachment_storage_full",
+      error: `This workspace's unsent attachments may take at most ${attachmentLimitLabel(limits.totalBytes)} together. ` +
+        "Send or remove some, or wait for unused ones to expire, then attach this file again.",
+      statusCode: 413
+    },
+    {
+      bytes: free - limits.freeBytesFloor,
+      code: "vibe64_agent_attachment_disk_full",
+      error: "The workspace's disk is too full to store attachments. Free some space, then attach this file again.",
+      statusCode: 507
+    }
+  ];
+  const tightest = rooms.reduce((smallest, room) => (room.bytes < smallest.bytes ? room : smallest));
+  if (tightest.bytes < 1) return storageRefusal(tightest.code, tightest.error, tightest.statusCode);
+  if (tightest.bytes >= maxBytes) return { limit: null };
+  return {
+    limit: {
+      maxBytes: tightest.bytes,
+      error: () => attachmentUploadValidationError(tightest.code, tightest.error, tightest.statusCode)
+    }
+  };
 }
 
 /**
@@ -275,15 +514,22 @@ async function withUploadedAgentAttachment(executionRoot, sessionId, attachmentI
 }
 
 /**
- * Stores one uploaded attachment for a session.
- * @param {{ beforeCreate?: () => Promise<void> | void, env: RuntimeEnv, input?: object, lockWaitMs?: number, maxBytes?: number, sessionId?: string, executionRoot?: string }} options
+ * Stores one uploaded attachment for a session. Under the session's lock, after its admission, the upload must fit the
+ * storage limits (attachmentStorageRoom), or it is refused before anything is written. `person` is who uploads it (the
+ * upload action's signed-in person), whose attachments the owners index counts for the person's limit; "" for none.
+ * @param {{ beforeCreate?: () => Promise<void> | void, env: RuntimeEnv, freeBytes?: (directory: string) => Promise<number>,
+ *   input?: object, limits?: Partial<typeof CODEX_ATTACHMENT_LIMITS>, lockWaitMs?: number, maxBytes?: number,
+ *   person?: string, sessionId?: string, executionRoot?: string }} options
  */
 async function storeCodexAttachment({
   beforeCreate = doNothing,
   env,
+  freeBytes = attachmentFreeBytes,
   input = {},
+  limits = CODEX_ATTACHMENT_LIMITS,
   lockWaitMs = undefined,
   maxBytes = CODEX_ATTACHMENT_MAX_BYTES,
+  person = "",
   sessionId = "",
   executionRoot = ""
 }) {
@@ -305,8 +551,12 @@ async function storeCodexAttachment({
   const filesRoot = attachmentFilesRoot({ env });
   const sessionFolder = attachmentRelativeDirectory(executionRoot, sessionId, "");
   const hostFolder = attachmentRelativeDirectory(executionRoot, sessionId, attachmentId);
-  const removeHostFolder = () => rmBeneath(filesRoot, hostFolder, { ...ATTACHMENT_FILES, force: true, recursive: true });
-  const counter = attachmentByteCounter(maxBytes);
+  const owner = attachmentOwnerKey(person);
+  const removeHostFolder = async () => {
+    await rmBeneath(filesRoot, hostFolder, { ...ATTACHMENT_FILES, force: true, recursive: true });
+    await removeAttachmentOwner(filesRoot, attachmentId);
+  };
+  let counter = null;
   const storageLockWaitMs = attachmentLockWaitMs({ lockWaitMs }, ATTACHMENT_RENEW_LOCK_WAIT_MS);
   const sessionLock = await acquireAttachmentSessionLock(executionRoot, sessionId, { env }, {
     waitMs: storageLockWaitMs
@@ -322,11 +572,27 @@ async function storeCodexAttachment({
   let attachmentLock = null;
   try {
     await beforeCreate();
+    const room = await attachmentStorageRoom({
+      filesRoot,
+      sessionFolder: attachmentSessionKey(executionRoot, sessionId).split(path.sep).join("/"),
+      owner,
+      limits: { ...CODEX_ATTACHMENT_LIMITS, ...limits },
+      maxBytes,
+      freeBytes
+    });
+    // Refused before anything is written; the session's lock is released below.
+    if (room.ok === false) return room;
+    counter = attachmentByteCounter(maxBytes, room.limit);
     clearAttachmentSessionCleanupTimer(executionRoot, sessionId, { env });
     // The files root is the editor's own; below it, the session's.
     await mkdir(filesRoot, { mode: vibe64SharedModes().directory, recursive: true });
     await mkdirBeneath(filesRoot, sessionFolder, { ...ATTACHMENT_FILES, mode: vibe64SharedModes().directory, recursive: true });
     await mkdirBeneath(filesRoot, hostFolder, { ...ATTACHMENT_FILES, mode: vibe64SharedModes().directory });
+    // After its folder, so a count that reads the index finds the folder of every entry it reads.
+    await writeAttachmentOwner(filesRoot, attachmentId, owner).catch(async (error) => {
+      await removeHostFolder();
+      throw error;
+    });
     attachmentLock = await acquireAttachmentDirectoryLock(hostDirectory, {
       waitMs: storageLockWaitMs
     });
@@ -356,11 +622,7 @@ async function storeCodexAttachment({
         })
       );
       if (input.stream.truncated === true) {
-        throw attachmentUploadValidationError(
-          "vibe64_agent_attachment_too_large",
-          `Attachment file is too large. Maximum allowed size is ${attachmentLimitLabel(maxBytes)}.`,
-          413
-        );
+        throw fileTooLargeError(maxBytes);
       }
       if (counter.size < 1) {
         throw attachmentUploadValidationError(
@@ -409,6 +671,7 @@ async function storeCodexAttachment({
 }
 
 export {
+  CODEX_ATTACHMENT_LIMITS,
   CODEX_ATTACHMENT_MAX_BYTES,
   CODEX_ATTACHMENT_REQUEST_BODY_LIMIT_BYTES,
   VIBE64_CODEX_ATTACHMENTS_ROOT_ENV,

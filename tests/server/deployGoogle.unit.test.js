@@ -6,12 +6,12 @@ import { createGoogleBase } from "../../packages/vibe64-deploy/src/adapters/goog
 import { createGoogleClient } from "../../packages/vibe64-deploy/src/adapters/google/client.js";
 import { createGoogleFrontends } from "../../packages/vibe64-deploy/src/adapters/google/frontends.js";
 import { createGoogleStandIn } from "../../packages/vibe64-deploy/src/adapters/google/standIn.js";
+import { NETWORK, runSubnetOf } from "../../packages/vibe64-deploy/src/adapters/google/names.js";
 import { setInstances } from "../../packages/vibe64-deploy/src/instances.js";
-import { NETWORK } from "../../packages/vibe64-deploy/src/adapters/google/names.js";
 import { LABEL, labelsFor } from "../../packages/vibe64-deploy/src/record.js";
 import { deleteResource, takeOffline } from "../../packages/vibe64-deploy/src/offline.js";
 import { WORKERS_RESOURCES, workersStack } from "../fixtures/deployWorkersApp.js";
-import { DOMAIN, googleWorld, releaseOf } from "./deployGoogleHelpers.js";
+import { DOMAIN, deploymentOf, googleWorld, releaseOf } from "./deployGoogleHelpers.js";
 import { refuseNetwork } from "./deployNoNetwork.js";
 
 // The two-service app deployed to Google Cloud through the engine alone, against Google's stand-in: web on Cloud Run
@@ -48,14 +48,16 @@ test("a two-service deploy runs web on Cloud Run and workers on machines of thei
   }
   const { items } = first.record;
 
-  // web: Cloud Run, ingress only from the load balancer, two instances always on, its egress from Cloud Run's subnet.
+  // web: Cloud Run, ingress only from the load balancer, two instances always on, its egress from its deployment's own
+  // Cloud Run subnet.
   const web = standIn.run.service("shop-web");
   assert.equal(items["service.web"].id, `projects/${standIn.project}/locations/${standIn.region}/services/shop-web`);
   // Its count is the service's own scaling, so a count change makes no revision.
   assert.deepEqual([web.ingress, web.scaling, web.template.scaling, web.template.containers[0].resources], [
     "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER", { minInstanceCount: 2, maxInstanceCount: 2 }, undefined, { limits: { cpu: "1", memory: "2Gi" }, cpuIdle: false }
   ]);
-  assert.equal(web.template.vpcAccess.networkInterfaces[0].subnetwork, `vibe64-${standIn.region}-run`);
+  assert.equal(web.template.vpcAccess.networkInterfaces[0].subnetwork, runSubnetOf(standIn.region, record.deploymentId));
+  assert.equal(web.invokerIamDisabled, true, "the load balancer's visitors carry no Google identity");
   assert.match(web.template.containers[0].image, new RegExp(`^${standIn.region}-docker\\.pkg\\.dev/${standIn.project}/vibe64/shop-web:r-[0-9a-f]{32}$`, "u"));
   assert.equal(web.terminalCondition.state, "CONDITION_SUCCEEDED");
 
@@ -303,6 +305,90 @@ test("a resource name another deployment or another Google customer holds is ref
   assert.deepEqual([busy.status, busy.retryable], [409, true]);
 });
 
+// The inventory lists every Cloud SQL instance, bucket and Cloud Run service of the Google project, Vibe64's or not: a
+// step handed the id of one this deployment didn't make (made by hand, or another deployment's) changes nothing of it.
+test("deleting, resizing or changing a thing of the project that isn't this deployment's is refused, and it is left as it is", async () => {
+  const { standIn, client, adapter, adapterFor, record } = googleWorld();
+  const instances = `v1/projects/${standIn.project}/instances`;
+  const handMade = { name: "owners-db", region: standIn.region, databaseVersion: "MYSQL_8_4", settings: { tier: "db-custom-1-3840", edition: "ENTERPRISE", deletionProtectionEnabled: true } };
+  await client.call("sqladmin", "POST", instances, { body: handMade });
+  await client.call("storage", "POST", "storage/v1/b", { query: { project: standIn.project }, body: { name: "owners-files" } });
+  await client.call("run", "POST", `v2/projects/${standIn.project}/locations/${standIn.region}/services`, {
+    query: { serviceId: "owners-site" }, body: { template: { containers: [{ image: "us-docker.pkg.dev/cloudrun/container/hello" }] } }
+  });
+  standIn.advance();
+  const things = await adapter.inventory();
+  const idOf = (name) => things.find((one) => one.name === name).id;
+  const refused = async (act, what) => {
+    const error = await act().catch((caught) => caught);
+    assert.deepEqual([error?.code, error?.retryable], ["google_not_ours", false], what);
+  };
+  await refused(() => adapter.deleteResource(idOf("owners-db")), "delete a database");
+  await refused(() => adapter.resizeResource(idOf("owners-db"), "db-custom-4-15360"), "resize a database");
+  await refused(() => adapter.deleteResource(idOf("owners-files")), "delete a bucket");
+  await refused(() => adapter.deleteService(idOf("owners-site")), "delete a service");
+  await refused(() => adapter.putSettings(idOf("owners-site"), { settings: { A: "1" } }), "settings of a service");
+  await refused(() => adapter.changeService(idOf("owners-site"), { instances: 3 }), "count of a service");
+  const db = standIn.sql.instance("owners-db");
+  assert.deepEqual([db.settings.tier, db.settings.deletionProtectionEnabled], ["db-custom-1-3840", true]);
+  assert.deepEqual(standIn.sql.deleted(), []);
+  assert.ok(standIn.run.service("owners-site"), "the service stays");
+  assert.ok((await adapter.inventory()).some((one) => one.name === "owners-files"), "the bucket stays");
+
+  // Another deployment's, labelled as its own, is refused by the adapter made for this deployment.
+  const other = { ...record, deploymentId: "dep_otherdeploymentaaaa" };
+  const theirs = await adapterFor(deploymentOf(other)).createResource({
+    name: "other-db", kind: "postgresql", size: "db-custom-1-3840", labels: labelsFor(other, { kind: "resource", name: "database" })
+  });
+  standIn.advance();
+  await refused(() => adapter.deleteResource(theirs.id), "delete another deployment's database");
+  await refused(() => adapter.resizeResource(theirs.id, "db-custom-4-15360"), "resize another deployment's database");
+  assert.deepEqual([standIn.sql.instance("other-db").settings.tier, standIn.sql.instance("other-db").settings.deletionProtectionEnabled], ["db-custom-1-3840", true]);
+});
+
+// The adapter acts for the record's deployment, as AWS's does. Made without one it only reads (the offer, the inventory):
+// no change reaches a thing of the project by an id or labels alone, and one made for a deployment makes nothing
+// labelled as another's and opens no other deployment's secrets.
+test("an adapter made without the record's deployment only reads, and one made for it changes nothing of another's", async () => {
+  const { standIn, adapter, adapterFor, record } = googleWorld();
+  const made = await adapter.createResource({ name: "shop-database", kind: "postgresql", size: "db-custom-1-3840", labels: labelsFor(record, { kind: "resource", name: "database" }) });
+  standIn.advance();
+  const readOnly = adapterFor(null);
+  assert.ok((await readOnly.inventory()).some((one) => one.id === made.id), "it reads the inventory");
+  const service = `projects/${standIn.project}/locations/${standIn.region}/services/shop-web`;
+  const changes = {
+    "make a resource": () => readOnly.createResource({ name: "shop-files", kind: "bucket", size: "standard", labels: labelsFor(record, { kind: "resource", name: "files" }) }),
+    "resize a resource": () => readOnly.resizeResource(made.id, "db-custom-4-15360"),
+    "delete a resource": () => readOnly.deleteResource(made.id),
+    "link a resource": () => readOnly.linkResource(made.id, service, { as: "DATABASE" }),
+    "unlink a resource": () => readOnly.unlinkResource(made.id, `${made.id}~${service}`),
+    "take a domain": () => readOnly.ensureDomain(DOMAIN),
+    "upload a release": () => readOnly.uploadRelease("shop", {}),
+    "release a service": () => readOnly.releaseService(service, { declaration: { name: "shop" } }),
+    "make a service": () => readOnly.createService({ name: "shop-web", labels: labelsFor(record, { kind: "service", name: "web" }) }),
+    "settings of a service": () => readOnly.putSettings(service, { settings: { A: "1" } }),
+    "count of a service": () => readOnly.changeService(service, { instances: 3 }),
+    "delete a service": () => readOnly.deleteService(service)
+  };
+  for (const [what, change] of Object.entries(changes)) {
+    await assert.rejects(change(), { name: "TypeError", message: /reads only/u }, what);
+  }
+  assert.throws(() => readOnly.secretsOf({ deploymentId: record.deploymentId, app: record.app }), { name: "TypeError", message: /reads only/u });
+  standIn.advance();
+  assert.deepEqual([standIn.sql.instance("shop-database").settings.tier, standIn.sql.deleted()], ["db-custom-1-3840", []]);
+  assert.equal((await adapter.inventory()).some((one) => one.name.startsWith("shop-files")), false, "no bucket is made");
+
+  const other = { ...record, deploymentId: "dep_otherdeploymentaaaa" };
+  await assert.rejects(adapter.createResource({ name: "other-db", kind: "postgresql", size: "db-custom-1-3840", labels: labelsFor(other, { kind: "resource", name: "database" }) }),
+    TypeError, "a resource labelled as another deployment's");
+  await assert.rejects(adapter.createService({ name: "other-web", labels: labelsFor(other, { kind: "service", name: "web" }) }),
+    TypeError, "a service labelled as another deployment's");
+  assert.equal(standIn.sql.instance("other-db"), null);
+  assert.throws(() => adapter.secretsOf({ deploymentId: other.deploymentId, app: record.app }), TypeError);
+  assert.throws(() => adapter.secretsOf({ deploymentId: record.deploymentId, app: "another" }), TypeError);
+  assert.throws(() => adapterFor({ id: "not-a-deployment", app: "shop", environment: "production" }), TypeError);
+});
+
 // A group's one health check judges every machine of it, and its load balancer's backend, the machines serving now
 // included. Moved to a new release's path as the group began to roll, it failed the machines still serving (their
 // release answers the old path) before any new one was ready: the stand-in, which now judges every running machine at
@@ -345,16 +431,66 @@ test("a project whose policy holds a conditional binding keeps it when a group's
   assert.ok(bindings.some((binding) => binding.role === "roles/logging.logWriter" && !binding.condition && binding.members.some((member) => member.includes("v64-shop-workers"))), JSON.stringify(bindings));
 });
 
-test("each region's subnets get ranges of their own on the project's one network, and a Cloud Run service's rule names its own region's", async () => {
+test("each region's machines and each deployment's Cloud Run egress get subnets of their own on the project's one network, and a Cloud Run service's rule names its own deployment's", async () => {
   const standIn = createGoogleStandIn({ regions: ["us-central1", "europe-west1"] });
   const client = createGoogleClient({ credential: standIn.token(), fetch: standIn.fetch });
   const baseOf = (region) => createGoogleBase({ client, project: standIn.project, region, pause: async () => standIn.advance() });
   for (const region of ["us-central1", "europe-west1"]) await baseOf(region).network();
+  const europe = baseOf("europe-west1");
+  const [shop, other] = ["dep_aaaaaaaa", "dep_bbbbbbbb"];
+  assert.equal(await europe.runSubnetFor(shop), runSubnetOf("europe-west1", shop));
+  assert.equal(await europe.runSubnetFor(other), runSubnetOf("europe-west1", other));
+  assert.equal(await europe.runSubnetFor(shop), runSubnetOf("europe-west1", shop), "made once");
   assert.deepEqual(standIn.compute.parts("subnetworks").map((one) => [one.name, one.ipCidrRange]), [
-    ["vibe64-us-central1", "10.64.0.0/20"], ["vibe64-us-central1-run", "10.64.16.0/20"], ["vibe64-europe-west1", "10.64.32.0/20"], ["vibe64-europe-west1-run", "10.64.48.0/20"]
+    ["vibe64-us-central1", "10.64.0.0/20"], ["vibe64-europe-west1", "10.64.16.0/20"],
+    [runSubnetOf("europe-west1", shop), "10.64.32.0/23"], [runSubnetOf("europe-west1", other), "10.64.34.0/23"]
   ]);
-  await createGoogleFrontends(baseOf("europe-west1")).putReaches("shop-web", [{ to: `projects/${standIn.project}/regions/europe-west1/instanceGroupManagers/shop-workers`, port: 3000 }], true);
-  assert.deepEqual(standIn.compute.part(`projects/${standIn.project}/global/firewalls/shop-web-reaches`).sourceRanges, ["10.64.48.0/20"]);
+  assert.equal(standIn.compute.parts("subnetworks").some((one) => one.name === "vibe64-europe-west1-run"), false, "no egress subnet every deployment shares");
+  const frontends = createGoogleFrontends(europe);
+  const workers = { to: `projects/${standIn.project}/regions/europe-west1/instanceGroupManagers/shop-workers`, port: 3000 };
+  await frontends.putReaches("shop-web", [workers], runSubnetOf("europe-west1", shop));
+  assert.deepEqual(standIn.compute.part(`projects/${standIn.project}/global/firewalls/shop-web-reaches`).sourceRanges, ["10.64.32.0/23"],
+    "only the shop deployment's Cloud Run services, never the other deployment's");
+});
+
+// An internal Cloud Run service checks each call's identity (invoker IAM on): only the accounts of the services whose
+// Reaches name it hold its invoker role, so no other Cloud Run service or machine of the project's network (another
+// deployment's included) calls it, and a service that stops reaching it loses the role.
+test("an internal Cloud Run service takes calls only from the accounts of the services that reach it", async () => {
+  const { standIn, run, record } = googleWorld();
+  const onCloudRun = (lines) => [
+    ...lines.filter((line) => !/^- (Reached|Sandbox allows|Packages): `(each instance|gvisor|xvfb)/u.test(line))
+      .map((line) => line.replace("`4` vCPU, `16` GiB memory", "`1` vCPU, `2` GiB memory")),
+    "",
+    "### Service `mailer`: sends mail",
+    "",
+    "- Exposure: `internal`",
+    "- Serve `Start the mailer`: `node` `mailer.js`",
+    "- Ready when: `GET` `/api/health` returns `200`",
+    "- Instances: `1` to `2`",
+    "- Needs at least: `1` vCPU, `2` GiB memory",
+    "- Production: `1` instances"
+  ];
+  const first = await run({ stack: workersStack(onCloudRun), record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const workers = standIn.run.service("shop-workers");
+  assert.ok(workers, "workers runs on Cloud Run");
+  assert.equal(workers.ingress, "INGRESS_TRAFFIC_INTERNAL_ONLY");
+  assert.equal(workers.invokerIamDisabled, false, "an internal service checks who calls it");
+  const email = (name) => standIn.run.service(name).template.serviceAccount;
+  assert.equal(standIn.run.admits("shop-workers", email("shop-web")), true, "web reaches workers");
+  assert.equal(standIn.run.admits("shop-workers", email("shop-mailer")), false, "mailer reaches nothing");
+  assert.equal(standIn.run.admits("shop-workers", "v64-elsewhere@other-project.iam.gserviceaccount.com"), false);
+  assert.equal(standIn.run.admits("shop-mailer", email("shop-web")), false, "web doesn't reach mailer");
+  assert.deepEqual(standIn.policy("services/shop-workers").bindings, [{ role: "roles/run.invoker", members: [`serviceAccount:${email("shop-web")}`] }]);
+  assert.equal(standIn.run.service("shop-mailer").template.vpcAccess.networkInterfaces[0].subnetwork, runSubnetOf(standIn.region, record.deploymentId));
+
+  // web no longer reaches workers: its account loses the role.
+  const unreached = (lines) => onCloudRun(lines).filter((line) => !line.startsWith("- Reaches: `workers`"));
+  const second = await run({ stack: workersStack(unreached), record: first.record, commit: "c1" });
+  assert.equal(second.outcome, "live", second.message);
+  assert.equal(standIn.run.admits("shop-workers", email("shop-web")), false);
+  assert.deepEqual(standIn.policy("services/shop-workers").bindings, []);
 });
 
 test("reading one service's rollout, or linking and unlinking one resource, reads only that thing, however much else the project holds; a release reads the project's resources once", async () => {

@@ -529,7 +529,8 @@ function createProjectActions({ project }) {
       id: ACTION_SAVE_DEVELOPMENT_DATABASE_SCOPE,
       input: projectDevelopmentDatabaseScopeInputValidator,
       events: [projectChangedEvent()],
-      extensions: { assistant: settingsTool("development-database.scope.save"), vibe64: PROJECT_OPERATION },
+      // The scope is every session's database, so it is the owner's choice, like the other project-wide settings.
+      extensions: { assistant: settingsTool("development-database.scope.save"), vibe64: PROJECT_OWNER_OPERATION },
       execute: (input) => project.saveDevelopmentDatabaseScope(input)
     }),
     Object.freeze({

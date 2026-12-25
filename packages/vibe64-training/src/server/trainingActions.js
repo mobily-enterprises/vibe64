@@ -48,7 +48,7 @@ function createTrainingActions({ operations }) {
         assistant: {
           alwaysAvailable: true,
           output: resultOutput,
-          description: "Read the official course catalogue this server can install from: its topics (catalogue domains) and their courses, each with release, status, lesson count and whether it is installed and enabled here. When updateFrom is set, this listed release is a newer release of a course installed here at that release; course.install of it is the Update. This is read-only and installs nothing. A course that is not installed cannot be started until it is installed."
+          description: "Read the official course catalogue this server can install from: its topics (catalogue domains) and their courses, each with release, status, lesson count and whether it is installed and enabled here. When updateFrom is set, this listed release is a newer release of a course installed here at that release; course.install of it is the Update. canInstall reports whether this person may install or update courses (only the workspace owner may). This is read-only and installs nothing. A course that is not installed cannot be started until it is installed."
         },
         vibe64: WORKSPACE_OPERATION
       },
@@ -68,9 +68,10 @@ function createTrainingActions({ operations }) {
         assistant: {
           alwaysAvailable: true,
           output: resultOutput,
-          description: "Install and enable one exact course release from the official catalogue only after the person's direct request or accepted offer. Read available.list first and use its exact courseId and release. The server downloads each pinned topic at its exact commit, verifies it byte for byte against the catalogue lock and enables the course; it runs no course code and starts no lesson. Repeating it for an installed, enabled course changes nothing. A release disabled on this server (available.list installed: disabled) is refused for everyone, the owner included: installing never enables it again, and only the server's operator can. When available.list shows updateFrom, this same action is the course Update: the newer release is installed and enabled and the older releases of that course, listed in retired, are removed from the installed courses, freeing their places; saved lessons keep their pinned lesson content and can still be resumed, and lesson content and progress are not deleted. The server keeps at most 16 installed course releases; only the server's operator can remove one to free a place. Courses from other sources remain an owner operation outside Vibe64."
+          description: "Install and enable one exact course release from the official catalogue only after the workspace owner's direct request or accepted offer; it is refused for anyone else (available.list canInstall says whether this person may). Read available.list first and use its exact courseId and release. The server downloads each pinned topic at its exact commit, verifies it byte for byte against the catalogue lock and enables the course; it runs no course code and starts no lesson. Repeating it for an installed, enabled course changes nothing. A release disabled on this server (available.list installed: disabled) is refused for everyone, the owner included: installing never enables it again, and only the server's operator can. When available.list shows updateFrom, this same action is the course Update: the newer release is installed and enabled and the older releases of that course, listed in retired, are removed from the installed courses, freeing their places; saved lessons keep their pinned lesson content and can still be resumed, and lesson content and progress are not deleted. The server keeps at most 16 installed course releases; only the server's operator can remove one to free a place. Courses from other sources remain an owner operation outside Vibe64."
         },
-        vibe64: WORKSPACE_OPERATION
+        // Installs, enables and updates fill the server's shared course places: the owner's choice.
+        vibe64: WORKSPACE_OWNER_OPERATION
       },
       execute: (input, context) => operations.installCourse(input, context)
     }),

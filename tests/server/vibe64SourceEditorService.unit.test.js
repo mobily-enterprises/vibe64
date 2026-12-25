@@ -4976,16 +4976,92 @@ for (const changed of ["connection", "model", "actor"]) {
     if (changed === "model") model = "gpt-5.4-nano";
     if (changed === "actor") actor = { role: "member", username: "grace" };
     const blocked = await followUpSource(fixture.service, { ...input, vibe64User: actor, message: "Continue" });
-    assert.equal(blocked.code, "vibe64_source_explanation_destination_changed");
+    // Another person's explanation is not theirs to continue or regenerate: it is not found.
+    assert.equal(blocked.code, changed === "actor"
+      ? "vibe64_source_explanation_not_found" : "vibe64_source_explanation_destination_changed");
     assert.equal(runs, 1);
     assert.deepEqual(deleted, []);
     const regenerated = await explainSource(fixture.service, { ...input, vibe64User: actor, force: true });
+    if (changed === "actor") {
+      assert.equal(regenerated.code, "vibe64_source_explanation_not_found");
+      assert.equal(runs, 1);
+      assert.deepEqual(deleted, []);
+      return;
+    }
     assert.equal(regenerated.ok, true, JSON.stringify(regenerated));
     assert.equal(runs, 2);
     assert.deepEqual(deleted, [{ scope: firstScope, thread: "thread-1" }]);
     assert.notEqual(fixture.helperScopes.at(-1).id, firstScope);
   });
 }
+
+test("another member cannot stop, close, clean up or take over a person's source explanation", async (t) => {
+  const ada = { role: "member", username: "ada" };
+  const grace = { role: "member", username: "grace" };
+  const answering = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let runs = 0;
+  let aborted = false;
+  const deleted = [];
+  const fixture = await createSourceEditorFixture({ terminals: {
+    resolveAssistantPurpose() { return sourceRoutingDecision(); },
+    resolveEphemeralAgentExecutionProfile() { return resolvedSourceExplanationProfile(); },
+    async runEphemeralAgentChatTurn(_scope, _input, options) {
+      runs += 1;
+      await options.onEvent({ type: "thread", threadId: "ada-thread" });
+      await options.onEvent({ type: "turn", turnId: "ada-turn" });
+      options.signal?.addEventListener("abort", () => { aborted = true; release.resolve(); });
+      answering.resolve();
+      await release.promise;
+      return { ok: true, text: structuredExplanation("Ada's explanation."), threadId: "ada-thread", turnId: "ada-turn",
+        executionProfile: resolvedSourceExplanationProfile() };
+    },
+    async stopEphemeralAgentConversation() { throw new Error("Another member must not stop Ada's helper."); },
+    async deleteEphemeralAgentConversation(scope, input) {
+      deleted.push({ scope: scope.id, thread: input.conversationId });
+      return { ok: true };
+    }
+  } });
+  t.after(async () => { release.resolve(); await fixture.service.close(); await rm(fixture.root, { recursive: true, force: true }); });
+  const ledgerPath = path.join(fixture.sourceEditorTempRoot, "source-editor-explanation-cleanup.json");
+  const adaInput = { sessionId: "session-1", explanationId: "exp_ada_owned", originId: "tab:ada", path: "src/app.js",
+    scope: "file", vibe64User: ada };
+  const graceInput = { sessionId: "session-1", explanationId: "exp_ada_owned", vibe64User: grace };
+  const graceCleanup = { sessionId: "session-1", originId: "tab:ada", activeExplanationIds: [], vibe64User: grace };
+
+  const generating = explainSource(fixture.service, adaInput);
+  await answering.promise;
+  // While Ada's explanation is answering.
+  assert.equal((await fixture.service.stopExplanation(graceInput)).code, "vibe64_source_explanation_not_found");
+  assert.equal((await fixture.service.deleteExplanation(graceInput)).code, "vibe64_source_explanation_not_found");
+  const runningCleanup = await fixture.service.cleanupExplanations(graceCleanup);
+  assert.deepEqual(runningCleanup.cleaned, []);
+  assert.equal(aborted, false);
+  assert.deepEqual(deleted, []);
+  release.resolve();
+  const initial = await generating;
+  assert.equal(initial.ok, true, JSON.stringify(initial));
+
+  // Once it is ready.
+  const stopped = await fixture.service.stopExplanation(graceInput);
+  assert.equal(stopped.code, "vibe64_source_explanation_not_found");
+  assert.equal("explanation" in stopped, false, "no part of Ada's explanation reaches another member");
+  assert.equal((await fixture.service.deleteExplanation(graceInput)).code, "vibe64_source_explanation_not_found");
+  assert.deepEqual((await fixture.service.cleanupExplanations(graceCleanup)).cleaned, []);
+  const takeover = await explainSource(fixture.service, { ...adaInput, originId: "tab:grace", vibe64User: grace, force: true });
+  assert.equal(takeover.code, "vibe64_source_explanation_not_found");
+  const followup = await followUpSource(fixture.service, { ...graceInput, message: "What did Ada ask?" });
+  assert.equal(followup.code, "vibe64_source_explanation_not_found");
+  assert.equal(runs, 1);
+  assert.deepEqual(deleted, []);
+  assert.deepEqual(JSON.parse(await readFile(ledgerPath, "utf8")).records.map((record) => record.id), ["exp_ada_owned"]);
+
+  // Ada still owns it.
+  const closed = await fixture.service.deleteExplanation({ ...graceInput, vibe64User: ada });
+  assert.equal(closed.ok, true, JSON.stringify(closed));
+  assert.deepEqual(deleted, [{ scope: fixture.helperScopes[0].id, thread: "ada-thread" }]);
+  await assert.rejects(readFile(ledgerPath), { code: "ENOENT" });
+});
 
 for (const action of ["Close", "session close"]) {
   test(`source ${action} waits for late native startup and removes its owned scope`, async (t) => {
@@ -5182,7 +5258,9 @@ test("source Stop can cancel before profile resolution without starting or leaki
   await assert.rejects(lstat(path.dirname(cleanedScope.runtimeRoot)), { code: "ENOENT" });
 });
 
-test("source cleanup retires old thread-only references without resolving a new helper", async (t) => {
+// A thread-only record (an old release's, or one a session wrote in the editor's temporary folder) has no kept owner:
+// it is retired with no native call, its thread id never handed to the session's agent.
+test("source cleanup retires old thread-only references without resolving a new helper or deleting their thread", async (t) => {
   const deleted = [];
   const fixture = await createSourceEditorFixture({ terminals: {
     resolveAssistantPurpose() { throw new Error("Cleanup must not resolve inference."); },
@@ -5198,7 +5276,7 @@ test("source cleanup retires old thread-only references without resolving a new 
     agentThreadId: "old-native-thread", sourcePath: "src/app.js", updatedAt: "2000-01-01T00:00:00.000Z" }] }));
   const closed = await fixture.service.closeExplanationsForSession("session-1");
   assert.equal(closed.ok, true, JSON.stringify(closed));
-  assert.deepEqual(deleted, [{ sessionId: "session-1", threadId: "old-native-thread" }]);
+  assert.deepEqual(deleted, []);
   await assert.rejects(readFile(cleanupPath), { code: "ENOENT" });
 });
 

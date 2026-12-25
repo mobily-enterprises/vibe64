@@ -4,6 +4,7 @@ import {
   readConnectedProjects,
   saveConnectedProjects
 } from "./connectedProjects.js";
+import { actsAsWorkspaceOwner } from "@local/vibe64-core/server/actionContext";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { assertProjectDirectoryUsable } from "@local/vibe64-core/server/studioProjectContext";
@@ -45,7 +46,7 @@ function createProjectSettings({
   setEngineeringProfile
 }) {
   function canEditProjectSettings(input = {}) {
-    return !input.vibe64User || input.vibe64User.role === "owner";
+    return actsAsWorkspaceOwner(input.vibe64User);
   }
 
   async function connectedProjectsState(input = {}) {

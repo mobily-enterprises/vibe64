@@ -62,13 +62,17 @@ async function writeTurn(store, turn, { working = false } = {}) {
 
 const EVENTS_PER_TURN = 5;
 
-/** Counts what a session read reads of agent-run files, by the bytes their handles return. */
+/**
+ * Counts what a session read reads of agent-run files, by the bytes their handles return. A file is known by what its
+ * handle opened, never by the name it was opened by: the session's folder is read through its folders held open
+ * (/proc/self/fd/<folder>/<name>), so the name need not say agent-runs.
+ */
 function countRunReads(t) {
   const counts = { bytes: 0, files: 0 };
   const originalOpen = fs.open;
   t.mock.method(fs, "open", async (...args) => {
     const handle = await originalOpen(...args);
-    if (String(args[0]).includes(AGENT_RUNS)) {
+    if ((await fs.readlink(`/proc/self/fd/${handle.fd}`)).includes(AGENT_RUNS)) {
       const readFile = handle.readFile.bind(handle);
       handle.readFile = async (...readArgs) => {
         const value = await readFile(...readArgs);

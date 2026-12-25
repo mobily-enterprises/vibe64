@@ -3,17 +3,26 @@
 // chat's noteMainChat, a temporary chat's turn start with submissionKind "steer", each shown as Vibe64's note.
 
 import { randomUUID } from "node:crypto";
-import path from "node:path";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { NO_PLANNED_SLEEP_READINESS, configurePlannedRestart } from "@local/vibe64-core/server/plannedRestart";
 import { PLANNED_RESTART_NOTICE_FILE_SETTING } from "@local/vibe64-core/server/plannedRestartNotice";
+import { trustedStatePath } from "@local/vibe64-core/server/trustedSessionRecords";
 import { assistantRoutingRequestForDisplay } from "@local/vibe64-runtime/shared/assistantRouting";
 import { MAIN_CHAT_NOTE_TURN_METADATA_KEY, createMainChatNote } from "./mainChatNote.js";
 import { createPlannedRestartSteering } from "./plannedRestartSteering.js";
 import { openProjectRuntimeRecords } from "./serviceSessionAccess.js";
 import { requestWasWorking, sessionWasWorking } from "./serviceTurnRecovery.js";
 
+// Each notice's record, which the editor's next start trusts to say what the restart stopped and to lead the resumed
+// turns: in the editor's private state (editor-private/planned-restarts), which every session, agent and Preview has
+// hidden, since 24 Dec 2026 (20261224-planned-restarts-private moved the folder there from below the state root, where
+// any session could plant a record that put its words in another session's resumed turn).
 const PLANNED_RESTART_RECORDS_DIR = "planned-restarts";
+
+/** The folder of the notices' records for the editor's state root. @param {string} systemRoot */
+function plannedRestartRecordsRoot(systemRoot) {
+  return trustedStatePath(systemRoot, PLANNED_RESTART_RECORDS_DIR);
+}
 
 /** A steer's outcome from its result or refusal. Main chat's note answers only whether it was delivered. */
 function steerOutcome(promise) {
@@ -45,7 +54,7 @@ function createServicePlannedRestart(
   const noteMainChat = createMainChatNote({ assistantContext, logger, sendAgentMessage: assistant.sendAgentMessage, sessionAgent });
   const reader = configurePlannedRestart({
     noticeFile: String(env?.[PLANNED_RESTART_NOTICE_FILE_SETTING] || "").trim(),
-    recordsRoot: systemRoot ? path.join(systemRoot, PLANNED_RESTART_RECORDS_DIR) : "",
+    recordsRoot: systemRoot ? plannedRestartRecordsRoot(systemRoot) : "",
     logger,
     startedAtMs: Math.round(performance.timeOrigin),
     isSleepReady: notice => plannedSleepReadiness.isSleepReady(notice)
@@ -163,4 +172,4 @@ function createServicePlannedRestart(
   });
 }
 
-export { createServicePlannedRestart };
+export { createServicePlannedRestart, plannedRestartRecordsRoot };

@@ -20,6 +20,16 @@ function managedSessionSourcePath(managedSessionSourceRoot = "", sessionId = "")
     : "";
 }
 
+/**
+ * Whether a path the session's metadata records is its managed source. That metadata is in the session's own folder,
+ * which its AI can write, so a session the store read (which names the folder of its project's sessions' sources,
+ * `projectSessionSourceRoot`) has a source only at exactly the place Vibe64 made it,
+ * `<projectSessionSourceRoot>/sessions/active/<id>/source`, as renewal checks it: never another project's session of
+ * the same id, nor a folder of the AI's own named like one. A descriptor made without that root (an offline upgrade's,
+ * which reads the metadata with the editor stopped) is held to the source's shape below.
+ * @param {{ metadata?: object, sessionId?: string, sessionRoot?: string, projectSessionSourceRoot?: string }} session
+ * @param {string} explicitPath
+ */
 function explicitPathIsManagedSessionSource(session = {}, explicitPath = "") {
   if (toText(session.metadata?.source_path_authority) !== SESSION_SOURCE_PATH_AUTHORITY_MANAGED) {
     return false;
@@ -31,6 +41,9 @@ function explicitPathIsManagedSessionSource(session = {}, explicitPath = "") {
   const sessionId = toText(session.sessionId);
   if (!normalizedPath || !sessionId) {
     return false;
+  }
+  if (Object.hasOwn(session, "projectSessionSourceRoot")) {
+    return normalizedPath === managedSessionSourcePath(session.projectSessionSourceRoot, sessionId);
   }
   const sessionRoot = normalizedSessionPath(session.sessionRoot);
   if (sessionRoot && pathInsideOrEqual(sessionRoot, normalizedPath)) {

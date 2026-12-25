@@ -286,21 +286,38 @@ test("the person lends their real browser to a local editor's session: pair from
   assert.ok(png.length > 1000, `${png.length} bytes`);
   assert.deepEqual(png.subarray(0, 8), PNG_SIGNATURE);
 
-  // Typing into a password field asks, even on the allowed site; the person declines and nothing is typed.
-  const signInPage = await browser("open", `${site}/password.html`);
+  /** One command of the AI that asks the person about a password field on the site first, answered with `answer`. */
+  async function askedAbout(command, answer) {
+    const confirmation = context.waitForEvent("page", { predicate: (page) => page.url().includes("confirm=sensitive-field") });
+    const running = command();
+    const confirmPage = await confirmation;
+    await confirmPage.locator("#question").filter({ hasText: `Type into a password or payment field on ${site}?` }).waitFor();
+    await confirmPage.getByRole("button", { name: answer }).click();
+    return running;
+  }
+
+  // On a page with a password field every script asks, even on the allowed site, a read included; typing asks too.
+  // The page's load is watched as the person sees it, since a script that waited for it would ask at every try.
+  const passwordUrl = `${site}/password.html`;
+  const passwordTabOpens = context.waitForEvent("page", { predicate: (page) => !page.url().startsWith("chrome-extension://") });
+  const signInPage = await browser("open", passwordUrl);
   assert.equal(signInPage.exit, 0, signInPage.stderr);
   const passwordTab = JSON.parse(signInPage.stdout).tabId;
-  await until(passwordTab, "(() => { const field = document.getElementById(\"pw\"); field?.focus(); "
-    + "return Boolean(field) && document.activeElement === field; })()", "the password field takes focus");
-  const confirmation = context.waitForEvent("page", { predicate: (page) => page.url().includes("confirm=sensitive-field") });
-  const typing = browser("cdp", String(passwordTab), "Input.insertText", JSON.stringify({ text: "hunter2" }));
-  const confirmPage = await confirmation;
-  await confirmPage.locator("#question").filter({ hasText: `Type into a password or payment field on ${site}?` }).waitFor();
-  await confirmPage.getByRole("button", { name: "Decline" }).click();
-  const declined = await typing;
+  const passwordPage = await passwordTabOpens;
+  await passwordPage.waitForURL(passwordUrl);
+  await passwordPage.locator("#pw").waitFor();
+  // The AI's script focusing the field asks; the person allows it.
+  const focused = await askedAbout(() => browser("eval", String(passwordTab), "(() => { const field = document.getElementById(\"pw\"); "
+    + "field.focus(); return document.activeElement === field; })()"), "Allow");
+  assert.equal(focused.exit, 0, focused.stderr);
+  assert.equal(JSON.parse(focused.stdout), true, "the password field takes focus");
+  // Typing into it asks; the person declines and nothing is typed.
+  const declined = await askedAbout(() => browser("cdp", String(passwordTab), "Input.insertText", JSON.stringify({ text: "hunter2" })), "Decline");
   assert.equal(declined.exit, REFUSED_EXIT, declined.stdout);
   assert.match(declined.stderr, /declined this in the browser/u);
-  const typed = await browser("eval", String(passwordTab), "document.getElementById(\"pw\").value");
+  // The AI's script reading the field asks as well; allowed, it reads an empty field.
+  const typed = await askedAbout(() => browser("eval", String(passwordTab), "document.getElementById(\"pw\").value"), "Allow");
+  assert.equal(typed.exit, 0, typed.stderr);
   assert.equal(JSON.parse(typed.stdout), "");
 
   // The cookies are refused by name, and never reach the debugger.

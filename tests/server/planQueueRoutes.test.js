@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import os from "node:os";
+import path from "node:path";
+import test, { after } from "node:test";
 import { configureIsolatedStudioProjectContext } from "./isolatedStudioContext.js";
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
 import { registerVibe64ActionContext, createVibe64ActionPolicy } from "@local/vibe64-core/server/actionContext";
@@ -7,15 +9,20 @@ import { runWithPracticeProjectContext } from "../../packages/vibe64-core/src/se
 import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { fixture, publishPlanFixture } from "../fixtures/assistantRouting.js";
 import {
-  manageWorkPlan, queueAdd, queueList, queuePause, readWorkPlan, readWorkPlanPage
+  manageWorkPlan, queueList, queuePause, readWorkPlan, readWorkPlanPage
 } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { createServiceWorkPlanQueue } from "../../packages/vibe64-terminals/src/server/serviceWorkPlanQueue.js";
 import { createTerminalActions } from "../../packages/vibe64-terminals/src/server/terminalActions.js";
 import { registerRoutes } from "../../packages/vibe64-terminals/src/server/registerRoutes.js";
+import { configureEditor } from "./editorOwnerContext.js";
 import { findRegisteredRoute, routeProjectParams, testReply, testRouteApp, withRouteProject } from "./vibe64RouteTestHelpers.js";
+import { queuePlanEntry } from "../../packages/vibe64-terminals/src/server/planQueueQueuers.js";
 
-// The server configures the Studio project context before any feature reads it.
+// The server configures the Studio project context before any feature reads it. A test that changes it puts the same
+// back, in a folder of its own removed when the file's tests end.
 await configureIsolatedStudioProjectContext();
+const restoredContextRemovals = [];
+after(() => Promise.all(restoredContextRemovals.map((remove) => remove())));
 
 // The plan view's Queued tab reaches Main chat's plan queue through three routes of the person's own: Move up or down,
 // Remove and Resume queue, which only the workspace owner may use (a member's main-chat messages wait for the owner, and
@@ -88,9 +95,9 @@ async function harness(t, { apiRouteBase, projectContext }) {
 
 /** Katia's plan from the Planning session, then two of the owner's own. */
 async function queueThree(context) {
-  const first = await queueAdd(context, { text: queuedText("Registers, part 2"), queuedBy: KATIA, from: PLANNING });
-  const second = await queueAdd(context, { text: queuedText("Registers, part 3"), queuedBy: ANA });
-  const third = await queueAdd(context, { text: queuedText("Registers, part 4"), queuedBy: ANA });
+  const first = await queuePlanEntry(context, { text: queuedText("Registers, part 2"), queuedBy: KATIA, from: PLANNING });
+  const second = await queuePlanEntry(context, { text: queuedText("Registers, part 3"), queuedBy: ANA });
+  const third = await queuePlanEntry(context, { text: queuedText("Registers, part 4"), queuedBy: ANA });
   return [first.entry, second.entry, third.entry];
 }
 
@@ -159,8 +166,9 @@ test("a member's Move, Remove and Resume queue are refused: only the owner chang
 }));
 
 // A learner's own practice project is theirs to drive, as Main chat is (direct-chat.md, queueChanger): a member there
-// moves, removes and resumes its queue. The local editor, which has no person, changes it too.
-test("a learner in their own practice project, and the local editor without a person, change the queue; a member elsewhere is refused", (t) => withRouteProject(async (route) => {
+// moves, removes and resumes its queue. The standalone editor, which has no person, changes it too; on a host with
+// people a request with no person is nobody's.
+test("a learner in their own practice project, and the standalone editor without a person, change the queue; a member elsewhere, or no person on a host, is refused", (t) => withRouteProject(async (route) => {
   const h = await harness(t, route);
   // A plan builds, so Resume queue only unpauses the queue.
   await publishPlanFixture(h.f.context, OPEN_PLAN);
@@ -180,15 +188,31 @@ test("a learner in their own practice project, and the local editor without a pe
   assert.deepEqual(await h.titles(), ["Registers, part 4", "Registers, part 3"]);
   assert.equal(h.f.sends.length, 0, "nothing started beside the building plan");
 
-  // Outside a practice project, the same member is refused; with no person at all (the local editor), nothing is.
+  // Outside a practice project, the same member is refused, and so, on a host with people, is a request with no person:
+  // nobody is not the owner there (actsAsWorkspaceOwner), for Move, Remove and Resume queue alike.
   await runWithProjectRequestContext({ slug: "shop", vibe64User: MEMBER }, async () => {
     const refused = await h.terminals.moveSessionQueuedPlan("session-1", { entryId: second.id, direction: "down" });
     assert.deepEqual([refused.ok, refused.code], [false, "vibe64_work_plan_queue_owner_only"]);
   });
   await runWithProjectRequestContext({ slug: "shop" }, async () => {
-    const local = await h.terminals.moveSessionQueuedPlan("session-1", { entryId: second.id, direction: "up" });
-    assert.deepEqual([local.ok, local.moved, local.error], [true, true, undefined]);
+    const refusals = [
+      await h.terminals.moveSessionQueuedPlan("session-1", { entryId: second.id, direction: "up" }),
+      await h.terminals.removeSessionQueuedPlan("session-1", { entryId: second.id }),
+      await h.terminals.resumeSessionWorkPlanQueue("session-1")
+    ];
+    assert.deepEqual(refusals.map(({ ok, code }) => [ok, code]), Array(3).fill([false, "vibe64_work_plan_queue_owner_only"]));
   });
+  assert.deepEqual(await h.titles(), ["Registers, part 4", "Registers, part 3"], "nothing changed");
+  // The standalone editor has no sign-in: there the request with no person is its owner's, and changes the queue.
+  configureEditor(path.join(os.tmpdir(), "plan-queue-routes-standalone"), { standalone: true });
+  try {
+    await runWithProjectRequestContext({ slug: "shop" }, async () => {
+      const local = await h.terminals.moveSessionQueuedPlan("session-1", { entryId: second.id, direction: "up" });
+      assert.deepEqual([local.ok, local.moved, local.error], [true, true, undefined]);
+    });
+  } finally {
+    await configureIsolatedStudioProjectContext({ cleanup: (remove) => restoredContextRemovals.push(remove) });
+  }
 }));
 
 test("Resume queue beside a building plan unpauses it; with a request under way it is refused, saying why", (t) => withRouteProject(async (route) => {

@@ -5,7 +5,8 @@ import { terminalNoGithubActorMetadata } from "@local/studio-terminal-core/serve
 import {
   captureProjectRequestContext,
   runWithProjectRequestContext,
-  currentProjectScopeKey
+  currentProjectScopeKey,
+  currentProjectVibe64User
 } from "@local/vibe64-core/server/projectRequestContext";
 import { vibe64SessionDebugError, vibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
 import { sessionClosingReason } from "@local/vibe64-runtime/server/sessionLifecycle";
@@ -80,6 +81,7 @@ import {
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { refuseDuringPlannedRestart } from "@local/vibe64-core/server/plannedRestart";
+import { hostLaunchEnvironment } from "./previewLaunchHost.js";
 
 /** @typedef {import("./types.js").OutputTargetTerminalState} OutputTargetTerminalState */
 /** @typedef {import("./types.js").OutputTargetLaunchCoordination} OutputTargetLaunchCoordination */
@@ -104,6 +106,50 @@ function previewStartedBefore(sessionId, time) {
     launchTerminalIsRunning(terminal) &&
     terminal.metadata?.outputPresentationKind === "web" &&
     String(terminal.createdAt || "") < String(time || "");
+}
+
+/**
+ * What a host (previewLaunchHost.js, the state's) adds to a web Preview process about to start, for the person who
+ * asked (none for a start Vibe64 makes itself), and the one call that tells the host it ended: its exit or stop, or a
+ * start that never ran. It is asked while the run the start replaces still runs, so what it gave that run can pass to
+ * this one before that run's end withdraws it. The environment is no part of the run's fingerprint, so a reused run
+ * keeps what it was given.
+ * @param {{ previewLaunchHost: import("./previewLaunchHost.js").PreviewLaunchHost }} state the controller's state
+ * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} logger
+ * @param {{ context: object, input: object, outputTarget: { id: string }, sessionId: string }} launch
+ */
+async function hostLaunch({ previewLaunchHost }, logger, { context, input, outputTarget, sessionId }) {
+  const preview = { projectSlug: String(context.projectSlug || ""), sessionId };
+  const environment = hostLaunchEnvironment(await previewLaunchHost.environment({
+    ...preview,
+    outputTargetId: outputTarget.id,
+    person: input.vibe64User || currentProjectVibe64User() || null
+  }));
+  let ended = Object.keys(environment).length === 0;
+  return Object.freeze({
+    environment,
+    async end() {
+      if (ended) return;
+      ended = true;
+      try {
+        await previewLaunchHost.ended({ ...preview, environment });
+      } catch (error) {
+        logger.warn({ error: String(error?.message || error), sessionId }, "The host's end of a Preview launch failed.");
+      }
+    }
+  });
+}
+
+/**
+ * The launch's environment with what the host adds (hostLaunch) over it. One the command resolves per terminal (a
+ * function, as a usage recording's launch makes it) stays a function, so nothing of it is lost.
+ * @param {Record<string, string> | ((input: object) => Record<string, string>)} env
+ * @param {Record<string, string>} [hostEnvironment]
+ */
+function withHostEnvironment(env, hostEnvironment = {}) {
+  if (Object.keys(hostEnvironment).length === 0) return env;
+  // readable-check: allow method-probe - input validation: a launch's env is a record or a function of the terminal input
+  return typeof env === "function" ? (input) => ({ ...env(input), ...hostEnvironment }) : { ...env, ...hostEnvironment };
 }
 
 /**
@@ -142,15 +188,10 @@ function createOutputTargetLaunchStart({
   logger = silentLogger,
   prepareWaitMs = PREPARE_WAIT_MS
 }) {
-  /**
-   * An ended launch terminal gives up its Preview proxy and the session's
-   * launch record; a cleared record is announced.
-   */
-  async function releaseEndedLaunchTerminal(context, sessionId, terminalSessionId) {
-    await state.launchPreviewProxies.close({
-      sessionId,
-      terminalSessionId
-    });
+  /** An ended launch terminal gives up its Preview proxy, launch record and host's part (hostLaunch); a cleared one is announced. */
+  async function releaseEndedLaunchTerminal(context, sessionId, terminalSessionId, launched = null) {
+    await state.launchPreviewProxies.close({ sessionId, terminalSessionId });
+    await launched?.end();
     const metadataCleared = await clearLaunchMetadataForTerminal(context.store, sessionId, terminalSessionId);
     if (metadataCleared) {
       launchCoordination.publishLaunchCleanup(sessionId, context.projectSlug);
@@ -362,10 +403,10 @@ function createOutputTargetLaunchStart({
         await ensureProjectServices(context);
         launchCoordination.throwIfLaunchInterrupted(sessionId, interruptions);
         const commandPreview = commandInvocation(spec);
-
         const namespace = outputTargetTerminalNamespace(sessionId);
         let terminalSession;
         let resourceWorkflow = null;
+        let launched = null;
         let outputResultsMarker = "";
         let readinessMarker = "";
         const request = launchRequest(input, forceRestart);
@@ -434,6 +475,9 @@ function createOutputTargetLaunchStart({
           if (!existingReusableTerminal && outputTarget.steps?.some(step => step.role === "prepare")) {
             refuseDuringPlannedRestart("output-prepare");
           }
+          if (webOutput && !existingReusableTerminal) {
+            launched = await hostLaunch(state, logger, { context, input, outputTarget, sessionId });
+          }
           await replaceRunningRuns({
             launchPreviewProxies: state.launchPreviewProxies,
             logger,
@@ -492,7 +536,7 @@ function createOutputTargetLaunchStart({
               args: spec.args || [],
               command: spec.command,
               cwd: spec.cwd || cwd,
-              env: launchEnvironment.env,
+              env: withHostEnvironment(launchEnvironment.env, launched?.environment),
               envPolicy: webOutput ? "preview" : "project",
               execution: { ...execution, ...(resourceWorkflow?.workflow?.id ? { workflowId: resourceWorkflow.workflow.id } : {}) },
               mode: "pty",
@@ -549,7 +593,7 @@ function createOutputTargetLaunchStart({
                         terminalSessionId: event.id
                       });
                     }
-                    await releaseEndedLaunchTerminal(context, sessionId, event.id);
+                    await releaseEndedLaunchTerminal(context, sessionId, event.id, launched);
                     // readable-check: allow method-probe - optional operation: a terminal spec may carry a close callback
                     if (typeof spec.onClose === "function") {
                       await spec.onClose(event);
@@ -575,7 +619,7 @@ function createOutputTargetLaunchStart({
                     status: "stopped",
                     terminalSessionId: event.id
                   });
-                  await releaseEndedLaunchTerminal(context, sessionId, event.id);
+                  await releaseEndedLaunchTerminal(context, sessionId, event.id, launched);
                   // readable-check: allow method-probe - optional operation: a terminal spec may carry a stop callback
                   if (typeof spec.onStop === "function") {
                     await spec.onStop(event);
@@ -653,6 +697,7 @@ function createOutputTargetLaunchStart({
             });
           }
         } catch (error) {
+          await launched?.end();
           await finishWorkflow(resourceWorkflow?.workflow?.id, { outcome: "failed", defer: true });
           releaseLaunchSpecReservation(spec);
           await writePreviewDiagnostic(context.session, {
@@ -672,6 +717,7 @@ function createOutputTargetLaunchStart({
           releaseLaunchSpecReservation(spec);
         }
         if (terminalSession?.ok === false) {
+          await launched?.end();
           await finishWorkflow(resourceWorkflow?.workflow?.id, { outcome: "failed", defer: true });
           await writePreviewDiagnostic(context.session, {
             ...diagnosticBase,

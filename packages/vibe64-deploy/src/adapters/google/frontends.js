@@ -12,7 +12,7 @@ const DRAIN_SECONDS = 30;
 
 function createGoogleFrontends(g) {
   const {
-    orNull, orExisting, project, region, P, networkUrl, subnetUrl, runSubnet, compute, certificates, computeDone, operationDone, ensureCompute,
+    orNull, orExisting, project, region, P, networkUrl, subnetUrl, compute, certificates, computeDone, operationDone, ensureCompute,
     deleteCompute
   } = g;
 
@@ -20,19 +20,21 @@ function createGoogleFrontends(g) {
 
   /**
    * The rule letting a service's instances reach those it names on their port, made, changed or (none named) deleted:
-   * from its machines' tag, or, from Cloud Run, from Cloud Run's egress subnet, as Direct VPC egress carries no tag an
-   * ingress rule matches (so a Cloud Run service's rule lets every Cloud Run service of the region in): that subnet's
-   * range as the region's subnet has it, each region's its own.
-   * @param {string} name @param {Array<{ to: string, port: number }>} connections @param {boolean} fromRun
+   * from its machines' tag, or, from Cloud Run, from its deployment's own Cloud Run egress subnet (`runSubnet`, base.js
+   * runSubnetFor), as Direct VPC egress carries no tag an ingress rule matches: that subnet's range, so the rule lets in
+   * the Cloud Run services of the service's own deployment alone, never another deployment's or anything else of the
+   * region's.
+   * @param {string} name @param {Array<{ to: string, port: number }>} connections
+   * @param {string | null} runSubnet the egress subnet of a Cloud Run service, null for a group's machines
    */
-  async function putReaches(name, connections, fromRun) {
+  async function putReaches(name, connections, runSubnet) {
     const rule = `${name}-reaches`;
     const found = await orNull(() => compute("GET", `global/firewalls/${rule}`));
     if (connections.length === 0) {
       if (found) await deleteCompute(`global/firewalls/${rule}`);
       return;
     }
-    const from = fromRun ? { sourceRanges: [(await compute("GET", `regions/${region}/subnetworks/${runSubnet}`)).ipCidrRange] } : { sourceTags: [tagOf(name)] };
+    const from = runSubnet ? { sourceRanges: [(await compute("GET", `regions/${region}/subnetworks/${runSubnet}`)).ipCidrRange] } : { sourceTags: [tagOf(name)] };
     const body = {
       name: rule, network: networkUrl, direction: "INGRESS", ...from,
       targetTags: [...new Set(connections.map((one) => tagOf(last(one.to))))],

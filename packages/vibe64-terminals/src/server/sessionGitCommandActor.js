@@ -281,6 +281,24 @@ async function recordSessionGitCommandActor({
 }
 
 /**
+ * Who a session's Git and gh commands run as once a person gives its running AI an instruction, by typing into its AI
+ * terminal or by a message that steers the running turn: that person, as a new turn makes its sender, never whoever
+ * opened the terminal or started the turn (a member's `git push` typed or steered into a session the owner last spoke
+ * to would otherwise run with the owner's GitHub sign-in). Input with no person behind it keeps the recorded actor.
+ * One rule for every engine's terminal input and steer.
+ * @param {object | null | undefined} vibe64User the person who typed or steered
+ */
+const terminalInputGitActor = (vibe64User) => ({ overwrite: Boolean(vibe64User), vibe64User: vibe64User || null });
+
+/**
+ * Whether raw terminal input (a WebSocket keystroke or paste) gives the AI an instruction: it carries Enter, which
+ * submits what was typed. Only such input records its typist as the Git actor (terminalInputGitActor); the keystrokes
+ * before it instruct nothing yet, and recording each one would write the session's record on every key.
+ * @param {unknown} data
+ */
+const terminalInputSubmits = (data) => /[\r\n]/u.test(String(data ?? ""));
+
+/**
  * A local-source session only exchanges work with its local folder; that
  * folder's own upstream, even on GitHub, never makes it a GitHub session.
  */
@@ -296,5 +314,7 @@ export {
   SESSION_GIT_COMMAND_ACTOR_METADATA_KEYS,
   recordSessionGitCommandActor,
   sessionRequiresGithubActor,
-  sessionGitCommandActorFromMetadata
+  sessionGitCommandActorFromMetadata,
+  terminalInputGitActor,
+  terminalInputSubmits
 };

@@ -13,7 +13,7 @@ async function runner(t, verify, { prepare = async () => {} } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-publishing-checks-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   await prepare(root);
-  const repository = { withCheckout: async (_root, _commit, operation) => operation(root) };
+  const repository = { withProjectCheckout: async (_root, _commit, operation) => operation(root) };
   return createVerificationRunner({ runtimeRoot: root, repository, baseEnvironment: process.env, verify });
 }
 

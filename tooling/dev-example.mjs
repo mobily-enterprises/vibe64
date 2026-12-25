@@ -36,6 +36,41 @@ async function prepareExampleProject(projectRoot) {
   }
 }
 
+function originProtocol(origin) {
+  return String(origin || "").startsWith("https:") ? "https" : "http";
+}
+
+/**
+ * The example's Vite server settings: only loopback names and the workspace's own Studio host may address it (Vite's
+ * guard against a name rebound to this computer), and the routes vite.config.mjs sends to the editor go to this
+ * example's backend as vite.config.mjs sends them, with the browser's own Host and Origin, so the backend's loopback
+ * check sees who is asking: another site's page is no owner. Only the forwarded headers are this proxy's own: no
+ * X-Forwarded-For (the backend believes a loopback proxy's, so this proxy is the client), the Studio host for output
+ * routing, the protocol of the page's Origin (a hosted HTTPS Preview presents its page on its loopback address under
+ * HTTPS), and this start's access key, which the backend's own port requires.
+ * @param {{ target: string, accessToken: string, studioHost?: string }} input
+ */
+async function exampleServerOptions({ target, accessToken, studioHost = "" }) {
+  const [{ default: viteConfig }, { LOCAL_ACCESS_HEADER }] = await Promise.all([
+    import("../vite.config.mjs"), import("../server/lib/localAccess.js")]);
+  const forward = (proxyRequest, request) => {
+    for (const name of proxyRequest.getHeaderNames()) {
+      if (name === "forwarded" || name.startsWith("x-forwarded-")) proxyRequest.removeHeader(name);
+    }
+    if (studioHost) proxyRequest.setHeader("x-forwarded-host", studioHost);
+    proxyRequest.setHeader("x-forwarded-proto", originProtocol(request.headers.origin));
+    proxyRequest.setHeader(LOCAL_ACCESS_HEADER, accessToken);
+  };
+  const proxy = Object.fromEntries(Object.entries(viteConfig.server.proxy).map(([route, entry]) => [route, {
+    ...entry, target, changeOrigin: false,
+    configure: (proxyServer) => {
+      proxyServer.on("proxyReq", forward);
+      proxyServer.on("proxyReqWs", forward);
+    }
+  }]));
+  return { allowedHosts: ["localhost", ...(studioHost ? [studioHost] : [])], proxy };
+}
+
 async function main() {
   const { values } = parseArgs({ options: {
     project: { type: "string" },
@@ -109,21 +144,12 @@ async function main() {
     await app.close();
   };
   try {
+    const { requireLocalAccessToken, resolveLocalAccessToken } = await import("../server/lib/localAccess.js");
+    const accessToken = resolveLocalAccessToken({ env: process.env });
+    requireLocalAccessToken(app.server, { token: accessToken });
     const apiOrigin = await app.listen({ host: "127.0.0.1", port: 0 });
     process.env.VITE_API_PROXY_TARGET = apiOrigin;
-    // API authorization remains loopback. Only output routing uses the host's
-    // configured Studio hostname; it must not become the backend Origin. The
-    // backend believes a loopback proxy's X-Forwarded-For, so the visitor the
-    // host's own proxy names is not passed on: this proxy is the client.
-    const dropClientChain = (proxyRequest) => proxyRequest.removeHeader("x-forwarded-for");
-    const proxy = { target: apiOrigin, changeOrigin: true, ws: true,
-      headers: { origin: apiOrigin, "x-forwarded-host": workspaceStudioHost || new URL(apiOrigin).host,
-        "x-forwarded-proto": new URL(apiOrigin).protocol.slice(0, -1) },
-      configure: (proxyServer) => {
-        proxyServer.on("proxyReq", dropClientChain);
-        proxyServer.on("proxyReqWs", dropClientChain);
-      },
-      rewriteWsOrigin: true };
+    console.log(`Vibe64 development backend: ${apiOrigin} (only the preview's proxy sends its access key)`);
     const { createServer: createViteServer } = await import("vite");
     vite = await createViteServer({
       root: appRoot,
@@ -144,9 +170,7 @@ async function main() {
       }],
       server: {
         host: values.host, port, strictPort: true,
-        // The loopback listener is reached through the authenticated host proxy.
-        allowedHosts: true,
-        proxy: { "/api": proxy, "/socket.io": proxy }
+        ...await exampleServerOptions({ target: apiOrigin, accessToken, studioHost: workspaceStudioHost })
       }
     });
     await vite.listen();
@@ -167,4 +191,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   });
 }
 
-export { prepareExampleProject };
+export { exampleServerOptions, prepareExampleProject };

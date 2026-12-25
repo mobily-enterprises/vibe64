@@ -16,6 +16,14 @@ import { databaseResult } from "./databaseResult.js";
 import { actorKey } from "./sessionState.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
+import {
+  forgetHelperExecution,
+  keepHelperExecution,
+  keepHelperOwner,
+  keptHelperOwner,
+  projectHelperExecutions,
+  provenHelperExecution
+} from "@local/vibe64-terminals/server/helperExecutions";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
@@ -125,11 +133,17 @@ function createDatabaseAssistantTasks({
         }
       );
     }
-    const result = await terminals.deleteEphemeralAgentConversation(helper.scope, {
-      conversationId: helper.conversationId,
-      cleanupExecutionId: helper.executionId,
-      ...(helper.executionProfile ? { executionProfile: helper.executionProfile } : {})
-    }, { assistantSelection: helper.selection, vibe64User });
+    // The receipt is in the session's artifacts, which the session can write: it deletes only the conversation, with
+    // the AI and profile, its question's turn reported, and stops only the execution it reported, each kept where no
+    // session writes (Terminals' helperExecutions.js). A receipt whose owner was never kept there is closed with no
+    // native call: its own conversation and AI are never used.
+    const kept = projectHelperExecutions(runtime.stateRoot);
+    const owner = await keptHelperOwner(kept, helper.scope.id);
+    const result = owner ? await terminals.deleteEphemeralAgentConversation(helper.scope, {
+      conversationId: owner.conversationId,
+      cleanupExecutionId: await provenHelperExecution(kept, helper.scope.id, toText(helper.executionId)),
+      ...(owner.executionProfile ? { executionProfile: owner.executionProfile } : {})
+    }, { assistantSelection: owner.selection, vibe64User }) : { ok: true };
     if (result?.ok !== true) {
       const reason = String(result?.error || "").trim().slice(0, 512).replace(/[.\s]+$/u, "");
       throw databaseError(
@@ -140,6 +154,7 @@ function createDatabaseAssistantTasks({
     const retire = (paths) => rm(path.join(paths.artifactsRoot, artifact), { force: true });
     await storage.mutateHelperSession(sessionId, retire);
     await removeTree(root);
+    await forgetHelperExecution(kept, helper.scope.id);
   }
 
   /**
@@ -269,7 +284,16 @@ function createDatabaseAssistantTasks({
           runId: "",
           executionId: ""
         };
-        const retain = () => runtime.store.writeJsonArtifact(context.sessionId, artifact, helper);
+        // Its owner is kept before its receipt is written, and again with each fact its turn reports.
+        const keepOwner = () => keepHelperOwner(projectHelperExecutions(runtime.stateRoot), id, {
+          conversationId: helper.conversationId,
+          selection: helper.selection,
+          executionProfile: helper.executionProfile ?? null
+        });
+        const retain = async () => {
+          await keepOwner();
+          await runtime.store.writeJsonArtifact(context.sessionId, artifact, helper);
+        };
         await retain();
         const options = {
           assistantSelection: helper.selection,
@@ -279,8 +303,11 @@ function createDatabaseAssistantTasks({
           async onEvent(event) {
             if (event.type === "thread") helper.conversationId = event.threadId;
             else if (event.type === "turn") helper.runId = event.turnId;
-            else if (event.type === "helper-execution") helper.executionId = event.executionId;
+            else if (event.type === "helper-execution") helper.executionId = toText(event.executionId);
             else return;
+            if (event.type === "helper-execution" && helper.executionId) {
+              await keepHelperExecution(projectHelperExecutions(runtime.stateRoot), id, helper.executionId);
+            }
             await retain();
           }
         };

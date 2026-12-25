@@ -42,6 +42,7 @@ workspace.
 - `packages/vibe64-core/src/shared/projectSlug.js`
 - `packages/vibe64-core/src/server/stateUpgrades/20261025-retired-project-bootstrap.js`
 - `tests/server/retiredProjectBootstrapUpgrade.unit.test.js`
+- `packages/vibe64-core/src/server/stateUpgrades/20261224-project-records-private.js`
 - `packages/vibe64-core/src/server/projectRequestContext.js`
 - `packages/vibe64-core/src/server/practiceContext.js`
 - `packages/vibe64-core/src/server/actionContext.js`
@@ -149,6 +150,23 @@ user effects. Practice projects and their sessions are ordinary since Learning
 v2; all-provider native lifetime acceptance is still required. Source renewal remains unsupported for this practice increment;
 its existing ordinary policy is unchanged. This is not installed/browser proof.
 
+Each project's record, `project.json` (its repository, and so who may open the
+project and where its Save pushes, a practice project's learner, its development
+database and its deletion), is kept in the project's private folder in the
+editor's private state, `editor-private/projects/<key>/project.json`
+(`projectState.js`'s `resolveProjectRecordPath`, through
+`trustedSessionRecords.js`'s `trustedProjectRecordRoot`), which every session,
+agent and Preview has hidden though each runs as the editor's own account. Until
+24 Dec 2026 it was beside the project's runtime state,
+`projects/<key>/project.json`, where any session's AI could point the project at
+another repository or open it to every member; `20261224-project-records-private`
+moved each one by rename, and a record left or planted in the old place is never
+read: the catalogue lists a project only by its own record. A runtime root with
+no private state (not below a state root's `projects/`: a test's) keeps its
+record beside it, and so does an upgrade ordered before the move. Removing a
+project, a failed creation and the startup sweep of an orphaned runtime root
+remove the record with the rest of its private state.
+
 Core’s exact project-slug validator and read-only runtime-root inventory live in
 `projectState.js`. The slug rule itself (pattern and 48-character maximum) is
 Core's browser-safe `shared/projectSlug.js`, so forms that name a project check
@@ -172,7 +190,8 @@ Colleague; bounded assistant contracts are separate.
 
 Colleague can read the current Project settings and change the requested GitHub
 pull-request requirement or managed development database scope through the same
-canonical actions. The workflow setting remains owner-only and GitHub-specific.
+canonical actions. Both are owner-only (`PROJECT_OWNER_OPERATION`; Settings reads
+each one's `canEdit`), and the workflow setting is GitHub-specific.
 Database scope retains the existing installation and open-session guards (a
 shared database switches to one per session while sessions are open, each session
 getting its own at its next setup and the shared one kept; switching to a shared
@@ -441,7 +460,10 @@ whose input declares an identity only the context supplies
 action definitions through that rule; at each execution, after JSKIT's checks,
 it refuses a non-owner an owner operation (`vibe64_owner_required`, except a
 standalone local owner; `isWorkspaceOwner()` is that check, exported for a host
-that changes the same things outside an operation), replaces any transport user
+that changes the same things outside an operation; a service's own owner check
+applies `actsAsWorkspaceOwner(user)`, under which no signed-in person is the owner
+only on the standalone editor (`noPersonIsLocalOwner`: no project catalog), and on a
+host with people is nobody), replaces any transport user
 with the authenticated one, resolves and checks the project slug
 (`vibe64_action_project_mismatch` when the input's slug differs from the URL's,
 `vibe64_action_authorized_project_mismatch` when the host-resolved project
@@ -512,7 +534,19 @@ shows its icon (account kept in its title and accessible name), the session
 controls leave the bar while the project pane is shown, and at ≤480px the
 next-pane button becomes a pane icon that keeps its "Go to …" name.
 `vibe64.project.projects.create` is `ownerRequired`: members get practice
-projects only through lessons.
+projects only through lessons. A GitHub repository the request names is person
+input that Git later clones, fetches and pushes, so `createWorkspaceProject`
+checks it first (`assertPersonGithubRepository` in `studioProjectRecords.js`)
+and creates nothing otherwise: its `fullName` (or `owner`/`name`) must be one
+GitHub owner and one repository name, never `.` or `..` ("Name the GitHub
+repository as owner/name."), and its `cloneUrl` and `url` must each be
+`https://github.com/<that owner>/<that name>`, `.git` optional ("The GitHub
+repository's cloneUrl must be https://github.com/…"), all
+`vibe64_project_github_remote_invalid` (400). Records Vibe64 reads from GitHub
+itself (a host's GitHub connect, a local project's remotes) are not person
+input and keep their own writers. The GitHub mirror's refresh passes every
+remote URL after `--` (`repositoryStorage.js`), so a stored URL Git would read
+as an option is refused there too.
 
 Archiving and deleting a practice project belong to Training's learning-space
 owner, which uses the shared project archive service inside the learner's

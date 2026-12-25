@@ -9,6 +9,7 @@ import { normalizeProjectDeletion } from "./projectDeletion.js";
 import { updateProjectRecordMetadata } from "./projectRecordMetadata.js";
 import { PROJECT_REPOSITORY_MODE_MANAGED_GIT, projectRepositoryView } from "./projectRepository.js";
 import { normalizeProjectSlug, EXTERNAL_PROJECT_LOCAL_ROOTS_DIR, resolveProjectRecordPath } from "./projectState.js";
+import { trustedProjectRoot } from "./trustedSessionRecords.js";
 import {
   DEFAULT_CATALOGUE_REPOSITORY_BRANCH,
   assertCatalogueSlugAllowed,
@@ -183,6 +184,9 @@ function createWorkspaceProjectRecords({
         continue;
       }
       await removeTree(runtimeRoot);
+      // Its record and the rest of its private state, which a project's removal takes last too (projectArchive.js).
+      const privateRoot = trustedProjectRoot(runtimeRoot);
+      if (privateRoot) await removeTree(privateRoot);
       removed.push(slug);
     }
     return removed;
@@ -279,7 +283,10 @@ function createWorkspaceProjectRecords({
     } catch (error) {
       await Promise.all([
         ...(sourceCreated ? [removeTree(projectContextRoot)] : []),
-        ...(runtimeCreated ? [removeTree(projectRuntimeRoot)] : [])
+        // The record is kept in the project's private folder (resolveProjectRecordPath), outside its runtime root.
+        ...(runtimeCreated
+          ? [removeTree(projectRuntimeRoot), removeTree(paths.projectRecordPathForSlug(slug))]
+          : [])
       ]);
       if (error?.code === "EEXIST") {
         throw projectSlugExistsError();

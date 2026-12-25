@@ -181,17 +181,23 @@ deployment, uses the published packages.
   `.development/gradle-home` (untracked), whose `init.d` holds Vibe64's init
   script that includes each copy as a composite build. Vibe64 gives every
   command of the session that home as `GRADLE_USER_HOME`, so the project's
-  ordinary Gradle commands use the copies with no flag. The home links your
-  default Gradle home's `gradle.properties` and init scripts, and reads
-  dependencies first from a read-only cache every session shares
-  (`GRADLE_RO_DEP_CACHE`, a copy of the machine's own Gradle home's dependency
-  cache, renewed at most once a day), so a session does not download again what
-  the machine already has. A default home set elsewhere (`GRADLE_USER_HOME` in
-  the project's environment) still lends its settings but never fills that
-  cache, since every session reads it: such a session downloads what it lacks. A terminal opened before **Prepare workspace** keeps its old
+  ordinary Gradle commands use the copies with no flag. On your own computer
+  the home links your default Gradle home's `gradle.properties` and init
+  scripts; on a hosted workspace, where every session can write that home, it
+  links nothing, so put Gradle settings in the project's `gradle.properties`.
+  It takes none of the default home's downloaded dependencies: the session's Gradle downloads what it needs into
+  its own home, once for the session, and reads no other session's downloads,
+  so a module another project's or another person's session put in the
+  machine's Gradle home never reaches this project's builds. (An earlier
+  Vibe64 shared a read-only cache, `GRADLE_RO_DEP_CACHE`, copied from the
+  machine's Gradle home; it is no longer given to commands and goes a week
+  after it was made.) A terminal opened before **Prepare workspace** keeps its old
   environment: open a new one. On **Save** it changes the dependency's version
   in the build scripts once the build's repositories publish it, and rewrites
   every project's `gradle.lockfile` (subprojects included) when the build locks.
+  Save asks Gradle in a home of its own (`.development/gradle-home/vibe64-save`,
+  with your settings and none of the default home's downloads), so a version
+  another session put in the machine's Gradle home never counts as published.
 
 Every type except npm reads the session's copy in place, so a save takes effect
 at the next build or run; Maven installs a jar, so Vibe64 installs it again on

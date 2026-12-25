@@ -4,7 +4,7 @@ import {
   currentProcessIdentity
 } from "../actor/userIdentity.js";
 import {
-  vibe64Host
+  hostIsManaged
 } from "../hostProfile.js";
 import {
   normalizeAbsolutePath,
@@ -30,15 +30,6 @@ function processRunsAsActorAccount(actor = {}) {
   const editorsOwn = (actor.actor === "daemon" || actor.actor === "app") &&
     actor.requiresRealUser !== true && actor.stagingAccount !== true;
   return editorsOwn && currentProcessIdentity().uid === actor.user?.uid;
-}
-
-/**
- * A host that provisions its own machines declares a privileged helper in its
- * host profile. Such a host is managed: it never borrows the launching shell's
- * PATH, and every real-user command goes through the helper.
- */
-function hostIsManaged() {
-  return Boolean(vibe64Host().execHelperPath);
 }
 
 function realUserActorRequiresInstalledHelper(actor = {}) {
@@ -88,7 +79,6 @@ function assertActorHomeEnv(actor = {}, env = {}) {
 export {
   assertActorHomeEnv,
   assertManagedSourceFilesystemActor,
-  hostIsManaged,
   realUserActorRequiresInstalledHelper,
   processMatchesActor,
   processRunsAsActorAccount

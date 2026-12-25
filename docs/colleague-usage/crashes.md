@@ -70,9 +70,10 @@ many: **Only the latest 100 crashes are kept: 3 older ones were removed.**
 
 ## Where the records are
 
-Each crash is a small JSON file in Vibe64's system folder, in
-`crashes/records/`, readable only by the account that runs Vibe64. A host's own
-reports read them there too, as a host reports its own server.
+Each crash is a small JSON file in the editor's private state, in
+`editor-private/crashes/records/` of Vibe64's system folder, readable only by
+the editor itself: no session, agent or Preview can read or plant one. A host's
+own reports read them there too, as a host reports its own server.
 
 ## Ask Colleague
 

@@ -96,7 +96,7 @@ async function fixture(t, { script = originalCheck, assets = false, lessonVersio
   const terminals = { async outputTargetStatus(id) { assert.equal(id, sessionId); return structuredClone(status); } };
   const owner = (runCommand, options = {}) => createTrainingDeclaredCheckOwner({ learners, content, project, terminals, ...options,
     runCommand: async command => { calls.push(command); return (runCommand || runVibe64Command)(command); } });
-  const learnerFiles = ["progress.json", "active-lesson.json"].map(file => path.join(systemRoot, "training/users/NDI", file));
+  const learnerFiles = ["progress.json", "active-lesson.json"].map(file => path.join(systemRoot, "editor-private/training/learners/NDI", file));
   const saved = () => Promise.all(learnerFiles.map(async file => ({ bytes: await readFile(file), mtime: (await stat(file)).mtimeMs })));
   return { root, snapshotRoot, paths, input, owner, calls, requests, learners, saved,
     get status() { return status; }, set status(value) { status = value; },

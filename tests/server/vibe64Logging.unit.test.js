@@ -124,6 +124,21 @@ test("Vibe64 operational log fields are stable and redact secret-shaped fields",
   });
 });
 
+test("log text hides a private key, a name ending in _PWD or _PASS, and a cookie, but keeps working folders", () => {
+  assert.equal(
+    sanitizeLogText("MYSQL_PWD=root-secret db-pwd: other SMTP_PASS=mail-secret PRIVATE_KEY=pem-body private-key='k'"),
+    "MYSQL_PWD=[redacted] db-pwd: [redacted] SMTP_PASS=[redacted] PRIVATE_KEY=[redacted] private-key=[redacted]"
+  );
+  assert.equal(
+    sanitizeLogText("session_cookie=abc123 Cookie: sid=abc123"),
+    "session_cookie=[redacted] Cookie: [redacted]"
+  );
+  assert.equal(
+    sanitizeLogText("PWD=/home/dev/shop OLDPWD=/home/dev cd /tmp"),
+    "PWD=/home/dev/shop OLDPWD=/home/dev cd /tmp"
+  );
+});
+
 test("Vibe64 operational logging sanitizes embedded secrets in ordinary strings", () => {
   assert.equal(
     sanitizeLogText("token=private-token; password: 'private password'; secret=private-secret"),

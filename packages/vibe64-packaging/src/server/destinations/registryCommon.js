@@ -1,6 +1,7 @@
 // Shared mechanics of the registry destinations (npm, PyPI, GitHub Releases):
 // the exact files of an artifact set, a scrubbed tool environment, tool runs
-// whose output never repeats a credential, and small HTTP reads.
+// whose output never repeats a credential, and HTTP reads held to an outbound
+// address policy and a size cap.
 import { mkdtemp, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -9,6 +10,7 @@ import { canonicalJson, sha256 } from "../canonical.js";
 import { publishError } from "../errors.js";
 import { passthroughEnvironment, runPackagingTool } from "../stages.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
+import { OUTBOUND_ADDRESS_REFUSED, createOutboundFetch } from "@local/vibe64-core/server/outboundFetch";
 
 const HTTP_TIMEOUT_MS = 30_000;
 
@@ -139,44 +141,108 @@ async function readCredentialText(file, label) {
 }
 
 const REDIRECTS = 10;
+// The most a registry's answer is read to: a JSON or HTML page (an npm packument of a long-lived package runs to tens
+// of MB), and a file downloaded to compare or hash (a previous tarball, a release asset).
+const MAX_ANSWER_BYTES = 64 * 1024 * 1024;
+const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
+const FOLLOWED_METHODS = Object.freeze(["GET", "HEAD"]);
 
 /**
- * One request, its failure naming the host it could not reach. `sameOrigin` follows only redirects within the
- * address's own origin and answers a redirect elsewhere as it came (7 Dec 2026: a Python index sends a project it
- * lacks to public PyPI, whose files were then read as the index's own).
+ * The addresses a registry request may reach, by vibe64-core's outbound policies, checked on the address each
+ * connection is made to, so on every redirect too. By default everything but where clouds answer their metadata
+ * (`notMetadata`): the person's own registry or index often runs on their computer or network (a Verdaccio on
+ * 127.0.0.1). A host whose registry addresses must be public addresses passes `public`.
+ */
+const DEFAULT_ADDRESS_POLICY = "notMetadata";
+// readable-check: allow no-process-state - per-process: one outbound fetch (its connection pool) per address policy, built from code
+const outboundFetches = new Map();
+
+function outboundFetchOf(addressPolicy, lookup) {
+  if (lookup) return createOutboundFetch({ policy: addressPolicy, lookup });
+  if (!outboundFetches.has(addressPolicy)) outboundFetches.set(addressPolicy, createOutboundFetch({ policy: addressPolicy }));
+  return outboundFetches.get(addressPolicy);
+}
+
+function requestFailure(error, address) {
+  if (error?.code === OUTBOUND_ADDRESS_REFUSED) {
+    return publishError("VIBE64_PUBLISH_REGISTRY_ADDRESS_REFUSED", String(error.cause?.message || `${address.host} is not an address Vibe64 connects to.`));
+  }
+  return publishError(
+    "VIBE64_PUBLISH_REGISTRY_UNREACHABLE",
+    `Could not reach ${address.host}: ${error?.cause?.code || error?.name || "network error"}.`
+  );
+}
+
+/**
+ * One request, its failure naming the host it could not reach. Every connection, the first and each redirect's, goes
+ * through the outbound fetch of `addressPolicy`, which resolves the name itself and connects only to an address the
+ * policy allows. Redirects are followed for GET and HEAD, at most REDIRECTS of them, and one to another origin carries
+ * no sign-in. `sameOrigin` follows only redirects within the address's own origin and answers a redirect elsewhere as
+ * it came (7 Dec 2026: a Python index sends a project it lacks to public PyPI, whose files were then read as the
+ * index's own).
+ * @param {string | URL} url
+ * @param {{ method?: string, headers?: Record<string, string>, body?: string | Uint8Array, accept?: string,
+ *   timeoutMs?: number, sameOrigin?: boolean, addressPolicy?: string, lookup?: Function }} [options]
  */
 async function httpRequest(url, options = {}) {
-  const { method = "GET", headers = {}, body, accept = "application/json", timeoutMs = HTTP_TIMEOUT_MS, sameOrigin = false } = options;
+  const {
+    method = "GET", headers = {}, body, accept = "application/json", timeoutMs = HTTP_TIMEOUT_MS, sameOrigin = false,
+    addressPolicy = DEFAULT_ADDRESS_POLICY, lookup
+  } = options;
+  const outboundFetch = outboundFetchOf(addressPolicy, lookup);
   const signal = AbortSignal.timeout(timeoutMs);
   let address = new URL(url);
+  let sent = { accept, "user-agent": "vibe64-publish", ...headers };
   for (let redirects = 0; ; redirects += 1) {
     let response;
     try {
-      response = await fetch(address, {
-        method,
-        headers: { accept, "user-agent": "vibe64-publish", ...headers },
-        body,
-        redirect: sameOrigin ? "manual" : "follow",
-        signal
-      });
+      response = await outboundFetch(address, { method, headers: sent, body, redirect: "manual", signal });
     } catch (error) {
-      throw publishError(
-        "VIBE64_PUBLISH_REGISTRY_UNREACHABLE",
-        `Could not reach ${address.host}: ${error?.cause?.code || error?.name || "network error"}.`
-      );
+      throw requestFailure(error, address);
     }
-    const location = sameOrigin && response.status >= 300 && response.status < 400 ? response.headers.get("location") : null;
-    if (!location) return response;
+    const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null;
+    if (!location || redirects >= REDIRECTS || !FOLLOWED_METHODS.includes(method.toUpperCase())) return response;
     const next = new URL(location, address);
-    if (next.origin !== address.origin || redirects >= REDIRECTS) return response;
+    if (!["http:", "https:"].includes(next.protocol) || (sameOrigin && next.origin !== address.origin)) return response;
     await response.body?.cancel();
+    if (next.origin !== address.origin) {
+      sent = Object.fromEntries(Object.entries(sent).filter(([name]) => !["authorization", "cookie"].includes(name.toLowerCase())));
+    }
     address = next;
   }
 }
 
+/**
+ * An answer's body, refused once it passes `maxBytes`, by its declared length before any of it is read, or as it
+ * arrives.
+ * @param {Response} response
+ * @param {number} maxBytes
+ * @param {string} host
+ */
+async function answerBytes(response, maxBytes, host) {
+  const tooLarge = () => publishError(
+    "VIBE64_PUBLISH_REGISTRY_ANSWER_TOO_LARGE",
+    `${host} answered with more than ${Math.floor(maxBytes / (1024 * 1024))} MB, more than Vibe64 reads.`
+  );
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel();
+    throw tooLarge();
+  }
+  if (!response.body) return Buffer.alloc(0);
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    if (size > maxBytes) throw tooLarge();
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
 async function httpJson(url, options = {}) {
   const response = await httpRequest(url, options);
-  const text = await response.text();
+  const text = (await answerBytes(response, options.maxBytes ?? MAX_ANSWER_BYTES, new URL(url).host)).toString("utf8");
   let json = null;
   if (text) {
     try {
@@ -189,6 +255,19 @@ async function httpJson(url, options = {}) {
 }
 
 /**
+ * A file a registry serves (a previous tarball, a release asset), read whole to at most `maxBytes`.
+ */
+async function httpBytes(url, options = {}) {
+  const response = await httpRequest(url, options);
+  if (!response.ok) {
+    await response.body?.cancel();
+    return { status: response.status, ok: false, bytes: Buffer.alloc(0) };
+  }
+  const bytes = await answerBytes(response, options.maxBytes ?? MAX_DOWNLOAD_BYTES, new URL(url).host);
+  return { status: response.status, ok: true, bytes };
+}
+
+/**
  * The read-back credentials of a destination that reads back without signing in.
  */
 function noReadBackCredentials() {
@@ -198,6 +277,8 @@ function noReadBackCredentials() {
 export {
   artifactFiles,
   commandPrefix,
+  DEFAULT_ADDRESS_POLICY,
+  httpBytes,
   httpJson,
   httpRequest,
   httpUrl,

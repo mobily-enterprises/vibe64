@@ -231,6 +231,7 @@ test targets. External URLs do not acquire this managed Preview transaction.
 - `packages/vibe64-terminals/src/server/launchPreviewWaitingPage.js`
 - `packages/vibe64-terminals/src/server/launchPreviewFrameLoads.js`
 - `packages/vibe64-terminals/src/server/launchPreviewHeaders.js`
+- `packages/vibe64-terminals/src/server/previewLaunchHost.js`
 - `packages/vibe64-core/src/server/cookieDomainGuard.js`
 - `packages/vibe64-terminals/src/server/launchPreviewIdentity.js`
 - `packages/vibe64-terminals/src/server/launchPreviewAccess.js`
@@ -584,7 +585,12 @@ after Preview switched to the target, for each worker's sign-in alike
 exchange, which spends its grant, is never sent twice. The test runner receives that temporary
 cookie state moved to the tested address, each cookie as the tested address's
 own (an HTTPS Preview's partition key does not move with it); interactive browser
-identities remain separate. The state belongs to the host, and the project's Playwright config hands
+identities remain separate. That state, and the run's other files, are in a
+`vibe64-playwright-run-*` folder in the temporary folder of the session whose
+browser the run registered, in its own project (`agentPreviewBrowserTests.js`),
+which the session view walls from other people's sessions, never in the
+workspace's shared temporary folder; a run whose browser is not registered, or
+whose session folder is gone, fails before it makes anything. The state belongs to the host, and the project's Playwright config hands
 it to `use.storageState` unchanged. Before preparing it, the runner refuses the
 suite when a root `playwright*.config.*` file names `PLAYWRIGHT_STORAGE_STATE`
 and, ignoring comments, mentions `cookies` or `origins` or passes the variable (or
@@ -845,6 +851,18 @@ A project without a web target hides unavailable browser-address controls and
 points to Run for terminal or downloadable outputs. No declared outputs remains
 a normal idle state that does not demand a web server.
 
+A composed host may take part in a web Preview's launch
+(`vibe64.terminals.preview-launch-host`, `previewLaunchHost.js`): it names
+environment variables a new web Preview process gets beside its own, asked with
+the project, session, target and the signed-in person who asked for the start
+(none for a start Vibe64 makes itself), kept out of the run's fingerprint so a
+reused run keeps what it was given; the request headers that session's proxy
+sets, read as the proxy starts, on every HTTP request and WebSocket upgrade it
+forwards once its access check passed, replacing any value the browser sent
+under those names (an empty value only removes the browser's); and it is told
+once when that process ends (its exit or stop, or a start that never ran), with
+the environment it gave. Without a host a Preview gets neither.
+
 Preview rewrites Host to the loopback target. On every HTTP and WebSocket
 request it drops any inbound `Forwarded` and `X-Forwarded-*` header except
 `X-Forwarded-For`, and sets `X-Forwarded-Host`, `X-Forwarded-Proto` and
@@ -895,7 +913,23 @@ with no cookie, so it gets no application page. The Preview opened in its own
 tab is its own top-level site and bootstraps its own cookie from the token in
 its address. An HTTP Preview runs on this computer on the editor's own loopback
 name, same-site with it, so its cookie stays `SameSite=Lax` and `HttpOnly`
-without `Secure`.
+without `Secure`. Browsers keep cookies apart by host, not port, so the proxy's
+`appCookieHeader` (`launchPreviewHeaders.js`) passes the app, on requests and
+WebSocket upgrades alike, none of any Preview's own cookies
+(`isPreviewOwnCookieName`: every Preview's token and held-session cookie, any
+port, any prefix), never another loopback Preview's access to replay.
+
+The editor takes the Preview frame's messages (bridge, Pick, recording,
+diagnostics, identity, location, orientation) only from a known Preview origin
+(`previewMessageOriginAllowed`): while it knows none it refuses them all, so no
+frame names the origin bridge requests then go to. The bridge redacts each
+network entry as it records it (`appendNetworkEntry`/`updateNetworkEntry`:
+fetch, XHR, WebSocket debug payloads and resource failures), and the
+diagnostics attachment applies the same rule again: a header, JSON member or
+form field whose name the shared secret-name rule
+(`vibe64-core/src/shared/secretFieldNames.js`, which the server log uses too;
+the bridge script inlines a copy a test keeps equal) or `cookie` matches keeps
+its name with the value `[redacted]`.
 
 The browser keeps a cross-site pane's cookies apart from a window at the
 Preview's own address, so a window the pane opens (a framed app's OAuth sign-in
@@ -1193,6 +1227,10 @@ The reusable managed browser belongs to the session’s registered control gener
 not to the tool command that first opened it. Subsequent commands reuse its page
 and identity. Session/Preview close and control-generation replacement retain
 exact-owner cleanup; the worker still exits on idle expiry or loss of control health.
+The worker admits a request only with its token, which the editor derives from its own
+secret (`browserWorkerToken` in `agentPreviewCommand.js`) and hands the session's Preview
+wrapper only through the control's caller-checked `browser-token` route, never through the
+control file every session's work can read.
 A closing browser keeps its sign-in (storage state and selected identity) beside the
 worker's metadata, mode 0600, and the next browser starts with it, so a new Preview
 instance, `close` and the worker's exit keep the agent signed in; only `reset` forgets it.

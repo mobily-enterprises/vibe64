@@ -147,6 +147,8 @@
  * @property {string} busy why another task can't start while this one is open
  * @property {boolean} [repository]
  * @property {boolean} [updateRepair]
+ * @property {string} [personAct] the act only the person does that the kind's check runs ("Save"): only the person's own
+ *   press starts such a task, never Colleague, an automation or another session
  * @property {(context: { runtime: object, sessionId: string, vibe64User: object | null, byPerson?: boolean }, input: object) => Promise<AiTaskProblem>} problem
  *   reads the real state; it refuses a person the task's own work is not open to
  *   (byPerson: the person's own press started the task, personTyped: never Colleague, an automation or another session)

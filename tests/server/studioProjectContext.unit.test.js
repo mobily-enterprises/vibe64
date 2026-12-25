@@ -286,7 +286,8 @@ test("Studio project context creates and selects workspace project folders under
     });
     const expectedTargetRoot = path.join(projectsRoot, "example-app");
     const expectedRuntimeRoot = path.join(context.systemRoot, "projects", "example-app");
-    const expectedRecordPath = path.join(expectedRuntimeRoot, "project.json");
+    // The record is in the project's private folder in the editor's private state, never beside its runtime state.
+    const expectedRecordPath = path.join(context.systemRoot, "editor-private", "projects", "example-app", "project.json");
 
     assert.equal(created.hasSelection, true);
     assert.equal(created.targetRoot, expectedTargetRoot);
@@ -298,6 +299,7 @@ test("Studio project context creates and selects workspace project folders under
     assert.deepEqual(created.projects.map((project) => project.slug), ["example-app"]);
     await access(expectedTargetRoot);
     await access(expectedRecordPath);
+    await assert.rejects(() => access(path.join(expectedRuntimeRoot, "project.json")), { code: "ENOENT" });
     await assert.rejects(
       () => access(path.join(expectedTargetRoot, "project.json")),
       {
@@ -350,6 +352,40 @@ test("catalogue project creation rejects local-source metadata without creating 
     await assert.rejects(() => access(context.projectRuntimeRootForSlug("whs")), {
       code: "ENOENT"
     });
+  });
+});
+
+// Creating a project took any repository.github.cloneUrl a person sent and saved it as the project's GitHub remote;
+// Git later received it as a clone, fetch and push address (an option like --upload-pack=, a local path, ext::).
+test("project creation accepts a GitHub remote only as https://github.com/<owner>/<repo>, creating nothing otherwise", async () => {
+  await withTemporaryRoot(async (root) => {
+    const projectsRoot = path.join(root, "projects");
+    const context = createStudioProjectContext({
+      explicitProjectsRoot: projectsRoot,
+      env: {},
+      home: root
+    });
+    const create = (github) => context.createWorkspaceProject({
+      name: "Shop",
+      repository: { defaultBranch: "main", github: { fullName: "example/shop", ...github }, mode: "github" }
+    });
+    for (const github of [
+      { cloneUrl: "--upload-pack=touch /tmp/ran" },
+      { cloneUrl: path.join(root, "elsewhere.git") },
+      { cloneUrl: "file:///srv/other/repository.git" },
+      { cloneUrl: "ext::sh -c touch% /tmp/ran" },
+      { cloneUrl: "https://github.example.test/example/shop.git" },
+      { cloneUrl: "https://user:token@github.com/example/shop.git" },
+      { cloneUrl: "https://github.com/example/other.git" },
+      { cloneUrl: "https://github.com/example/shop.git", url: "javascript:alert(1)" },
+      { cloneUrl: "https://github.com/example/shop.git", fullName: "--x/shop" }
+    ]) {
+      await assert.rejects(create(github), { code: "vibe64_project_github_remote_invalid" }, JSON.stringify(github));
+      await assert.rejects(access(path.join(projectsRoot, "shop")), { code: "ENOENT" });
+    }
+
+    const created = await create({ cloneUrl: "https://github.com/Example/Shop.git", url: "https://github.com/example/shop" });
+    assert.equal(created.currentProject.slug, "shop");
   });
 });
 
@@ -839,6 +875,8 @@ test("Studio project listing is read-only; startup maintenance removes private s
     await assert.rejects(() => access(runtimeRoot), {
       code: "ENOENT"
     });
+    // Its record, kept in its private folder, goes with its runtime state.
+    await assert.rejects(() => access(context.projectRecordPathForSlug("removed-project")), { code: "ENOENT" });
     assert.deepEqual(await context.sweepOrphanProjectRuntimeRoots(), []);
     const recreated = await context.createWorkspaceProjectRecord({
       slug: "removed-project"
@@ -2081,6 +2119,7 @@ test("a practice runtime root survives the catalogue sweep and bad learning-spac
     // A marked runtime root with no learning-space project: kept, never removed.
     const misleading = "training-22345678123442348234123456789abc";
     await writeTestFile(context.projectRecordPathForSlug(misleading), JSON.stringify({ training: { schemaVersion: 1 } }));
+    await mkdir(context.projectRuntimeRootForSlug(misleading), { recursive: true });
     assert.deepEqual((await context.listWorkspaceProjects()).projects.map(project => project.slug), ["still-here"],
       "practice is never listed by the catalogue");
     await access(context.projectRuntimeRootForSlug("ordinary-orphan"));

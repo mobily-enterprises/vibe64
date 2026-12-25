@@ -91,6 +91,8 @@ function createRoutedTurnWakes({ logger, sessionAccess, authorize, noteMainChat,
  * @param {import("./types.js").ServiceControl} dependencies.serviceControl the host's control of the servers it runs for a
  *   project, which vibe64-helper services calls, or NO_SERVICE_CONTROL
  * @param {import("./types.js").CheckRunner | null} [dependencies.checkRunner] how the host runs checks, for plan check
+ * @param {import("./previewLaunchHost.js").PreviewLaunchHost} [dependencies.previewLaunchHost] the host's part in a web
+ *   Preview's launch, or none
  * @param {ServiceAssistant["sendAgentMessage"]} dependencies.sendAgentMessage
  * @param {ReturnType<typeof import("./mainChatNote.js").createMainChatNote>} dependencies.noteMainChat Vibe64's note to
  *   Main chat's running turn
@@ -123,6 +125,7 @@ function createServiceCommandServices({
   helperCommandGroups,
   serviceControl,
   checkRunner,
+  previewLaunchHost,
   sendAgentMessage,
   noteMainChat,
   recordSessionSaveMessage,
@@ -145,6 +148,7 @@ function createServiceCommandServices({
     noteProjectRuntimeActivity,
     env,
     logger,
+    previewLaunchHost,
     previewPrepareWaitMs,
     ensureWorkspacePrepared: (sessionId, context = {}) => workspacePreparation.ensureWorkspacePrepared(sessionId, context, {
       rerunFailed: context.rerunFailedSetup === true
@@ -165,6 +169,7 @@ function createServiceCommandServices({
     stagingEnvironmentProvider,
     productionEnvironmentProvider,
     project,
+    resolvePerson: (person) => state.assistantRuntime.resolveAssistantUser(person),
     savedEnvValueLinks
   });
   const agentDatabaseCommand = createAgentDatabaseCommandService({
@@ -340,6 +345,8 @@ function createServiceCommandServices({
     // turn through the quiet-wait watchdog's note.
     commandRepeats,
     outputTarget,
+    // The session's pass pages, which the person's decision on a pass's files in Passes also updates.
+    passRunPages,
     // The quiet-wait watchdog, which Claude's Main turns report their waits and chat events to.
     quietWaits
   });

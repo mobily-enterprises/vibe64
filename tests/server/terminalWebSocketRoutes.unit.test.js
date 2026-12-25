@@ -16,6 +16,10 @@ import {
 } from "@local/vibe64-core/server/studioProjectContext";
 import { registerRoutes } from "../../packages/vibe64-terminals/src/server/registerRoutes.js";
 import { createServiceSessionTerminals } from "../../packages/vibe64-terminals/src/server/serviceSessionTerminals.js";
+import { createSessionAgentManager } from "../../packages/vibe64-terminals/src/server/agent/sessionAgentManager.js";
+import { createClaudeConversationEnvironment } from "../../packages/vibe64-terminals/src/server/claudeConversationEnvironment.js";
+import { recordSessionGitCommandActor } from "../../packages/vibe64-terminals/src/server/sessionGitCommandActor.js";
+import { sessionAgentManagerDefaults } from "../fixtures/sessionAgentManagerDefaults.js";
 import { testRouteApp } from "./vibe64RouteTestHelpers.js";
 import { eventually } from "./eventually.js";
 
@@ -569,4 +573,93 @@ test("reading and closing the global Codex terminal refuse a member without Code
   assert.deepEqual(await terminals.readGlobalCodexTerminal("terminal-1", { vibe64User: owner }), { ok: true, output: "owner's output" });
   assert.deepEqual(await terminals.closeGlobalCodexTerminal("terminal-1", { vibe64User: owner }), { ok: true });
   assert.deepEqual(codexCalls, [["read", "terminal-1"], ["close", "terminal-1"]]);
+});
+
+// Any project member could type into another person's AI terminal over its WebSocket, and raw keystrokes there never
+// moved the session's Git actor, so a member's typed `git push` ran with whoever last spoke to the session.
+test("AI terminal WebSocket input: only the opener or the owner types, and Enter makes the typist the session's Git actor", async () => {
+  const owner = { email: "owner@example.com", role: "owner", username: "owner" };
+  const member = { email: "member@example.com", role: "member", username: "member" };
+  const other = { email: "other@example.com", role: "member", username: "other" };
+  const source = "/work/sessions/active/session-1/source";
+  const session = { sessionId: "session-1", metadata: {
+    source_remote_url: "https://github.com/example/project.git",
+    session_git_command_actor_scope: "user",
+    session_git_command_actor_session_id: "session-1",
+    session_git_command_actor_source_root: source,
+    session_git_command_actor_user_key: "kim"
+  } };
+  const runtime = { store: {
+    async mutateSession(_sessionId, operation) { return operation(); },
+    async writeMetadataValue(_sessionId, name, value) { session.metadata[name] = value; }
+  } };
+  // Claude's own terminal input, which records the Git actor when its input asks to (claudeConversationEnvironment.js).
+  const claudeTerminal = createClaudeConversationEnvironment({ env: { VIBE64_GITHUB_ACCOUNT_MODE: "user" } })
+    .createTerminalAccess({
+      acquire: async (context) => ({ id: "claude-conversation", context: { ...context, runtime, session, workdir: source } })
+    }, recordSessionGitCommandActor);
+  const typed = [];
+  const sessionAgent = createSessionAgentManager({ ...sessionAgentManagerDefaults, defaultProviderId: "claude",
+    readAssistantAccess: async () => ({ available: true, ownerOnly: false, connectionIdentity: "team-key" }),
+    providers: [{ id: "claude", transportId: "claude_test",
+      async startTerminal(context) { return { ok: true, id: `terminal-${context.vibe64User.username}` }; },
+      subscribeTerminal() { return { ok: true, unsubscribe() {} }; },
+      async writeTerminal(context, input) {
+        await claudeTerminal.writeTerminal(context, input);
+        typed.push([context.vibe64User.username, input.data]);
+        return { ok: true };
+      }
+    }]
+  });
+  const selection = { schema: "vibe64.assistant-selection.v1", engineId: "claude", agentId: "claude",
+    modelProviderId: "deepseek", modelId: "model-1", variantId: "", catalogRevision: `sha256:${"a".repeat(64)}` };
+  await sessionAgent.startTerminal("session-1", {}, { assistantSelection: selection, vibe64User: owner });
+  await sessionAgent.startTerminal("session-1", {}, { assistantSelection: selection, vibe64User: member });
+  const terminals = createServiceSessionTerminals({ sessionAgent });
+  const app = testRouteApp();
+  await withProjectRequestContext(async ({ projectContext, slug }) => {
+    registerRoutes(app.http, { fastify: app.fastify, localhostCheckBypassed: false, projectContext, terminals });
+    const route = app.registeredRoutes.find(({ path: routePath }) =>
+      routePath.endsWith("/sessions/:sessionId/agent-terminal/:terminalSessionId/ws"));
+    const open = (terminalSessionId, vibe64User) => {
+      const socket = testSocket();
+      route.handler(socket, {
+        protocol: "https",
+        headers: { host: "example.com", origin: "https://example.com" },
+        ip: "10.0.0.8",
+        params: { slug, sessionId: "session-1", terminalSessionId },
+        vibe64User
+      });
+      return {
+        socket,
+        type: (data) => socket.handlers.message(Buffer.from(JSON.stringify({ type: "input", data })))
+      };
+    };
+    const refusals = (socket) => socket.sent.filter(({ type, error }) => type === "error" && /opened this AI terminal/u.test(error));
+
+    // A member watches the owner's terminal, but cannot type into it; nor can a third person into the member's.
+    const watching = open("terminal-owner", member);
+    await watching.type("git push\r");
+    const intruding = open("terminal-member", other);
+    await intruding.type("x");
+    assert.equal(refusals(watching.socket).length, 1);
+    assert.equal(refusals(intruding.socket).length, 1);
+    assert.equal(watching.socket.closed, null, "watching stays open");
+    assert.deepEqual(typed, []);
+    assert.equal(session.metadata.session_git_command_actor_user_key, "kim");
+
+    // The opener types: a keystroke that is not Enter instructs nothing yet; Enter makes them the Git actor.
+    const opener = open("terminal-member", member);
+    await opener.type("git pu");
+    assert.equal(session.metadata.session_git_command_actor_user_key, "kim");
+    await opener.type("sh\r");
+    assert.equal(session.metadata.session_git_command_actor_user_key, "member");
+    assert.equal(session.metadata.session_git_command_actor_reason, "claude-terminal-input");
+
+    // The workspace owner may type into the member's terminal, and becomes the actor in turn.
+    await open("terminal-member", owner).type("\r");
+    assert.equal(session.metadata.session_git_command_actor_user_key, "owner");
+    assert.deepEqual(typed, [["member", "git pu"], ["member", "sh\r"], ["owner", "\r"]]);
+    for (const socket of [watching.socket, intruding.socket, opener.socket]) socket.handlers.close();
+  });
 });

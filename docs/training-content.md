@@ -347,7 +347,7 @@ records the SHA-256 of each declared file in the live practice project as that
 step's starting point. Each save from the practice project's **Dashboard →
 Files** editor while a lesson is in progress in that project is recorded
 server-side with its base hash, intended hash and saved hash. The ledger belongs
-to the attempt (`training/users/<user-key>/code-ledgers/<attemptId>.json`), so
+to the attempt (`editor-private/training/learners/<user-key>/code-ledgers/<attemptId>.json`), so
 code from an earlier attempt never counts, and ending the attempt removes it. At **Check now** the chain from the starting point through those
 saves must reach the current bytes exactly; otherwise the check is not run and
 reports "needs an independent attempt: other edits detected in `<file>`". There
@@ -716,8 +716,14 @@ replay and resume. The store does not infer course membership or enablement from
 topic metadata. Resume uses the stored pin, without selecting a newer release.
 
 The actor's nonempty `uid ?? username` uses the existing base64url key convention,
-without a local fallback. State lives outside projects under
-`training/users/<user-key>/`: `progress.json` (schema version 2) is the authority
+without a local fallback. State lives outside projects, in the editor's private
+state, which every session, agent and Preview has hidden, under
+`editor-private/training/learners/<user-key>/` (until 24 Dec 2026 under
+`training/users/<user-key>/`, where any session could read another learner's
+notes or rewrite their results; `20261224-learner-records-private` moved each
+record, and one left or planted there is never read; only the review Helper's
+own folder, `review-helpers/`, stays there, where its execution reaches it):
+`progress.json` (schema version 2) is the authority
 for revision, the one attempt in progress (`activeAttemptId`), the completed
 lessons and the retained attempts; `active-lesson.json` is its derived summary.
 The reservation contains a server UUID, exact pin, creation time, retry IDs,
@@ -915,7 +921,7 @@ or cross-learner records are refused, not repaired. A busy lock returns
 `VIBE64_TRAINING_STATE_BUSY` (409); retry the same operation later, without unlinking
 `state.lock`. There is no startup conversion, learner start screen, project
 provisioning, assessment submission, grading or automatic backup in this increment.
-Project archives exclude `training/users`. Operators use the explicit
+Project archives exclude the learner records. Operators use the explicit
 [stopped-writer checkpoint and restore procedure](training-state-recovery.md),
 which preserves private bytes and validates candidates through the existing
 reservation and installed-content readers. Its fixture proof does not establish

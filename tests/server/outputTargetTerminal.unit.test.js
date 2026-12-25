@@ -814,6 +814,18 @@ test("launch start awaits preparation, publishes proxied ingress, and cannot ret
     let capturedLaunchExecution = null;
     let capturedLaunchProject = null;
     let capturedLaunchTerminal = null;
+    let capturedLaunchEnv = null;
+    // A host's part in the launch (previewLaunchHost.js): what each new web Preview process gets, and its end.
+    const hostLaunches = [];
+    const hostEnds = [];
+    const previewLaunchHost = {
+      async environment(launch) {
+        hostLaunches.push(launch);
+        return { HOST_PREVIEW_PROOF: `proof-${hostLaunches.length}` };
+      },
+      requestHeaders: async () => ({}),
+      async ended(ended) { hostEnds.push(ended); }
+    };
     let cleanupTerminalId = "terminal-workspace";
     let holdLaunchCleanupPublication = false;
     let projectEnvironmentStarted = null;
@@ -884,6 +896,7 @@ test("launch start awaits preparation, publishes proxied ingress, and cannot ret
       targetRoot: projectContextRoot
     };
     controller = createOutputTargetTerminalController({ stopPreviewBrowsers: async () => ({ ok: true }), ensureProjectServices: async () => {}, openProjectForStart: async () => ({ ok: true }), sessionAdmissionFailure: () => null,
+      previewLaunchHost,
       async startWorkflow(input) {
         workflowStarts.push(input);
         await changeStackDuringAdmission?.();
@@ -924,6 +937,9 @@ test("launch start awaits preparation, publishes proxied ingress, and cannot ret
         capturedLaunchExecution = input.execution;
         capturedLaunchProject = input.project;
         capturedLaunchTerminal = input.terminal;
+        // A launch's env the command resolves per terminal is a function; what it gives a terminal is what the process gets.
+        // readable-check: allow method-probe - input validation: a launch's env is a record or a function of the terminal input
+        capturedLaunchEnv = typeof input.env === "function" ? input.env({}) : input.env;
         return {
           id: "terminal-workspace",
           metadata: {
@@ -973,6 +989,12 @@ test("launch start awaits preparation, publishes proxied ingress, and cannot ret
 
     assert.equal(terminal.ok, true, JSON.stringify(terminal));
     assert.equal(capturedLaunchProject.slug, "launch-project");
+    // The new web Preview process got what the host adds, asked for this session's target in its project (this fixture's
+    // names none) with no person (none signed in).
+    assert.equal(capturedLaunchEnv.HOST_PREVIEW_PROOF, "proof-1");
+    // Beside the launch's own variables, which the host's never replace.
+    assert.match(String(capturedLaunchEnv.VIBE64_LAUNCH_AGENT_HREF), /^https?:\/\//u);
+    assert.deepEqual(hostLaunches[0], { projectSlug: "", sessionId, outputTargetId: "app", person: null });
     assert.deepEqual(capturedLaunchExecution, {
       kind: "preview",
       label: "Run app",
@@ -1063,8 +1085,13 @@ test("launch start awaits preparation, publishes proxied ingress, and cannot ret
     assert.equal(reused.id, realLaunchTerminal.id, JSON.stringify(reused));
     assert.equal(workflowStarts.length, startsBeforeReuse, "reusing the ready preview does not create another accounting group");
 
+    const launchedEnv = capturedLaunchEnv;
+    assert.match(launchedEnv.HOST_PREVIEW_PROOF, /^proof-\d+$/u);
     assert.equal((await closeTerminalSession(realLaunchTerminal.id, { namespace })).closed, true);
     await waitForLaunchTest(() => launchProcessIds.every((pid) => !processIsAlive(pid)));
+    // Its end is the host's word to withdraw what it gave that process, once.
+    await waitForLaunchTest(() => hostEnds.some(({ environment }) => environment.HOST_PREVIEW_PROOF === launchedEnv.HOST_PREVIEW_PROOF));
+    assert.equal(hostEnds.filter(({ environment }) => environment.HOST_PREVIEW_PROOF === launchedEnv.HOST_PREVIEW_PROOF).length, 1);
     assert.equal(workflowFinishes.some((item) => item.id === "workflow-2" && item.outcome === "stopped" && item.defer), true);
     assert.equal(readTerminalSession(realLaunchTerminal.id, { namespace }).ok, false);
     // Notification delivery remains held while required cleanup and replacement finish.

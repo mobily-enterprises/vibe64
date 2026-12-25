@@ -87,9 +87,10 @@ async function measureMessageWrites(f, sessionId, turns) {
 
 // Both measured chats have history (more than the 64 turns a current file holds), so they compare like with like. A
 // chat with history pays one fixed step that a chat without it does not: each new message id is looked up in one
-// message-id shard (an open, a stat, a read and a close), which libuv reports as about four more write calls (its
-// thread pool's completion notifications), the same at 200 turns as at 5,000. It is the price of exact message-id
-// dedupe across a whole chat; the chat file still takes one appended line.
+// message-id shard (an open, the check that the file opened is the one in the session's folder, never one a link leads
+// to, a read and a close: sessionStoreLayout.js's openSessionFileToRead), which libuv reports as about six more write
+// calls (its thread pool's completion notifications), the same at 200 turns as at 5,000. It is the price of exact
+// message-id dedupe across a whole chat; the chat file still takes one appended line.
 test("a message costs the same few written bytes at 200 turns as at 5,000, both with history: the chat is appended, never rewritten", IO_COUNTED, async t => {
   const f = await fixture(t);
   await seededChat(f, "none", 50);

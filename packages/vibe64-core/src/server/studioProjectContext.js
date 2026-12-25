@@ -22,6 +22,7 @@ import { createProjectPaths } from "./projectPaths.js";
 import { createWorkspaceProjectRecords, registerApprovalCountReader } from "./workspaceProjectRecords.js";
 import {
   assertDirectoryUsable,
+  assertPersonGithubRepository,
   localProjectKeyFromTargetRoot,
   normalizeDevelopmentDatabaseName,
   normalizeDevelopmentDatabaseScope,
@@ -247,7 +248,7 @@ function createStudioProjectContext({
       throw projectCatalogUnavailableError();
     }
 
-    const created = await workspaceRecords.createWorkspaceProjectRecord(input);
+    const created = await workspaceRecords.createWorkspaceProjectRecord(assertPersonGithubRepository(input));
     selectedTargetRoot = created.project.projectRoot;
     selectionSource = "workspace";
     return listProjects();

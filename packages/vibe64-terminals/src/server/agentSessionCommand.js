@@ -1,6 +1,7 @@
 import {
   captureProjectRequestContext,
   currentProjectRequestContext,
+  projectSessionKey,
   runWithProjectRequestContext
 } from "@local/vibe64-core/server/projectRequestContext";
 import { randomUUID } from "node:crypto";
@@ -12,8 +13,7 @@ import { workPlanStep } from "../shared/assistantWorkPlan.js";
 import { openPassCounts } from "./passLedgerDone.js";
 import { coverageCommandSource, createAgentCoverageCommand } from "./readCoverage/agentCoverageCommand.js";
 import { createAgentPassCommand, passCommandSource } from "./passLedgerCommands.js";
-import { recordHookEvent } from "./readCoverage/readCoverageHooks.js";
-import { sessionReadCoverage, sessionReadCoverageDirectory } from "./readCoverage/sessionReadCoverage.js";
+import { recordSessionHookEvent, sessionReadCoverage } from "./readCoverage/sessionReadCoverage.js";
 import { createAgentReplyCommand, replyCommandSource } from "./agentReplyCommand.js";
 import { planCommandSource, printedPageEnd } from "./agentPlanCommand.js";
 import { createAgentRaiseProblemCommand, raiseProblemCommandSource } from "./problemReport/agentRaiseProblemCommand.js";
@@ -89,6 +89,7 @@ import { assistantPlanRole, readOnlyPlanRefusal } from "./assistantRoutingReques
 import { runningMasterPass } from "./masterPassRecord.js";
 import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
 import { requestIsOpen } from "@local/vibe64-runtime/shared/assistantRequestState";
+import { openRequestPerson, readSessionRequest } from "./sessionRequestPerson.js";
 import { sessionSourceState } from "./planSourceChanges.js";
 import { createPlanStages } from "./planCommandStages.js";
 import { commandLineFailure } from "./commandFailure.js";
@@ -147,13 +148,13 @@ const commandServers = createSessionCommandServers({
     "/agent-session-command/reply": controlRoute("replyToSteer"),
     [HELPER_GROUP_ROUTE]: { handle: streamHelperGroup, token: "controlToken" },
     "/agent-session-command/run": {
-      handle({ commandService, input, request, response }) {
+      handle({ commandService, input, projectSlug, request, response }) {
         const abortController = new AbortController();
         request.once("aborted", () => abortController.abort());
         response.once("close", () => {
           if (!response.writableEnded) abortController.abort();
         });
-        return commandService.run({ ...input, signal: abortController.signal });
+        return commandService.run({ ...input, signal: abortController.signal }, { projectSlug });
       },
       status: vibe64StatusCode
     }
@@ -315,19 +316,37 @@ async function queueNoPlan() {
 }
 
 /**
+ * Whom a session command acts for (Save, Update, services, plan queue, cross-project commands and the rest), and the
+ * turn it runs in: the person whose open request the session's AI works on, and that request's turn
+ * (sessionRequestPerson.js). Never whoever's request prepared the session's commands, nor an ended request's
+ * submitter; no request open, no person, so a host's own checks refuse what needs one.
+ * @param {Vibe64SessionStore} store
+ * @param {string} sessionId
+ */
+async function requestTurn(store, sessionId) {
+  const request = await readSessionRequest(store, sessionId);
+  return {
+    actor: openRequestPerson(request),
+    turnId: requestIsOpen(request) ? toText(request.turnId) : ""
+  };
+}
+const requestActor = async (store, sessionId) => (await requestTurn(store, sessionId)).actor;
+
+/**
  * The plan operations of the running turn's own request, each its routing's: plan start (the person asked in chat to
  * build the plan: the running turn starts it, as Implement plan would) and plan queue (the turn puts a plan in this
  * session's queue, or with session in another session's of the project; Vibe64 answers with where it stands and the
  * line it wrote in the chat).
  * @param {{ startPlan: Function, queuePlan: Function, queuePlanInSession: Function }} routing
  * @param {string} sessionId
- * @param {{ projectSlug: string, actor: object | null }} binding the session's command binding
+ * @param {{ projectSlug: string }} binding the session's command binding
  * @param {object | null} request the session's routing request
  * @param {{ operation: "start" | "queue", text?: string, session?: string }} input the command's input
  */
 async function runningTurnPlan({ startPlan, queuePlan, queuePlanInSession }, sessionId, binding, request, { operation, ...fields }) {
   const turn = { messageId: request?.messageId, turnId: request?.turnId };
-  const options = { vibe64User: request?.submittedBy || null };
+  // The person whose open request the turn works on, never an ended request's (sessionRequestPerson.js).
+  const options = { vibe64User: openRequestPerson(request) };
   if (operation === "queue") {
     refuseUnreadFields(fields, { operation: "plan queue", fields: ["text", "session"], required: ["text"] });
     if (fields.session === undefined) return queuePlan(sessionId, { ...turn, text: fields.text }, options);
@@ -336,7 +355,7 @@ async function runningTurnPlan({ startPlan, queuePlan, queuePlanInSession }, ses
       address: toText(fields.session),
       text: fields.text,
       sourceSession: sessionId,
-      actor: request?.submittedBy || binding.actor || null,
+      actor: options.vibe64User,
       turn
     });
   }
@@ -501,6 +520,8 @@ function createAgentSessionCommandService({
     unbound: ["This shell command is not bound to an active Vibe64 session.", "vibe64_agent_session_command_session_unbound"],
     changed: ["The shell command session no longer matches its bound project.", "vibe64_agent_session_command_project_binding_changed"]
   });
+  // Each session's command executions, by project and session (projectSessionKey): a session's id is unique only within
+  // its project, so closing one project's session never stops another's of the same id.
   const sessionExecutions = new Map();
   const sessionRuns = createSessionCommandRuns();
   const planChecks = createPlanCheckRuns(planCheckAnswerBy ? { answerBy: planCheckAnswerBy } : {});
@@ -525,15 +546,22 @@ function createAgentSessionCommandService({
       );
     }
     const binding = await projectBinding.bind(normalizedSessionId);
+    // No person is kept here: each command reads whom it acts for from the session's open request (requestTurn).
     Object.assign(binding, {
-      actor: requestContext?.vibe64User || null,
       projectContext: captureProjectRequestContext(),
       wrapperHostDir: path.resolve(normalizedWrapperHostDir)
     });
     return { ...binding, ok: true, sessionId: normalizedSessionId };
   }
 
-  async function runInSessionProject(sessionId, operation) {
+  /**
+   * Runs operation in the session's bound project: the one named (`projectSlug`, the project its command server was
+   * prepared in), else the request's, else the only one that bound a session of that id.
+   * @param {string} sessionId
+   * @param {Function} operation
+   * @param {{ projectSlug?: string }} [session]
+   */
+  async function runInSessionProject(sessionId, operation, { projectSlug = "" } = {}) {
     const normalizedSessionId = toText(sessionId);
     const runBound = () => projectBinding.run(normalizedSessionId, async (binding, projectRecord) => {
       const store = await project.createSessionStore({
@@ -558,8 +586,9 @@ function createAgentSessionCommandService({
         project: projectRecord,
         sourceRoot: path.resolve(sourceRoot)
       });
-    });
-    return runWithProjectRequestContext(projectBinding.get(normalizedSessionId)?.projectContext || {}, runBound);
+    }, { projectSlug });
+    const bound = projectBinding.get(normalizedSessionId, { projectSlug });
+    return runWithProjectRequestContext(bound?.projectContext || {}, runBound);
   }
 
   /**
@@ -573,20 +602,6 @@ function createAgentSessionCommandService({
     });
   }
 
-  /**
-   * Cross-project commands act for the person who submitted the current request; its turn, while it works.
-   * @param {Vibe64SessionStore} store
-   * @param {string} sessionId
-   * @param {object} binding
-   */
-  async function requestTurn(store, sessionId, binding) {
-    const routing = JSON.parse(await store.readMetadataValue(sessionId, "assistant_routing_request") || "null");
-    return {
-      actor: routing?.submittedBy || binding.actor,
-      turnId: routing?.status === "working" ? toText(routing.turnId) : ""
-    };
-  }
-  const requestActor = async (store, sessionId, binding) => (await requestTurn(store, sessionId, binding)).actor;
   const watchDatabaseServers = commandDatabaseServerWatch({ ...databaseServerScan, logger, noteAgent, requestTurn });
   const helperGroups = createHelperGroupRunner({ groups: readHelperCommandGroups, runInSessionProject, requestTurn, sessionRuns });
 
@@ -835,10 +850,12 @@ function createAgentSessionCommandService({
 
   // The engines' hooks: every Read and shell command an agent ran, with what it returned, recorded in the session's read
   // log as what it proves (readCoverage/readCoverageHooks.js).
-  const recordAgentRead = (sessionId, input = {}) => runInSessionProject(sessionId, async ({ store }) => ({
+  // Only the session's own files are read for it: its source and its connected copies.
+  const recordAgentRead = (sessionId, input = {}) => runInSessionProject(sessionId, async ({ store, descriptor }) => ({
     ok: true,
-    reads: await recordHookEvent({
-      directory: sessionReadCoverageDirectory(store.paths(sessionId).sessionRoot),
+    reads: await recordSessionHookEvent({
+      session: { ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId },
+      sessionRoot: store.paths(sessionId).sessionRoot,
       engine: String(input.engine || ""),
       event: input.event
     })
@@ -914,9 +931,10 @@ function createAgentSessionCommandService({
         toText(started?.code) || "vibe64_agent_session_command_start_failed"
       );
     }
-    const executions = sessionExecutions.get(toText(input.sessionId)) || new Set();
+    const executionsKey = projectSessionKey(toText(input.sessionId), projectSlug);
+    const executions = sessionExecutions.get(executionsKey) || new Set();
     executions.add(executionId);
-    sessionExecutions.set(toText(input.sessionId), executions);
+    sessionExecutions.set(executionsKey, executions);
     // The runner's pid as its start answered it, this host's: in the command's own process space its own is another.
     const stopWatching = watchDatabaseServers({
       context, executionId, outputPath, runnerPid: Number(started.pid), sessionId: input.sessionId
@@ -949,11 +967,15 @@ function createAgentSessionCommandService({
     commandRepeats, logger, noteAgent, now, publishSessionChanged, requestTurn, runInSessionProject
   });
 
-  async function run(input = {}) {
+  /**
+   * @param {object} input the agent's command
+   * @param {{ projectSlug?: string }} [session] the project the session's command server was prepared in
+   */
+  async function run(input = {}, { projectSlug = "" } = {}) {
     const startedAtMs = Date.now();
     const sessionId = toText(input.sessionId);
-    const counted = repeats.begin(sessionId, input.commandBase64);
-    const tracked = sessionRuns.track(sessionId, input.signal);
+    const counted = repeats.begin(sessionId, input.commandBase64, projectSlug);
+    const tracked = sessionRuns.track(sessionId, input.signal, projectSlug);
     let result;
     try {
       if (!sessionId) {
@@ -965,7 +987,8 @@ function createAgentSessionCommandService({
       await untilPreparationEnds(waitForWorkspaceSetup(sessionId), tracked.signal);
       result = await runInSessionProject(
         sessionId,
-        (context) => execute({ ...input, signal: tracked.signal }, context)
+        (context) => execute({ ...input, signal: tracked.signal }, context),
+        { projectSlug }
       );
     } catch (error) {
       const payload = vibe64ErrorResponse(error, {
@@ -984,14 +1007,19 @@ function createAgentSessionCommandService({
 
   async function closeAllForSession(sessionId = "") {
     const normalizedSessionId = toText(sessionId);
-    // Its executions no longer act for it (sessionPeer.js).
-    forgetVibe64SessionExecutions(normalizedSessionId);
     const binding = projectBinding.forget(normalizedSessionId);
-    sessionRuns.cancelSession(normalizedSessionId);
-    repeats.forget(normalizedSessionId);
-    const executions = [...(sessionExecutions.get(normalizedSessionId) || [])];
-    sessionExecutions.delete(normalizedSessionId);
-    const owned = await stopOwnedExecutions({ ownerId: normalizedSessionId, sessionId: normalizedSessionId }, { reason: "session-close" })
+    // Its project's: another project's session of the same id keeps its own (else every one of that id).
+    const projectSlug = toText(binding?.projectSlug) || toText(currentProjectRequestContext()?.slug);
+    // Its executions no longer act for it (sessionPeer.js).
+    forgetVibe64SessionExecutions(normalizedSessionId, projectSlug);
+    sessionRuns.cancelSession(normalizedSessionId, projectSlug);
+    repeats.forget(normalizedSessionId, projectSlug);
+    const executionsKey = projectSessionKey(normalizedSessionId, projectSlug);
+    const executions = [...(sessionExecutions.get(executionsKey) || [])];
+    sessionExecutions.delete(executionsKey);
+    const owned = await stopOwnedExecutions({
+      ownerId: normalizedSessionId, sessionId: normalizedSessionId, ...(projectSlug ? { projectSlug } : {})
+    }, { reason: "session-close" })
       .catch(() => ({ supported: false }));
     const proofs = owned?.supported === true
       ? (Array.isArray(owned.processExitProofs) ? owned.processExitProofs : [owned])

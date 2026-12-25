@@ -65,7 +65,7 @@ function proxyRequestHeaders(headers, targetUrl, options = {}) {
     delete nextHeaders["if-modified-since"];
     delete nextHeaders["if-none-match"];
   }
-  const cookie = appCookieHeader(nextHeaders, { heldCookies, method, proxyOrigin, requestPath: targetUrl.pathname });
+  const cookie = appCookieHeader(nextHeaders, { heldCookies, method, requestPath: targetUrl.pathname });
   if (cookie) {
     nextHeaders.cookie = cookie;
   } else {
@@ -86,7 +86,7 @@ function proxyUpgradeHeaders(headers, targetUrl, options = {}) {
     targetHost = ""
   } = options;
   const nextHeaders = stripUsageRecordingHeaders({ ...headers });
-  const cookie = appCookieHeader(nextHeaders, { heldCookies, proxyOrigin, requestPath: targetUrl.pathname });
+  const cookie = appCookieHeader(nextHeaders, { heldCookies, requestPath: targetUrl.pathname });
   if (cookie) {
     nextHeaders.cookie = cookie;
   } else {
@@ -356,15 +356,14 @@ function previewOriginUsesHttps(value = "") {
  * held session (launchPreviewHeldCookies.js), then the browser's own, without
  * the Preview's own cookies and without an older copy of a cookie it holds.
  * @param {Record<string, string | string[] | undefined>} headers the browser's request headers
- * @param {{ heldCookies?: ReturnType<typeof import("./launchPreviewHeldCookies.js").createHeldCookieJar> | null, method?: string, proxyOrigin?: string, requestPath?: string }} options
+ * @param {{ heldCookies?: ReturnType<typeof import("./launchPreviewHeldCookies.js").createHeldCookieJar> | null, method?: string, requestPath?: string }} options
  */
 function appCookieHeader(headers, {
   heldCookies = null,
   method = "GET",
-  proxyOrigin = "",
   requestPath = "/"
 } = {}) {
-  const browserCookies = stripPreviewTokenCookie(headers.cookie, { proxyOrigin });
+  const browserCookies = stripPreviewOwnCookies(headers.cookie);
   if (!heldCookies) {
     return browserCookies;
   }
@@ -378,17 +377,15 @@ function appCookieHeader(headers, {
 }
 
 /**
- * The app sees the browser's cookies without this proxy's own: its access and held session cookies.
+ * The app sees the browser's cookies without any Preview's own: the access and held session cookies of this
+ * Preview and of every other one. Browsers keep cookies apart by host, not port, so a Preview on a loopback
+ * port is sent every other loopback Preview's cookies too, and its app must never get another Preview's token.
  */
-function stripPreviewTokenCookie(header = "", options = {}) {
-  const {
-    proxyOrigin = ""
-  } = options;
-  const ownNames = PREVIEW_OWN_COOKIES.map((name) => previewCookieName(name, proxyOrigin));
+function stripPreviewOwnCookies(header = "") {
   return String(header || "")
     .split(";")
     .map((part) => part.trim())
-    .filter((part) => part && !ownNames.includes(cookiePairName(part)))
+    .filter((part) => part && !isPreviewOwnCookieName(cookiePairName(part)))
     .join("; ");
 }
 

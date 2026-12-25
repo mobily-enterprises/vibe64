@@ -1,6 +1,10 @@
+import { projectSessionKey } from "@local/vibe64-core/server/projectRequestContext";
+
 /**
  * The Save and Update operations this process is running: at most one of each
- * per session, by operation id.
+ * per session, by operation id. One editor serves every project, and a session
+ * id is unique only within its project, so each session is kept under its
+ * project's key (Core's projectSessionKey, of the current project).
  */
 function createSessionWorkOperations() {
   const running = Object.freeze({ save: new Map(), update: new Map() });
@@ -11,7 +15,7 @@ function createSessionWorkOperations() {
    * @returns {string | undefined}
    */
   function runningOperationId(kind, sessionId) {
-    return running[kind].get(sessionId);
+    return running[kind].get(projectSessionKey(sessionId));
   }
 
   /**
@@ -20,7 +24,7 @@ function createSessionWorkOperations() {
    * @param {string} operationId
    */
   function start(kind, sessionId, operationId) {
-    running[kind].set(sessionId, operationId);
+    running[kind].set(projectSessionKey(sessionId), operationId);
   }
 
   /**
@@ -30,14 +34,16 @@ function createSessionWorkOperations() {
    * @param {string} operationId
    */
   function finish(kind, sessionId, operationId) {
-    if (running[kind].get(sessionId) === operationId) {
-      running[kind].delete(sessionId);
+    const key = projectSessionKey(sessionId);
+    if (running[kind].get(key) === operationId) {
+      running[kind].delete(key);
     }
   }
 
   /** @param {string} sessionId */
   function isRunning(sessionId) {
-    return running.save.has(sessionId) || running.update.has(sessionId);
+    const key = projectSessionKey(sessionId);
+    return running.save.has(key) || running.update.has(key);
   }
 
   return Object.freeze({

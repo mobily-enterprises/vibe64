@@ -27,7 +27,7 @@ test("readState requires identity and reads absent state without filesystem writ
   assert.equal((await f.state.readState({ actor: { uid: 0 } })).progress.learnerId, "0");
   assert.equal((await f.state.readState({ actor: { username: "../../encoded-user" } })).progress.learnerId, "../../encoded-user");
   assert.deepEqual(await treeState(f.systemRoot), before);
-  await assert.rejects(() => fs.lstat(path.join(f.systemRoot, "training/users")), { code: "ENOENT" });
+  await assert.rejects(() => fs.lstat(path.join(f.systemRoot, "editor-private/training/learners")), { code: "ENOENT" });
 });
 
 test("reservation stores exact course/topic/lesson identity and server slug before any project effects", async t => {
@@ -144,7 +144,7 @@ test("actors remain separate and exact installed published pins are checked even
   assert.deepEqual(await treeState(f.paths.root), before);
   const draft = await fixture(t, { published: false });
   await assert.rejects(() => draft.reserve(), /draft and cannot be taught/u);
-  await assert.rejects(() => fs.lstat(path.join(draft.systemRoot, "training/users")), { code: "ENOENT" });
+  await assert.rejects(() => fs.lstat(path.join(draft.systemRoot, "editor-private/training/learners")), { code: "ENOENT" });
 });
 
 test("resume uses the stored pin after catalogue disablement and reconciles only valid missing or stale summaries", async t => {
@@ -294,7 +294,7 @@ test("malformed, unsupported, cross-learner and conflicting records fail closed 
 test("all state hierarchy aliases and oversized records are rejected without rewriting", async t => {
   const f = await fixture(t);
   await f.reserve();
-  for (const target of [f.systemRoot, path.join(f.systemRoot, "training"), path.join(f.systemRoot, "training/users"), f.paths.root, f.paths.progress, f.paths.active, f.paths.lock]) {
+  for (const target of [f.systemRoot, path.join(f.systemRoot, "editor-private", "training"), path.join(f.systemRoot, "editor-private/training/learners"), f.paths.root, f.paths.progress, f.paths.active, f.paths.lock]) {
     const actual = `${target}.actual`;
     const directory = (await fs.lstat(target)).isDirectory();
     await fs.rename(target, actual);
@@ -365,7 +365,7 @@ test("documented private checkpoints restore exact bytes, modes and reservation 
     const checkpoint = await procedure.copy();
     assert.ok(checkpoint);
     assert.equal((await fs.lstat(checkpoint)).mode & 0o777, 0o700);
-    assert.deepEqual(await treeState(path.join(checkpoint, "training/users")), original);
+    assert.deepEqual(await treeState(path.join(checkpoint, "editor-private/training/learners")), original);
     assert.deepEqual(await treeState(users), original, "Backup does not reconcile or change the original.");
     await f.reserve({ requestId: "start-2", expectedRevision: 1 });
     const beforeRestore = await treeState(users);
@@ -373,8 +373,8 @@ test("documented private checkpoints restore exact bytes, modes and reservation 
     const stage = procedure.stagePath(result);
     assert.ok(stage);
     assert.deepEqual(await treeState(users), original);
-    assert.deepEqual(await treeState(path.join(stage, "previous-users")), beforeRestore);
-    assert.deepEqual(await treeState(path.join(checkpoint, "training/users")), original);
+    assert.deepEqual(await treeState(path.join(stage, "previous-learners")), beforeRestore);
+    assert.deepEqual(await treeState(path.join(checkpoint, "editor-private/training/learners")), original);
     assert.deepEqual(await treeState(contentRoot), contentBefore);
     const restored = await f.state.readState({ actor: f.actor });
     assert.equal(restored.revision, 1);
@@ -390,7 +390,7 @@ test("documented restore accepts lost users without fake progress and refuses al
   const noState = await procedure.run([procedure.setup, procedure.backup]);
   assert.match(noState.stdout, /No learner state to copy; no checkpoint created/u);
   assert.deepEqual(await fs.readdir(procedure.backupRoot), []);
-  await assert.rejects(() => fs.lstat(path.join(f.systemRoot, "training/users")), { code: "ENOENT" });
+  await assert.rejects(() => fs.lstat(path.join(f.systemRoot, "editor-private/training/learners")), { code: "ENOENT" });
   const first = await f.reserve();
   const checkpoint = await procedure.copy();
   const users = path.dirname(f.paths.root);
@@ -398,7 +398,7 @@ test("documented restore accepts lost users without fake progress and refuses al
   await fs.rename(users, path.join(f.root, "lost-users"));
   const restored = await procedure.restore(checkpoint);
   assert.deepEqual(await treeState(users), original);
-  await assert.rejects(() => fs.lstat(path.join(procedure.stagePath(restored), "previous-users")), { code: "ENOENT" });
+  await assert.rejects(() => fs.lstat(path.join(procedure.stagePath(restored), "previous-learners")), { code: "ENOENT" });
   assert.deepEqual((await f.state.readState({ actor: f.actor })).progress.attempts, [first.attempt]);
   for (const alias of [true, false]) {
     await fs.rename(users, `${users}.retained`);
@@ -450,7 +450,7 @@ test("documented staged validation refuses invalid identity, newer records and m
   await f.reserve();
   const procedure = await recoveryProcedure(f);
   const checkpoint = await procedure.copy();
-  const savedProgress = path.join(checkpoint, "training/users", path.basename(f.paths.root), "progress.json");
+  const savedProgress = path.join(checkpoint, "editor-private/training/learners", path.basename(f.paths.root), "progress.json");
   const originalProgress = await fs.readFile(savedProgress, "utf8");
   const progress = JSON.parse(originalProgress);
   const liveBefore = await treeState(path.dirname(f.paths.root));
@@ -482,7 +482,7 @@ test("documented staged validation refuses invalid identity, newer records and m
   // Evidence copies are allowed without claiming their records are restorable.
   await fs.writeFile(f.paths.progress, "{corrupt evidence");
   const evidence = await procedure.copy();
-  assert.equal(await fs.readFile(path.join(evidence, "training/users", path.basename(f.paths.root), "progress.json"), "utf8"), "{corrupt evidence");
+  assert.equal(await fs.readFile(path.join(evidence, "editor-private/training/learners", path.basename(f.paths.root), "progress.json"), "utf8"), "{corrupt evidence");
 });
 
 test("documented two-rename interruption retains original and candidate for deliberate recovery", async t => {
@@ -490,12 +490,12 @@ test("documented two-rename interruption retains original and candidate for deli
   const first = await f.reserve();
   const procedure = await recoveryProcedure(f);
   const checkpoint = await procedure.copy();
-  const candidateBefore = await treeState(path.join(checkpoint, "training/users"));
+  const candidateBefore = await treeState(path.join(checkpoint, "editor-private/training/learners"));
   await f.reserve({ requestId: "start-2", expectedRevision: 1 });
   const originalBefore = await treeState(path.dirname(f.paths.root));
   const commands = path.join(f.root, "interruption-commands");
   await fs.mkdir(commands);
-  await fs.writeFile(path.join(commands, "mv"), '#!/bin/bash\nif [ "$4" = "$system_root/training/users" ]; then exit 74; fi\nexec /usr/bin/mv "$@"\n', { mode: 0o700 });
+  await fs.writeFile(path.join(commands, "mv"), '#!/bin/bash\nif [ "$4" = "$system_root/editor-private/training/learners" ]; then exit 74; fi\nexec /usr/bin/mv "$@"\n', { mode: 0o700 });
   let interrupted;
   await assert.rejects(() => procedure.restore(checkpoint, { PATH: `${commands}:${process.env.PATH}` }), error => {
     interrupted = error;
@@ -504,17 +504,17 @@ test("documented two-rename interruption retains original and candidate for deli
   const stage = procedure.stagePath(interrupted);
   assert.ok(stage);
   await assert.rejects(() => fs.lstat(path.dirname(f.paths.root)), { code: "ENOENT" });
-  assert.deepEqual(await treeState(path.join(stage, "previous-users")), originalBefore);
-  assert.deepEqual(await treeState(path.join(stage, "training/users")), candidateBefore);
-  assert.deepEqual(await treeState(path.join(checkpoint, "training/users")), candidateBefore);
+  assert.deepEqual(await treeState(path.join(stage, "previous-learners")), originalBefore);
+  assert.deepEqual(await treeState(path.join(stage, "editor-private/training/learners")), candidateBefore);
+  assert.deepEqual(await treeState(path.join(checkpoint, "editor-private/training/learners")), candidateBefore);
   // Finish with the exact publication/validation lines, excluding its already
   // completed quarantine step. This simulates filesystem interruption only;
   // no real host/systemd stop or activation is claimed by this fixture.
-  const finish = procedure.publish.slice(procedure.publish.indexOf('mv -T -- "$stage/training/users"'));
+  const finish = procedure.publish.slice(procedure.publish.indexOf('mv -T -- "$stage/editor-private/training/learners"'));
   await procedure.run([procedure.setup, procedure.validate, finish], { stage });
   assert.deepEqual(await treeState(path.dirname(f.paths.root)), candidateBefore);
   assert.equal((await f.state.readState({ actor: f.actor })).active.attemptId, first.attempt.attemptId);
-  assert.deepEqual(await treeState(path.join(stage, "previous-users")), originalBefore);
+  assert.deepEqual(await treeState(path.join(stage, "previous-learners")), originalBefore);
 });
 
 test("stored reservation request inventory accepts 64 identities and refuses 65 before recovery writes", async t => {

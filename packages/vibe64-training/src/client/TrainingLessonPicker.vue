@@ -148,6 +148,10 @@ const availableCourses = computed(() => props.availableResult?.ok === true && Ar
 const updateFor = course => availableCourses.value.find(value => value.courseId === course.courseId &&
   value.updateFrom === course.release && value.installed === "not-installed") || null;
 const showCatalogue = computed(() => Boolean(props.availableResult || props.availableLoading || props.availableError));
+// Only the workspace owner installs or updates courses (available.list canInstall).
+const canInstall = computed(() => props.availableResult?.ok === true && props.availableResult.canInstall === true);
+// The catalogue has answered, and this person may not install from it.
+const browsesOnly = computed(() => props.availableResult?.ok === true && !canInstall.value);
 function requestInstall(selection) {
   if (!props.busy) emit("install", selection);
 }
@@ -302,7 +306,8 @@ const uniqueLessonCount = computed(() => new Set(summaries.value.flatMap(({ cour
         <rect x="44" y="22" width="14" height="44" rx="3" class="tlp-empty__book tlp-empty__book--alt" />
         <rect x="70" y="40" width="16" height="26" rx="3" class="tlp-empty__book tlp-empty__book--ghost" transform="rotate(-12 78 53)" />
       </svg>
-      <p v-if="showCatalogue">No courses are installed yet. Choose a course in the catalogue below and select Install.</p>
+      <p v-if="showCatalogue && !browsesOnly">No courses are installed yet. Choose a course in the catalogue below and select Install.</p>
+      <p v-else-if="showCatalogue">No courses are installed yet. Ask the workspace owner to install one from the catalogue below.</p>
       <p v-else>No courses are installed. Ask the owner to install and enable a course; this page cannot install one.</p>
     </div>
 
@@ -373,7 +378,7 @@ const uniqueLessonCount = computed(() => new Set(summaries.value.flatMap(({ cour
               <template v-else>Start lesson</template>
             </v-btn>
             <v-btn
-              v-if="updateFor(course)" variant="tonal" rounded="pill" :prepend-icon="icons.update"
+              v-if="canInstall && updateFor(course)" variant="tonal" rounded="pill" :prepend-icon="icons.update"
               :loading="installState?.phase === 'installing' && installState.courseId === course.courseId"
               :disabled="busy" @click="requestInstall({ courseId: course.courseId, release: updateFor(course).release })"
             >

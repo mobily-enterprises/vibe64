@@ -1,6 +1,7 @@
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { createConversationTranscript, createConversationStorage } from "@jskit-ai/assistant-core/server/conversation";
 import { createServiceToolCatalog } from "@jskit-ai/assistant-core/server";
+import { createSchema } from "@jskit-ai/kernel/shared/validators";
 import { COLLEAGUE_TOOL_LIMITS } from "./protocol.js";
 import { createConversationSummary } from "./conversationSummary.js";
 import { assignmentCommands, assignmentSummary, createAssignmentOperations } from "./assignments.js";
@@ -25,6 +26,39 @@ const MAIN_ONLY_ACTIONS = new Set([
   "vibe64.terminals.main-goal.resume",
   "vibe64.terminals.main-goal.block"
 ]);
+
+// Colleague cannot upload a file and is never shown an attachment's id, so its temporary-chat tool takes none: the
+// person's own chat sends attachments through the same action, so only Colleague's view of it drops the field.
+const TEMPORARY_CHAT_TURN_ACTION = "vibe64.terminals.temporary-conversation.turn.start";
+
+/**
+ * The actions as Colleague's tools see them: the temporary-chat turn without `attachmentIds`, and a call that sends
+ * them refused before it runs.
+ * @param {ActionCatalogue} actions
+ */
+function colleagueToolActions(actions) {
+  const narrowed = new WeakMap();
+  function withoutAttachmentIds(action) {
+    if (action?.id !== TEMPORARY_CHAT_TURN_ACTION) return action;
+    if (!narrowed.has(action)) {
+      const fields = Object.fromEntries(Object.entries(action.input.schema.getFieldDefinitions())
+        .filter(([name]) => name !== "attachmentIds"));
+      narrowed.set(action, Object.freeze({ ...action, input: Object.freeze({ ...action.input, schema: createSchema(fields) }) }));
+    }
+    return narrowed.get(action);
+  }
+  return Object.freeze({
+    listDefinitions: () => actions.listDefinitions().map(withoutAttachmentIds),
+    execute(request) {
+      if (request?.actionId === TEMPORARY_CHAT_TURN_ACTION && request.input?.attachmentIds !== undefined) {
+        throw failure("Colleague cannot send attachments to a temporary chat.", "ACTION_VALIDATION_FAILED", 400, {
+          messageCode: "vibe64_colleague_attachments_unsupported"
+        });
+      }
+      return actions.execute(request);
+    }
+  });
+}
 
 function readToolArguments(value) {
   try {
@@ -146,7 +180,7 @@ function createColleagueRecords({
     (context.colleague.thread === "learn" ? !DEVELOP_ONLY_ACTIONS.has(actionId) : !LEARN_ONLY_ACTION.test(actionId)) &&
     (!context.colleague.autonomous || kind === "query" ||
       !context.colleague.readOnly && assignmentCommands.has(actionId));
-  const catalog = createServiceToolCatalog(actions, { ...COLLEAGUE_TOOL_LIMITS, isActionAvailable: toolPolicy });
+  const catalog = createServiceToolCatalog(colleagueToolActions(actions), { ...COLLEAGUE_TOOL_LIMITS, isActionAvailable: toolPolicy });
 
   function decorateOperationReceipts(state, conversationLog) {
     const previous = new Map(state.record.conversationLog.flatMap(turn =>

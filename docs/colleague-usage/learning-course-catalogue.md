@@ -44,9 +44,16 @@ verifies every file byte for byte against that lock, installs the verified copy
 and enables the course. It runs no course code. If anything does not match, it
 installs nothing new for that topic and enables nothing.
 
-Any signed-in person can install official catalogue courses. The catalogue
-location is fixed by the server, so the page can only install the courses it
-lists. Courses from other sources remain an owner/operator task (see
+Only the workspace owner (on local Vibe64, you) installs, enables and updates
+courses, because each install fills one of the server's shared places. Everyone
+else sees the same catalogue without **Install** or **Update** buttons, under
+**Only the workspace owner can install or update courses. Ask them for a course
+you'd like to take.** An empty course list then says **Ask the workspace owner
+to install one from the catalogue below.** The server refuses anyone else's
+install with **Only the workspace owner can perform this operation.**, Colleague's
+included. The catalogue location is fixed by the server, so the page can only
+install the courses it lists. Courses from other sources remain an
+owner/operator task (see
 [Author a lesson and save its source](lesson-authoring.md)).
 
 ### Preview courses

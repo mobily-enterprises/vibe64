@@ -54,41 +54,129 @@ function vibe64ManagedExecutionProvider() {
   return installedProvider;
 }
 
-// The session of each execution this editor started through the provider, by its id, which names its unit
+// The project and session of each execution this editor started through the provider, by its id, which names its unit
 // (vibe64-exec-<workspace>-<id>.service): a session's control admits a caller in one of its own session's units alone
-// (sessionPeer.js). An engine runtime that runs every session's agent turns in one process (Codex's app server,
-// OpenCode's server) serves them all (SHARED). An execution is forgotten when its capture ends, when it is stopped by
-// its id, and with its session (forgetVibe64SessionExecutions, at the session's close); one that ends by itself waits
-// for that close. An execution an earlier editor started is unknown here, and admits no session.
+// (sessionPeer.js). One editor serves every project, and a session's id (its start time) is unique only within its
+// project, so an execution serves a session of its own project alone: another project's session of the same id is
+// another session. An engine runtime that runs the agent turns of every session one person made, in one process, serves
+// that person's sessions alone (noteVibe64SharedExecution with its person): a person's sessions are one another's (the
+// owner's decision of 9 Dec 2026), and another person's are not. One noted with no person still serves every session
+// (SHARED), until each engine runtime names its person. An execution is forgotten when its capture ends, when it is
+// stopped by its id, and with its session (forgetVibe64SessionExecutions, at the session's close); one that ends by
+// itself waits for that close. An execution an earlier editor started is unknown here, and admits no session.
 const SHARED = Symbol("every session");
-// readable-check: allow no-process-state - per-process: the session of each execution this process started, which admits that execution's own units to their session's control
+// readable-check: allow no-process-state - per-process: the project and session of each execution this process started, which admits that execution's own units to their session's control
 const sessionByExecution = new Map();
+// readable-check: allow no-process-state - per-process: the host's answer to which person made a session and which sessions that person made, installed once by the host that keeps those records
+let sessionViewResolver = null;
 
 function noteVibe64SessionExecution(execution = {}) {
   const executionId = String(execution.id || "");
   const sessionId = String(execution.sessionId || "");
-  if (executionId && sessionId) sessionByExecution.set(executionId, sessionId);
+  const projectSlug = String(execution.projectSlug || "");
+  if (executionId && sessionId) sessionByExecution.set(executionId, { projectSlug, sessionId });
 }
 
-/** Notes an engine runtime this editor started whose one process runs every session's agent turns. */
-function noteVibe64SharedExecution(executionId = "") {
-  if (executionId) sessionByExecution.set(String(executionId), SHARED);
+/**
+ * Notes an engine runtime this editor started whose one process runs many sessions' agent turns: every session one
+ * person made, when it names that `person`, else every session.
+ * @param {string} executionId
+ * @param {{ person?: string }} [serves]
+ */
+function noteVibe64SharedExecution(executionId = "", { person = "" } = {}) {
+  if (!executionId) return;
+  const who = String(person || "").trim();
+  sessionByExecution.set(String(executionId), who ? { person: who } : SHARED);
 }
 
 function forgetVibe64Execution(executionId = "") {
   sessionByExecution.delete(String(executionId || ""));
 }
 
-function forgetVibe64SessionExecutions(sessionId = "") {
+/**
+ * Forgets a closing session's executions: those of its project, or, when the close knows no project, every execution
+ * of that session id, so a closed session's units never keep its control.
+ * @param {string} sessionId
+ * @param {string} [projectSlug] the closing session's project
+ */
+function forgetVibe64SessionExecutions(sessionId = "", projectSlug = "") {
   for (const [executionId, owner] of sessionByExecution) {
-    if (owner === sessionId) sessionByExecution.delete(executionId);
+    if (owner !== SHARED && owner.sessionId === sessionId && (!projectSlug || owner.projectSlug === projectSlug)) {
+      sessionByExecution.delete(executionId);
+    }
   }
 }
 
-/** Whether an execution this editor started may act for `sessionId`: it is that session's, or serves every session. */
-function vibe64ExecutionServesSession(executionId = "", sessionId = "") {
+/**
+ * Whether an execution this editor started may act for the session `sessionId` of the project `projectSlug`: it is
+ * that session's, in that project, or serves every session. One that serves one person's sessions is decided by
+ * vibe64ExecutionMayActForSession, which asks who made the session.
+ * @param {string} executionId
+ * @param {string} sessionId
+ * @param {string} [projectSlug] the project of the session whose control is asked
+ */
+function vibe64ExecutionServesSession(executionId = "", sessionId = "", projectSlug = "") {
   const owner = sessionByExecution.get(String(executionId || ""));
-  return Boolean(sessionId) && (owner === SHARED || owner === sessionId);
+  if (!sessionId || !owner) return false;
+  return owner === SHARED || (owner.sessionId === sessionId && owner.projectSlug === String(projectSlug || ""));
+}
+
+/**
+ * Installs the host's answer to which sessions a unit of a session sees: `resolver({ projectSlug, sessionId })` answers
+ * the person who made that session (its trusted record), whether that person is the workspace's owner, and the folders
+ * of every open session that person made, that session among them (Execution's host sessionView.js), or null for a
+ * session it cannot place, whose units then keep the workspace's whole view.
+ * @param {(session: { projectSlug: string, sessionId: string }) => Promise<{ person: string, ownerSession: boolean, sessions: { folder: string, helpers?: string[], temp?: string }[] } | null>} resolver
+ */
+function installVibe64SessionViewResolver(resolver) {
+  if (typeof resolver !== "function") throw new TypeError("A session view resolver is a function.");
+  if (sessionViewResolver && sessionViewResolver !== resolver) throw new Error("A session view resolver is already installed.");
+  sessionViewResolver = resolver;
+  return () => {
+    if (sessionViewResolver === resolver) sessionViewResolver = null;
+  };
+}
+
+/**
+ * The person who made a session and that person's sessions, as the installed resolver answers them, or null: no
+ * resolver, an execution of no session, or a session the resolver cannot place.
+ * @param {{ projectSlug?: string, sessionId?: string }} [session]
+ */
+async function vibe64SessionPersonView({ projectSlug = "", sessionId = "" } = {}) {
+  const project = String(projectSlug || "");
+  const session = String(sessionId || "");
+  if (!sessionViewResolver || !project || !session) return null;
+  const view = await sessionViewResolver({ projectSlug: project, sessionId: session });
+  const person = String(view?.person || "").trim();
+  return person && Array.isArray(view.sessions) && view.sessions.length > 0
+    ? { person, ownerSession: view.ownerSession === true, sessions: view.sessions }
+    : null;
+}
+
+/**
+ * The view the helper gives a unit of an execution's session: `{ ownerSession, sessions }` (Execution's host
+ * sessionView.js), or null for an execution of no session or one the resolver cannot place.
+ * @param {{ projectSlug?: string, sessionId?: string }} [execution]
+ */
+async function vibe64SessionView(execution = {}) {
+  const view = await vibe64SessionPersonView(execution);
+  return view ? { ownerSession: view.ownerSession, sessions: view.sessions } : null;
+}
+
+/**
+ * Whether an execution may act for a session (sessionPeer.js): one of that session's own, one serving every session,
+ * or an engine runtime serving the person who made that session, as the resolver answers it. A session it cannot place
+ * admits no person's engine runtime.
+ * @param {string} executionId
+ * @param {string} sessionId
+ * @param {string} [projectSlug]
+ */
+async function vibe64ExecutionMayActForSession(executionId = "", sessionId = "", projectSlug = "") {
+  if (vibe64ExecutionServesSession(executionId, sessionId, projectSlug)) return true;
+  const owner = sessionByExecution.get(String(executionId || ""));
+  if (!sessionId || !owner || owner === SHARED || !owner.person) return false;
+  const view = await vibe64SessionPersonView({ projectSlug, sessionId });
+  return view?.person === owner.person;
 }
 
 /**
@@ -310,6 +398,7 @@ export {
   inspectVibe64Service,
   finishVibe64Workflow,
   managedDetachedCommandPid,
+  installVibe64SessionViewResolver,
   noteVibe64SessionExecution,
   noteVibe64SharedExecution,
   VIBE64_MANAGED_EXECUTION_REQUIRED_ENV,
@@ -320,7 +409,10 @@ export {
   stopVibe64OwnedExecutions,
   stopVibe64RestoredService,
   vibe64CapacityRejectedResult,
+  vibe64ExecutionMayActForSession,
   vibe64ExecutionServesSession,
   vibe64ManagedExecutionProvider,
-  vibe64ManagedExecutionRequired
+  vibe64ManagedExecutionRequired,
+  vibe64SessionPersonView,
+  vibe64SessionView
 };

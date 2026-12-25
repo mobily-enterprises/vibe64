@@ -7,6 +7,7 @@ import { cachedRepositoryUpdateCheck, persistRepositoryUpdateCheck } from "./ses
 import { nameNewerSavedRefusal, recordSessionSave, workNewerSaved } from "./sessionNewerSaved.js";
 import { refuseDuringMasterPass, refuseDuringRepositoryAiTask, runningRepositoryAiTask, sessionResult } from "./sessionResults.js";
 import { trustedAssistantUser } from "./trustedAssistantUser.js";
+import { projectSessionKey } from "@local/vibe64-core/server/projectRequestContext";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { refuseDuringPlannedRestart } from "@local/vibe64-core/server/plannedRestart";
 
@@ -137,6 +138,22 @@ const recordedMessageNotes = (result) => [
     ? `Saved with a generated name: the commit message recorded for this Save was refused: ${result.recordedMessageRefused}.`
     : ""
 ];
+
+/**
+ * A start's answer, kept under its key while it starts so a second request gets the same one; `settle` answers it and
+ * forgets it, unless a later start already took the key.
+ * @param {Map<string, Promise<unknown>>} starting
+ * @param {string} key
+ */
+function keepStarting(starting, key) {
+  const answer = Promise.withResolvers();
+  starting.set(key, answer.promise);
+  const settle = (value) => {
+    if (starting.get(key) === answer.promise) starting.delete(key);
+    answer.resolve(value);
+  };
+  return { promise: answer.promise, settle };
+}
 
 /**
  * A session's work, in its own repository and its connected copies: its
@@ -308,16 +325,13 @@ function createSessionWork({
    */
   async function startSessionWork(kind, sessionId, input, run) {
     const normalizedSessionId = normalizeText(sessionId);
-    const starting = startingWork[kind].get(normalizedSessionId);
+    // Under the project's key: a Save or Update starting in another project's session with the same id is not this one.
+    const startKey = projectSessionKey(normalizedSessionId);
+    const starting = startingWork[kind].get(startKey);
     if (starting) return starting;
     const runningId = normalizeText(workOperations.operationId(kind, normalizedSessionId));
     if (runningId) return runningWorkAnswer(kind, normalizedSessionId, runningId);
-    const answer = Promise.withResolvers();
-    startingWork[kind].set(normalizedSessionId, answer.promise);
-    const settle = (value) => {
-      if (startingWork[kind].get(normalizedSessionId) === answer.promise) startingWork[kind].delete(normalizedSessionId);
-      answer.resolve(value);
-    };
+    const { promise, settle } = keepStarting(startingWork[kind], startKey);
     // A refusal before the work started settles the answer; once started, the later outcome no longer can.
     const work = sessionResult(() => run({
       ...input,
@@ -327,7 +341,7 @@ function createSessionWork({
       startedWork.delete(work);
     });
     startedWork.add(work);
-    return answer.promise;
+    return promise;
   }
 
   /**
@@ -364,9 +378,12 @@ function createSessionWork({
       }
       const operationId = crypto.randomUUID();
       let operationStarted = false;
+      // The Save's Git upkeep starts once this Save's own Git work, retiring its prepared ref, has ended.
+      const repositoryWork = Promise.withResolvers();
       try {
         const result = await terminals.saveSessionWork(sessionId, {
           commitMessage,
+          repositoryWorkDone: repositoryWork.promise,
           destinationReview: input.destinationReview,
           onRepositoryWriteAcquired: async () => {
             operationStarted = true;
@@ -515,6 +532,7 @@ function createSessionWork({
         });
         throw error;
       } finally {
+        repositoryWork.resolve();
         workOperations.finish("save", sessionId, operationId);
       }
     }, "Vibe64 could not save this session's work.");

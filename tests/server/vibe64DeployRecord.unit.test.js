@@ -103,6 +103,21 @@ function adapterOf(client) {
   };
 }
 
+// Security pass 062-1: encodeURIComponent leaves "." and ".." as they are, so a project named ".." had its record kept
+// in the root's parent, and one named "." in the root itself.
+test("a project named . or .. has no record file: the store never leaves its own folder per project", async (t) => {
+  const { root, store } = storeFor(t);
+  for (const project of [".", ".."]) {
+    assert.throws(() => store.fileOf(project, "production"), TypeError, project);
+    await assert.rejects(store.read({ project, environment: "production" }), TypeError, project);
+    await assert.rejects(store.write({ project, environment: "production", record: shopRecord(), expectedRevision: 0 }), TypeError, project);
+  }
+  assert.deepEqual(readdirSync(root), []);
+  // Dots inside a name, and a slash (encoded), stay one folder below the root.
+  assert.equal(store.fileOf("..shop", "production"), path.join(root, "..shop", "production.json"));
+  assert.equal(store.fileOf("../shop", "production"), path.join(root, "..%2Fshop", "production.json"));
+});
+
 test("rebuildFromLabels makes the record again from the labels on what was made, two deployments in one project kept apart by their ids", async (t) => {
   const parts = world();
   const { standIn, production, projectId, client } = parts;

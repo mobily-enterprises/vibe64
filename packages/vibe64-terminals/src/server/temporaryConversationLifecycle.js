@@ -3,9 +3,9 @@ import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { vibe64AssistantSelectionFromMetadata } from "@local/vibe64-runtime/shared";
 import {
   assistantRoutingPreferences,
-  assistantRoutingFromMetadata,
-  isAssistantRoutingOwner
+  assistantRoutingFromMetadata
 } from "@local/vibe64-runtime/shared/assistantRouting";
+import { actsAsWorkspaceOwner } from "@local/vibe64-core/server/actionContext";
 import {
   ASSISTANT_NO_FINISHING
 } from "@local/vibe64-runtime/shared/assistantFinishing";
@@ -76,8 +76,9 @@ function createTemporaryConversationLifecycle({
       created = true;
       const parentPreferences = assistantRoutingFromMetadata(ctx.session.metadata);
       const parentSelection = vibe64AssistantSelectionFromMetadata(ctx.session.metadata);
-      // Team members' temporary chats run on their own Fix it with AI or Custom model.
-      const owner = isAssistantRoutingOwner(input.vibe64User || options.vibe64User);
+      // Team members' temporary chats run on their own Fix it with AI or Custom model; no person is the owner only on
+      // the standalone editor.
+      const owner = actsAsWorkspaceOwner(input.vibe64User || options.vibe64User);
       let inheritedPreferences = { mode: "fix" };
       if (owner) {
         inheritedPreferences = parentPreferences

@@ -156,7 +156,7 @@ test("a crash shows the red banner on every page until the owner acknowledges it
     await expect(records.first()).toContainText(new RegExp(`Acknowledged by .+ at ${WHEN}\\.`, "u"));
     await reloadAndReadCrashes(page);
     await expect(banner).toHaveCount(0);
-    const recordsFolder = path.join(root, "state", "crashes", "records");
+    const recordsFolder = path.join(root, "state", "editor-private", "crashes", "records");
     const stored = await Promise.all((await readdir(recordsFolder)).map(async (name) => JSON.parse(await readFile(path.join(recordsFolder, name), "utf8"))));
     expect(stored).toHaveLength(2);
     for (const record of stored) {

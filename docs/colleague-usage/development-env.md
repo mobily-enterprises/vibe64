@@ -68,7 +68,12 @@ reads it otherwise; one holding `'`, `` ` `` and `"` or `\`, or a carriage
 return (a value pasted with Windows line ends), is written `KEY=` under a
 comment asking you to set it by hand.
 Only the Vibe64 owner can download, and the button shows its progress while the
-file is prepared; a refusal or failure appears above the list. The file holds
+file is prepared; a refusal or failure appears above the list. That keeps the
+download, and revealing a secret on this page, the owner's; it does not keep
+the values from team members: every session of the project, a member's and its
+AI included, gets every Development value, secrets and linked values included,
+in its commands' environment and in the session's generated env file (`.env`),
+which the member can open in the session's files. The file holds
 real secrets: keep it private and never paste it into chat. Colleague cannot
 download it or read its values; it opens Env so the person can.
 

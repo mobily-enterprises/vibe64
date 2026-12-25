@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile, symlink, mkdir } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { normalizeConnectedProjects, readConnectedProjects, saveConnectedProjects } from "../../packages/vibe64-project/src/server/connectedProjects.js";
@@ -8,7 +9,12 @@ import { createService } from "../../packages/vibe64-project/src/server/service.
 import { createProjectSettings } from "../../packages/vibe64-project/src/server/projectSettings.js";
 import { createStudioProjectContext } from "../../packages/vibe64-core/src/server/studioProjectContext.js";
 import { withTemporaryRoot, projectServiceCollaborators } from "./vibe64TestHelpers.js";
-import { SESSION_SOURCE_PATH_AUTHORITY_MANAGED } from "@local/vibe64-core/server/sessionSourcePath";
+import { managedSessionSourcePath, SESSION_SOURCE_PATH_AUTHORITY_MANAGED } from "@local/vibe64-core/server/sessionSourcePath";
+import { configureEditor } from "./editorOwnerContext.js";
+
+// Only named, never created: configuring the editor touches no disk. The standalone editor, whose caller with no
+// signed-in person is its one person (actsAsWorkspaceOwner).
+configureEditor(path.join(os.tmpdir(), "vibe64ConnectedProjects-editor"), { standalone: true });
 
 const library = { name: "Example library", repository: "https://github.com/example/library", relationship: "dependency" };
 const composition = { name: "Editor", repository: "https://github.com/example/editor", relationship: "composition" };
@@ -168,8 +174,10 @@ test("catalogue settings change only the exact session source, preserving the ot
       inspectConnectedRepository: async () => ({ permissions: { push: true } }) });
     await project.createProject({ name: "Connections" });
     const store = await project.createSessionStore();
+    // Each session's source where Vibe64 makes it, below the project's folder of sessions' sources.
+    const { projectSessionSourceRoot } = await project.createRuntime();
     for (const id of ["first", "second"]) {
-      const source = path.join(root, "sources", "sessions", "active", id, "source");
+      const source = managedSessionSourcePath(projectSessionSourceRoot, id);
       await mkdir(source, { recursive: true });
       await store.createSession({ sessionId: id, runtimeKind: "genesis", metadata: {
         source_kind: "session_clone", source_path: source, source_path_authority: SESSION_SOURCE_PATH_AUTHORITY_MANAGED

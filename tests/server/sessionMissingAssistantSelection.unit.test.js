@@ -34,7 +34,7 @@ async function sessionWithoutSelection(t) {
     logger: silentLogger,
     projectContextRoot,
     projectRuntimeRoot,
-    projectSessionSourceRoot: path.join(root, "managed", "sessions")
+    projectSessionSourceRoot: path.join(root, "managed")
   });
   await store.createSession({
     sessionId: "session-1",

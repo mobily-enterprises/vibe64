@@ -123,11 +123,20 @@ function recordProblem(record) {
 function createRecordStore({ root, now = () => new Date() }) {
   if (!path.isAbsolute(String(root ?? ""))) throw new TypeError("The record store's root is an absolute folder.");
 
-  /** The file of a project's environment's record. @param {string} project @param {string} environment */
+  /**
+   * The file of a project's environment's record: always one folder below the root. The project's name is encoded
+   * (a `/` in it is `%2F`), but encoding leaves `.` and `..` as they are, which name the root itself and its parent,
+   * so those are refused.
+   * @param {string} project @param {string} environment
+   */
   function fileOf(project, environment) {
     if (typeof project !== "string" || !project) throw new TypeError("A record belongs to a project.");
     if (!ENVIRONMENT.test(String(environment))) throw new TypeError("An environment is a lowercase name such as production.");
-    return path.join(root, encodeURIComponent(project), `${environment}.json`);
+    const folder = encodeURIComponent(project);
+    if (folder === "." || folder === ".." || path.dirname(path.resolve(root, folder)) !== path.resolve(root)) {
+      throw new TypeError("A record belongs to a project, named by more than dots.");
+    }
+    return path.join(root, folder, `${environment}.json`);
   }
 
   /** The record as the file holds it, or null when there is none. */

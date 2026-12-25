@@ -1,4 +1,5 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime";
+import { actsAsWorkspaceOwner } from "@local/vibe64-core/server/actionContext";
 import {
   assertCanUseVibe64Assistant,
   canUseVibe64Assistant,
@@ -16,6 +17,14 @@ import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 /** The plan usage of an assistant that reports none, as a fresh value per read. */
 function unsupportedPlanUsage() {
   return { status: "unsupported", windows: [] };
+}
+
+/**
+ * The server's owner decision for a connection: asked only of a personal (owner-only) one, whose use it decides; no
+ * person is the owner only on the standalone editor (actsAsWorkspaceOwner).
+ */
+function personalUseOptions(access, vibe64User) {
+  return { owner: access.ownerOnly && actsAsWorkspaceOwner(vibe64User) };
 }
 
 /**
@@ -48,7 +57,7 @@ function createSessionAgentAccess({
       vibe64User,
       access: Object.freeze({
         ...access,
-        canUse: canUseVibe64Assistant(access, vibe64User),
+        canUse: canUseVibe64Assistant(access, vibe64User, personalUseOptions(access, vibe64User)),
         engineId: provider.id,
         modelProviderId: assistantSelection?.modelProviderId || "",
         transportId: provider.transportId
@@ -63,7 +72,7 @@ function createSessionAgentAccess({
   async function requireAccessContext(provider = {}, sessionId = "", options = {}) {
     const context = await accessContext(provider, sessionId, options);
     const { access, vibe64User } = context;
-    assertCanUseVibe64Assistant(access, vibe64User);
+    assertCanUseVibe64Assistant(access, vibe64User, personalUseOptions(access, vibe64User));
     if (options.expectedConnectionIdentity && access.connectionIdentity !== options.expectedConnectionIdentity) {
       throw new AppError(409, "The selected AI connection changed. Start a new request.", { code: "vibe64_assistant_connection_changed" });
     }

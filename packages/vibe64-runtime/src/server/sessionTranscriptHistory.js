@@ -1,11 +1,18 @@
 import { createHash } from "node:crypto";
-import { mkdir, open, readdir, readFile, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { createConversationStorage } from "@jskit-ai/assistant-core/server/conversation";
 import { CONVERSATION_LOG_PAGE_ROLES } from "@jskit-ai/assistant-core/shared/conversation";
-import { syncDirectory, writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { isMissingPathError, isPlainObject } from "@local/vibe64-core/server/core";
+import {
+  mkdirBeneath,
+  readdirBeneath,
+  rmBeneath,
+  withFolderBeneath
+} from "@local/vibe64-execution/server/filesBeneath";
 import { fileIdentity } from "./sessionFiles.js";
+import { SESSION_FOLDER_FILES, openSessionFile, openSessionFileToRead, sessionFolderPath, writeSessionFile } from "./sessionStoreLayout.js";
 import {
   TRANSCRIPT_LOG_FILE,
   changedTranscript,
@@ -56,6 +63,10 @@ import {
  * shard lines after a torn tail is cut), then publishes the current file in one step: that rename is the commit, and
  * a stop before it leaves the chat as it was. The files neither the new state nor the one before it uses are then
  * removed, so a reader still on the state before finds its files.
+ *
+ * Every history file and folder is opened below the chat's root (the session's folder, or the chat's own folder when
+ * not given) as itself, never through a link (sessionTranscriptLog.js says why): a link the session leaves in place of
+ * `history/` or one of its files is refused, never read, truncated, appended to, written into or removed through.
  */
 
 const HISTORY_DIRECTORY = "history";
@@ -78,6 +89,13 @@ const indexName = (generation) => `index-${generation}.json`;
 const segmentName = (position, generation) => `segment-${String(position).padStart(6, "0")}-${generation}.json`;
 const shardName = (bits, shard) => `ids-${bits}-${shard}.jsonl`;
 const turnIdOf = (number) => String(number).padStart(6, "0");
+
+/** A history file's or folder's place below the chat's root, as filesBeneath takes it. */
+function belowRoot(root, filePath) {
+  const below = sessionFolderPath(root, filePath);
+  if (!below) throw new TypeError(`A chat's history is kept below its root: ${filePath}`);
+  return below;
+}
 
 /**
  * The last revision that changed a saved turn: its metadata's stamp, its messages' and the replies it dropped (0 for
@@ -206,11 +224,21 @@ function segmentTurns(value, ids) {
   return turns;
 }
 
+/** A history file's whole contents, opened as openSessionFileToRead says (each message reads one shard). */
+async function readHistoryFile(root, filePath, encoding) {
+  const handle = await openSessionFileToRead(root, filePath);
+  try {
+    return await handle.readFile(encoding ? { encoding } : {});
+  } finally {
+    await handle.close();
+  }
+}
+
 /** The `[messageId, turnId]` lines of one shard's complete lines; a missing shard has none. */
-async function readShard(directory, bits, shard) {
+async function readShard(root, directory, bits, shard) {
   let buffer;
   try {
-    buffer = await readFile(path.join(directory, shardName(bits, shard)));
+    buffer = await readHistoryFile(root, path.join(directory, shardName(bits, shard)));
   } catch (error) {
     if (isMissingPathError(error)) return [];
     throw error;
@@ -230,16 +258,17 @@ async function readShard(directory, bits, shard) {
 }
 
 /** Appends lines to a shard after cutting off the unfinished line a stopped append left, and syncs them. */
-async function appendShard(file, lines) {
-  const handle = await open(file, "a+");
+async function appendShard(root, file, lines) {
+  const handle = await openSessionFile(root, file, constants.O_RDWR | constants.O_APPEND | constants.O_CREAT);
   try {
     const { size } = await handle.stat();
     if (size) {
       const last = Buffer.alloc(1);
       await handle.read(last, 0, 1, size - 1);
       if (last[0] !== NEWLINE) {
-        const buffer = await readFile(file);
-        await handle.truncate(buffer.lastIndexOf(NEWLINE) + 1);
+        const buffer = Buffer.alloc(size);
+        const { bytesRead } = await handle.read(buffer, 0, size, 0);
+        await handle.truncate(buffer.subarray(0, bytesRead).lastIndexOf(NEWLINE) + 1);
       }
     }
     await handle.write(lines);
@@ -250,8 +279,8 @@ async function appendShard(file, lines) {
 }
 
 /** Writes a shard of a new generation of shards whole (a name no published state uses) and syncs it. */
-async function writeShard(file, lines) {
-  const handle = await open(file, "w");
+async function writeShard(root, file, lines) {
+  const handle = await openSessionFile(root, file, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC);
   try {
     await handle.write(lines);
     await handle.datasync();
@@ -342,8 +371,9 @@ function historyNames(header, index) {
  * @param {string} logRoot the chat's conversation-log folder
  * @param {object} record the current file's record the transaction read
  * @param {string} identity the current file's identity when it was read ("" for none)
+ * @param {string} [root] the session's folder, which holds the chat (the chat's own folder when not given)
  */
-function createChatHistory(logRoot, record, identity = "") {
+function createChatHistory(logRoot, record, identity = "", root = logRoot) {
   const history = record.history;
   const directory = path.join(logRoot, HISTORY_DIRECTORY);
   const loaded = new Map();
@@ -356,10 +386,10 @@ function createChatHistory(logRoot, record, identity = "") {
   // A file the published header names is missing: the chat changed since this transaction read it, or is damaged.
   async function historyFile(name) {
     try {
-      return await readFile(path.join(directory, name), "utf8");
+      return await readHistoryFile(root, path.join(directory, name), "utf8");
     } catch (error) {
       if (!isMissingPathError(error)) throw error;
-      const now = await open(path.join(logRoot, TRANSCRIPT_LOG_FILE), "r").then(async (handle) => {
+      const now = await openSessionFileToRead(root, path.join(logRoot, TRANSCRIPT_LOG_FILE)).then(async (handle) => {
         try {
           return fileIdentity(await handle.stat({ bigint: true }));
         } finally {
@@ -506,7 +536,7 @@ function createChatHistory(logRoot, record, identity = "") {
     for (const turns of changes.values()) {
       for (const [turnId, turn] of turns) if (contains(turn, messageId)) return turnId;
     }
-    for (const [id, turnId] of await readShard(directory, history.bits, shardOf(messageId, history.bits))) {
+    for (const [id, turnId] of await readShard(root, directory, history.bits, shardOf(messageId, history.bits))) {
       if (id !== messageId || !holds(turnId)) continue;
       if (contains((await segment(segmentOf(turnId))).get(turnId), messageId)) return turnId;
     }
@@ -637,14 +667,15 @@ async function readOnceMoreIfHistoryMoved(read) {
  * @param {object | null} saved what readTranscriptLog returned; null for no file
  * @param {object} next the record to save
  * @param {ReturnType<typeof createChatHistory> | null} view the transaction's history
+ * @param {string} [root] the session's folder, which holds the chat (the chat's own folder when not given)
  */
-async function writeConversationRecord(logRoot, saved, next, view = null) {
+async function writeConversationRecord(logRoot, saved, next, view = null, root = logRoot) {
   const file = path.join(logRoot, TRANSCRIPT_LOG_FILE);
   const record = next;
   const unrevised = record.history !== undefined && record.history.revision === undefined;
-  if (!view?.changes().size && !unrevised && record.turns.size <= CURRENT_TURN_LIMIT) return writeTranscriptLog(file, saved, record);
+  if (!view?.changes().size && !unrevised && record.turns.size <= CURRENT_TURN_LIMIT) return writeTranscriptLog(file, saved, record, root);
   if (saved) {
-    const handle = await open(file, "r");
+    const handle = await openSessionFile(root, file, constants.O_RDONLY);
     try {
       if (fileIdentity(await handle.stat({ bigint: true })) !== saved.identity) throw changedTranscript();
     } finally {
@@ -656,9 +687,15 @@ async function writeConversationRecord(logRoot, saved, next, view = null) {
   for (const position of view?.changes().keys() || []) originals.set(position, await view.savedSegment(position));
   const plan = planHistory(validateTranscriptRecord(record), index, view?.changes(), originals);
   const directory = path.join(logRoot, HISTORY_DIRECTORY);
-  await mkdir(directory, { recursive: true });
+  const historyFolder = belowRoot(root, directory);
+  const beneath = (name) => belowRoot(root, path.join(directory, name));
+  // The root is the editor's (the session's folder) or the chat's own folder, made here when the chat is new; every
+  // folder below it is made or opened as itself.
+  await mkdir(root, { recursive: true });
+  await mkdirBeneath(root, historyFolder, { ...SESSION_FOLDER_FILES, recursive: true });
   for (const [position, turns] of plan.segments) {
-    await writeFileAtomic(path.join(directory, segmentName(position, plan.header.generation)), segmentContents(turns));
+    const segment = path.join(directory, segmentName(position, plan.header.generation));
+    await writeSessionFile(root, segment, segmentContents(turns), { createDirectory: false });
   }
   const previous = record.history;
   const shards = new Map();
@@ -669,23 +706,24 @@ async function writeConversationRecord(logRoot, saved, next, view = null) {
   };
   if (previous && previous.bits !== plan.header.bits) {
     // The shards double: every line moves to a shard of the new bits, written whole under names nothing uses yet.
-    for (let shard = 0; shard < 2 ** previous.bits; shard += 1) (await readShard(directory, previous.bits, shard)).forEach(add);
+    for (let shard = 0; shard < 2 ** previous.bits; shard += 1) (await readShard(root, directory, previous.bits, shard)).forEach(add);
     plan.additions.forEach(add);
     await Promise.all([...shards].map(([shard, entries]) => (
-      writeShard(path.join(directory, shardName(plan.header.bits, shard)), shardLines(entries)))));
+      writeShard(root, path.join(directory, shardName(plan.header.bits, shard)), shardLines(entries)))));
   } else {
     plan.additions.forEach(add);
     await Promise.all([...shards].map(([shard, entries]) => (
-      appendShard(path.join(directory, shardName(plan.header.bits, shard)), shardLines(entries)))));
+      appendShard(root, path.join(directory, shardName(plan.header.bits, shard)), shardLines(entries)))));
   }
-  await syncDirectory(directory);
-  await writeFileAtomic(path.join(directory, indexName(plan.header.generation)), indexContents(plan.index));
-  const published = await publishSnapshot(file, plan.record);
+  await withFolderBeneath(root, historyFolder, ({ handle }) => handle.sync(), SESSION_FOLDER_FILES);
+  const indexFile = path.join(directory, indexName(plan.header.generation));
+  await writeSessionFile(root, indexFile, indexContents(plan.index), { createDirectory: false });
+  const published = await publishSnapshot(file, plan.record, root);
   // What neither this state nor the one before it names goes: a reader still on the one before finds its files.
   const keep = new Set([...historyNames(plan.header, plan.index), ...historyNames(previous, index)]);
-  const names = await readdir(directory);
+  const names = await readdirBeneath(root, historyFolder, SESSION_FOLDER_FILES);
   await Promise.all(names.filter((name) => HISTORY_FILE_PATTERN.test(name) && !keep.has(name))
-    .map((name) => rm(path.join(directory, name), { force: true })));
+    .map((name) => rmBeneath(root, beneath(name), { ...SESSION_FOLDER_FILES, force: true })));
   return published;
 }
 

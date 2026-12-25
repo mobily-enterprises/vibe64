@@ -4,8 +4,9 @@
 // can pair with it later.
 //
 // The loan lives in this editor's memory alone: it ends at its time (one lent "until-stopped", where the policy offers
-// it, has none), at the lender's Stop, when the relay disconnects or the session is archived (end), and when the
-// editor restarts, since a new editor starts with none. Whoever the policy does not admit (a member, Colleague) never
+// it, has none), at the lender's Stop, when the relay disconnects or the session is archived (end), when the lender's
+// sign-in that lent it ends, where the host's policy holds the loan to it (signed-out), and when the editor restarts,
+// since a new editor starts with none. Whoever the policy does not admit (a member, Colleague) never
 // lends or stops it, and sees only the banner's facts.
 import { createHash, randomBytes as cryptoRandomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
@@ -15,7 +16,7 @@ import { isValidVibe64SessionId } from "@local/vibe64-runtime/server/sessionStor
 import { UNTIL_STOPPED } from "../shared/browserExtension.js";
 import { admitLender } from "./lenderPolicy.js";
 
-const LOAN_END_REASONS = Object.freeze(["stopped", "expired", "disconnected", "editor-restart", "session-archived"]);
+const LOAN_END_REASONS = Object.freeze(["stopped", "expired", "disconnected", "editor-restart", "session-archived", "signed-out"]);
 // The banner follows commands live, but a busy AI's commands publish at most this often, the last of a burst once the
 // time has passed.
 const COMMAND_PUBLISH_MS = 1000;
@@ -97,6 +98,7 @@ function createBrowserLoan({
     expiryTimer = null;
     clearTimer(commandPublishTimer);
     commandPublishTimer = null;
+    ended.releaseSignIn();
     loan = null;
     lastEnd = { reason: LOAN_END_REASONS.includes(reason) ? reason : "stopped", at: new Date(now()).toISOString() };
     for (const listener of endListeners) listener(ended, lastEnd);
@@ -180,13 +182,26 @@ function createBrowserLoan({
       pairingCodeHash: hashCode(pairingCode),
       pairedAt: null,
       connected: false,
-      lastCommand: null
+      lastCommand: null,
+      // What lets go of the lender's sign-in when the loan ends first (whileSignedIn below); nothing without one.
+      releaseSignIn: () => {}
     };
     lastEnd = null;
     commandPublishedAt = 0;
     if (!untilStopped) {
       expiryTimer = setTimer(() => end("expired"), minutes * 60_000);
       expiryTimer.unref();
+    }
+    // A host that signs people in holds the loan to the sign-in that lent it: signing out, or that sign-in ending
+    // any other way, ends this loan (and never a later one). It may end it at once, when that sign-in already ended.
+    if (lender.whileSignedIn) {
+      const lent = loan;
+      const release = lender.whileSignedIn(() => {
+        if (loan === lent) end("signed-out");
+      });
+      if (loan === lent) lent.releaseSignIn = release;
+      else release();
+      if (!loan) throw loanError(401, "Your sign-in ended before the browser was lent. Sign in again.", "vibe64_browser_signed_out");
     }
     changed();
     // The code is answered this once, for the lender's browser to pair with.

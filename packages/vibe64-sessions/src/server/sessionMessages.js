@@ -1,10 +1,9 @@
-import { personTyped } from "@local/vibe64-core/server/actionContext";
+import { actsAsWorkspaceOwner, personTyped } from "@local/vibe64-core/server/actionContext";
 import crypto from "node:crypto";
 import { createHeldWork } from "@local/vibe64-core/server/heldWork";
 import { currentProjectScopeKey, currentRequestIsPracticeProject } from "@local/vibe64-core/server/projectRequestContext";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { vibe64SessionDebugError, vibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
-import { isAssistantRoutingOwner } from "@local/vibe64-runtime/shared/assistantRouting";
 import { createConversationSizeGate } from "./conversationSize.js";
 import { createHeldMessageRecords, HELD_MESSAGE_RESTARTED } from "./heldMessageRecords.js";
 import { createHeldMessages } from "./heldMessages.js";
@@ -126,7 +125,7 @@ function createSessionMessages({
     // A team member's main-chat message waits for the owner's approval,
     // except in their own lesson, which runs on the team setup.
     const vibe64User = trustedAssistantUser(input);
-    if (vibe64User && !isAssistantRoutingOwner(vibe64User) && !currentRequestIsPracticeProject()) {
+    if (vibe64User && !actsAsWorkspaceOwner(vibe64User) && !currentRequestIsPracticeProject()) {
       return {
         ...await mainChatApprovals.enqueue(sessionId, {
           message: request,

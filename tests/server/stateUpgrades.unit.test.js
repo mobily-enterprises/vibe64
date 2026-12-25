@@ -86,6 +86,21 @@ const planReviewOnlyId = "20261205-plan-review-only";
 const requestsNeverWaitId = "20261211-requests-never-wait";
 const planOnFlagId = "20261215-plan-on-flag";
 const passLedgersId = "20261224-pass-ledgers";
+const sessionRenewalRecordsId = "20261224-session-renewal-records";
+const sessionRepositoryRecordsId = "20261224-session-repository-records";
+const helperOwnersId = "20261224-helper-owners";
+const sessionRepositoryAuthorityId = "20261224-session-repository-authority";
+const repositoryWorkflowPrivateId = "20261224-repository-workflow-private";
+const plannedRestartsPrivateId = "20261224-planned-restarts-private";
+const learnerRecordsPrivateId = "20261224-learner-records-private";
+const assistantSettingsPrivateId = "20261224-assistant-settings-private";
+const sessionCreatorsId = "20261224-session-creators";
+const projectRecordsPrivateId = "20261224-project-records-private";
+const crashRecordsPrivateId = "20261224-crash-records-private";
+const personalProfilePrivateId = "20261224-personal-profile-private";
+const promptHintsPrivateId = "20261224-prompt-hints-private";
+const helperOwnersOtherKindsId = "20261225-helper-owners-other-kinds";
+const passLedgersPrivateId = "20261225-pass-ledgers-private";
 // Earlier registry fixtures have no Learning state; the real owners are
 // exercised by the learning-space reset boundary case below and their own files.
 const resetLearningForLearningSpace = async () => {};
@@ -166,7 +181,7 @@ const upgradeClaudeCommandMessages = async () => {};
 const runStateUpgrades = options => runUpgrades({ upgradeClaudeCommandMessages, upgradeClaudeRejectedInput, upgradeColleagueHistoricalInteractiveContinuity, repairColleagueRetiredOperation, upgradeAssistantWorkflow, upgradeIndependentProviderCredentials, upgradeColleagueCodexCompletedPolicy, upgradeColleagueNativeContinuity, upgradeColleagueNativeInstructions, ...options });
 const personalPreferencesId = "20261006-personal-assistant-preferences";
 const routingCompatibilityId = "20261006-routing-format-compatibility";
-const upgradeIds = [id, routingId, "20260925-native-conversation-lifecycle", "20260926-assistant-role-names", "20260927-assistant-helper", "20260927-native-provider-readiness", "20260928-completed-discussion-plan", "20260929-plan-history", "20260930-auto-implementation-continuation", "20261002-colleague-conversation", "20261002-session-conversations", "20261003-conversation-native-journal", "20261003-conversation-undo-retirement", trainingId, personalPreferencesId, routingCompatibilityId, "20261006-colleague-conversation-history", assessmentsId, attemptHistoryId, questionAdmissionId, personalVoicePolicyId, learningPracticeSessionsId, practiceHistoryId, planProgressId, codexCompletedPolicyId, nativeContinuityId, nativeInstructionsId, workflowId, independentCredentialsId, retiredOperationId, interactiveContinuityId, continuityScopeId, conversationDraftIdentityId, connectedProjectBindingsId, claudeRejectedInputId, workspaceResourceIdentityId, goalContinuationIntentId, claudeCommandMessagesId, claudePausedGoalId, claudeBlockedGoalId, learningSpaceResetId, freeModelRetirementId, teamSetupsId, retiredTourPreferenceId, retiredProjectBootstrapId, workspaceAssistantNameOnlyId, codexUnusedCachesId, clonedDefaultBranchId, temporaryRepairChatsRemovedId, connectedRepositoryCopiesId, chatFinishingStepsId, archivedClosingChatsId, workspacePreparedTreeId, workspacePreparedStepsId, afterPlanPassesId, stagingEnvScopeId, stagingFoldersId, passesInPlansId, sessionTempFoldersId, chatTranscriptLogId, agentRunHistoryId, chatHistorySegmentsId, chatHistoryRevisionsId, privateSecretStoresId, formerSecretStoresRemovedId, archivedLearnTranscriptsId, sessionSecretValuesId, publishingPrivateStoreId, trustedSessionRecordsId, planReviewOnlyId, requestsNeverWaitId, planOnFlagId, passLedgersId];
+const upgradeIds = [id, routingId, "20260925-native-conversation-lifecycle", "20260926-assistant-role-names", "20260927-assistant-helper", "20260927-native-provider-readiness", "20260928-completed-discussion-plan", "20260929-plan-history", "20260930-auto-implementation-continuation", "20261002-colleague-conversation", "20261002-session-conversations", "20261003-conversation-native-journal", "20261003-conversation-undo-retirement", trainingId, personalPreferencesId, routingCompatibilityId, "20261006-colleague-conversation-history", assessmentsId, attemptHistoryId, questionAdmissionId, personalVoicePolicyId, learningPracticeSessionsId, practiceHistoryId, planProgressId, codexCompletedPolicyId, nativeContinuityId, nativeInstructionsId, workflowId, independentCredentialsId, retiredOperationId, interactiveContinuityId, continuityScopeId, conversationDraftIdentityId, connectedProjectBindingsId, claudeRejectedInputId, workspaceResourceIdentityId, goalContinuationIntentId, claudeCommandMessagesId, claudePausedGoalId, claudeBlockedGoalId, learningSpaceResetId, freeModelRetirementId, teamSetupsId, retiredTourPreferenceId, retiredProjectBootstrapId, workspaceAssistantNameOnlyId, codexUnusedCachesId, clonedDefaultBranchId, temporaryRepairChatsRemovedId, connectedRepositoryCopiesId, chatFinishingStepsId, archivedClosingChatsId, workspacePreparedTreeId, workspacePreparedStepsId, afterPlanPassesId, stagingEnvScopeId, stagingFoldersId, passesInPlansId, sessionTempFoldersId, chatTranscriptLogId, agentRunHistoryId, chatHistorySegmentsId, chatHistoryRevisionsId, privateSecretStoresId, formerSecretStoresRemovedId, archivedLearnTranscriptsId, sessionSecretValuesId, publishingPrivateStoreId, trustedSessionRecordsId, planReviewOnlyId, requestsNeverWaitId, planOnFlagId, passLedgersId, sessionRenewalRecordsId, sessionRepositoryRecordsId, helperOwnersId, sessionRepositoryAuthorityId, repositoryWorkflowPrivateId, plannedRestartsPrivateId, learnerRecordsPrivateId, assistantSettingsPrivateId, sessionCreatorsId, projectRecordsPrivateId, crashRecordsPrivateId, personalProfilePrivateId, promptHintsPrivateId, helperOwnersOtherKindsId, passLedgersPrivateId];
 // What a workspace done up to (not including) `first` still has pending, and an apply then records: `first` and every
 // upgrade after it, so the next upgrade added to the registry changes upgradeIds above and nothing else here.
 const pendingFrom = first => upgradeIds.slice(upgradeIds.indexOf(first));
@@ -190,7 +205,7 @@ test("Claude command upgrade requires its owner and records completion only afte
   await runUpgrades({ ...options, apply: true });
   assert.ok(calls.includes(false));
   assert.equal(calls.at(-1), true);
-  assert.equal(JSON.parse(await readFile(f.ledgerPath)).applied.at(-1).id, passLedgersId);
+  assert.equal(JSON.parse(await readFile(f.ledgerPath)).applied.at(-1).id, passLedgersPrivateId);
 });
 const legacyMarker = { connected: true, updatedAt: "2026-09-23T03:15:44.821Z", version: 1 };
 
@@ -208,6 +223,23 @@ async function assertStoppedInFirstPending(ledgerPath, before, { completedIds = 
   assert.deepEqual(Object.keys(begun).sort(), ["begunAt", "id"]);
   assert.equal(begun.id, upgradeIds[previous.length]);
   assert.ok(Number.isFinite(Date.parse(begun.begunAt)));
+}
+
+// Where a file a test made below the state root is after a full apply: the 24 Dec 2026 moves renamed a learner's records,
+// the assistant settings and preferences and each project's record into the editor's private state, as they were, mode
+// 0600.
+const MOVED_LEARNER_RECORD = /^((?:author-preview\/)?training)\/users\/([^/]+)\/((?:active-lesson|learning-mode|progress|reader|review-helper|step-progress|teacher-notes)\.json|code-ledgers(?:\/.*)?)$/u;
+function afterMoves(systemRoot, filename) {
+  const relative = path.relative(systemRoot, filename);
+  const learner = MOVED_LEARNER_RECORD.exec(relative);
+  if (learner) return path.join(systemRoot, "editor-private", learner[1], "learners", learner[2], learner[3]);
+  if (/^(?:assistant-settings\.json|assistant-preferences(?:\/.*)?)$/u.test(relative)) return path.join(systemRoot, "editor-private", relative);
+  if (/^projects\/[^/]+\/project\.json$/u.test(relative)) return path.join(systemRoot, "editor-private", relative);
+  return filename;
+}
+/** The mode of what a test made, after a full apply: a moved file's is 0600. */
+function keptMode(systemRoot, { filename, metadata }) {
+  return afterMoves(systemRoot, filename) === filename ? metadata.mode : (metadata.mode & ~0o7777) | 0o600;
 }
 
 /**
@@ -313,7 +345,7 @@ test("personal voice policy gate leaves old profiles untouched through check, in
   const runnerUrl = new URL("../../packages/vibe64-core/src/server/stateUpgrades.js", import.meta.url);
   const source = await readFile(runnerUrl, "utf8");
   const importLine = 'import personalVoicePolicy from "./stateUpgrades/20261008-personal-voice-policy.js";\n';
-  const entry = registryTail(', personalVoicePolicy, learningPracticeSessions, learningPracticeHistory, planProgress, colleagueCodexCompletedPolicy, colleagueNativeContinuity, colleagueNativeInstructions, assistantWorkflow, independentProviderCredentials, colleagueRetiredOperation, colleagueInteractiveContinuity, colleagueContinuityScope, conversationDraftIdentity, connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers];');
+  const entry = registryTail(', personalVoicePolicy, learningPracticeSessions, learningPracticeHistory, planProgress, colleagueCodexCompletedPolicy, colleagueNativeContinuity, colleagueNativeInstructions, assistantWorkflow, independentProviderCredentials, colleagueRetiredOperation, colleagueInteractiveContinuity, colleagueContinuityScope, conversationDraftIdentity, connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers, sessionRenewalRecords, sessionRepositoryRecords, helperOwners, sessionRepositoryAuthority, repositoryWorkflowPrivate, plannedRestartsPrivate, learnerRecordsPrivate, assistantSettingsPrivate, sessionCreators, projectRecordsPrivate, crashRecordsPrivate, personalProfilePrivate, promptHintsPrivate, helperOwnersOtherKinds, passLedgersPrivate];');
   assert.equal(source.split(importLine).length, 2);
   assert.equal(source.split(entry).length, 2);
   const olderSource = source.replace(importLine, "").replace('import learningPracticeSessions from "./stateUpgrades/20261008-learning-practice-sessions.js";\n', "").replace('import learningPracticeHistory from "./stateUpgrades/20261008-learning-practice-history.js";\n', "").replace(entry, "\n];")
@@ -328,9 +360,9 @@ test("personal voice policy gate leaves old profiles untouched through check, in
     await assert.rejects(stat(f.lockPath), { code: "ENOENT" });
   }
   for (const original of originals) {
-    assert.deepEqual(await readFile(original.filename), original.bytes);
-    const metadata = await stat(original.filename);
-    assert.equal(metadata.mode, original.metadata.mode);
+    assert.deepEqual(await readFile(afterMoves(f.systemRoot, original.filename)), original.bytes);
+    const metadata = await stat(afterMoves(f.systemRoot, original.filename));
+    assert.equal(metadata.mode, keptMode(f.systemRoot, original));
     assert.equal(metadata.ino, original.metadata.ino);
     assert.equal(metadata.mtimeMs, original.metadata.mtimeMs);
   }
@@ -838,9 +870,9 @@ test("training compatibility boundary checks and records only the ledger while p
     assert.deepEqual(await f.run(true), { pending: [], applied: [] });
     assert.deepEqual(await readFile(f.ledgerPath), appliedLedger);
     for (const original of originals) {
-      assert.deepEqual(await readFile(original.filename), original.bytes);
-      const metadata = await stat(original.filename);
-      assert.equal(metadata.mode, original.metadata.mode);
+      assert.deepEqual(await readFile(afterMoves(f.systemRoot, original.filename)), original.bytes);
+      const metadata = await stat(afterMoves(f.systemRoot, original.filename));
+      assert.equal(metadata.mode, keptMode(f.systemRoot, original));
       assert.equal(metadata.mtimeMs, original.metadata.mtimeMs);
       assert.equal(metadata.ino, original.metadata.ino);
     }
@@ -857,7 +889,7 @@ test("the pre-training registry rejects the newer boundary ledger without changi
   const runnerUrl = new URL("../../packages/vibe64-core/src/server/stateUpgrades.js", import.meta.url);
   const currentSource = await readFile(runnerUrl, "utf8");
   const boundaryImport = 'import trainingPreparation from "./stateUpgrades/20261006-training-preparation.js";\n';
-  const boundaryRegistryEntry = registryTail(', trainingPreparation, personalAssistantPreferences, routingFormatCompatibility, colleagueConversationHistory, trainingAssessments, trainingAttemptHistory, trainingQuestionAdmission, personalVoicePolicy, learningPracticeSessions, learningPracticeHistory, planProgress, colleagueCodexCompletedPolicy, colleagueNativeContinuity, colleagueNativeInstructions, assistantWorkflow, independentProviderCredentials, colleagueRetiredOperation, colleagueInteractiveContinuity, colleagueContinuityScope, conversationDraftIdentity, connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers];');
+  const boundaryRegistryEntry = registryTail(', trainingPreparation, personalAssistantPreferences, routingFormatCompatibility, colleagueConversationHistory, trainingAssessments, trainingAttemptHistory, trainingQuestionAdmission, personalVoicePolicy, learningPracticeSessions, learningPracticeHistory, planProgress, colleagueCodexCompletedPolicy, colleagueNativeContinuity, colleagueNativeInstructions, assistantWorkflow, independentProviderCredentials, colleagueRetiredOperation, colleagueInteractiveContinuity, colleagueContinuityScope, conversationDraftIdentity, connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers, sessionRenewalRecords, sessionRepositoryRecords, helperOwners, sessionRepositoryAuthority, repositoryWorkflowPrivate, plannedRestartsPrivate, learnerRecordsPrivate, assistantSettingsPrivate, sessionCreators, projectRecordsPrivate, crashRecordsPrivate, personalProfilePrivate, promptHintsPrivate, helperOwnersOtherKinds, passLedgersPrivate];');
   assert.equal(currentSource.split(boundaryImport).length, 2);
   assert.equal(currentSource.split(boundaryRegistryEntry).length, 2);
   // Keep the original runner logic and owners; only emulate its prior registry.
@@ -921,19 +953,19 @@ test("personal assistant boundary preserves all legacy and private bytes while c
   // The personal boundary changes no file; only the later name-only upgrade
   // trims the workspace settings to the shared Colleague name.
   for (const original of originals.filter(({ filename }) => filename !== legacyPath)) {
-    assert.deepEqual(await readFile(original.filename), original.bytes);
-    const metadata = await stat(original.filename);
-    assert.equal(metadata.mode, original.metadata.mode);
+    assert.deepEqual(await readFile(afterMoves(f.systemRoot, original.filename)), original.bytes);
+    const metadata = await stat(afterMoves(f.systemRoot, original.filename));
+    assert.equal(metadata.mode, keptMode(f.systemRoot, original));
     assert.equal(metadata.ino, original.metadata.ino);
     assert.equal(metadata.mtimeMs, original.metadata.mtimeMs);
   }
-  assert.deepEqual(JSON.parse(await readFile(legacyPath, "utf8")), { colleagueName: "Ada" });
+  assert.deepEqual(JSON.parse(await readFile(afterMoves(f.systemRoot, legacyPath), "utf8")), { colleagueName: "Ada" });
   // Backups written in the same apply before the stores' move go into the private state with the stores.
   assert.deepEqual(await readFile(path.join(f.systemRoot, "editor-private/upgrades/backups", workspaceAssistantNameOnlyId, "before/assistant-settings.json")),
     originals.find(({ filename }) => filename === legacyPath).bytes);
   await assert.rejects(stat(path.join(f.systemRoot, "editor-private/upgrades/backups", personalPreferencesId)), { code: "ENOENT" });
   await assert.rejects(stat(path.join(f.systemRoot, "upgrades/backups")), { code: "ENOENT" });
-  await assert.rejects(stat(path.join(f.systemRoot, "assistant-preferences/MTAwMA/coding.json")), { code: "ENOENT" });
+  await assert.rejects(stat(path.join(f.systemRoot, "editor-private/assistant-preferences/MTAwMA/coding.json")), { code: "ENOENT" });
 });
 
 test("the previous original registry refuses the personal preference boundary ledger without touching saved state", async t => {
@@ -942,7 +974,7 @@ test("the previous original registry refuses the personal preference boundary le
   const runnerUrl = new URL("../../packages/vibe64-core/src/server/stateUpgrades.js", import.meta.url);
   const currentSource = await readFile(runnerUrl, "utf8");
   const boundaryImport = 'import personalAssistantPreferences from "./stateUpgrades/20261006-personal-assistant-preferences.js";\n';
-  const boundaryEntry = registryTail(', personalAssistantPreferences, routingFormatCompatibility, colleagueConversationHistory, trainingAssessments, trainingAttemptHistory, trainingQuestionAdmission, personalVoicePolicy, learningPracticeSessions, learningPracticeHistory, planProgress, colleagueCodexCompletedPolicy, colleagueNativeContinuity, colleagueNativeInstructions, assistantWorkflow, independentProviderCredentials, colleagueRetiredOperation, colleagueInteractiveContinuity, colleagueContinuityScope, conversationDraftIdentity, connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers];');
+  const boundaryEntry = registryTail(', personalAssistantPreferences, routingFormatCompatibility, colleagueConversationHistory, trainingAssessments, trainingAttemptHistory, trainingQuestionAdmission, personalVoicePolicy, learningPracticeSessions, learningPracticeHistory, planProgress, colleagueCodexCompletedPolicy, colleagueNativeContinuity, colleagueNativeInstructions, assistantWorkflow, independentProviderCredentials, colleagueRetiredOperation, colleagueInteractiveContinuity, colleagueContinuityScope, conversationDraftIdentity, connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers, sessionRenewalRecords, sessionRepositoryRecords, helperOwners, sessionRepositoryAuthority, repositoryWorkflowPrivate, plannedRestartsPrivate, learnerRecordsPrivate, assistantSettingsPrivate, sessionCreators, projectRecordsPrivate, crashRecordsPrivate, personalProfilePrivate, promptHintsPrivate, helperOwnersOtherKinds, passLedgersPrivate];');
   assert.equal(currentSource.split(boundaryImport).length, 2);
   assert.equal(currentSource.split(boundaryEntry).length, 2);
   // Only the new import/registry entry changes: original runner logic stays intact.
@@ -1079,17 +1111,17 @@ test("prospective assessment boundary leaves old reservations untouched and olde
   assert.deepEqual(await f.run(true), { pending: [], applied: pendingFrom(assessmentsId) });
   assert.deepEqual(await f.run(true), { pending: [], applied: [] });
   for (const original of files) {
-    assert.deepEqual(await readFile(original.filename), original.bytes);
-    const metadata = await stat(original.filename);
+    assert.deepEqual(await readFile(afterMoves(f.systemRoot, original.filename)), original.bytes);
+    const metadata = await stat(afterMoves(f.systemRoot, original.filename));
     assert.equal(metadata.ino, original.metadata.ino);
     assert.equal(metadata.mtimeMs, original.metadata.mtimeMs);
-    assert.equal(metadata.mode, original.metadata.mode);
+    assert.equal(metadata.mode, keptMode(f.systemRoot, original));
   }
   await assertNoBackup(f.systemRoot, assessmentsId);
   const runnerUrl = new URL("../../packages/vibe64-core/src/server/stateUpgrades.js", import.meta.url);
   const source = await readFile(runnerUrl, "utf8");
   const importLine = 'import trainingAssessments from "./stateUpgrades/20261006-training-assessments.js";\n';
-  const entry = registryTail(', trainingAssessments, trainingAttemptHistory, trainingQuestionAdmission, personalVoicePolicy, learningPracticeSessions, learningPracticeHistory, planProgress, colleagueCodexCompletedPolicy, colleagueNativeContinuity, colleagueNativeInstructions, assistantWorkflow, independentProviderCredentials, colleagueRetiredOperation, colleagueInteractiveContinuity, colleagueContinuityScope, conversationDraftIdentity, connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers];');
+  const entry = registryTail(', trainingAssessments, trainingAttemptHistory, trainingQuestionAdmission, personalVoicePolicy, learningPracticeSessions, learningPracticeHistory, planProgress, colleagueCodexCompletedPolicy, colleagueNativeContinuity, colleagueNativeInstructions, assistantWorkflow, independentProviderCredentials, colleagueRetiredOperation, colleagueInteractiveContinuity, colleagueContinuityScope, conversationDraftIdentity, connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers, sessionRenewalRecords, sessionRepositoryRecords, helperOwners, sessionRepositoryAuthority, repositoryWorkflowPrivate, plannedRestartsPrivate, learnerRecordsPrivate, assistantSettingsPrivate, sessionCreators, projectRecordsPrivate, crashRecordsPrivate, personalProfilePrivate, promptHintsPrivate, helperOwnersOtherKinds, passLedgersPrivate];');
   assert.equal(source.split(importLine).length, 2);
   assert.equal(source.split(entry).length, 2);
   const olderSource = source.replace(importLine, "")
@@ -1104,8 +1136,8 @@ test("prospective assessment boundary leaves old reservations untouched and olde
   for (const apply of [false, true]) {
     await assert.rejects(older.runStateUpgrades({ upgradeLearningPracticeHistory, upgradePlanProgress, upgradeAssistantWorkflow, systemRoot: f.systemRoot, apply, report: () => {} }), /newer history; refusing to upgrade or downgrade/u);
     assert.deepEqual(await readFile(f.ledgerPath), ledger);
-    assert.deepEqual(await readFile(progress), files[0].bytes);
-    assert.deepEqual(await readFile(active), files[1].bytes);
+    assert.deepEqual(await readFile(afterMoves(f.systemRoot, progress)), files[0].bytes);
+    assert.deepEqual(await readFile(afterMoves(f.systemRoot, active)), files[1].bytes);
   }
 });
 
@@ -1131,7 +1163,7 @@ test("prospective attempt-history boundary preserves learner bytes and the prior
   const runnerUrl = new URL("../../packages/vibe64-core/src/server/stateUpgrades.js", import.meta.url);
   const source = await readFile(runnerUrl, "utf8");
   const importLine = 'import trainingAttemptHistory from "./stateUpgrades/20261007-training-attempt-history.js";\n';
-  const entry = registryTail(', trainingAttemptHistory, trainingQuestionAdmission, personalVoicePolicy, learningPracticeSessions, learningPracticeHistory, planProgress, colleagueCodexCompletedPolicy, colleagueNativeContinuity, colleagueNativeInstructions, assistantWorkflow, independentProviderCredentials, colleagueRetiredOperation, colleagueInteractiveContinuity, colleagueContinuityScope, conversationDraftIdentity, connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers];');
+  const entry = registryTail(', trainingAttemptHistory, trainingQuestionAdmission, personalVoicePolicy, learningPracticeSessions, learningPracticeHistory, planProgress, colleagueCodexCompletedPolicy, colleagueNativeContinuity, colleagueNativeInstructions, assistantWorkflow, independentProviderCredentials, colleagueRetiredOperation, colleagueInteractiveContinuity, colleagueContinuityScope, conversationDraftIdentity, connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers, sessionRenewalRecords, sessionRepositoryRecords, helperOwners, sessionRepositoryAuthority, repositoryWorkflowPrivate, plannedRestartsPrivate, learnerRecordsPrivate, assistantSettingsPrivate, sessionCreators, projectRecordsPrivate, crashRecordsPrivate, personalProfilePrivate, promptHintsPrivate, helperOwnersOtherKinds, passLedgersPrivate];');
   assert.equal(source.split(importLine).length, 2);
   assert.equal(source.split(entry).length, 2);
   // Only the exact new import and entry change. This proves registry-version
@@ -1149,11 +1181,11 @@ test("prospective attempt-history boundary preserves learner bytes and the prior
     assert.deepEqual(await readFile(f.ledgerPath), ledger);
   }
   for (const original of files) {
-    assert.deepEqual(await readFile(original.filename), original.bytes);
-    const metadata = await stat(original.filename);
+    assert.deepEqual(await readFile(afterMoves(f.systemRoot, original.filename)), original.bytes);
+    const metadata = await stat(afterMoves(f.systemRoot, original.filename));
     assert.equal(metadata.ino, original.metadata.ino);
     assert.equal(metadata.mtimeMs, original.metadata.mtimeMs);
-    assert.equal(metadata.mode, original.metadata.mode);
+    assert.equal(metadata.mode, keptMode(f.systemRoot, original));
   }
 });
 
@@ -1202,7 +1234,7 @@ test("prospective question-admission boundary preserves learner and native histo
   const runnerUrl = new URL("../../packages/vibe64-core/src/server/stateUpgrades.js", import.meta.url);
   const source = await readFile(runnerUrl, "utf8");
   const importLine = 'import trainingQuestionAdmission from "./stateUpgrades/20261007-training-question-admission.js";\n';
-  const entry = registryTail(', trainingQuestionAdmission, personalVoicePolicy, learningPracticeSessions, learningPracticeHistory, planProgress, colleagueCodexCompletedPolicy, colleagueNativeContinuity, colleagueNativeInstructions, assistantWorkflow, independentProviderCredentials, colleagueRetiredOperation, colleagueInteractiveContinuity, colleagueContinuityScope, conversationDraftIdentity, connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers];');
+  const entry = registryTail(', trainingQuestionAdmission, personalVoicePolicy, learningPracticeSessions, learningPracticeHistory, planProgress, colleagueCodexCompletedPolicy, colleagueNativeContinuity, colleagueNativeInstructions, assistantWorkflow, independentProviderCredentials, colleagueRetiredOperation, colleagueInteractiveContinuity, colleagueContinuityScope, conversationDraftIdentity, connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers, sessionRenewalRecords, sessionRepositoryRecords, helperOwners, sessionRepositoryAuthority, repositoryWorkflowPrivate, plannedRestartsPrivate, learnerRecordsPrivate, assistantSettingsPrivate, sessionCreators, projectRecordsPrivate, crashRecordsPrivate, personalProfilePrivate, promptHintsPrivate, helperOwnersOtherKinds, passLedgersPrivate];');
   assert.equal(source.split(importLine).length, 2);
   assert.equal(source.split(entry).length, 2);
   // Remove only this prospective entry; preserve the original runner and owners.
@@ -1226,9 +1258,9 @@ test("prospective question-admission boundary preserves learner and native histo
   assert.deepEqual(await readFile(path.join(f.systemRoot, "editor-private/colleague/NDI/conversation.json")), transcript.bytes);
   await assert.rejects(stat(nativeHistory), { code: "ENOENT" });
   for (const original of originals.filter(({ filename }) => filename !== nativeHistory)) {
-    assert.deepEqual(await readFile(original.filename), original.bytes);
-    const metadata = await stat(original.filename);
-    assert.equal(metadata.mode, original.metadata.mode);
+    assert.deepEqual(await readFile(afterMoves(f.systemRoot, original.filename)), original.bytes);
+    const metadata = await stat(afterMoves(f.systemRoot, original.filename));
+    assert.equal(metadata.mode, keptMode(f.systemRoot, original));
     assert.equal(metadata.ino, original.metadata.ino);
     assert.equal(metadata.mtimeMs, original.metadata.mtimeMs);
   }
@@ -1270,7 +1302,7 @@ test("Learning practice session boundary preserves existing records through chec
   const runnerUrl = new URL("../../packages/vibe64-core/src/server/stateUpgrades.js", import.meta.url);
   const source = await readFile(runnerUrl, "utf8");
   const importLine = 'import learningPracticeSessions from "./stateUpgrades/20261008-learning-practice-sessions.js";\n';
-  const entry = registryTail(', learningPracticeSessions, learningPracticeHistory, planProgress, colleagueCodexCompletedPolicy, colleagueNativeContinuity, colleagueNativeInstructions, assistantWorkflow, independentProviderCredentials, colleagueRetiredOperation, colleagueInteractiveContinuity, colleagueContinuityScope, conversationDraftIdentity, connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers];');
+  const entry = registryTail(', learningPracticeSessions, learningPracticeHistory, planProgress, colleagueCodexCompletedPolicy, colleagueNativeContinuity, colleagueNativeInstructions, assistantWorkflow, independentProviderCredentials, colleagueRetiredOperation, colleagueInteractiveContinuity, colleagueContinuityScope, conversationDraftIdentity, connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers, sessionRenewalRecords, sessionRepositoryRecords, helperOwners, sessionRepositoryAuthority, repositoryWorkflowPrivate, plannedRestartsPrivate, learnerRecordsPrivate, assistantSettingsPrivate, sessionCreators, projectRecordsPrivate, crashRecordsPrivate, personalProfilePrivate, promptHintsPrivate, helperOwnersOtherKinds, passLedgersPrivate];');
   assert.equal(source.split(importLine).length, 2);
   assert.equal(source.split(entry).length, 2);
   const olderSource = source.replace(importLine, "").replace('import learningPracticeHistory from "./stateUpgrades/20261008-learning-practice-history.js";\n', "").replace(entry, "\n];")
@@ -1283,9 +1315,9 @@ test("Learning practice session boundary preserves existing records through chec
     await assert.rejects(stat(f.lockPath), { code: "ENOENT" });
   }
   for (const original of originals) {
-    assert.deepEqual(await readFile(original.filename), original.bytes);
-    const metadata = await stat(original.filename);
-    assert.equal(metadata.mode, original.metadata.mode);
+    assert.deepEqual(await readFile(afterMoves(f.systemRoot, original.filename)), original.bytes);
+    const metadata = await stat(afterMoves(f.systemRoot, original.filename));
+    assert.equal(metadata.mode, keptMode(f.systemRoot, original));
     assert.equal(metadata.ino, original.metadata.ino);
     assert.equal(metadata.mtimeMs, original.metadata.mtimeMs);
   }
@@ -1370,7 +1402,7 @@ test("paired Plan/Progress registry requires its typed owner, preserves the ledg
   const runnerUrl = new URL("../../packages/vibe64-core/src/server/stateUpgrades.js", import.meta.url);
   const source = await readFile(runnerUrl, "utf8");
   const importLine = 'import planProgress from "./stateUpgrades/20261008-plan-progress.js";\n';
-  const entry = registryTail(', planProgress, colleagueCodexCompletedPolicy, colleagueNativeContinuity, colleagueNativeInstructions, assistantWorkflow, independentProviderCredentials, colleagueRetiredOperation, colleagueInteractiveContinuity, colleagueContinuityScope, conversationDraftIdentity, connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers];');
+  const entry = registryTail(', planProgress, colleagueCodexCompletedPolicy, colleagueNativeContinuity, colleagueNativeInstructions, assistantWorkflow, independentProviderCredentials, colleagueRetiredOperation, colleagueInteractiveContinuity, colleagueContinuityScope, conversationDraftIdentity, connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers, sessionRenewalRecords, sessionRepositoryRecords, helperOwners, sessionRepositoryAuthority, repositoryWorkflowPrivate, plannedRestartsPrivate, learnerRecordsPrivate, assistantSettingsPrivate, sessionCreators, projectRecordsPrivate, crashRecordsPrivate, personalProfilePrivate, promptHintsPrivate, helperOwnersOtherKinds, passLedgersPrivate];');
   assert.equal(source.split(importLine).length, 2);
   assert.equal(source.split(entry).length, 2);
   const olderSource = source.replace(importLine, "").replace(entry, "\n];")
@@ -1470,7 +1502,7 @@ test("independent credential registry requires the real owner, checks before cle
   const runnerUrl = new URL("../../packages/vibe64-core/src/server/stateUpgrades.js", import.meta.url);
   const source = await readFile(runnerUrl, "utf8");
   const olderSource = source.replace('import independentProviderCredentials from "./stateUpgrades/20261009-independent-provider-credentials.js";\n', "")
-    .replace(registryTail(', independentProviderCredentials, colleagueRetiredOperation, colleagueInteractiveContinuity, colleagueContinuityScope, conversationDraftIdentity, connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers];'), "\n];")
+    .replace(registryTail(', independentProviderCredentials, colleagueRetiredOperation, colleagueInteractiveContinuity, colleagueContinuityScope, conversationDraftIdentity, connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers, sessionRenewalRecords, sessionRepositoryRecords, helperOwners, sessionRepositoryAuthority, repositoryWorkflowPrivate, plannedRestartsPrivate, learnerRecordsPrivate, assistantSettingsPrivate, sessionCreators, projectRecordsPrivate, crashRecordsPrivate, personalProfilePrivate, promptHintsPrivate, helperOwnersOtherKinds, passLedgersPrivate];'), "\n];")
     .replace(RUNNER_IMPORT, (_match, specifier) => `from ${JSON.stringify(runnerImportUrl(specifier, runnerUrl))}`);
   const older = await import(`data:text/javascript,${encodeURIComponent(olderSource)}`);
   await assert.rejects(older.runStateUpgrades({ ...options, apply: true }), /newer history; refusing to upgrade or downgrade/);
@@ -1599,7 +1631,7 @@ test("connected project boundary preserves existing source bindings and records 
   const source = await readFile(runnerUrl, "utf8");
   const olderSource = source
     .replace('import connectedProjectBindings from "./stateUpgrades/20261015-connected-project-bindings.js";\n', "")
-    .replace(registryTail(', connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers];'), "\n];")
+    .replace(registryTail(', connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers, sessionRenewalRecords, sessionRepositoryRecords, helperOwners, sessionRepositoryAuthority, repositoryWorkflowPrivate, plannedRestartsPrivate, learnerRecordsPrivate, assistantSettingsPrivate, sessionCreators, projectRecordsPrivate, crashRecordsPrivate, personalProfilePrivate, promptHintsPrivate, helperOwnersOtherKinds, passLedgersPrivate];'), "\n];")
     .replace(RUNNER_IMPORT, (_match, specifier) => `from ${JSON.stringify(runnerImportUrl(specifier, runnerUrl))}`);
   const older = await import(`data:text/javascript,${encodeURIComponent(olderSource)}`);
   await assert.rejects(older.runStateUpgrades({ systemRoot: f.systemRoot, report() {} }), /newer history/u);
@@ -1803,7 +1835,7 @@ test("learning-space reset boundary requires both owners, passes the projects ro
   const runnerUrl = new URL("../../packages/vibe64-core/src/server/stateUpgrades.js", import.meta.url);
   const source = await readFile(runnerUrl, "utf8");
   const olderSource = source.replace('import learningSpaceReset from "./stateUpgrades/20261022-learning-space-reset.js";\n', "")
-    .replace(registryTail(", claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers];"), registryTail(", claudeBlockedGoal];"))
+    .replace(registryTail(", claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords, planReviewOnly, requestsNeverWait, planOnFlag, passLedgers, sessionRenewalRecords, sessionRepositoryRecords, helperOwners, sessionRepositoryAuthority, repositoryWorkflowPrivate, plannedRestartsPrivate, learnerRecordsPrivate, assistantSettingsPrivate, sessionCreators, projectRecordsPrivate, crashRecordsPrivate, personalProfilePrivate, promptHintsPrivate, helperOwnersOtherKinds, passLedgersPrivate];"), registryTail(", claudeBlockedGoal];"))
     .replace(RUNNER_IMPORT, (_match, specifier) => `from ${JSON.stringify(runnerImportUrl(specifier, runnerUrl))}`);
   const older = await import(`data:text/javascript,${encodeURIComponent(olderSource)}`);
   const applied = await readFile(f.ledgerPath);

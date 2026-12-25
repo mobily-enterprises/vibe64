@@ -148,7 +148,7 @@ test("the installed helper sends through its bound socket and supplies server-ow
       runInProjectContext: async (slug, operation) => { assert.equal(slug, "online"); return operation(); },
       createSessionStore: async () => ({
         readSessionSourceDescriptor: async () => ({ metadata: { source_path: path.join(root, "sessions/active/source/source"), source_kind: "session_clone", source_path_authority: "managed_session_source" } }),
-        readMetadataValue: async () => JSON.stringify({ submittedBy: { username: "owner" } })
+        readMetadataValue: async () => JSON.stringify({ status: "working", submittedBy: { username: "owner" } })
       })
     },
     sendProjectMessage: async input => { calls.push(input); return { ok: true, sessionId: "selected", messageId: input.messageId }; },
@@ -261,7 +261,7 @@ test("project-preview returns the other project's current Preview URL through th
       runInProjectContext: async (slug, operation) => { assert.equal(slug, "inspector"); return operation(); },
       createSessionStore: async () => ({
         readSessionSourceDescriptor: async () => ({ metadata: { source_path: path.join(root, "sessions/active/source/source"), source_kind: "session_clone", source_path_authority: "managed_session_source" } }),
-        readMetadataValue: async () => JSON.stringify({ submittedBy: { username: "owner" } })
+        readMetadataValue: async () => JSON.stringify({ status: "working", submittedBy: { username: "owner" } })
       })
     },
     readProjectPreview: async input => { calls.push(input); return { ok: true, url: "https://v64preview-abc.example.test/?vibe64_preview_token=t" }; },
@@ -404,7 +404,7 @@ test("an assistant finds the other session by listing, or by its name, without a
       runInProjectContext: async (slug, operation) => { assert.equal(slug, "books"); return operation(); },
       createSessionStore: async () => ({
         readSessionSourceDescriptor: async () => ({ metadata: { source_path: path.join(books.root, `sessions/active/${GEOFF}/source`), source_kind: "session_clone", source_path_authority: "managed_session_source" } }),
-        readMetadataValue: async () => JSON.stringify({ submittedBy: { username: "owner" } })
+        readMetadataValue: async () => JSON.stringify({ status: "working", submittedBy: { username: "owner" } })
       })
     },
     listProjectSessions: input => listProjectSessions(input, books.access),

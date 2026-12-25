@@ -1,8 +1,8 @@
 // Moving a session's files while its AI may be writing them: the two-tree switch Save and Update use, and how a
 // failed Update puts the session back without losing a file written meanwhile.
-import { lstat, mkdir, mkdtemp } from "node:fs/promises";
+import { lstat, mkdtemp } from "node:fs/promises";
 import path from "node:path";
-import { writeGitWorktreeTree } from "@local/vibe64-execution/server/gitTurnCheckpoint";
+import { openCheckpointFolder, writeGitWorktreeTree } from "@local/vibe64-execution/server/gitTurnCheckpoint";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { parseGitNameStatusZ } from "./gitRecords.js";
 import {
@@ -62,10 +62,21 @@ async function untrackedFilesInTheWay(context, changes) {
  */
 async function switchSessionWorktree(runCommand, context, from, to, options = {}) {
   const changes = await changedPathStatusesBetween(runCommand, context, from, to, options);
-  // Beside the turn checkpoints' temporary trees, whose sweep also removes an index a crash leaves behind.
-  const checkpoints = path.join(await gitOutput(runCommand, context, ["rev-parse", "--absolute-git-dir"], options), "vibe64-checkpoints");
-  await mkdir(checkpoints, { recursive: true });
-  const temporaryRoot = await mkdtemp(path.join(checkpoints, ".tree-switch-"));
+  // Beside the turn checkpoints' temporary trees, whose sweep also removes an index a crash leaves behind. The session
+  // can write its Git folder, so the folder is held as the checkpoint holds it (openCheckpointFolder): a link left as
+  // vibe64-checkpoints is removed, never followed, and the temporary folder is made in the held folder.
+  const checkpoints = await openCheckpointFolder(
+    await gitOutput(runCommand, context, ["rev-parse", "--absolute-git-dir"], options)
+  );
+  let heldTemporaryRoot = "";
+  try {
+    heldTemporaryRoot = await mkdtemp(path.join(checkpoints.held, ".tree-switch-"));
+  } catch (error) {
+    await checkpoints.close();
+    throw error;
+  }
+  // Git is given the folder by name; this process makes and removes it through the held folder.
+  const temporaryRoot = path.join(checkpoints.path, path.basename(heldTemporaryRoot));
   const indexOptions = {
     ...options,
     additionalAllowedRoots: [temporaryRoot],
@@ -104,7 +115,7 @@ async function switchSessionWorktree(runCommand, context, from, to, options = {}
     }
     await git(runCommand, context, ["read-tree", "-m", "-u", from, to], indexOptions);
   } finally {
-    await removeTree(temporaryRoot);
+    await removeTree(heldTemporaryRoot).finally(() => checkpoints.close());
   }
 }
 

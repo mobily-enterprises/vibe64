@@ -119,6 +119,23 @@ function pathWithin(root, candidate) {
 }
 
 /**
+ * The open locator's text, read to at most one byte past the limit: the session can write the file, and one grown
+ * after its size was taken is refused, never read whole (24 Dec 2026, security pass: a read to its end took whatever
+ * the file held by then).
+ * @param {import("node:fs/promises").FileHandle} handle
+ * @param {() => never} tooLarge
+ */
+async function readLocatorText(handle, tooLarge) {
+  const buffer = Buffer.alloc(ARCHITECTURE_PREVIEW_LOCATOR_MAX_BYTES + 1);
+  let total = 0;
+  for (let read = 1; read && total < buffer.length; total += read) {
+    ({ bytesRead: read } = await handle.read(buffer, total, buffer.length - total, total));
+  }
+  if (total > ARCHITECTURE_PREVIEW_LOCATOR_MAX_BYTES) tooLarge();
+  return buffer.subarray(0, total).toString("utf8");
+}
+
+/**
  * Reads a recipe's Preview locator for the Preview page: a regular .js file of
  * at most 64 KiB in the source root (node_modules included). The only symlink it
  * may pass is one linked package folder, as node resolution follows it, into
@@ -153,8 +170,9 @@ async function readArchitecturePreviewLocator(sourceRoot, locatorPath) {
     ({ handle } = await openFileBeneath(base, below.join("/"), { links: "none", area: "this project" }));
     const stats = await handle.stat();
     if (!stats.isFile()) refuse("must be a regular file");
-    if (stats.size > ARCHITECTURE_PREVIEW_LOCATOR_MAX_BYTES) refuse(`must be at most ${ARCHITECTURE_PREVIEW_LOCATOR_MAX_BYTES} bytes`);
-    return { path: locatorPath, source: await handle.readFile("utf8") };
+    const tooLarge = () => refuse(`must be at most ${ARCHITECTURE_PREVIEW_LOCATOR_MAX_BYTES} bytes`);
+    if (stats.size > ARCHITECTURE_PREVIEW_LOCATOR_MAX_BYTES) tooLarge();
+    return { path: locatorPath, source: await readLocatorText(handle, tooLarge) };
   } catch (error) {
     if (error?.code === "ENOENT" || error?.code === "ENOTDIR") refuse("is not a file in this project");
     if (error?.code === "ELOOP" || isBeneathRefusal(error)) refuse("must not be or pass through a symlink");

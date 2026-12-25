@@ -10,7 +10,10 @@ import test from "node:test";
 import { createConfirmationService, confirmingActor } from "../../packages/vibe64-publishing/src/server/confirmationService.js";
 import { PUBLISHING_ACTIONS, createPublishingActions } from "../../packages/vibe64-publishing/src/server/publishingActions.js";
 import { VIBE64_COMMAND } from "../../packages/vibe64-core/src/shared/actionFields.js";
+import { configureEditor } from "./editorOwnerContext.js";
 
+// Only named, never created: configuring the editor touches no disk.
+const EDITOR_ROOTS = path.join(os.tmpdir(), "vibe64-publishing-confirmation-editor");
 const PLAN = `sha256:${"a".repeat(64)}`;
 const OTHER_PLAN = `sha256:${"b".repeat(64)}`;
 
@@ -22,7 +25,12 @@ async function service(t, options = {}) {
 
 test("chat, automation and internal callers are never the person", () => {
   assert.deepEqual(confirmingActor({ channel: "api", assistant: false, user: { id: "u1" } }), { kind: "person", id: "u1" });
-  assert.deepEqual(confirmingActor({ channel: "api", assistant: false, user: null }), { kind: "person", id: "local-person" });
+  configureEditor(EDITOR_ROOTS, { standalone: true });
+  assert.deepEqual(confirmingActor({ channel: "api", assistant: false, user: null }), { kind: "person", id: "local-person" },
+    "the standalone editor's request with no signed-in person is its one person");
+  configureEditor(EDITOR_ROOTS, { standalone: false });
+  assert.notEqual(confirmingActor({ channel: "api", assistant: false, user: null }).kind, "person",
+    "on a host with people, a request with no signed-in person is nobody");
   assert.equal(confirmingActor({ channel: "api", assistant: true, user: { id: "u1" } }).kind, "assistant", "a Colleague turn is not the person even on the api channel");
   assert.equal(confirmingActor({ channel: "automation", user: { id: "u1" } }).kind, "assistant");
   assert.equal(confirmingActor({ channel: "internal", user: { id: "u1" } }).kind, "assistant");

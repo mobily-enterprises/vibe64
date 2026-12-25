@@ -1,6 +1,11 @@
 #!/usr/bin/env node
 import { createConversationHookBridge } from "@jskit-ai/assistant-core/server/conversation";
 import { vibe64DriverInputFromRegistry } from "../src/server/promptContext.js";
+import { configureVibe64Host } from "@local/vibe64-execution/server/hostProfile";
+
+// A coding agent's hook runs this inside that agent's own session, never as a child of the editor, so it gets
+// no host profile and holds no more than the session does: the own-computer profile.
+configureVibe64Host(null);
 
 let source = "";
 process.stdin.setEncoding("utf8");

@@ -32,6 +32,14 @@ For client-registration or OAuth-discovery controls, review the displayed provid
 callback, scopes and previous attempt before authorizing creation or retry.
 A successful client registration fills in **Client ID** without a separate
 message; a failed one says so. Save the configuration afterwards.
+OAuth discovery (such as n8n's **Discover OAuth settings**) and client
+registration reach only a server at a public internet address: Vibe64 refuses an
+address on its own computer, a network it is on or a private network
+(`localhost`, `127.0.0.1`, `10.x`, `192.168.x`, link-local addresses, a name of
+one label such as `n8n`, or a name that resolves to any of these) and follows no
+redirect. Such a server, for example an n8n instance on
+your local network, ends in the ordinary discovery or registration failure
+message, and nothing is sent to it.
 
 When the AI asks in chat for an integration it needs, its card offers
 **Connect**. Once the connection is verified, Vibe64 tells the AI to continue,

@@ -26,7 +26,7 @@ import {
   writeExecutableFileIfChanged
 } from "./writeExecutableFileIfChanged.js";
 import { createSessionCommandServers, unixCommandSocketPath } from "./unixJsonCommand.js";
-import { createAgentPreviewCommandState } from "./agentPreviewCommandState.js";
+import { createAgentPreviewCommandState, projectBrowserWorker } from "./agentPreviewCommandState.js";
 import { createAgentPreviewWorkerRegistry } from "./agentPreviewWorkerRegistry.js";
 import { createAgentPreviewBrowserTests } from "./agentPreviewBrowserTests.js";
 import { createAgentPreviewCommandLine } from "./agentPreviewCommandLine.js";
@@ -84,6 +84,10 @@ const commandServers = createSessionCommandServers({
     },
     "/agent-preview-command/browser-stop": {
       handle: ({ commandService, input, sessionId }) => commandService.browserStop(sessionId, input),
+      status: vibe64StatusCode
+    },
+    "/agent-preview-command/browser-token": {
+      handle: ({ commandService, input, projectSlug, sessionId }) => commandService.browserToken(sessionId, input, projectSlug),
       status: vibe64StatusCode
     },
     "/agent-preview-command/playwright-run": { handle: streamPlaywrightRun },
@@ -214,9 +218,28 @@ function createAgentPreviewCommandService({
     readSessionUiState
   });
 
+  /**
+   * The token of the session's registered browser worker at `input.browserSocketPath`, for the session's Preview wrapper:
+   * the route is behind the control's caller check, so only the editor and the session's own work get it.
+   * @param {string} sessionId
+   * @param {{ browserSocketPath?: string }} input
+   * @param {string} [projectSlug] the project the session's control was prepared in
+   */
+  function browserToken(sessionId, input = {}, projectSlug = "") {
+    const descriptor = projectBrowserWorker(state, sessionId, input.browserSocketPath, projectSlug);
+    if (!descriptor?.token) {
+      return commandFailure(
+        "The managed browser is not registered for this assistant session.",
+        "vibe64_managed_browser_not_registered"
+      );
+    }
+    return { ok: true, token: descriptor.token };
+  }
+
   return Object.freeze({
     logger,
     authorizeBrowserIdentity: commandLine.authorizeBrowserIdentity,
+    browserToken,
     testApprovalStatus: browserTests.testApprovalStatus,
     resumeTestApproval: browserTests.resumeTestApproval,
     cancelTestApproval: browserTests.cancelTestApproval,
@@ -233,13 +256,19 @@ function createAgentPreviewCommandService({
   });
 }
 
+// The browser worker's token is keyed by this editor's own secret, so the session's Preview control file, which every
+// session's work can read, does not give it: the wrapper asks for it through its control, behind the caller check
+// (`/agent-preview-command/browser-token`). It stays the same for a control generation while this editor runs, so a
+// running worker keeps its registration; an editor restart gives new tokens and retires the old workers.
+const BROWSER_WORKER_TOKEN_KEY = crypto.randomBytes(32);
+
 function browserWorkerToken({
   commandToken = "",
   generationId = "",
   sessionId = ""
 } = {}) {
   return crypto
-    .createHash("sha256")
+    .createHmac("sha256", BROWSER_WORKER_TOKEN_KEY)
     .update([
       "vibe64-preview-browser",
       normalizeText(sessionId),

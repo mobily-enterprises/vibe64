@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import os from "node:os";
+import path from "node:path";
 import { startTerminalSession, closeTerminalSession, readTerminalSession } from "@local/vibe64-execution/server/terminalSessions";
 import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 
@@ -12,6 +13,12 @@ import {
   VIBE64_AGENT_PROVIDER_NOT_IMPLEMENTED_CODE
 } from "@local/vibe64-runtime/shared";
 import { sessionAgentManagerDefaults } from "../fixtures/sessionAgentManagerDefaults.js";
+import { configureEditor } from "./editorOwnerContext.js";
+
+// Only named, never created. These units run as the standalone editor, whose caller with no person is its one person
+// (actsAsWorkspaceOwner); a test that needs a host with people says so and returns here.
+const EDITOR_ROOTS = path.join(os.tmpdir(), "vibe64-session-agent-manager-editor");
+configureEditor(EDITOR_ROOTS, { standalone: true });
 
 const SESSION_AGENT_PROVIDER_BINDING_CONFLICT_CODE = "vibe64_agent_provider_binding_conflict";
 
@@ -277,6 +284,32 @@ test("team members' model catalogue leaves out personal plans", async () => {
     .engines[0].modelProviders.map(({ id }) => id);
   assert.deepEqual(await providers({ username: "ana", role: "member" }), ["deepseek", "zai"]);
   assert.deepEqual(await providers({ username: "tony", role: "owner" }), ["anthropic", "deepseek", "zai"]);
+  try {
+    configureEditor(EDITOR_ROOTS, { standalone: false });
+    assert.deepEqual(await providers(null), ["deepseek", "zai"], "on a host with people, no person is not the owner");
+  } finally {
+    configureEditor(EDITOR_ROOTS, { standalone: true });
+  }
+  assert.deepEqual(await providers(null), ["anthropic", "deepseek", "zai"], "the standalone editor's one person");
+});
+
+test("on a host with people a request with no person is nobody's: main chat waits for approval, the team setup and no personal connection", async () => {
+  const f = routingManagerFixture();
+  const nobody = { session: f.owner.session, vibe64User: null };
+  try {
+    configureEditor(EDITOR_ROOTS, { standalone: false });
+    assert.equal((await f.manager.resolveAssistantPurpose({ purpose: "senior" }, nobody)).approvalRequired, true);
+    const colleague = await f.manager.resolveAssistantPurpose({ purpose: "colleague" }, nobody);
+    assert.deepEqual([colleague.setup, colleague.effectiveSelection.modelId], ["nonOwner", "big-pickle"]);
+    await assert.rejects(f.manager.requireAssistantAccessForSelection(f.senior, nobody), { code: "vibe64_assistant_owner_required" });
+    const view = await f.manager.inspectRoutingConfiguration(f.configuration, nobody);
+    assert.deepEqual([view.viewer.senior.approvalRequired, view.viewer.colleague.effectiveSelection.modelId], [true, "big-pickle"]);
+  } finally {
+    configureEditor(EDITOR_ROOTS, { standalone: true });
+  }
+  const senior = await f.manager.resolveAssistantPurpose({ purpose: "senior" }, nobody);
+  assert.equal(senior.effectiveSelection.modelId, "gpt-6-astra", "the standalone editor's one person is the owner");
+  assert.equal((await f.manager.requireAssistantAccessForSelection(f.senior, nobody)).connectionIdentity, "connection:gpt-6-astra");
 });
 
 test("routing preview loads every connected OpenCode model page and refuses mixed catalogue revisions", async () => {
@@ -1857,7 +1890,8 @@ test("native terminal input never adopts another actor's access, replacement key
       }]
     });
     const terminalId = `terminal-${engineId}`;
-    await manager.startTerminal("session-1", {}, { assistantSelection: selection, vibe64User: owner });
+    // The member opens it, so both the member (its opener) and the owner may type into it.
+    await manager.startTerminal("session-1", {}, { assistantSelection: selection, vibe64User: member });
     const input = (actor = member) => manager.writeTerminal("session-1", terminalId, "hello\n", {}, { vibe64User: actor });
     await input();
     assert.equal(writes, 1);
@@ -1874,16 +1908,60 @@ test("native terminal input never adopts another actor's access, replacement key
     await manager.readConversation("session-1", {}, { assistantSelection: { ...selection, modelProviderId: "personal" } });
     await assert.rejects(input(), { code: "vibe64_assistant_terminal_reopen_required" });
     // Reusing a live PTY cannot overwrite the original connection or revive it.
-    await manager.startTerminal("session-1", {}, { assistantSelection: selection, vibe64User: owner });
+    await manager.startTerminal("session-1", {}, { assistantSelection: selection, vibe64User: member });
     await assert.rejects(input(), { code: "vibe64_assistant_terminal_reopen_required" });
     access.available = false;
     await manager.closeTerminal("session-1", { terminalSessionId: terminalId }, { vibe64User: member });
     assert.equal(closes, 1);
     access.available = true;
-    await manager.startTerminal("session-1", {}, { assistantSelection: selection, vibe64User: owner });
+    await manager.startTerminal("session-1", {}, { assistantSelection: selection, vibe64User: member });
     await input();
     assert.equal(writes, 3);
     assert.equal(starts, 3);
+  }
+});
+
+// Any project member could attach to another person's AI terminal and type into it: the binding recorded no opener.
+test("only the person who opened an AI terminal, or the workspace owner, types into it; anyone the project admits still watches it", async () => {
+  configureEditor(EDITOR_ROOTS, { standalone: false });
+  try {
+    for (const engineId of ["codex", "claude", "opencode"]) {
+      const owner = { role: "owner", username: "owner" };
+      const member = { role: "user", username: "member" };
+      const other = { role: "user", username: "other" };
+      const selection = { schema: "vibe64.assistant-selection.v1", engineId,
+        modelProviderId: "deepseek", modelId: "model-1", agentId: "build", variantId: "high", catalogRevision };
+      const writes = [];
+      const watchers = [];
+      const manager = createSessionAgentManager({ ...sessionAgentManagerDefaults, defaultProviderId: engineId,
+        readAssistantAccess: async () => ({ available: true, ownerOnly: false, connectionIdentity: "key-1" }),
+        providers: [{ id: engineId, transportId: `${engineId}_test`,
+          async startTerminal(context) { return { ok: true, id: `terminal-${context.vibe64User.username}` }; },
+          async writeTerminal(context, input) { writes.push([context.vibe64User?.username, input.data]); return { ok: true }; },
+          subscribeTerminal(context, input) { watchers.push(input.terminalSessionId); return { ok: true, unsubscribe() {} }; }
+        }]
+      });
+      const type = (terminalId, person) =>
+        manager.writeTerminal("session-1", terminalId, "git push\r", {}, { vibe64User: person });
+      await manager.startTerminal("session-1", {}, { assistantSelection: selection, vibe64User: owner });
+      await manager.startTerminal("session-1", {}, { assistantSelection: selection, vibe64User: member });
+
+      await assert.rejects(type("terminal-owner", member), { code: "vibe64_assistant_terminal_opener_required", status: 403 });
+      await assert.rejects(type("terminal-member", other), { code: "vibe64_assistant_terminal_opener_required", status: 403 });
+      await assert.rejects(type("terminal-owner", null), { code: "vibe64_assistant_terminal_opener_required" },
+        "on a host with people, input with no person behind it is nobody's");
+      assert.deepEqual(writes, [], `${engineId}: a refused typist reaches no terminal`);
+
+      await type("terminal-member", member);
+      await type("terminal-member", owner);
+      await type("terminal-owner", owner);
+      assert.deepEqual(writes, [["member", "git push\r"], ["owner", "git push\r"], ["owner", "git push\r"]], engineId);
+
+      await manager.subscribeTerminal("session-1", "terminal-owner", () => {}, { vibe64User: member });
+      assert.deepEqual(watchers, ["terminal-owner"], `${engineId}: watching stays open to project members`);
+    }
+  } finally {
+    configureEditor(EDITOR_ROOTS, { standalone: true });
   }
 });
 

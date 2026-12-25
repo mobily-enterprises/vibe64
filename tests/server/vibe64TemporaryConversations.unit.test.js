@@ -38,12 +38,14 @@ import {
 import { sessionAgentManagerDefaults } from "../fixtures/sessionAgentManagerDefaults.js";
 import { NO_ACTIONS } from "../fixtures/terminalsServiceCollaborators.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
-import process from "node:process";
-import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
+import os from "node:os";
+import { configureEditor } from "./editorOwnerContext.js";
 import { IO_COUNTED, bytesRead } from "./processIo.js";
 
-// The server configures the Studio project context before any feature reads it.
-configureStudioProjectContext({ env: process.env });
+// The server configures the Studio project context before any feature reads it: here the standalone editor, whose
+// caller with no person is its one person (actsAsWorkspaceOwner); a test of a host with people says so.
+const EDITOR_ROOTS = path.join(os.tmpdir(), "vibe64-temporary-conversations-editor");
+configureEditor(EDITOR_ROOTS, { standalone: true });
 
 // Temporary chats and Fix it with AI run no finishing step.
 const noFinishing = { autoSave: false, workInParallel: true, fullTestSuite: true };
@@ -1623,6 +1625,22 @@ test("team members' temporary chats and every repair chat use Fix it with AI", a
       { vibe64User: { username: "owner", role: "owner" }, aiTask: () => ({ turn: { routing: "fix", structured: true } }) });
     assert.deepEqual(JSON.parse(ownerRepair.routingMetadata.assistant_routing), { mode: "fix", ...noFinishing });
     assert.equal(ownerRepair.purposes.fix.effectiveSelection.modelId, "deepseek-flash");
+    assert.equal(f.calls.starts.length, 0);
+  });
+});
+
+test("on a host with people a temporary chat with no person is nobody's: Fix it with AI, never Senior or Junior", async (t) => {
+  await withTemporaryRoot(async (root) => {
+    configureEditor(EDITOR_ROOTS, { standalone: false });
+    t.after(() => configureEditor(EDITOR_ROOTS, { standalone: true }));
+    const f = await temporaryChangeoverFixture(root, null);
+    assert.deepEqual(JSON.parse((await f.record()).routingMetadata.assistant_routing), { mode: "fix", ...noFinishing },
+      "Main chat's Junior is not inherited");
+    await assert.rejects(f.service.createTemporaryConversation("one", { conversationId: "nobody",
+      assistantRouting: { mode: "junior" } }, f.options), { statusCode: 403, code: "vibe64_assistant_owner_required" });
+    assert.equal(await f.store.readSessionConversation("one", "nobody"), null);
+    await assert.rejects(f.service.updateTemporaryConversation("one", { conversationId: "chat",
+      assistantRouting: { mode: "senior" } }, f.options), { statusCode: 403, code: "vibe64_assistant_owner_required" });
     assert.equal(f.calls.starts.length, 0);
   });
 });

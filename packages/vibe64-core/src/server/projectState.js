@@ -3,6 +3,7 @@ import path from "node:path";
 import process from "node:process";
 
 import { normalizeTargetRoot } from "./core.js";
+import { trustedProjectRecordRoot } from "./trustedSessionRecords.js";
 import {
   PROJECT_SLUG_MAX_LENGTH,
   PROJECT_SLUG_PATTERN
@@ -31,8 +32,14 @@ const EXTERNAL_PROJECT_LOCAL_ROOTS_DIR = "projects";
 /**
  * Offline maintenance inventories runtime state, including closed/deleting and
  * standalone projects, without creating directories or recovering project state.
+ * A link among them is refused, for a person to inspect before an upgrade; with
+ * `links: "skip"` it is left out, never followed: the session view reads this at
+ * every execution's start, and a link a session planted there (the folder is the
+ * daemon's, which every session runs as) must stop no one's executions.
+ * @param {string} systemRoot
+ * @param {{ links?: "refuse" | "skip" }} [options]
  */
-async function listProjectRuntimeRoots(systemRoot) {
+async function listProjectRuntimeRoots(systemRoot, { links = "refuse" } = {}) {
   if (!path.isAbsolute(systemRoot || "") || path.resolve(systemRoot) === path.parse(systemRoot).root) {
     throw new Error("Project state inventory requires an absolute, non-root system directory.");
   }
@@ -45,7 +52,7 @@ async function listProjectRuntimeRoots(systemRoot) {
     if (error.code === "ENOENT") return [];
     throw error;
   }
-  if (entries.some((entry) => entry.isSymbolicLink())) {
+  if (links !== "skip" && entries.some((entry) => entry.isSymbolicLink())) {
     throw new Error("Project state inventory contains a symbolic link. Inspect it before upgrading.");
   }
   return entries.filter((entry) => entry.isDirectory()).map((entry) => path.join(root, entry.name)).sort();
@@ -89,12 +96,24 @@ function resolveProjectRuntimeRoot({
   return normalizeTargetRoot(normalizedProjectRuntimeRoot);
 }
 
+/**
+ * Where a project's record is kept (project.json: its repository, the GitHub repository whose access decides who may
+ * open the project, a practice project's learner, its development database and its deletion), for its runtime root
+ * <state root>/projects/<key>: in the project's private folder in the editor's private state,
+ * editor-private/projects/<key>/project.json (trustedSessionRecords.js's trustedProjectRecordRoot), which every session,
+ * agent and Preview has hidden though each runs as the editor's own account. Until 24 Dec 2026 it was beside the
+ * project's runtime state, where any session's AI could point the project at another repository or open it to every
+ * member; 20261224-project-records-private moved it, and a record left or planted in the old place is never read. A
+ * runtime root with no private state (not below a state root's projects folder: a test's) keeps it beside its runtime
+ * state, and so does an upgrade ordered before the record's move.
+ */
 function resolveProjectRecordPath({
   projectRuntimeRoot = ""
 } = {}) {
-  return path.join(resolveProjectRuntimeRoot({
+  const root = resolveProjectRuntimeRoot({
     projectRuntimeRoot
-  }), PROJECT_RECORD_FILE);
+  });
+  return path.join(trustedProjectRecordRoot(root) || root, PROJECT_RECORD_FILE);
 }
 
 function resolveProjectSessionsRoot({

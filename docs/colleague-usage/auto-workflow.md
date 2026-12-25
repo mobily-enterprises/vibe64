@@ -187,7 +187,9 @@ another turn or a plan that changed since) moves nothing: the AI may still be at
 turn again to read a background task's result), and then the chat reads as
 working again. Once nothing runs, the card reads **The AI stopped without
 saying where it got**, with one **Continue**, which sends its step again; your
-next message goes on too. Nothing retries it by itself, and the chat never
+next message goes on too. Only the person who sent the request, or the workspace
+owner, can press **Continue**: the step goes on as its sender ([Recovering an
+unconfirmed message](message-delivery-recovery.md)). Nothing retries it by itself, and the chat never
 says **Waiting for you** for it. A plan's turn that was interrupted and not
 resumed (a usage limit, the AI account changing, the AI's error, a crash) is different: the
 plan waits for you, as **Stop** leaves it, and your next message carries it on.

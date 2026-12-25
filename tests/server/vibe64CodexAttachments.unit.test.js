@@ -26,11 +26,13 @@ import { createSessionAttachments } from "../../packages/vibe64-terminals/src/se
 import { registerVibe64ActionContext, createVibe64ActionPolicy } from "@local/vibe64-core/server/actionContext";
 import { resolveDefaultLocalEditorSystemRoot } from "@local/vibe64-core/server/studioRoots";
 import { createTerminalActions } from "../../packages/vibe64-terminals/src/server/terminalActions.js";
+import { createServiceAgentConversations } from "../../packages/vibe64-terminals/src/server/serviceAgentConversations.js";
 import {
   registerMultipartSupport
 } from "@jskit-ai/uploads-runtime/server/multipart/registerMultipartSupport";
 
 import {
+  CODEX_ATTACHMENT_LIMITS,
   CODEX_ATTACHMENT_MAX_BYTES,
   CODEX_ATTACHMENT_REQUEST_BODY_LIMIT_BYTES,
   cleanupCodexAttachments,
@@ -463,6 +465,183 @@ test("configured-size overflow and empty streams leave no partial attachment", a
   } finally {
     await rm(root, { force: true, recursive: true });
   }
+});
+
+// Repeated uploads must not fill the disk the editor's state lives on: each session, and all sessions together, hold
+// at most so many unsent uploads and bytes, and the attachment root's disk keeps a free-space floor. Under the session's
+// lock, an upload past a limit is refused before its stream is read, and one that would cross a limit stops there.
+test("unsent uploads are capped per session, in all sessions and by the disk's free space, refused before they are written", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "vibe64-attachment-limits-test-"));
+  const env = attachmentRootEnv(root);
+  let free = Number.MAX_SAFE_INTEGER;
+  let lockedWhileChecked = true;
+  const limits = { sessionCount: 2, sessionBytes: 10, totalCount: 3, totalBytes: 14, freeBytesFloor: 100 };
+  // The free space is read last of the limits: the session's lock must be held then.
+  const freeBytes = (sessionId) => async () => {
+    const lock = await acquireAttachmentSessionLock("/source/project", sessionId, { env }, { waitMs: 0 });
+    if (lock.release) {
+      lockedWhileChecked = false;
+      await lock.release();
+    }
+    return free;
+  };
+  try {
+    const store = (sessionId, contents) => (
+      storeCodexAttachment({
+        env,
+        executionRoot: "/source/project",
+        freeBytes: freeBytes(sessionId),
+        input: { fileName: "upload.bin", stream: Readable.from([Buffer.from(contents)]) },
+        limits,
+        sessionId
+      })
+    );
+    // A stream nothing writes to: reading it would never end, so an answer proves it was refused unread.
+    const unread = async (sessionId) => {
+      const stream = new PassThrough();
+      try {
+        return await storeCodexAttachment({
+          env,
+          executionRoot: "/source/project",
+          freeBytes: freeBytes(sessionId),
+          input: { fileName: "unread.bin", stream },
+          limits,
+          sessionId
+        });
+      } finally {
+        assert.equal(stream.readableEnded, false);
+        stream.destroy();
+      }
+    };
+
+    assert.equal((await store("first-session", "123456")).ok, true);
+    assert.deepEqual(await store("first-session", "12345"), {
+      code: "vibe64_agent_attachment_session_full",
+      error: "This session's unsent attachments may take at most 10 bytes together. Send or remove some, then attach this file again.",
+      ok: false,
+      statusCode: 413
+    }, "an upload that would cross the session's bytes stops there");
+    assert.equal((await store("first-session", "1234")).ok, true, "one that fits is stored");
+    assert.deepEqual(await unread("first-session"), {
+      code: "vibe64_agent_attachment_session_count",
+      error: "This session already holds 2 unsent attachments, the most it may hold. Send or remove some, then attach this file again.",
+      ok: false,
+      statusCode: 429
+    });
+    limits.sessionCount = 5;
+    assert.equal((await unread("first-session")).code, "vibe64_agent_attachment_session_full", "a full session is refused unread");
+
+    assert.deepEqual(await store("second-session", "12345"), {
+      code: "vibe64_agent_attachment_storage_full",
+      error: "This workspace's unsent attachments may take at most 14 bytes together. Send or remove some, or wait for unused ones to expire, then attach this file again.",
+      ok: false,
+      statusCode: 413
+    }, "another session stops at what all sessions may hold");
+    assert.equal((await store("second-session", "1234")).ok, true);
+    assert.equal((await unread("third-session")).code, "vibe64_agent_attachment_storage_count");
+    assert.equal((await unread("third-session")).statusCode, 429);
+
+    limits.totalCount = 10;
+    limits.totalBytes = 100;
+    free = 103;
+    assert.deepEqual(await store("third-session", "12345"), {
+      code: "vibe64_agent_attachment_disk_full",
+      error: "The workspace's disk is too full to store attachments. Free some space, then attach this file again.",
+      ok: false,
+      statusCode: 507
+    }, "an upload stops at the disk's free-space floor");
+    free = 100;
+    assert.equal((await unread("third-session")).code, "vibe64_agent_attachment_disk_full");
+
+    assert.equal(lockedWhileChecked, true, "the limits are checked under the session's lock");
+    assert.equal((await attachmentFiles(root)).length, 3, "nothing refused is left behind");
+    assert.ok(CODEX_ATTACHMENT_LIMITS.sessionBytes >= 10 * CODEX_ATTACHMENT_MAX_BYTES, "a session holds ten files of the largest size");
+  } finally {
+    for (const sessionId of ["first-session", "second-session"]) await cleanupCodexAttachments("/source/project", sessionId, "", { env });
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+// One person's uploads, across every session they upload in, stop at the person's limit, so no one person takes all
+// the room the workspace's limit leaves everyone. Who uploads is the upload action's signed-in person, kept in an
+// index of the editor's own beside the files, never in the attachment's folder, which still holds exactly its file.
+test("unsent uploads are capped per person across their sessions, the person kept beside the attachment folder", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "vibe64-attachment-person-limits-test-"));
+  const env = attachmentRootEnv(root);
+  const limits = { personCount: 2, personBytes: 10, sessionCount: 50, sessionBytes: 100, totalCount: 50, totalBytes: 100 };
+  const store = (sessionId, person, contents, stream = Readable.from([Buffer.from(contents)])) => storeCodexAttachment({
+    env,
+    executionRoot: "/source/project",
+    freeBytes: async () => Number.MAX_SAFE_INTEGER,
+    input: { fileName: "upload.bin", stream },
+    limits,
+    person,
+    sessionId
+  });
+  try {
+    const first = await store("ada-first", "ada", "123456");
+    assert.equal(first.ok, true);
+    assert.deepEqual(await store("ada-second", "ada", "12345"), {
+      code: "vibe64_agent_attachment_person_full",
+      error: "Your unsent attachments in this workspace's sessions may take at most 10 bytes together. " +
+        "Send or remove some, or wait for unused ones to expire, then attach this file again.",
+      ok: false,
+      statusCode: 413
+    }, "an upload in another of the person's sessions stops at what the person may hold");
+    assert.equal((await store("ada-second", "ada", "1234")).ok, true);
+    const unread = new PassThrough();
+    assert.deepEqual(await store("ada-third", "ada", "", unread), {
+      code: "vibe64_agent_attachment_person_count",
+      error: "You already have 2 unsent attachments in this workspace's sessions, the most one person may have. " +
+        "Send or remove some, or wait for unused ones to expire, then attach this file again.",
+      ok: false,
+      statusCode: 429
+    }, "refused before the stream is read");
+    assert.equal(unread.readableEnded, false);
+    unread.destroy();
+    assert.equal((await store("ada-second", "grace", "123456")).ok, true, "another person, even in that session, has room of their own");
+    assert.equal((await store("no-person", "", "123456")).ok, true, "an upload no person made has no person's limit");
+
+    // The attachment's folder holds its one file; the person is in the owners index beside the files root.
+    const folder = attachmentHostDirectory("/source/project", "ada-first", first.attachmentId, { env });
+    assert.deepEqual((await readdir(folder)).filter((name) => name !== ".lease-lock"), ["upload.bin"], "beside its lease's lock, its one file");
+    const owners = path.join(codexAttachmentHostRoot({ env }), "owners");
+    assert.deepEqual((await readdir(owners)).length, 3, "one entry per upload a person made");
+    assert.doesNotMatch(await readFile(path.join(owners, first.attachmentId), "utf8"), /ada/u, "the index holds a key, not the person's id");
+    assert.deepEqual(await renewCodexAttachments("/source/project", "ada-first", [first.attachmentId], { env }),
+      { missing: [], retained: [first.attachmentId] }, "the attachment still renews");
+
+    // Once the person's attachment is gone, its index entry goes at the next count and the person has room again.
+    await cleanupCodexAttachments("/source/project", "ada-first", "", { env });
+    const stale = new Date(Date.now() - 5 * 60_000);
+    await utimes(path.join(owners, first.attachmentId), stale, stale);
+    assert.equal((await store("ada-third", "ada", "123456")).ok, true);
+    assert.equal((await readdir(owners)).includes(first.attachmentId), false, "a gone attachment's index entry is removed");
+    assert.ok(CODEX_ATTACHMENT_LIMITS.personBytes < CODEX_ATTACHMENT_LIMITS.totalBytes, "one person never takes all the workspace's room");
+    assert.ok(CODEX_ATTACHMENT_LIMITS.personBytes >= 2 * CODEX_ATTACHMENT_LIMITS.sessionBytes, "a person holds two full sessions");
+  } finally {
+    for (const sessionId of ["ada-first", "ada-second", "ada-third", "no-person"]) {
+      await cleanupCodexAttachments("/source/project", sessionId, "", { env });
+    }
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("the upload action passes its signed-in person, never the request's input, down to the attachment's storage", async () => {
+  const calls = [];
+  const conversations = createServiceAgentConversations({
+    assistantContext: {},
+    publishAgentSessionChanged: async () => null,
+    sessionAccess: { runMainAgentWrite: async (sessionId, options, operation) => operation({ ...options, sessionId }) },
+    sessionAgent: { uploadAttachment: async (sessionId, input, context) => { calls.push({ sessionId, input, context }); return { ok: true }; } }
+  });
+  const upload = createTerminalActions({ terminals: conversations })
+    .find((action) => action.id === "vibe64.terminals.agent-attachment.upload");
+  const input = { sessionId: "session-1", fileName: "a.txt", attachmentPerson: "someone-else" };
+  await upload.execute(input, { actor: { id: "ada" } });
+  await upload.execute(input, {});
+  assert.deepEqual(calls.map((call) => call.input.attachmentPerson), ["ada", ""]);
+  assert.equal(calls[0].context.person, undefined, "the person goes with the upload, not into the session's access options");
 });
 
 test("aborted Codex attachment streams reject and leave no partial file", async () => {

@@ -45,6 +45,7 @@ import { createServiceShutdown } from "./serviceShutdown.js";
 import { createServiceHostSlots } from "./serviceHostSlots.js";
 import { createServiceTurnPublication } from "./serviceTurnPublication.js";
 import { createServiceCommandServices } from "./serviceCommandServices.js";
+import { NO_PREVIEW_LAUNCH_HOST } from "./previewLaunchHost.js";
 import { createSessionCommandEnvironment } from "./agentCommandEnvironment.js";
 import { createServiceAgentProviders } from "./serviceAgentProviders.js";
 import { sessionAssistantWorking } from "./serviceSessionRecords.js";
@@ -119,10 +120,13 @@ function logRoutingTiming(logger, event) {
 /**
  * The chat's Passes list, read from the session's source.
  * @param {import("./types.js").ServiceSessionAccess} sessionAccess
+ * @param {(change: { sessionId: string, sourceRoot: string }) => unknown} ledgerChanged updates the session's pass pages,
+ *   which the command services built after it make
  */
-function sessionPasses(sessionAccess) {
+function sessionPasses(sessionAccess, ledgerChanged) {
   return createProjectPasses({
-    sessionContext: (sessionId) => sessionAccess.sessionContext(sessionId)
+    sessionContext: (sessionId) => sessionAccess.sessionContext(sessionId),
+    ledgerChanged
   });
 }
 
@@ -294,6 +298,8 @@ function passFinishing(sessionWork, routing = null) {
  * @param {import("./types.js").CheckRunner | null} [dependencies.checkRunner] how the host runs checks, or none
  * @param {import("@local/vibe64-core/server/plannedRestart").PlannedSleepReadiness} [dependencies.plannedSleepReadiness]
  *   whether the host's machine, stopped while unused, still takes a planned sleep; never without such a host
+ * @param {import("./previewLaunchHost.js").PreviewLaunchHost} [dependencies.previewLaunchHost] the host's part in a web
+ *   Preview's launch, or none
  */
 function createService({
   actions,
@@ -319,7 +325,8 @@ function createService({
   savedEnvValueLinks,
   helperCommandGroups,
   serviceControl,
-  checkRunner = NO_CHECK_RUNNER, plannedSleepReadiness
+  checkRunner = NO_CHECK_RUNNER, plannedSleepReadiness,
+  previewLaunchHost = NO_PREVIEW_LAUNCH_HOST
 }) {
   const previewDiagnostics = createPreviewDiagnosticRecorder({ logger });
 
@@ -357,7 +364,7 @@ function createService({
   const sessionAccess = createServiceSessionAccess({ logger, project, publishSessionChanged });
   // The authority a Main turn Vibe64 sends for a person carries for its application tools (mainTurnAuthority.js).
   const { turnAuthorityFor } = createMainTurnAuthority({ actions, state, sessionAccess, logger });
-  const passes = sessionPasses(sessionAccess);
+  const passes = sessionPasses(sessionAccess, (change) => commands.passRunPages.refreshSoon(change));
   const workspacePreparation = createServiceWorkspacePreparation({
     sessionAccess,
     project,
@@ -410,6 +417,7 @@ function createService({
     helperCommandGroups,
     serviceControl,
     checkRunner,
+    previewLaunchHost,
     sendAgentMessage: (sessionId, message, options) => assistant.sendAgentMessage(sessionId, message, options),
     noteMainChat: (sessionId, input, options) => noteMainChat(sessionId, input, options),
     recordSessionSaveMessage: (sessionId, input) => sessionWork.recordSessionSaveMessage(sessionId, input),
@@ -819,8 +827,8 @@ function createService({
     updateCanonicalAgentGoal: goals.updateCanonicalAgentGoal,
     readAgentPlanUsage: assistant.readAgentPlanUsage,
     readProblemReportSession: createProblemReportSessionReader({ sessionAccess, projectRuntime }).read,
-    readSessionPasses: passes.readSessionPasses,
-    changePassRecommendation: passes.changePassRecommendation,
+    // readSessionPasses, changePassRecommendation and decidePassFiles
+    ...passes,
     ...workPlanSurface(agentConversations),
     retrySessionMasterPassRecord: agentConversations.retrySessionMasterPassRecord,
     readSessionReadCoverage: agentConversations.readSessionReadCoverage,

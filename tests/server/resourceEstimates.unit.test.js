@@ -171,8 +171,10 @@ test("public inspections batch related sections without changing identity, block
     assert.equal(originalSetup.resourceEstimates.status, "unconfigured");
     const spawn = childProcess.spawn;
     let discoveries = 0;
+    // Genesis's own discovery (`rev-parse --show-toplevel`), not the layout read the editor's Git rules run before each of
+    // Genesis's git commands (gitRepositoryLayout.js, which also prints --git-common-dir; genesisProcessStarter.js).
     const mocked = t.mock.method(childProcess, "spawn", function (command, args, ...rest) {
-      if (command === "git" && args.includes("--show-toplevel")) discoveries++;
+      if (command === "git" && args.includes("--show-toplevel") && !args.includes("--git-common-dir")) discoveries++;
       return spawn.call(this, command, args, ...rest);
     });
     syncBuiltinESMExports();

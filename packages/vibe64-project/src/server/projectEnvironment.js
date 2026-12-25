@@ -10,6 +10,7 @@ import {
   runtimeConfigKeyIsVibe64Reserved
 } from "@local/vibe64-core/server/runtimeConfig";
 import { readEnvUserValues, saveEnvUserValues } from "@local/vibe64-core/server/envUserValues";
+import { actsAsWorkspaceOwner } from "@local/vibe64-core/server/actionContext";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { materializeProjectEnvironmentFiles } from "./projectEnvironmentFiles.js";
 import {
@@ -329,7 +330,7 @@ function createProjectEnvironment({
   }
 
   function assertEnvOwner(input = {}, message = "") {
-    if (input.vibe64User && input.vibe64User.role !== "owner") {
+    if (!actsAsWorkspaceOwner(input.vibe64User)) {
       throw vibe64Error(message, "vibe64_owner_required");
     }
   }

@@ -79,34 +79,31 @@ export const NODE_FIELD_PROBE = `function () { const info = ${FIELD_INFO}; const
   + `for (const e of this.querySelectorAll?.("input, textarea, select") ?? []) { if (found.length >= 500) break; found.push(info(e)); } `
   + `return found; }`;
 
-// A script that writes a field's value: best effort, since a script can always reach a field some other way. It asks
-// whenever the page has any sensitive field. A property descriptor's setter (the way a script sets a field's value
-// past a framework's own setter) counts too.
-const VALUE_WRITE = /\.value\s*\+?=(?!=)|execCommand\s*\(\s*["'`]insertText|Object\.assign\s*\(|Reflect\.set\s*\(|\[\s*["'`]value["'`]\s*\]|getOwnPropertyDescriptors?\s*\(|\.set\s*\.\s*(?:call|apply)\s*\(/u;
+// Any script can write a field's value, by ways no reading of its text can list (setRangeText, a computed property
+// name, a framework's own setter), so every script a command runs counts as writing every field on the page: it asks
+// whenever the page has any sensitive field.
+const SCRIPT_METHODS = Object.freeze(["Runtime.evaluate", "Runtime.callFunctionOn"]);
 
-// The CDP methods that act on a page rather than read it: on an authorization page, each asks first.
-const ACTING_METHODS = Object.freeze(["Runtime.evaluate", "Runtime.callFunctionOn"]);
+// The CDP methods that act on a page rather than read it (scripts among them): on an authorization page, each asks first.
 const ACTING_DOM_METHOD = /^DOM\.(?:set|remove|move|focus)/u;
 
 // Which field a command types into: "focused" for the page's focused element, "page" for any field on the page (a
-// script that writes values), a DOM nodeId, or null when it types nothing.
+// script), a DOM nodeId, or null when it types nothing.
 function typingTarget(command, method, params = {}) {
-  if (command.op === "eval") return VALUE_WRITE.test(String(params.expression ?? "")) ? "page" : null;
+  if (command.op === "eval") return "page";
   if (command.op !== "cdp") return null;
   if (method === "Input.insertText" || method === "Input.imeSetComposition") return "focused";
   if (method === "Input.dispatchKeyEvent") return typeof params.text === "string" && params.text !== "" ? "focused" : null;
   if (method === "DOM.setAttributeValue") return String(params.name || "").toLowerCase() === "value" ? { nodeId: params.nodeId } : null;
   // Writing a node's attributes or its HTML can give it, or a field inside it, any value.
   if (method === "DOM.setAttributesAsText" || method === "DOM.setOuterHTML") return { nodeId: params.nodeId };
-  if (method === "Runtime.evaluate") return VALUE_WRITE.test(String(params.expression ?? "")) ? "page" : null;
-  if (method === "Runtime.callFunctionOn") return VALUE_WRITE.test(String(params.functionDeclaration ?? "")) ? "page" : null;
-  return null;
+  return SCRIPT_METHODS.includes(method) ? "page" : null;
 }
 
 function actsOnPage(command, method) {
   if (command.op === "eval") return true;
   if (command.op !== "cdp") return false;
-  return method.startsWith("Input.") || ACTING_METHODS.includes(method) || ACTING_DOM_METHOD.test(method);
+  return method.startsWith("Input.") || SCRIPT_METHODS.includes(method) || ACTING_DOM_METHOD.test(method);
 }
 
 // The clipboard stays the person's: no key command or shortcut that copies, cuts or pastes (Ctrl or Meta with C, X, V
@@ -115,7 +112,7 @@ const CLIPBOARD_COMMANDS = Object.freeze(["copy", "cut", "paste", "pasteandmatch
 const CLIPBOARD_KEYS = Object.freeze({ c: 67, x: 88, v: 86, insert: 45 });
 const CLIPBOARD_KEY_NAMES = Object.freeze(["copy", "cut", "paste"]);
 const MODIFIER = Object.freeze({ ctrl: 2, meta: 4, shift: 8 });
-const CLIPBOARD_REFUSAL = "The AI never reaches the person's clipboard: copy, cut and paste, by key or by middle button, are refused.";
+const CLIPBOARD_REFUSAL = "Copy, cut and paste, by key or by middle button, are refused: the AI's commands never act as the person's own gesture on the clipboard.";
 
 function touchesClipboard(method, params) {
   if (method === "Input.dispatchMouseEvent" || method === "Input.emulateTouchFromMouseEvent") {
@@ -139,11 +136,14 @@ function without(params, names) {
 }
 
 // The parameters a CDP method keeps of what the AI sends. A reload runs no script on the page it loads, and a script
-// runs only in the page's main world: a context id would reach another world of the page, such as the probes' own.
+// runs only in the page's main world: a context id would reach another world of the page, such as the probes' own. A
+// script never runs as a user gesture (which would let it write the person's clipboard) nor with DevTools' command line
+// API (whose copy() reaches the clipboard too).
+const SCRIPT_PARAMS_DROPPED = Object.freeze(["userGesture", "includeCommandLineAPI"]);
 const CDP_PARAMS = Object.freeze({
   "Page.reload": (params) => ({ ignoreCache: params.ignoreCache === true }),
-  "Runtime.evaluate": (params) => without(params, ["contextId", "uniqueContextId"]),
-  "Runtime.callFunctionOn": (params) => without(params, ["executionContextId", "uniqueContextId"]),
+  "Runtime.evaluate": (params) => without(params, ["contextId", "uniqueContextId", ...SCRIPT_PARAMS_DROPPED]),
+  "Runtime.callFunctionOn": (params) => without(params, ["executionContextId", "uniqueContextId", ...SCRIPT_PARAMS_DROPPED]),
   "Runtime.compileScript": (params) => without(params, ["executionContextId"]),
   "Runtime.runScript": (params) => without(params, ["executionContextId"]),
   "DOM.resolveNode": (params) => without(params, ["executionContextId"])

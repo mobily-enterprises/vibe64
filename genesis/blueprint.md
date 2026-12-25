@@ -270,6 +270,10 @@ a small script and no AI, or as a short AI task in that person's session when
 gathering the data needs judgement. A failed refresh keeps the last good
 version, three in a row pause it, and the Pages list shows each page's schedule
 and state, with Refresh now, Pause, Resume, Cancel and the log of its last runs;
+Refresh now runs as the person who presses it, and Resume makes the refresh
+the resumer's. When someone else changes a page an AI refresh keeps up to date,
+that refresh pauses, naming who changed it, so no one's AI and access act on
+another person's change until someone resumes it;
 archiving a page stops its refreshes. The AI offers a page in one line when a
 result reads better as one, makes it without asking when the person says it is
 for others or for later, and updates an existing page instead of making a
@@ -294,7 +298,8 @@ person's place or unsaved edits. People can download individual files and keep
 personal project-wide stars, reachable from chat and the file browser in any session.
 Code explanations use the person's Explain & check model and show which AI
 answered. A team member's explanations use the team setup, even when the main
-conversation uses the owner's personal account.
+conversation uses the owner's personal account. An explanation answers only the
+person who started it: another person cannot follow it up, stop or delete it.
 Changing the effective AI connection or user requires a new explanation before
 follow-ups can continue. Stop and Close remain available without AI access.
 Opening a binary or oversized file from chat or Files keeps its filename visible
@@ -305,6 +310,10 @@ size, and Download, Move or copy and Delete beside them. Arrow keys step through
 the folder's images and Esc returns to the folder. SVG is always shown as an
 image, never as live markup; in Repo it opens as its image with its source one
 click away. An image that cannot load offers Try again.
+Markdown files open formatted, with their source one switch away. Since an AI
+writes them and a picture can name any web address, the formatted view loads
+no picture: a picture of one of the project's files shows as a link that opens
+it, and any other as its description.
 The file browser keeps starred filenames on one line and starts larger lists
 collapsed.
 Open file and Find in files use indexes for each project working session,
@@ -2068,7 +2077,8 @@ fixes. As it starts, the AI tells the person at once which files it will read
 and which it leaves out and why (links, deleted, generated or vendored files,
 lockfiles, binaries, empty files, and what the pass itself leaves out, such as
 Review leaving tests to the Test pass), and starts without waiting; the person
-can add a file or have one left out at any time, and the AI does it for them.
+can add a file at any time, and the AI does it for them. What a pass leaves
+out by those rules needs nobody, so a pass never stalls on them.
 A first run lists every file of the app; a next run lists only what changed
 since the pass was last recorded, at the changed lines, and drops deleted
 files. A file is ticked only when Vibe64 saw an agent of the session, the main
@@ -2076,9 +2086,13 @@ one or any helper, receive it whole since the pass started, in Claude Code and
 Codex alike; searches, head and tail and output cut short never count, and the
 AI's word never ticks one. A tick is never undone during the pass: its own
 fixes never send a file back to be read. The pass's plan completes only when
-nothing on its ledger is unread, and Genesis then records the pass. A file
-the person wants out is left out on the ledger at their word, which the AI
-records as the person's; no question or answer of theirs is read for it.
+nothing on its ledger is unread or waiting, and Genesis then records the pass.
+Any other file left out, whether the AI leaves it out on its own or says the
+person asked, is recorded as the AI's and waits for the person: the chat's
+Passes shows it with the AI's reason (a dot on its button while any wait), and
+only the person's own Leave out or Add there settles it. No AI, Colleague,
+automation or other session can, and no question or answer of theirs is read
+for it.
 
 That proof is read coverage, which Vibe64 offers on its own: for any of a
 session's files and globs, which its agents received in full, partly or not at
@@ -2356,6 +2370,14 @@ Stop speaking stops audio; Stop agent work stops the target's work. Installed ma
 and female voices can be selected through the Voice settings cog for future spoken
 replies without changing the
 reasoning model. Access loss or leaving the application releases the microphone.
+
+Another AI agent can drive Vibe64 with the person's access, through a sign-in
+the person approves or a personal access token they create on Connected agents,
+and each person lists and revokes only their own. A token ends once it goes 90
+days unused, each use moving that date, unless it was created never to expire;
+tokens made before this rule count their 90 days from the day the editor first
+ran with it. A person who stops being a member of a workspace loses every agent
+and token at once, and coming back restores none.
 
 ## Integrations
 
@@ -2690,7 +2712,8 @@ and an isolated draft-lesson store a host can use.
 
 Teaching authors validate local topic content and produce reproducible lesson
 bundles through the Vibe64 command; draft lessons stay labelled as drafts.
-Official catalogue courses are installed and updated from Courses; other content
+Official catalogue courses are installed and updated from Courses, by the
+workspace owner alone; everyone else browses the catalogue. Other content
 is installed by the operator from an exact pinned local source. A started lesson
 keeps the exact content it was started with. A learner who starts another
 release keeps passes for an unchanged lesson, even when other lessons or their

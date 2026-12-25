@@ -90,7 +90,22 @@ import planReviewOnly from "./stateUpgrades/20261205-plan-review-only.js";
 import requestsNeverWait from "./stateUpgrades/20261211-requests-never-wait.js";
 import planOnFlag from "./stateUpgrades/20261215-plan-on-flag.js";
 import passLedgers from "./stateUpgrades/20261224-pass-ledgers.js";
-import { inTrustedRecordsFormerPlace } from "./trustedSessionRecords.js";
+import sessionRenewalRecords from "./stateUpgrades/20261224-session-renewal-records.js";
+import sessionRepositoryRecords from "./stateUpgrades/20261224-session-repository-records.js";
+import helperOwners from "./stateUpgrades/20261224-helper-owners.js";
+import sessionRepositoryAuthority from "./stateUpgrades/20261224-session-repository-authority.js";
+import repositoryWorkflowPrivate from "./stateUpgrades/20261224-repository-workflow-private.js";
+import plannedRestartsPrivate from "./stateUpgrades/20261224-planned-restarts-private.js";
+import learnerRecordsPrivate from "./stateUpgrades/20261224-learner-records-private.js";
+import assistantSettingsPrivate from "./stateUpgrades/20261224-assistant-settings-private.js";
+import sessionCreators from "./stateUpgrades/20261224-session-creators.js";
+import projectRecordsPrivate from "./stateUpgrades/20261224-project-records-private.js";
+import crashRecordsPrivate from "./stateUpgrades/20261224-crash-records-private.js";
+import personalProfilePrivate from "./stateUpgrades/20261224-personal-profile-private.js";
+import promptHintsPrivate from "./stateUpgrades/20261224-prompt-hints-private.js";
+import helperOwnersOtherKinds from "./stateUpgrades/20261225-helper-owners-other-kinds.js";
+import passLedgersPrivate from "./stateUpgrades/20261225-pass-ledgers-private.js";
+import { inTrustedRecordsFormerPlace, inTrustedRecordsPlacesBefore, LATER_RECORD_MOVES } from "./trustedSessionRecords.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 const upgrades = [
@@ -166,7 +181,22 @@ const upgrades = [
   planReviewOnly,
   requestsNeverWait,
   planOnFlag,
-  passLedgers
+  passLedgers,
+  sessionRenewalRecords,
+  sessionRepositoryRecords,
+  helperOwners,
+  sessionRepositoryAuthority,
+  repositoryWorkflowPrivate,
+  plannedRestartsPrivate,
+  learnerRecordsPrivate,
+  assistantSettingsPrivate,
+  sessionCreators,
+  projectRecordsPrivate,
+  crashRecordsPrivate,
+  personalProfilePrivate,
+  promptHintsPrivate,
+  helperOwnersOtherKinds,
+  passLedgersPrivate
 ];
 
 /** A valid ISO time, as the ledger records one. */
@@ -386,9 +416,14 @@ async function runStateUpgrades({
       !ledger.applied.some(entry => entry.id === privateSecretStores.id) ? formerUpgradeBackupsRoot(systemRoot) : backupsRoot;
     // An upgrade before the session trusted records' move finds them in each session's own folder, where its time kept
     // them (trustedSessionRecords.js), as the session store keeps them while it runs.
+    // So does one before a later move of trusted records find that move's records where its time kept them.
     const recordsMovedAt = upgrades.indexOf(trustedSessionRecords);
-    const inItsTime = (upgrade, operation) => upgrades.indexOf(upgrade) < recordsMovedAt
-      ? inTrustedRecordsFormerPlace(operation) : operation();
+    const laterMovesAfter = upgrade => LATER_RECORD_MOVES
+      .filter(move => upgrades.findIndex(candidate => candidate.id === move.id) > upgrades.indexOf(upgrade)).map(move => move.id);
+    const inItsTime = (upgrade, operation) => {
+      const inLaterPlaces = () => inTrustedRecordsPlacesBefore(laterMovesAfter(upgrade), operation);
+      return upgrades.indexOf(upgrade) < recordsMovedAt ? inTrustedRecordsFormerPlace(inLaterPlaces) : inLaterPlaces();
+    };
     const run = (upgrade, write, backupSuffix = "") => inItsTime(upgrade, () => upgrade.run({
       ...operations,
       systemRoot,

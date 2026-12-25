@@ -100,7 +100,19 @@ mobilynet, Google Cloud and AWS.
   its provider, under the provider's own name for them (mobilynet's and AWS's
   tags, Google's labels), so a lost record is made again from them.
 - Guarantees: the engine acts only on things its record holds or that carry its
-  labels; a Deploy never deletes or makes again a thing that holds data; a
+  labels. A Google Cloud project may hold things Vibe64 didn't make and other
+  deployments' things, so `createGoogleAdapter()` takes the record's
+  deployment (`{ id, app, environment }`, as AWS's adapter does): made without
+  one it only reads (the offer and the inventory), and every change (making,
+  resizing, linking, unlinking or deleting a resource, a domain, an upload, a
+  release, a service's making, settings, change or deletion, and Production's
+  secrets) refuses ("This Google Cloud adapter reads only: …"); made with one,
+  deleting, resizing or changing a resource or service checks its labels first
+  (`isOwn` in `adapters/google/resources.js`) and leaves one labelled as no
+  deployment's or another's as it is ("… isn't labelled as this deployment's, so
+  Vibe64 leaves it alone.", `google_not_ours`), and nothing is made labelled as
+  another deployment's. `createRecordStore()` keeps each project's record one
+  folder below its root and refuses a project named `.` or `..`; a Deploy never deletes or makes again a thing that holds data; a
   provider's refusal fails the step with the provider's reason, written
   "<step> failed: <reason>", and what may answer later is asked again. A
   mobilynet refusal's reason names each attribute it refused and why, from its
@@ -1643,13 +1655,33 @@ credential is a token, or a source whose `token()` gives the token now and
   resources while it rolls (their credentials are in its settings already).
 - **Reaches.** A firewall rule opens the reached machines' port to the
   reaching service: to its machines' tag, or, from Cloud Run, to the range of
-  the region's subnet Cloud Run's Direct VPC egress leaves from, as that
-  traffic carries no tag an ingress rule matches, so such a rule lets every
-  Cloud Run service of the region in. Each region's two subnets (the
-  machines', Cloud Run's egress) take the first /20s of `10.64.0.0/12` that no
-  subnet of the project's one network, in any region, nor its private services
-  range holds, as Google refuses overlapping ranges on one network. An internal Cloud Run service takes no rule: its internal ingress
-  admits the whole network.
+  its deployment's own subnet that Cloud Run's Direct VPC egress leaves from,
+  as that traffic carries no tag an ingress rule matches. Each deployment's
+  Cloud Run services leave from a subnet of that deployment's own in the
+  region (`vibe64-<region>-run-<digest of its deployment id>`, a /23, room for
+  some 250 instances, kept with the network once made), so a rule lets in the
+  reaching deployment's Cloud Run services and never another deployment's, nor
+  anything else in the region. Each region's machines' subnet takes the first
+  /20 of `10.64.0.0/12`, and each deployment's egress subnet the first /23,
+  that no subnet of the project's one network, in any region, nor its private
+  services range holds, as Google refuses overlapping ranges on one network.
+  An internal Cloud Run service takes no rule; its invoker IAM is on, so Cloud
+  Run checks the identity of every call, and only the accounts of the services
+  whose Reaches name it hold its invoker role (`roles/run.invoker` on that
+  service): given when the reaching service or the reached one is made, or the
+  Reaches is added, and taken back when the Reaches goes or the reaching
+  service is deleted. No other Cloud Run service or machine of the project's
+  network, another deployment's included, calls it. A service reaching it
+  sends its own account's identity token for the reached address (the
+  `Authorization: Bearer` header, the token from the metadata server's
+  `identity?audience=<that address>`): an app that calls an internal Cloud Run
+  service without one is refused `403`. A public Cloud Run service keeps
+  invoker IAM off, as the load balancer's visitors carry no Google identity.
+  Before 24 Dec 2026 (security pass, findings 051-3 and 061-2) every Cloud Run
+  service of a region left from one shared subnet, so a Reaches rule from Cloud
+  Run let them all in, and an internal Cloud Run service took unauthenticated
+  calls from anything on the project's network; no production caller had
+  used the adapter yet.
 - **Resources.** `postgresql` and `mysql` are Cloud SQL (PostgreSQL 16, MySQL
   8.4, Enterprise edition) on a private address of the shared network, with
   backups and deletion protection; Google Cloud runs no MariaDB, so the Plan

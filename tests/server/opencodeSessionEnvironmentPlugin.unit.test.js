@@ -429,3 +429,46 @@ test("a helper conversation's history finds its account once per transform, howe
   assert.equal(await lookupsFor(1), 2, "one read for each parent up the chain");
   assert.equal(await lookupsFor(50), 2, "a longer history asks for nothing more");
 });
+
+// 24 Dec 2026 (security pass): every session's turns share one OpenCode server, and its shell.env picked the
+// environment by the shell's directory alone, so a command session A ran in session B's directory started with B's
+// session control and command environment. A shell now gets its own conversation's environment, and only in that
+// conversation's directory.
+test("a shell started in another session's directory gets neither session's environment", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-opencode-shell-env-"));
+  const registryPath = path.join(root, "sessions.json");
+  const previous = process.env.VIBE64_OPENCODE_SESSION_ENV_REGISTRY;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.VIBE64_OPENCODE_SESSION_ENV_REGISTRY;
+    else process.env.VIBE64_OPENCODE_SESSION_ENV_REGISTRY = previous;
+    await rm(root, { recursive: true, force: true });
+  });
+  const sourceA = path.join(root, "a", "source");
+  const sourceB = path.join(root, "b", "source");
+  await writeFile(registryPath, JSON.stringify({ sessions: [
+    { upstreamSessionId: "session-a", workdir: sourceA, env: { VIBE64_SESSION_RENAME_CONTROL: "control-a", ONLY_A: "a" } },
+    { upstreamSessionId: "session-b", workdir: sourceB, env: { VIBE64_SESSION_RENAME_CONTROL: "control-b", ONLY_B: "b" } }
+  ] }));
+  process.env.VIBE64_OPENCODE_SESSION_ENV_REGISTRY = registryPath;
+  const plugin = await Vibe64SessionEnvironment({ client: { session: {
+    async get({ path: { id } }) { return { data: { id, parentID: id === "helper-a" ? "session-a" : undefined } }; }
+  } } });
+  const shellEnv = async (input) => {
+    const output = { env: {} };
+    await plugin["shell.env"](input, output);
+    return output.env;
+  };
+
+  const own = await shellEnv({ sessionID: "session-a", cwd: path.join(sourceA, "src") });
+  assert.equal(own.VIBE64_SESSION_RENAME_CONTROL, "control-a");
+  assert.equal(own.ONLY_A, "a");
+  assert.equal((await shellEnv({ sessionID: "helper-a", cwd: sourceA })).ONLY_A, "a", "a helper shares its parent's");
+
+  for (const input of [
+    { sessionID: "session-a", cwd: sourceB },
+    { sessionID: "helper-a", cwd: path.join(sourceB, "src") },
+    { sessionID: "unregistered", cwd: sourceB }
+  ]) {
+    assert.deepEqual(await shellEnv(input), {}, `${input.sessionID} in ${input.cwd} gets no environment`);
+  }
+});

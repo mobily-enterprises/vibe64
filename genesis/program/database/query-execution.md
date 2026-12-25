@@ -216,8 +216,14 @@ quote. On PostgreSQL and MySQL the count need not be perfect: the server
 refuses what it misses. On SQLite it is the only refusal: a text it misread as
 one statement would run only its first statement and report success, the rest
 dropped.
-Read-only execution uses the reader endpoint and a read-only transaction;
-manual write execution requires the unlock and confirmation checks. Which one
+Read-only execution uses the reader endpoint and a read-only transaction, and
+`executeDatabaseQuery` itself refuses a statement that may write
+(`statementWrites`, `vibe64_database_read_only_statement_writes`) before it
+takes a connection, so every read-only caller, the copilot's read-query tool
+included, gets the refusal Run gives: on MySQL and MariaDB a statement that
+commits implicitly (`DROP`, `TRUNCATE`, `ALTER`) ends the read-only
+transaction before it runs, and `SELECT … INTO OUTFILE` is not refused by
+one. Manual write execution requires the unlock and confirmation checks. Which one
 a statement takes, the read/write classification (`statementWrites` in
 `shared/sqlStatement.js`), asks when in doubt: a statement reads only when its
 text holds nothing whose meaning depends on the server or its settings
@@ -349,7 +355,16 @@ Explain & check availability.
 
 SQLite uses an explicitly declared persistent filename. Managed resources provide
 an absolute filename; standalone projects may resolve a relative filename from
-their source root. Reader and writer connections target the same file, with
+their source root. A filename the session chose (its Env's) is held to the
+session's source: `applicationDatabaseToolEnvironment`
+(`vibe64-project`'s `resourceEnvironment.js`) sets `roots: [sourceRoot]` on
+the read and the write endpoint alike, `normalizedConnectionEndpoint`
+(`connection.js`) accepts only absolute roots and the same ones on both, and the
+worker (`sqliteWorker.js`) refuses a path or real path outside them ("SQLite
+database must be a file inside the session.", `SQLITE_OUTSIDE_ROOTS`), so
+neither an absolute path, `..` nor a folder linked out of the source opens a
+file elsewhere; it opens the real path. Host-provided endpoints carry no roots.
+Every file opened is an existing regular file, never a symbolic link. Reader and writer connections target the same file, with
 native read-only mode and a SQLite authorizer enforcing reader access. Both modes
 reject attached databases and extension loading. Schema inspection reads tables,
 views, columns, usable keys, indexes and foreign keys into the common browser and

@@ -22,9 +22,27 @@ const REVIEW_ONLY_ID = "20261205-plan-review-only";
 const NEVER_WAIT_ID = "20261211-requests-never-wait";
 const PLAN_ON_FLAG_ID = "20261215-plan-on-flag";
 const PASS_LEDGERS_ID = "20261224-pass-ledgers";
+const SESSION_RENEWAL_RECORDS_ID = "20261224-session-renewal-records";
+const SESSION_REPOSITORY_RECORDS_ID = "20261224-session-repository-records";
+const HELPER_OWNERS_ID = "20261224-helper-owners";
+const SESSION_REPOSITORY_AUTHORITY_ID = "20261224-session-repository-authority";
+const REPOSITORY_WORKFLOW_PRIVATE_ID = "20261224-repository-workflow-private";
+const PLANNED_RESTARTS_PRIVATE_ID = "20261224-planned-restarts-private";
+const LEARNER_RECORDS_PRIVATE_ID = "20261224-learner-records-private";
+const ASSISTANT_SETTINGS_PRIVATE_ID = "20261224-assistant-settings-private";
+const SESSION_CREATORS_ID = "20261224-session-creators";
+const PROJECT_RECORDS_PRIVATE_ID = "20261224-project-records-private";
+const CRASH_RECORDS_PRIVATE_ID = "20261224-crash-records-private";
+const PERSONAL_PROFILE_PRIVATE_ID = "20261224-personal-profile-private";
+const PROMPT_HINTS_PRIVATE_ID = "20261224-prompt-hints-private";
+const HELPER_OWNERS_OTHER_KINDS_ID = "20261225-helper-owners-other-kinds";
+const PASS_LEDGERS_PRIVATE_ID = "20261225-pass-ledgers-private";
 // The registry from the revisions upgrade on begins with these, in this order; an upgrade added after them is part of
 // each test's tail (read from the registry) and needs no edit here, only a stub below if its owner must not run.
-const KNOWN_TAIL = [REVISIONS_ID, MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID, PUBLISHING_ID, RECORDS_ID, REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID];
+const KNOWN_TAIL = [REVISIONS_ID, MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID, PUBLISHING_ID, RECORDS_ID, REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID,
+  SESSION_RENEWAL_RECORDS_ID, SESSION_REPOSITORY_RECORDS_ID, HELPER_OWNERS_ID, SESSION_REPOSITORY_AUTHORITY_ID, REPOSITORY_WORKFLOW_PRIVATE_ID,
+  PLANNED_RESTARTS_PRIVATE_ID, LEARNER_RECORDS_PRIVATE_ID, ASSISTANT_SETTINGS_PRIVATE_ID, SESSION_CREATORS_ID, PROJECT_RECORDS_PRIVATE_ID,
+  CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID];
 // The sessions' given values' move and the plans' Review-only step have their owners run against real session records
 // in sessionSecretsUpgrade.unit.test.js and planReviewOnlyUpgrade.unit.test.js.
 const runUpgrades = options => stateUpgrades.runStateUpgrades({ moveSessionSecretValues: async () => {},

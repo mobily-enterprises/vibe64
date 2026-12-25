@@ -409,15 +409,15 @@ test("workflow and database policy tools share canonical actions, preserve block
     assert.equal(changed.result.developmentDatabase.scope, "session");
     assert.equal(changed.result.developmentDatabase.canChange, true);
     assert.equal(JSON.stringify(changed).includes("private"), false);
-    // The database choice is an ordinary project setting: a member saves it as the owner does, while the
-    // pull-request requirement stays the owner's.
+    // The database choice is every session's database: like the pull-request requirement, only the owner
+    // changes it, and a member's save never reaches the service.
     state.actor = { username: "member", role: "member" };
+    const callsBefore = calls.length;
     assert.equal((await execute("repository.workflow.save", { requirePullRequest: false })).ok, false);
     const memberSaved = await execute("development-database.scope.save", { scope: "project", allowSharedDatabaseSessions: true });
-    assert.equal(memberSaved.ok, true, JSON.stringify(memberSaved));
-    assert.equal(memberSaved.result.developmentDatabase.scope, "project");
-    assert.equal(memberSaved.result.developmentDatabase.allowSharedDatabaseSessions, true);
-    assert.equal(calls.at(-1).input.vibe64User, state.actor);
+    assert.equal(memberSaved.ok, false, JSON.stringify(memberSaved));
+    assert.equal(calls.length, callsBefore, "the member's save reached no service");
+    assert.equal(state.developmentDatabase.scope, "session");
     state.actor = { username: "owner", role: "owner" };
     // API and automation callers invoke one owner, with the same trusted project context.
     const api = await actions.execute({ actionId: "vibe64.project.development-database.scope.save",

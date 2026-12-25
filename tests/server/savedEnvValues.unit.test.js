@@ -144,6 +144,25 @@ test("secret linked values stay out of the resource configuration fingerprint va
   });
 });
 
+// A failed preview identity command's message hid the development Env's values only by their names, so STRIPE_SK
+// marked secret was printed; the Env's secret keys are what the person and the host marked, names only as the default.
+test("the Env's secret keys are those marked secret, typed or linked, whatever their names", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const service = project(targetRoot, { inspectEnvironment: declaration(), savedEnvValues: testVault([
+      { key: "PAYMENTS_KEY", value: "sk_test_linked", secret: true },
+      { key: "PUBLIC_TOKEN", value: "pk_public", secret: false }
+    ]) });
+    const saved = await service.saveEnvUserValues({ environment: "dev", values: {
+      APP_URL: { value: "http://127.0.0.1:4100" },
+      DB_PASSWORD: { value: "typed-password" },
+      STRIPE_SK: { secret: true, value: "sk_live_typed" }
+    } });
+    assert.equal(saved.ok, true, JSON.stringify(saved));
+
+    assert.deepEqual((await service.projectEnvironmentSecretKeys({})).sort(), ["DB_PASSWORD", "PAYMENTS_KEY", "STRIPE_SK"]);
+  });
+});
+
 test("a managed resource binding wins over a linked value of the same name", async () => {
   await withTemporaryRoot(async (targetRoot) => {
     const sessionId = "saved-collision";

@@ -60,9 +60,10 @@ const REGISTRY_CHECKS = Object.freeze([releaseTagsFree, verificationPassed, cred
 const VIBE64_REGISTRY_PREFLIGHT_CHECKS = Object.freeze([...VIBE64_PREFLIGHT_CHECKS, ...REGISTRY_CHECKS]);
 
 /**
- * targets: the plan's targets with their settings; obtainCredential as for Stage 2.
+ * targets: the plan's targets with their settings; obtainCredential as for Stage 2. addressPolicy is the outbound
+ * address policy each destination holds its sign-in check's requests to (a host passes "public").
  */
-async function gatherCredentialFacts({ targets = [], obtainCredential, tempRoot, toolchains = {} } = {}) {
+async function gatherCredentialFacts({ targets = [], obtainCredential, tempRoot, toolchains = {}, addressPolicy } = {}) {
   const facts = {};
   for (const target of targets) {
     const destination = vibe64Destination(target.destination);
@@ -71,7 +72,7 @@ async function gatherCredentialFacts({ targets = [], obtainCredential, tempRoot,
         credentials: destination.credentials,
         obtainCredential,
         tempRoot
-      }, (credentials) => destination.verifyCredential({ target, credentials, tempRoot, toolchains }));
+      }, (credentials) => destination.verifyCredential({ target, credentials, tempRoot, toolchains, addressPolicy }));
     } catch (error) {
       facts[target.id] = { ok: false, message: error?.message || `${destination.label} sign-in could not be checked.` };
     }

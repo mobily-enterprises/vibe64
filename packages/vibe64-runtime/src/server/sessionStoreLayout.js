@@ -1,4 +1,5 @@
-import { lstat, open, readdir, readFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, readdir, readFile, readlink, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import {
@@ -26,19 +27,171 @@ import {
 } from "./sessionRecordRules.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
+import { readFileBeneath, rmBeneath, withFolderBeneath, writeFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
+import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { archiveLimitMs } from "@local/vibe64-execution/server/archiveProgress";
 
 // Where a session store keeps its files and the helpers that read them:
 // session and archive paths, directory listings, parsed-file caches, manifest
 // revisions, session ids from the clock, and archive commands.
 
-async function readTextIfExists(filePath) {
+/**
+ * How the editor opens a file of a session's own folder (its status, session.json, metadata, agent runs, background
+ * tasks, chats): that folder is the session's to write, its AI's and commands' included, so every file and folder below
+ * it is opened as itself, never through a link left in its place or a folder's (filesBeneath, links: "none"). A link
+ * there is refused, so the editor, which can read and write what the session cannot, never reads, writes, truncates or
+ * removes what it leads to. The session's folder itself is the editor's, in the folder of active sessions.
+ */
+const SESSION_FOLDER_FILES = Object.freeze({ links: "none", area: "the session's folder" });
+
+/** filePath's place below sessionRoot ("a/b"), or "" for one that is not below it (the editor's private state). */
+function sessionFolderPath(sessionRoot, filePath) {
+  if (!sessionRoot || !filePath) return "";
+  const relative = path.relative(path.resolve(sessionRoot), path.resolve(filePath));
+  if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return "";
+  return relative.split(path.sep).join("/");
+}
+
+/** The refusal of a file a session left as a link, naming the file and never what it leads to. */
+function sessionFileLinkError(filePath) {
+  const name = path.basename(String(filePath || ""));
+  return vibe64Error(
+    `“${name}” is a link, and Vibe64 does not follow links in the session's folder.`,
+    "vibe64_path_link",
+    { status: 403, details: { path: name }, params: { path: name, area: SESSION_FOLDER_FILES.area } }
+  );
+}
+
+/**
+ * A file's text, "" when there is none. One below `sessionRoot` (the session's folder, when given) is read as
+ * SESSION_FOLDER_FILES says; any other is read only when its own name is no link.
+ * @param {string} filePath
+ * @param {string} [sessionRoot]
+ */
+async function readTextIfExists(filePath, sessionRoot = "") {
+  const below = sessionFolderPath(sessionRoot, filePath);
   try {
-    return await readFile(filePath, "utf8");
+    if (below) return await readFileBeneath(sessionRoot, below, { ...SESSION_FOLDER_FILES, encoding: "utf8" });
+    return await readFile(filePath, { encoding: "utf8", flag: constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK });
   } catch (error) {
     if (isMissingPathError(error)) {
       return "";
     }
+    if (error?.code === "ELOOP") throw sessionFileLinkError(filePath);
+    throw error;
+  }
+}
+
+/**
+ * Opens a file of the session's folder with `flags` (fs.constants), as SESSION_FOLDER_FILES says: through its folder
+ * held open, never through a link in a folder's place or its own (O_NOFOLLOW), and only a regular file. `mode` is the
+ * mode a file the flags create gets. The caller closes the handle.
+ * @param {string} sessionRoot
+ * @param {string} filePath below sessionRoot
+ * @param {number} flags
+ * @param {number} [mode]
+ * @returns {Promise<import("node:fs/promises").FileHandle>}
+ */
+async function openSessionFile(sessionRoot, filePath, flags, mode = 0o666) {
+  const below = sessionFolderPath(sessionRoot, filePath);
+  if (!below) throw new TypeError(`A session file is opened below the session's folder: ${filePath}`);
+  const parent = path.posix.dirname(below);
+  const handle = await withFolderBeneath(sessionRoot, parent === "." ? "" : parent, ({ at }) => (
+    open(at(path.posix.basename(below)), flags | constants.O_NOFOLLOW | constants.O_NONBLOCK, mode)
+  ), SESSION_FOLDER_FILES).catch((error) => {
+    throw error?.code === "ELOOP" ? sessionFileLinkError(filePath) : error;
+  });
+  try {
+    if (!(await handle.stat()).isFile()) {
+      throw Object.assign(new Error(`EISDIR: not a regular file, '${path.basename(filePath)}'`), { code: "EISDIR" });
+    }
+    return handle;
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
+
+// How often a file replaced by a writer's rename between its opening and its check is opened again.
+const REPLACED_RETRIES = 3;
+
+/**
+ * Opens a file of the session's folder to read it, as SESSION_FOLDER_FILES says, in fewer steps than walking its
+ * folders, for the reads every message makes (a chat's current file and a history shard). On Linux the file is opened
+ * by its path without following its own name (O_NOFOLLOW), and is then proved to be the one at that place below the
+ * root: the place the kernel names for the open descriptor (/proc/self/fd) must be the root's, with the root's own
+ * name and no link on the way, followed by the file's relative path. A folder on the way that the session swapped for
+ * a link, even at the moment of the open, gives another place, and is refused. A file a writer replaced (renamed a new
+ * one over) after it was opened is named as deleted, and is opened again. Only a read is opened this way: opening
+ * read-only, never waiting, creates, truncates and writes nothing that a refusal would have to undo. Elsewhere it is
+ * openSessionFile. The caller closes the handle.
+ * @param {string} sessionRoot
+ * @param {string} filePath below sessionRoot
+ * @returns {Promise<import("node:fs/promises").FileHandle>}
+ */
+async function openSessionFileToRead(sessionRoot, filePath) {
+  const below = sessionFolderPath(sessionRoot, filePath);
+  if (!below) throw new TypeError(`A session file is opened below the session's folder: ${filePath}`);
+  if (process.platform !== "linux") return openSessionFile(sessionRoot, filePath, constants.O_RDONLY);
+  const root = path.resolve(sessionRoot);
+  const names = below.split("/");
+  for (let attempt = 0; attempt <= REPLACED_RETRIES; attempt += 1) {
+    const handle = await open(path.join(root, ...names), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+      .catch((error) => {
+        throw error?.code === "ELOOP" ? sessionFileLinkError(filePath) : error;
+      });
+    let replaced = false;
+    try {
+      // The root's own name is taken as itself (a root that is a link gives another place); the folders above it are
+      // the editor's, taken as named.
+      const [opened, above] = await Promise.all([readlink(`/proc/self/fd/${handle.fd}`), realpath(path.dirname(root))]);
+      if (opened === path.join(above, path.basename(root), ...names)) return handle;
+      replaced = opened.endsWith(" (deleted)");
+      if (!replaced) {
+        throw vibe64Error(
+          `“${below}” is or passes through a link, and Vibe64 does not follow links in ${SESSION_FOLDER_FILES.area}.`,
+          "vibe64_path_link",
+          { status: 403, details: { path: below }, params: { path: below, area: SESSION_FOLDER_FILES.area } }
+        );
+      }
+    } catch (error) {
+      await handle.close();
+      throw error;
+    }
+    await handle.close();
+  }
+  throw vibe64Error("The file changed while it was being opened. Try again.", "vibe64_path_changed", { status: 409 });
+}
+
+/**
+ * Writes a file whole and durably (Core's atomic writer: a new file renamed over its name, so a link there is
+ * replaced, never written through). One below `sessionRoot` is written through its folders held open, each made or
+ * opened as itself, as SESSION_FOLDER_FILES says; any other (the editor's private state) by its path. Resolves to the
+ * written file's stats (bigints).
+ * @param {string} sessionRoot
+ * @param {string} filePath
+ * @param {string | Uint8Array} content
+ * @param {{ directoryMode?: number, fileMode?: number, createDirectory?: boolean, durable?: boolean }} [options]
+ */
+async function writeSessionFile(sessionRoot, filePath, content, options = {}) {
+  const below = sessionFolderPath(sessionRoot, filePath);
+  if (!below) return writeFileAtomic(filePath, content, options);
+  return writeFileBeneath(sessionRoot, below, content, { ...options, ...SESSION_FOLDER_FILES });
+}
+
+/**
+ * Removes a file, none there being no error: one below `sessionRoot` through its folders held open, the file itself
+ * removed and never what a link there leads to.
+ * @param {string} sessionRoot
+ * @param {string} filePath
+ */
+async function removeSessionFile(sessionRoot, filePath) {
+  const below = sessionFolderPath(sessionRoot, filePath);
+  if (!below) return rm(filePath, { force: true });
+  try {
+    return await rmBeneath(sessionRoot, below, { ...SESSION_FOLDER_FILES, force: true });
+  } catch (error) {
+    if (isMissingPathError(error)) return undefined;
     throw error;
   }
 }
@@ -59,8 +212,13 @@ function createParsedFileCache(limit) {
     return value;
   }
 
-  async function read(filePath, parse) {
-    const handle = await open(filePath, "r");
+  /** The parsed file; one below `sessionRoot` (when given) is opened as SESSION_FOLDER_FILES says. */
+  async function read(filePath, parse, sessionRoot = "") {
+    const handle = sessionFolderPath(sessionRoot, filePath)
+      ? await openSessionFile(sessionRoot, filePath, constants.O_RDONLY)
+      : await open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((error) => {
+        throw error?.code === "ELOOP" ? sessionFileLinkError(filePath) : error;
+      });
     try {
       const identity = fileIdentity(await handle.stat({ bigint: true }));
       const cached = entries.get(filePath);
@@ -284,9 +442,12 @@ function resolveVibe64SessionPaths({
 
 /**
  * One metadata value of every active session, read without a store instance so
- * project lists never start a project runtime.
+ * project lists never start a project runtime. `known(sessionId)` answers the
+ * value its caller already read of one it knows never changes once written, else
+ * undefined: that session's file is not read again, while the list of sessions is
+ * read afresh.
  */
-async function readActiveSessionMetadataValues({ projectRuntimeRoot = "", name = "" } = {}) {
+async function readActiveSessionMetadataValues({ projectRuntimeRoot = "", name = "", known = () => undefined } = {}) {
   const { activeSessionsRoot } = resolveVibe64SessionPaths({ projectRuntimeRoot });
   const entries = await readdir(activeSessionsRoot, { withFileTypes: true }).catch((error) => {
     if (error?.code === "ENOENT") return [];
@@ -295,12 +456,17 @@ async function readActiveSessionMetadataValues({ projectRuntimeRoot = "", name =
   const values = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
+    const knownValue = known(entry.name);
+    if (knownValue !== undefined) {
+      values.push({ sessionId: entry.name, value: knownValue });
+      continue;
+    }
     const sessionPaths = sessionPathsFromRoot({
       sessionId: entry.name,
       sessionRoot: path.join(activeSessionsRoot, entry.name),
       stateRoot: path.resolve(projectRuntimeRoot)
     });
-    values.push({ sessionId: entry.name, value: await readTextIfExists(metadataFilePath(sessionPaths, name)) });
+    values.push({ sessionId: entry.name, value: await readTextIfExists(metadataFilePath(sessionPaths, name), sessionPaths.sessionRoot) });
   }
   return values;
 }
@@ -515,6 +681,8 @@ export {
   metadataIsPrivate,
   normalizeManifest,
   normalizeSessionLabel,
+  openSessionFile,
+  openSessionFileToRead,
   preparedRenewalArchivePath,
   preparedRenewalArchiveRoot,
   preparedRenewalMetadataPath,
@@ -522,6 +690,7 @@ export {
   readActiveSessionMetadataValues,
   readDirectoryEntries,
   readTextIfExists,
+  removeSessionFile,
   removeStaleSessionCreationStages,
   renewalArchivesRoot,
   resolveVibe64SessionPaths,
@@ -532,11 +701,15 @@ export {
   sessionArchiveRecordExists,
   sessionArchivePackingRoot,
   sessionCreatingRoot,
+  sessionFileLinkError,
+  sessionFolderPath,
+  SESSION_FOLDER_FILES,
   sessionPathsFromRoot,
   sessionRecordExists,
   sortedDirectoryNames,
   sortedFileNames,
   systemClock,
   toDate,
-  withRevisionMarker
+  withRevisionMarker,
+  writeSessionFile
 };

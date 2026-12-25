@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { after, before } from "node:test";
@@ -141,18 +141,100 @@ test("the code exchange checks the PKCE verifier and spends the code; refresh to
     refresh_token: issued.refresh_token }))).json();
   assert.match(refreshed.access_token, /^v64at_/u);
   assert.notEqual(refreshed.refresh_token, issued.refresh_token);
+  assert.equal(await mcpStatus(refreshed.access_token), 200);
+  // A spent refresh token presented again was stolen or replayed: it is refused and its grant ends, the newest
+  // access and refresh tokens with it (OAuth 2.1 refresh token rotation).
   const reused = await fetch(`${origin}/oauth/token`, form({ grant_type: "refresh_token", client_id: clientId, refresh_token: issued.refresh_token }));
   assert.equal((await reused.json()).error, "invalid_grant");
+  assert.equal(await mcpStatus(refreshed.access_token), 401);
+  const afterReuse = await fetch(`${origin}/oauth/token`, form({ grant_type: "refresh_token", client_id: clientId, refresh_token: refreshed.refresh_token }));
+  assert.equal((await afterReuse.json()).error, "invalid_grant");
 
+  const second = await (await tokens(clientId, await code(clientId))).json();
   const otherClient = (await (await register()).json()).client_id;
-  const stolen = await fetch(`${origin}/oauth/token`, form({ grant_type: "refresh_token", client_id: otherClient, refresh_token: refreshed.refresh_token }));
+  const stolen = await fetch(`${origin}/oauth/token`, form({ grant_type: "refresh_token", client_id: otherClient, refresh_token: second.refresh_token }));
   assert.equal(stolen.status, 400, "another client cannot use this client's refresh token");
 
   // Revocation ends the grant: its access and refresh tokens stop at once.
-  assert.equal((await fetch(`${origin}/oauth/revoke`, form({ token: refreshed.refresh_token, client_id: clientId }))).status, 200);
-  assert.equal(await mcpStatus(refreshed.access_token), 401);
-  const afterRevoke = await fetch(`${origin}/oauth/token`, form({ grant_type: "refresh_token", client_id: clientId, refresh_token: refreshed.refresh_token }));
+  assert.equal(await mcpStatus(second.access_token), 200);
+  assert.equal((await fetch(`${origin}/oauth/revoke`, form({ token: second.refresh_token, client_id: clientId }))).status, 200);
+  assert.equal(await mcpStatus(second.access_token), 401);
+  const afterRevoke = await fetch(`${origin}/oauth/token`, form({ grant_type: "refresh_token", client_id: clientId, refresh_token: second.refresh_token }));
   assert.equal((await afterRevoke.json()).error, "invalid_grant");
+});
+
+test("each address is limited on the unauthenticated OAuth paths, counted apart from every other address", async (t) => {
+  let clock = Date.parse("2026-12-05T10:00:00Z");
+  const store = createMcpAccessStore({ systemRoot: path.join(root, "limits"), now: () => clock });
+  const limitedApp = Fastify();
+  registerMcpOAuthRoutes(limitedApp, { store, endAccess: () => {}, handleMcp: async (_request, reply) => reply.send({}), now: () => clock });
+  t.after(async () => {
+    await limitedApp.close();
+    await store.close();
+  });
+  const send = (remoteAddress, request) => limitedApp.inject({ remoteAddress, ...request });
+  // Per address: 20 registrations and 60 authorizations in ten minutes, 60 token requests a minute.
+  const limits = { register: 20, authorize: 60, token: 60 };
+  const registration = { method: "POST", url: "/oauth/register", headers: { "content-type": "application/json" },
+    payload: JSON.stringify({ client_name: "Flood", redirect_uris: [REDIRECT] }) };
+  for (let index = 0; index < limits.register; index += 1) {
+    assert.equal((await send("203.0.113.7", registration)).statusCode, 201);
+  }
+  const refused = await send("203.0.113.7", registration);
+  assert.equal(refused.statusCode, 429);
+  assert.equal(refused.json().error, "too_many_requests");
+  assert.equal(refused.headers["retry-after"], "600");
+  const clientId = (await send("198.51.100.4", registration)).json().client_id;
+  assert.match(clientId, /^v64c_/u, "another address is counted apart");
+
+  const authorization = { method: "GET", url: `/oauth/authorize?${new URLSearchParams({ response_type: "code", client_id: clientId,
+    redirect_uri: REDIRECT, code_challenge: challenge(verifier()), code_challenge_method: "S256" })}` };
+  for (let index = 0; index < limits.authorize; index += 1) {
+    assert.equal((await send("203.0.113.7", authorization)).statusCode, 302);
+  }
+  assert.equal((await send("203.0.113.7", authorization)).statusCode, 429);
+  const exchange = { method: "POST", url: "/oauth/token", headers: { "content-type": "application/x-www-form-urlencoded" },
+    payload: new URLSearchParams({ grant_type: "refresh_token", client_id: clientId, refresh_token: "v64rt_guess" }).toString() };
+  for (let index = 0; index < limits.token; index += 1) {
+    assert.equal((await send("203.0.113.7", exchange)).statusCode, 400);
+  }
+  assert.equal((await send("203.0.113.7", exchange)).statusCode, 429);
+
+  clock += 10 * 60 * 1000;
+  assert.equal((await send("203.0.113.7", registration)).statusCode, 201, "the next window counts afresh");
+});
+
+test("a flood of registrations or sign-ins never pushes out a client or request a person may be answering", async (t) => {
+  let clock = Date.parse("2026-12-05T10:00:00Z");
+  const store = createMcpAccessStore({ systemRoot: path.join(root, "flood"), now: () => clock });
+  t.after(() => store.close());
+  const at = (ms) => new Date(clock - ms).toISOString();
+  // A full table: the person's client, registered an hour ago with its sign-in waiting; an hour-old one nobody signs
+  // in with; and 198 registered just now.
+  const clients = Array.from({ length: 200 }, (_, index) => ({ clientId: `v64c_seed-${index}`, clientName: `Seed ${index}`,
+    redirectUris: [REDIRECT], createdAt: at(index < 2 ? 60 * 60 * 1000 : 0) }));
+  await mkdir(path.dirname(store.file), { recursive: true, mode: 0o700 });
+  await writeFile(store.file, JSON.stringify({ version: 1, clients, grants: [], tokens: [] }), { mode: 0o600 });
+  const request = (clientId) => store.openRequest({ clientId, clientName: "Seed", redirectUri: REDIRECT, redirectUriNamed: true,
+    state: "", codeChallenge: challenge(verifier()), resource: "", issuer: origin });
+  await store.readClient("v64c_seed-0");
+  const waiting = request("v64c_seed-0");
+
+  await store.registerClient({ clientName: "Flood", redirectUris: [REDIRECT] });
+  assert.equal(await store.readClient("v64c_seed-1"), null, "the idle, hour-old client goes");
+  assert.ok(await store.readClient("v64c_seed-0"), "the client a person is signing in stays");
+  await assert.rejects(store.registerClient({ clientName: "Flood", redirectUris: [REDIRECT] }), { code: "too_many_clients" });
+  assert.ok(await store.readClient("v64c_seed-2"), "a client registered within a sign-in's time stays");
+
+  // One client keeps at most five waiting requests, its own oldest going first.
+  const own = Array.from({ length: 6 }, () => request("v64c_seed-2"));
+  assert.equal(store.readRequest(own[0]), null);
+  assert.ok(store.readRequest(own[5]));
+  // With the person's one and seed 2's five, 194 more fill the table of 200.
+  for (let index = 3; index < 41; index += 1) for (let count = 0; count < 5; count += 1) request(`v64c_seed-${index}`);
+  for (let count = 0; count < 4; count += 1) request("v64c_seed-41");
+  assert.throws(() => request("v64c_seed-42"), { code: "too_many_requests" });
+  assert.ok(store.readRequest(waiting), "the person's request is still waiting");
 });
 
 // 23 Dec 2026: authorize takes a client's one registered redirect when the request names none, but the code exchange

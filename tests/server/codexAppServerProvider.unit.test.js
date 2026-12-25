@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { access, chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { access, chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -961,6 +961,32 @@ test("codex provider fallback runtime base stays outside the target root when XD
     }),
     path.join(os.homedir(), ".cache", "vibe64", "agent-providers")
   );
+});
+
+test("codex provider runtime base falls back only to this account's own folder in the temporary folder, never one another account could make first", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "v64r-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  t.mock.method(os, "homedir", () => "");
+  const temporaryFolder = process.env.TMPDIR;
+  t.after(() => {
+    if (temporaryFolder === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = temporaryFolder;
+  });
+  const own = path.join(root, `vibe64-${process.getuid()}`);
+  const base = () => codexAppServerRuntimeBaseDir({ env: { XDG_RUNTIME_DIR: "" } });
+
+  // Another account made the name first, as a link to a folder of its choosing.
+  process.env.TMPDIR = root;
+  await mkdir(path.join(root, "elsewhere"));
+  await symlink(path.join(root, "elsewhere"), own);
+  assert.throws(base, { code: "vibe64_agent_runtime_dir_unsafe" }, "a link in its place is refused");
+  await rm(own);
+  assert.equal(base(), path.join(own, "agent-providers"));
+  assert.equal((await lstat(own)).mode & 0o777, 0o700, "made this account's alone");
+  assert.equal(base(), path.join(own, "agent-providers"), "and used again as it is");
+  await chmod(own, 0o777);
+  assert.equal(base(), path.join(own, "agent-providers"));
+  assert.equal((await lstat(own)).mode & 0o777, 0o700, "one of this account's that others could enter is made its alone");
 });
 
 test("codex provider reports Unix socket paths that are too long for the OS", async () => {

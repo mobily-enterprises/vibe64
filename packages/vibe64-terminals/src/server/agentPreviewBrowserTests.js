@@ -1,6 +1,5 @@
 import crypto from "node:crypto";
 import { chmod, mkdtemp } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import {
   browserTestNeedsCleanup,
@@ -15,7 +14,8 @@ import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { commandFailure } from "./commandFailure.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
-import { testRunKey } from "./agentPreviewCommandState.js";
+import { projectBrowserWorker, testRunKey } from "./agentPreviewCommandState.js";
+import { prepareSessionTempFolder } from "@local/vibe64-runtime/server/sessionTempFolder";
 
 // Why Preview still shows the test target after a run (outputTargetPreviewTests.js), in the run's own output.
 const PREVIEW_RESTORE_PENDING_NOTE = "\nVibe64 keeps the test target in Preview for your next run. The previous Preview " +
@@ -57,6 +57,14 @@ function createAgentPreviewBrowserTests({
   logger,
   readBrowserSuites
 }) {
+  /**
+   * The session source of the browser worker the command names, as the editor registered it for the project's session
+   * of the id (a session's id is unique only in its project); "" when none is.
+   */
+  function registeredSessionSource(sessionId, input, projectSlug) {
+    return normalizeText(projectBrowserWorker(state, sessionId, input.browserSocketPath, projectSlug)?.worktreePath);
+  }
+
   /** The session's browser test run, of the project named, the request's, or the session's registered one. */
   function sessionTestRun(sessionId, projectSlug = "") {
     return state.browserTestRuns.get(testRunKey(workerRegistry.sessionProjectSlug(sessionId, projectSlug), sessionId));
@@ -330,9 +338,12 @@ function createAgentPreviewBrowserTests({
     try {
       // A run with a target gets its own directory for its sign-in states, removed when the run ends however its
       // wrapper and suite ended. Its wrapper and the managed browser run as executions of their own: the session's
-      // group, which they share, reaches it.
+      // group, which they share, reaches it. It is in the session's own temporary folder, which only units of the
+      // sessions its person made see, never in the workspace's, where another person's units could list it.
       if (pending && (input.targetId || input.restorePreview === true)) {
-        pending.stateDirectory = await mkdtemp(path.join(os.tmpdir(), "vibe64-playwright-run-"));
+        const sessionTemp = await prepareSessionTempFolder(registeredSessionSource(sessionId, input, projectSlug));
+        if (!sessionTemp) throw new Error("this session's browser is not registered, or its folder is gone");
+        pending.stateDirectory = await mkdtemp(path.join(sessionTemp, "vibe64-playwright-run-"));
         await chmod(pending.stateDirectory, 0o770);
       }
     } catch (error) {

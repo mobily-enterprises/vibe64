@@ -7,6 +7,13 @@ import { createConversationRuntime, createConversationTranscript, createMemoryCo
 import { closeControllerHarness, controllerHarness } from "../fixtures/opencodeController.js";
 import { createSessionAgentManager } from "../../packages/vibe64-terminals/src/server/agent/sessionAgentManager.js";
 import { sessionAgentManagerDefaults } from "../fixtures/sessionAgentManagerDefaults.js";
+import path from "node:path";
+import os from "node:os";
+import { configureEditor } from "./editorOwnerContext.js";
+
+// Only named, never created. A caller with no person here is the standalone editor's one person (actsAsWorkspaceOwner),
+// as these tests mean it.
+configureEditor(path.join(os.tmpdir(), "vibe64-opencode-reasoning-summaries-editor"), { standalone: true });
 
 const reasoning = "I am examining the application source to understand how its session state is persisted.";
 const summary = "Examines session persistence.";

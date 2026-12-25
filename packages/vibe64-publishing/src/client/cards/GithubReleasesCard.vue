@@ -12,8 +12,8 @@ defineEmits(["remove", "change-account", "show-release"]);
       <div><dt>Repository</dt><dd>{{ target.settings?.repository }}</dd></div>
       <div v-if="target.latest?.proof?.tag"><dt>Release</dt><dd>{{ target.latest.proof.tag }}</dd></div>
     </template>
-    <template v-if="target.latest?.proof?.url" #actions>
-      <v-btn append-icon="$openInNew" :href="target.latest.proof.url" rel="noopener" rounded="pill" size="small" target="_blank" variant="tonal">
+    <template v-if="target.latest?.proof?.url" #actions="{ link }">
+      <v-btn v-if="link(target.latest.proof.url)" append-icon="$openInNew" :href="link(target.latest.proof.url)" rel="noopener" rounded="pill" size="small" target="_blank" variant="tonal">
         Open release
       </v-btn>
     </template>

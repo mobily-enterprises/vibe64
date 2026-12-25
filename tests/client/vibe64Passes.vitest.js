@@ -612,3 +612,37 @@ it("a suggestion left open counts its days on as they pass, without a new read",
     vi.useRealTimers();
   }
 });
+
+// Security pass, 24 Dec 2026 (the owner's decision 34): a file the running pass's AI left out on its own waits for the
+// person, and Passes is where they decide it: each with Leave out or Add, or all at once, sent as their own request to
+// the pass's ledger; the trigger shows a dot meanwhile. Nothing here is sent to the chat.
+it("the running pass's files the AI left out wait in Passes for the person's own Leave out or Add", async () => {
+  mocks.resource.data.value = { ...mocks.resource.data.value, ledger: {
+    pass: "security-pass",
+    counts: { read: 3, unread: 0, leftOut: 1, waiting: 2, total: 6 },
+    waiting: [{ path: "vendor/big.js", info: "vendored (the AI)" }, { path: "notes.md", info: "notes (the AI, at the person's word)" }]
+  } };
+  const { state, send } = passes();
+  const menu = mount(Vibe64PassesMenu, { passes: state });
+  expect(menu.waiting.map(({ path: file }) => file)).toEqual(["vendor/big.js", "notes.md"]);
+  expect(menu.waitingCount).toBe(2);
+  expect(menu.waitingTitle).toBe("Security pass: 2 files the AI left out wait for you");
+
+  await state.decideFiles(["vendor/big.js"], "leave-out");
+  expect(mocks.resource.save).toHaveBeenLastCalledWith({ pass: "security-pass", decision: "leave-out", files: ["vendor/big.js"] },
+    { path: "/api/sessions/session-1/passes/ledger", method: "POST" });
+  await state.decideFiles(["vendor/big.js", "notes.md"], "add");
+  expect(mocks.resource.save).toHaveBeenLastCalledWith({ pass: "security-pass", decision: "add", files: ["vendor/big.js", "notes.md"] },
+    { path: "/api/sessions/session-1/passes/ledger", method: "POST" });
+  expect(mocks.resource.reload).toHaveBeenCalledTimes(2);
+  expect(send).not.toHaveBeenCalled();
+
+  // A refusal is shown; with no pass running, nothing waits and nothing is sent.
+  mocks.resource.save.mockResolvedValueOnce({ ok: false, error: "That pass is not running in this session any more." });
+  expect(await state.decideFiles(["notes.md"], "leave-out")).toBe(false);
+  expect(state.error.value).toBe("That pass is not running in this session any more.");
+  mocks.resource.data.value = { ...mocks.resource.data.value, ledger: null };
+  expect([menu.waiting, menu.waitingCount]).toEqual([[], 0]);
+  expect(await state.decideFiles(["notes.md"], "leave-out")).toBe(false);
+  expect(mocks.resource.save).toHaveBeenCalledTimes(3);
+});

@@ -1,5 +1,6 @@
 import os from "node:os";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
+import { actsAsWorkspaceOwner } from "@local/vibe64-core/server/actionContext";
 import {
   CRASH_RECORDS_LIMIT,
   acknowledgeVibe64Crashes,
@@ -8,14 +9,8 @@ import {
 import { crashWaitsForAcknowledgement } from "@local/vibe64-core/shared/crashText";
 
 // The editor's view of its crash records (@local/vibe64-core/server/crashRecords): the banner's summary for every
-// person, the whole records and their acknowledgement only for those who can act on them. The workspace owner can,
-// and so can the person at their own computer (a request with no signed-in person is a local one: the route wrapper
-// admits no other).
-
-/** @param {any} user */
-function canActOnCrashes(user) {
-  return !user || user.role === "owner";
-}
+// person, the whole records and their acknowledgement only for the workspace owner (actsAsWorkspaceOwner: the person
+// at their own standalone editor too, never a caller with no person on a host with people).
 
 function ownerRequired() {
   return new AppError(403, "Only the workspace owner can see and acknowledge crashes.", { code: "vibe64_owner_required" });
@@ -58,7 +53,7 @@ function createCrashService({ systemRoot }) {
   async function summary({ vibe64User = null } = {}) {
     const { records, unacknowledged } = await readVibe64CrashRecords({ systemRoot });
     const latest = records.find(crashWaitsForAcknowledgement);
-    const full = canActOnCrashes(vibe64User);
+    const full = actsAsWorkspaceOwner(vibe64User);
     return {
       ok: true,
       canAcknowledge: full,
@@ -69,14 +64,14 @@ function createCrashService({ systemRoot }) {
 
   /** Every record, newest first, for the Crashes page. */
   async function list({ vibe64User = null } = {}) {
-    if (!canActOnCrashes(vibe64User)) throw ownerRequired();
+    if (!actsAsWorkspaceOwner(vibe64User)) throw ownerRequired();
     const { records, unacknowledged, removed } = await readVibe64CrashRecords({ systemRoot });
     return { ok: true, limit: CRASH_RECORDS_LIMIT, records, unacknowledged, removed };
   }
 
   /** Records who acknowledged the crashes up to the newest they were shown, and when. */
   async function acknowledge({ vibe64User = null, through } = {}) {
-    if (!canActOnCrashes(vibe64User)) throw ownerRequired();
+    if (!actsAsWorkspaceOwner(vibe64User)) throw ownerRequired();
     const { acknowledged } = await acknowledgeVibe64Crashes({ systemRoot, through, by: acknowledger(vibe64User) });
     return { ok: true, acknowledged };
   }
@@ -88,4 +83,4 @@ function createCrashService({ systemRoot }) {
   });
 }
 
-export { canActOnCrashes, createCrashService };
+export { createCrashService };

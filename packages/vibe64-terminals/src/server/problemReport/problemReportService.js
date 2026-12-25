@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { readVibe64CrashRecords } from "@local/vibe64-core/server/crashRecords";
 import { readEnvUserValues } from "@local/vibe64-core/server/envUserValues";
-import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
+import { currentProjectRequestContext, projectSessionKey } from "@local/vibe64-core/server/projectRequestContext";
 import {
   PROBLEM_REPORT_CHAT_KINDS,
   PROBLEM_REPORT_LIMITS,
@@ -42,6 +42,12 @@ const NOWHERE = "This computer has nowhere to send problems: tell the person wha
 const WORDS_REQUIRED = "Give the problem a title and say what is wrong, what you tried and what you need.";
 const NO_PERSON = "No person is on this session's request to raise it for: tell the person what is wrong and what you need.";
 const MODULE_DIRECTORY = path.dirname(fileURLToPath(import.meta.url));
+// How many problems an AI raises in RAISE_WINDOW_MS: each raise gathers a report and reaches the host at once, so a
+// session's AI in a loop would flood the host under the person's name. The same title and details again within the
+// window are the same problem, raised already.
+const RAISE_WINDOW_MS = 60 * 60 * 1000;
+const RAISES_PER_SESSION = 5;
+const RAISES_PER_PERSON = 10;
 
 function refusal(status, code, message) {
   return new AppError(status, message, { code });
@@ -80,6 +86,12 @@ function installedVersion(name) {
   }
   versions.set(name, version);
   return version;
+}
+
+/** Minutes, at least one, until `ms` from now. @param {number} ms */
+function minutesFrom(ms) {
+  const minutes = Math.max(1, Math.ceil(ms / 60_000));
+  return `${minutes} minute${minutes === 1 ? "" : "s"}`;
 }
 
 /** `value` as one line: its whitespace runs are one space. @param {unknown} value */
@@ -168,6 +180,13 @@ function createProblemReportService({
 }) {
   /** @type {Map<string, { person: string, bundle: any, secrets: string[], place: any, expiresAt: number }>} */
   const drafts = new Map();
+  /**
+   * The raises of the last RAISE_WINDOW_MS, oldest first, each with its session by project and session
+   * (projectSessionKey): a session's id is unique only within its project, so another project's session of the same id
+   * never uses up this one's limit.
+   * @type {{ at: number, session: string, person: string, problem: string, reference: string }[]}
+   */
+  const raises = [];
 
   function forget(at) {
     for (const [id, draft] of drafts) if (draft.expiresAt <= at) drafts.delete(id);
@@ -336,9 +355,45 @@ function createProblemReportService({
   }
 
   /**
+   * Refuses a raise past this session's or this person's limit, or the same problem raised again within the window;
+   * otherwise counts it, and returns its record.
+   * @param {string} session the raising session, by project and session (projectSessionKey)
+   * @param {string} person personKey's
+   * @param {string} title
+   * @param {string} details
+   * @param {number} at
+   */
+  function admitRaise(session, person, title, details, at) {
+    while (raises.length && raises[0].at <= at - RAISE_WINDOW_MS) raises.shift();
+    const problem = createHash("sha256").update(JSON.stringify([person, title, details])).digest("hex");
+    const same = raises.find((entry) => entry.problem === problem);
+    if (same) {
+      const message = `This problem was raised already${same.reference ? ` (reference ${same.reference})` : ""}, the same `
+        + `title and details ${minutesFrom(at - same.at)} ago: tell the person in your reply. Raise it again only with `
+        + "something new to say.";
+      throw refusal(409, "vibe64_problem_raise_repeated", message);
+    }
+    for (const [mine, limit, whose] of [
+      [raises.filter((entry) => entry.session === session), RAISES_PER_SESSION, "This session has"],
+      [raises.filter((entry) => entry.person === person), RAISES_PER_PERSON, "The person has had"]
+    ]) {
+      if (mine.length >= limit) {
+        const message = `${whose} ${limit} problems raised in the last hour, the most there may be. Nothing was sent: tell `
+          + `the person what is wrong and what you need. Another can be raised in ${minutesFrom(mine[0].at + RAISE_WINDOW_MS - at)}.`;
+        throw refusal(429, "vibe64_problem_raise_limited", message);
+      }
+    }
+    const record = { at, session, person, problem, reference: "" };
+    raises.push(record);
+    return record;
+  }
+
+  /**
    * A session's AI raises a problem it can't fix itself, for the person it works for: its session's report (never its
    * chat's words) goes at once through the host's delivery with its words as the note, and no consents, which are the
-   * person's alone. Every raise is new. Run in the session's project. Without a delivery nothing is sent.
+   * person's alone. Every raise is new, within RAISES_PER_SESSION for its session and RAISES_PER_PERSON for its person
+   * in RAISE_WINDOW_MS, and never the same title and details again in that window. Run in the session's project.
+   * Without a delivery nothing is sent.
    * @param {{ sessionId: string, title: unknown, details: unknown, actor: unknown }} input
    */
   async function raise({ sessionId, title: rawTitle, details: rawDetails, actor }) {
@@ -363,18 +418,28 @@ function createProblemReportService({
     const project = currentProjectRequestContext();
     const projectSlug = String(project?.slug || "");
     const at = now();
+    const session = projectSessionKey(String(sessionId || ""), projectSlug);
+    const record = admitRaise(session, personKey(person), title, details, at);
     const input = { page: "Session", route: "", sessionId, includeChat: false };
     const projectRuntimeRoot = String(project?.projectRuntimeRoot || "");
-    const { bundle, secrets, place } = await gather(input, person, { projectSlug, projectRuntimeRoot }, at);
-    const note = `Raised by the session's AI in session ${sessionId} of project ${projectSlug} for ${person.username}.\n\n${details}`;
-    const answer = await deliver({
-      bundle: withProblemReportNote(bundle, note, { secrets }),
-      consents: {},
-      person,
-      raisedBy: "agent",
-      title: maskProblemText(title, { secrets, max: TITLE_CHARACTERS }),
-      place
-    });
+    let answer;
+    try {
+      const { bundle, secrets, place } = await gather(input, person, { projectSlug, projectRuntimeRoot }, at);
+      const note = `Raised by the session's AI in session ${sessionId} of project ${projectSlug} for ${person.username}.\n\n${details}`;
+      answer = await deliver({
+        bundle: withProblemReportNote(bundle, note, { secrets }),
+        consents: {},
+        person,
+        raisedBy: "agent",
+        title: maskProblemText(title, { secrets, max: TITLE_CHARACTERS }),
+        place
+      });
+    } catch (error) {
+      // A raise that didn't go still counts toward the limits, but the same problem may be raised again.
+      record.problem = "";
+      throw error;
+    }
+    record.reference = answer.reference;
     return { ok: true, sent: true, label: String(delivery.label || ""), ...answer };
   }
 
@@ -386,4 +451,7 @@ function createProblemReportService({
   });
 }
 
-export { DRAFT_MS, NOWHERE, PROBLEM_DETAILS_CHARACTERS, TITLE_CHARACTERS, createProblemReportService };
+export {
+  DRAFT_MS, NOWHERE, PROBLEM_DETAILS_CHARACTERS, RAISES_PER_PERSON, RAISES_PER_SESSION, RAISE_WINDOW_MS, TITLE_CHARACTERS,
+  createProblemReportService
+};

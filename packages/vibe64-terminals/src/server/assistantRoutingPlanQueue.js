@@ -2,27 +2,28 @@
 // before it is completed and saved (or archived, with Automatically save changes off). Its first turn is Senior's
 // (stage queued-start), which compares the plan with the code as it is now before anything is built; its handoff then
 // builds the plan as Implement plan does, as the person who queued it. The queue's records are workPlanQueue.js's,
-// under the plan's own lock (assistantWorkPlan.js); this module decides when one starts.
+// under the plan's own lock (assistantWorkPlan.js); who queued each plan, and from where, is Vibe64's trusted record of
+// its queueing (planQueueQueuers.js), never its file; this module decides when one starts.
 import { REQUEST_MOVES, REQUEST_OPEN, moveRequest, requestInFlight } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { randomUUID } from "node:crypto";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { currentActorUser } from "@local/vibe64-execution/server";
+import { actsAsWorkspaceOwner } from "@local/vibe64-core/server/actionContext";
 import { currentRequestIsPracticeProject } from "@local/vibe64-core/server/projectRequestContext";
 import { readWorkspaceTeam } from "@local/vibe64-core/server/workspaceTeam";
 import { vibe64AssistantSelectionFromMetadata } from "@local/vibe64-runtime/shared";
 import {
   assistantGoalIsActive,
   assistantRoutingFromMetadata,
-  assistantRoutingRequestIsUnresolved,
-  isAssistantRoutingOwner
+  assistantRoutingRequestIsUnresolved
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { PLAN_PROOF_HOW, workPlanItemList, workPlanItems, workPlanTitleInText } from "../shared/assistantWorkPlan.js";
 import { rememberAfterPlanBase } from "./afterPlanBase.js";
 import { isPracticeProjectRuntime } from "./practiceAgentGuidance.js";
 import {
-  manageWorkPlan, queueAdd, queueHead, queueList, queuePause, queueRemove, queueResume, readPlanState, readQueuedOrigin,
-  readWorkPlan
+  manageWorkPlan, queueHead, queueList, queuePause, queueRemove, queueResume, readPlanState, readQueuedOrigin, readWorkPlan
 } from "./assistantWorkPlan.js";
+import { forgetQueuer, forgetWaitingQueuers, queuePlanEntry, recordQueuedStart, trustedQueueEntry } from "./planQueueQueuers.js";
 import { planWaiting } from "../shared/planState.js";
 import { trimSentenceEnd } from "../shared/turnInterruptionText.js";
 import {
@@ -115,14 +116,15 @@ function submitterOf(queuedBy) {
 /**
  * Refuses a plan queued in a session's main chat by anyone but who may start work there without approval: its owner
  * (a member's main-chat messages wait for the owner's approval, and a queued plan starts work without it), local
- * Studio's owner (no person), or a learner in their own practice project. Both plan queue in this session and with
- * session (projectPlanQueue.js) refuse with these words.
+ * Studio's owner (no person, only on the standalone editor: actsAsWorkspaceOwner; on a host with people no person is
+ * nobody), or a learner in their own practice project. Both plan queue in this session and with session
+ * (projectPlanQueue.js) refuse with these words.
  * @param {object | null} actor who the queueing request acts for
  * @param {string} sessionName the session the plan would be queued in, as its chat names it
  * @param {object} [runtime] that session's project runtime
  */
 async function refuseQueueingForOthers(actor, sessionName, runtime) {
-  if (isAssistantRoutingOwner(actor) || currentRequestIsPracticeProject() || isPracticeProjectRuntime(runtime)) return;
+  if (actsAsWorkspaceOwner(actor) || currentRequestIsPracticeProject() || isPracticeProjectRuntime(runtime)) return;
   const owner = (await readWorkspaceTeam()).ownerName || "the owner";
   throw new AppError(403, `Only ${owner} can queue plans in ${sessionName}: a queued plan starts work there without ` +
     `${owner}'s approval, so nothing changed. Say the plan was not queued.`, { code: "vibe64_plan_queue_owner_only" });
@@ -182,6 +184,16 @@ const ACCESS_REFUSALS = Object.freeze([
   "vibe64_assistant_owner_required",
   "vibe64_main_chat_approval_required"
 ]);
+
+/**
+ * Why a queued plan with no trusted record of its queueing (planQueueQueuers.js) doesn't start, as the queue's pause
+ * names it: its file alone says who queued it, which any session can write, so it waits to be queued again.
+ * @param {{ title: string }} entry
+ */
+function unrecordedStart(entry) {
+  return `${workPlanTitleInText(entry.title)} has no record of being queued through Vibe64 here (it was queued before an ` +
+    "update, or written outside Vibe64), so it doesn't start: remove it and queue it again";
+}
 
 /**
  * Why a queued plan's start was refused, as the queue's pause names it: "<name> no longer has access: …" for an access
@@ -368,7 +380,7 @@ function createAssistantRoutingPlanQueue({
    * The request that starts a queued plan, as the person who queued it (ownRequest), at stage queued-start: it throws
    * when the queuer may no longer start work here.
    * @param {object} context
-   * @param {QueueEntry} entry
+   * @param {QueueEntry} entry the queued plan as Vibe64 queued it (trustedQueueEntry), never as its file names its queuer
    * @param {string} mode the chat's mode
    */
   function queuedStartRequest(context, entry, mode) {
@@ -473,17 +485,20 @@ function createAssistantRoutingPlanQueue({
    * the queue (`masterPass`): a plan queued during it waits behind it and starts once it ends (planFinish's followQueue),
    * since a running Master pass ends only when Genesis's Master pass reports its end or the person stops it (a Master
    * pass's review, 23 Dec 2026, F4: a Master pass turn that queued a plan with nothing current made it the request's
-   * queued start, and that turn's end ended the Master pass with it).
+   * queued start, and that turn's end ended the Master pass with it). The head starts as the person, and notes the
+   * session, that Vibe64's record of its queueing names (trustedQueueEntry), never its file: a head with no record pauses
+   * the queue, asking for it to be queued again (unrecordedStart), and nothing starts.
    * @param {object} context under the session's lock
    * @param {{ duringTurn?: boolean }} [options]
    * @returns {Promise<QueuedStart>}
    */
   async function startNext(context, { duringTurn = false } = {}) {
     const sessionId = context.session.sessionId;
-    const { head: entry, paused } = await queueHead(context);
-    if (!entry || paused) return { started: false };
+    const { head, paused } = await queueHead(context);
+    if (!head) await forgetWaitingQueuers(context);
+    if (!head || paused) return { started: false };
     const current = await read(context.runtime.store, sessionId);
-    if (!routingState.allowAuto) return sayMainChatOnly(context, current, entry);
+    if (!routingState.allowAuto) return sayMainChatOnly(context, current, head);
     if (runningMasterPass(current) && !current.stopped) return { started: false, masterPass: true };
     const { plan, free } = await nothingCurrent(context);
     if (!free) return { started: false };
@@ -497,6 +512,8 @@ function createAssistantRoutingPlanQueue({
     // running turn asked for the start itself (`duringTurn`).
     const { busy, ownTurn } = await requestUnderWay(context, current, duringTurn);
     if (busy) return { started: false, busy: true };
+    const entry = await trustedQueueEntry(context, head);
+    if (!entry) return refuseStart(context, head, unrecordedStart(head));
     let state;
     try {
       state = await queuedStartRequest(context, entry, mode);
@@ -523,6 +540,7 @@ function createAssistantRoutingPlanQueue({
       return refuseStart(context, entry, reason);
     }
     await queueRemove(context, entry.id);
+    await recordQueuedStart(context, entry.id);
     // The new plan's changes start at the session's HEAD now, as a plan Senior makes does.
     await rememberAfterPlanBase(context.runtime.store, context.session);
     // Building and on, as Implement plan's admission makes it; this also tells the plan view and the session list.
@@ -648,7 +666,7 @@ function createAssistantRoutingPlanQueue({
    */
   async function queueHere(context, state, entry) {
     refuseUnqueueablePlan(entry.text);
-    const added = await queueAdd(context, entry);
+    const added = await queuePlanEntry(context, entry);
     const { line, ...queued } = await placement(context, added, state);
     const request = state ?? await read(context.runtime.store, context.session.sessionId);
     await records.writeNotice(context, request, { messageId: `assistant-plan-queued:${added.entry.id}`, text: line });
@@ -772,6 +790,7 @@ function createAssistantRoutingPlanQueue({
       const removed = await queueRemove(context, entryId);
       await publish(sessionId, { reason: "work-plan-changed" });
       await noteSender(context, removed, "removed", { by: personName(context.vibe64User || null) });
+      await forgetQueuer(context, entryId);
       return { ok: true, removed: { id: removed.id, title: removed.title } };
     });
   }

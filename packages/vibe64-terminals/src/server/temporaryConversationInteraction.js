@@ -12,9 +12,9 @@ import {
 } from "./inputSchemas.js";
 import {
   assistantRoutingPreferences,
-  assistantRoutingFromMetadata,
-  isAssistantRoutingOwner
+  assistantRoutingFromMetadata
 } from "@local/vibe64-runtime/shared/assistantRouting";
+import { actsAsWorkspaceOwner } from "@local/vibe64-core/server/actionContext";
 import {
   ASSISTANT_NO_FINISHING
 } from "@local/vibe64-runtime/shared/assistantFinishing";
@@ -238,7 +238,7 @@ function createTemporaryConversationInteraction({
             code: "vibe64_repair_chat_mode_invalid"
           });
         }
-        if (!isAssistantRoutingOwner(input.vibe64User || options.vibe64User) && ["senior", "junior"].includes(requested.mode)) {
+        if (!actsAsWorkspaceOwner(input.vibe64User || options.vibe64User) && ["senior", "junior"].includes(requested.mode)) {
           throw teamTemporaryModesRefusal();
         }
         const selectingModel = requested.mode === "custom";

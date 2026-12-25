@@ -10,7 +10,7 @@ import { courseProgress } from "../../packages/vibe64-training/src/client/course
 const learning = (extra = {}) => ({ ok: true, available: true, revision: 1, activeSummaryCurrent: true, active: null, completion: null, history: [], ...extra });
 const empty = { ok: true, available: true, revision: 0, courses: [] };
 function available(courses = [course()]) {
-  return { ok: true, available: true, repository: "mobily-enterprises/vibe64-learning-catalog", catalogueCommit: "a".repeat(40),
+  return { ok: true, available: true, canInstall: true, repository: "mobily-enterprises/vibe64-learning-catalog", catalogueCommit: "a".repeat(40),
     domains: [{ domainId: "vibe64", title: "Vibe64" }, { domainId: "web", title: "The web" }], courses };
 }
 function course(extra = {}) {
@@ -94,6 +94,27 @@ describe("Training course catalogue", () => {
     const busy = mount({ availableResult: available(), busy: true, onInstall: blocked });
     busy.install(busy.courses[0]);
     expect(blocked).not.toHaveBeenCalled();
+  });
+
+  it("lets a member browse the catalogue but offers them no Install or Update, saying the owner installs", async () => {
+    const memberAvailable = (courses) => ({ ...available(courses), canInstall: false });
+    const html = await render({ catalogueResult: empty, learningResult: learning(), canStart: true, canResume: true,
+      availableResult: memberAvailable([course()]) });
+    expect(html).toContain("Getting started");
+    expect(html).toContain("Not installed");
+    expect(html).not.toContain(">Install<");
+    expect(html).not.toContain("select Install");
+    expect(html).toContain("Ask the workspace owner to install one from the catalogue below.");
+    expect(html).toContain("Only the workspace owner can install or update courses.");
+    const update = await render({ catalogueResult: { ok: true, available: true, revision: 1, courses: [installedCourse("0.1.0", true)] },
+      learningResult: learning(), canStart: true, canResume: true,
+      availableResult: memberAvailable([course({ updateFrom: "0.1.0", otherReleases: ["0.1.0"] })]) });
+    expect(update).toContain("Update available: 0.2.0");
+    expect(update).not.toContain(">Update<");
+    const install = vi.fn();
+    const state = mount({ availableResult: memberAvailable([course()]), onInstall: install });
+    state.install(state.courses[0]);
+    expect(install).not.toHaveBeenCalled();
   });
 
   it("offers Update on the installed course card and hides the superseded release after updating", async () => {

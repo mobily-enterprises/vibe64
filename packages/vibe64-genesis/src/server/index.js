@@ -19,8 +19,8 @@ import {
   genesisProjectFileUnreadable
 } from "./projectContractAttention.js";
 import * as genesisCompiler from "genesis-compiler";
-import { spawnCommand } from "@local/vibe64-execution/server/commandSpawner";
-import { readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
+import { readFileBeneath, readdirBeneath, statBeneath } from "@local/vibe64-execution/server/filesBeneath";
+import { genesisProcessStarter, withGenesisGitRefusals } from "./genesisProcessStarter.js";
 import { createVibe64HostContextRegistry } from "./hostContextRegistry.js";
 import { normalizeText } from "./text.js";
 import { withPassLedger } from "./passLedgerGuidance.js";
@@ -136,8 +136,9 @@ const {
 } = genesisCompiler;
 
 // Genesis's commands (Git above all, several per inspection) start as this process's own do: from the editor's spawner
-// once it has one, so they never fork the editor's heap (commandSpawner.js).
-genesisCompiler.setProcessStarter(spawnCommand);
+// once it has one, so they never fork the editor's heap (commandSpawner.js). Its Git keeps the editor's Git rules on a
+// repository a session can change, and runs no program that repository names (genesisProcessStarter.js).
+genesisCompiler.setProcessStarter(genesisProcessStarter);
 
 async function vibe64HostContextEnvironment(runtimeRoot) {
   const registry = await vibe64HostContextRegistry(runtimeRoot);
@@ -341,12 +342,41 @@ if (!GENESIS_CALL_WEB_PATH) {
   throw new Error("Genesis did not declare its call-web artifact.");
 }
 
+// The largest genesis/stack.md Vibe64 hands to Genesis; a session writes it, and every inspection reads it whole.
+const GENESIS_STACK_MAX_BYTES = 1024 * 1024;
+
+/**
+ * Genesis reads the project's Stack and its Stack customizations by path, through any link, and writes the Stack the
+ * same way. The project is often a session's source, which the session writes: each is read here first by
+ * filesBeneath's rule, so one that is a link out of the project (or passes through one) is refused before Genesis reads
+ * or writes anything, as is a Stack past GENESIS_STACK_MAX_BYTES. A missing one is Genesis's to answer.
+ */
+async function refuseGenesisFilesOutside(projectRoot) {
+  const beneath = { area: "the project" };
+  const allowMissing = (error) => {
+    if (!missingFileError(error)) throw error;
+    return [];
+  };
+  await readFileBeneath(projectRoot, GENESIS_STACK_PATH, { ...beneath, maxBytes: GENESIS_STACK_MAX_BYTES }).catch(allowMissing);
+  const customizations = await readdirBeneath(projectRoot, GENESIS_STACK_CUSTOMIZATION_FOLDER, beneath).catch(allowMissing);
+  for (const name of customizations) {
+    await statBeneath(projectRoot, `${GENESIS_STACK_CUSTOMIZATION_FOLDER}/${name}`, beneath).catch(allowMissing);
+  }
+}
+
 async function runGenesisOperation(operation, options = {}, catalogOptions = {}) {
   const projectRoot = normalizeText(options.projectRoot);
   if (!projectRoot || !path.isAbsolute(projectRoot)) {
     throw new TypeError("Genesis operations require an explicit absolute projectRoot.");
   }
-  return withTrustedGitRepository(projectRoot, () => operation(withVibe64StackCatalog(options, catalogOptions)));
+  await refuseGenesisFilesOutside(projectRoot);
+  // Each git command Genesis starts is read first (genesisProcessStarter.js); Genesis reads a Git command that failed as
+  // an answer (a refused `rev-parse` reads as no commit), so the operation is refused with the first refusal, in its own
+  // words. An operation that starts no git starts nothing to check it.
+  return withGenesisGitRefusals(() => withTrustedGitRepository(
+    projectRoot,
+    () => operation(withVibe64StackCatalog(options, catalogOptions))
+  ));
 }
 
 // A caller that does not log why Genesis is unavailable.
@@ -505,9 +535,20 @@ const inspectVibe64Packaging = withGenesisEnvironment(VIBE64_PACKAGING_SECTION, 
 const inspectVibe64StagingData = withGenesisEnvironment(VIBE64_STAGING_DATA_SECTION, vibe64StagingDataInspection);
 
 /**
- * Runs the project's own `## Verification` commands in projectRoot (a Git checkout).
+ * Runs the project's own `## Verification` commands in projectRoot (a Git checkout), each through the caller's
+ * `processRunner`: the project command gateway (checkCommandRunner), which confines project code as every project
+ * command is confined. They are the project's code, and Genesis runs them without one as its own process, here the
+ * editor itself, so a call without one is refused before Genesis reads anything.
+ * @param {{ projectRoot: string, processRunner: Function }} options and Genesis verify's others
  */
-function verifyGenesisProject(options = {}) {
+async function verifyGenesisProject(options = {}) {
+  // readable-check: allow required-collaborators - safety invariant: without one Genesis runs the commands as the editor
+  if (typeof options.processRunner !== "function") {
+    throw Object.assign(new Error("A Stack's Verification commands are the project's own code: Vibe64 runs them only " +
+      "through the project command gateway, never as the editor, and this call named no runner."), {
+      code: "vibe64_genesis_verification_runner_required"
+    });
+  }
   return runGenesisOperation(genesisCompiler.verify, options);
 }
 
@@ -873,7 +914,9 @@ async function checkVibe64StackSections(options = {}) {
   ]);
   assertMatchingStackInspections(sections[0], verification, "Stack sections and Verification");
   // Only to give each project problem its line in the file: a Stack without the file has no project sections.
-  const stackText = await readFileBeneath(options.projectRoot, GENESIS_STACK_PATH, { area: "the project", encoding: "utf8" })
+  const stackText = await readFileBeneath(options.projectRoot, GENESIS_STACK_PATH, {
+    area: "the project", encoding: "utf8", maxBytes: GENESIS_STACK_MAX_BYTES
+  })
     .catch((error) => {
       if (error?.code === "ENOENT") return "";
       throw error;

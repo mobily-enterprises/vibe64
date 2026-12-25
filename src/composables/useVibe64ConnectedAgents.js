@@ -77,12 +77,16 @@ function useVibe64ConnectedAgents({ requestId = () => "" } = {}) {
     }
   }
 
-  /** @returns {Promise<boolean>} whether the token was created */
-  async function createToken(name) {
+  /**
+   * A token expires after 90 days unused unless `neverExpires`.
+   * @returns {Promise<boolean>} whether the token was created
+   */
+  async function createToken(name, { neverExpires = false } = {}) {
     busy.value = "token";
     created.value = null;
     try {
-      created.value = await http.request(`${CONNECTED_AGENTS_API_PATH}/tokens`, { method: "POST", body: { name } });
+      const body = neverExpires ? { name, neverExpires: true } : { name };
+      created.value = await http.request(`${CONNECTED_AGENTS_API_PATH}/tokens`, { method: "POST", body });
       await load();
       return true;
     } catch (error) {

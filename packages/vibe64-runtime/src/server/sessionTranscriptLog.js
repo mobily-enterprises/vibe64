@@ -1,8 +1,10 @@
-import { open } from "node:fs/promises";
-import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
+import { constants } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import path from "node:path";
 import { isPlainObject, vibe64Error } from "@local/vibe64-core/server/core";
 import { fileIdentity } from "./sessionFiles.js";
 import { CONVERSATION_MESSAGE_ROLES, CONVERSATION_TURN_ID_PATTERN } from "./sessionRecordRules.js";
+import { openSessionFile, openSessionFileToRead, writeSessionFile } from "./sessionStoreLayout.js";
 
 /**
  * A chat's current file, `conversation-log/transcript.jsonl`: one JSON record per
@@ -41,6 +43,13 @@ import { CONVERSATION_MESSAGE_ROLES, CONVERSATION_TURN_ID_PATTERN } from "./sess
  * current file holds at most 64 turns (sessionTranscriptHistory.js moves older
  * ones to history), so loading it parses a bounded record and at most 64 KiB
  * more, at 50 turns as at 50,000.
+ *
+ * A chat lives in its session's folder, which the session can write, so every
+ * read and write here, and in its history, opens the chat's files below `root`
+ * (the session's folder; the chat's own folder when not given) as themselves,
+ * never through a link (sessionStoreLayout.js, SESSION_FOLDER_FILES): a link
+ * the session leaves in a file's or a folder's place is refused, and nothing
+ * it leads to is read, truncated or written.
  *
  * The chat's revision (JSKIT's: one more with each write that changes a turn,
  * which stamps what it changed) is the larger of the history header's and the
@@ -461,9 +470,10 @@ function remember(filePath, entry) {
  * ENOENT when there is none. The record is shared: never change it in place.
  * Concurrent readers of one unparsed file identity share its single read.
  * @param {string} filePath
+ * @param {string} [root] the session's folder, which holds the chat (the chat's own folder when not given)
  */
-async function readTranscriptLog(filePath) {
-  const handle = await open(filePath, "r");
+async function readTranscriptLog(filePath, root = path.dirname(filePath)) {
+  const handle = await openSessionFileToRead(root, filePath);
   try {
     const stats = await handle.stat({ bigint: true });
     const identity = fileIdentity(stats);
@@ -502,11 +512,19 @@ function changedTranscript() {
   );
 }
 
-/** Publishes the record whole, as one snapshot line, over whatever the file held. */
-async function publishSnapshot(filePath, record) {
+/**
+ * Publishes the record whole, as one snapshot line, over whatever the file held (a link there is replaced).
+ * @param {string} filePath
+ * @param {object} record
+ * @param {string} [root] the session's folder, which holds the chat (the chat's own folder when not given)
+ */
+async function publishSnapshot(filePath, record, root = path.dirname(filePath)) {
   const line = snapshotLine(validateTranscriptRecord(record));
   const bytes = Buffer.byteLength(line);
-  const stats = await writeFileAtomic(filePath, line);
+  // The root is the editor's (the session's folder) or the chat's own folder, made here when the chat is new; every
+  // folder below it is made or opened as itself.
+  await mkdir(root, { recursive: true });
+  const stats = await writeSessionFile(root, filePath, line);
   return remember(filePath, {
     identity: fileIdentity(stats),
     record,
@@ -529,19 +547,20 @@ async function publishSnapshot(filePath, record) {
  * @param {{ identity: string, record: object, version: number, validBytes: number, snapshotBytes: number, changeBytes: number } | null} saved
  *   what readTranscriptLog returned; null for no file
  * @param {object} next
+ * @param {string} [root] the session's folder, which holds the chat (the chat's own folder when not given)
  */
-async function writeTranscriptLog(filePath, saved, next) {
-  if (!saved) return publishSnapshot(filePath, next);
+async function writeTranscriptLog(filePath, saved, next, root = path.dirname(filePath)) {
+  if (!saved) return publishSnapshot(filePath, next, root);
   const line = changeLine(saved.record, next);
   if (line === null) return remember(filePath, { ...saved, record: next });
   const bytes = line === undefined ? null : Buffer.from(line, "utf8");
   const whole = !bytes || saved.version !== TRANSCRIPT_LOG_VERSION ||
     saved.changeBytes + bytes.length > Math.max(CHECKPOINT_FLOOR_BYTES, saved.snapshotBytes / CHECKPOINT_SHARE);
-  const handle = await open(filePath, "r+");
+  const handle = await openSessionFile(root, filePath, constants.O_RDWR);
   try {
     const current = await handle.stat({ bigint: true });
     if (fileIdentity(current) !== saved.identity) throw changedTranscript();
-    if (whole) return await publishSnapshot(filePath, next);
+    if (whole) return await publishSnapshot(filePath, next, root);
     if (Number(current.size) > saved.validBytes) {
       // An append a crash left unfinished: it goes before this one is written.
       await handle.truncate(saved.validBytes);

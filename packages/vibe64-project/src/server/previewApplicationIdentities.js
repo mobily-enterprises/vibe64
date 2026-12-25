@@ -5,10 +5,10 @@ import {
   normalizePreviewApplicationIdentities
 } from "@local/vibe64-core/server/previewAuth";
 import { inspectPreviewApplicationIdentities } from "@local/vibe64-core/shared/previewIdentity";
-import { writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+import { writeSourceFileAtomic } from "./projectEnvironmentFiles.js";
 
 const PREVIEW_APPLICATION_IDENTITIES_DIR = ".vibe64";
 const PREVIEW_APPLICATION_IDENTITIES_FILE = "preview-identities.json";
@@ -139,6 +139,13 @@ async function readPreviewApplicationIdentities({
   };
 }
 
+/**
+ * Saves the source's managed app identities. The session can write its source, so the file is written below it by
+ * filesBeneath's rule (writeSourceFileAtomic): a `.vibe64` linked out of the source is refused, and a link in the
+ * file's place is replaced, never written through (24 Dec 2026, security pass: a session that linked its `.vibe64` to
+ * another project's had the editor write that project's identities).
+ * @param {{ identities?: unknown, sourceRoot: string }} input
+ */
 async function savePreviewApplicationIdentities({
   identities = [],
   sourceRoot = ""
@@ -146,7 +153,11 @@ async function savePreviewApplicationIdentities({
   const filePath = previewApplicationIdentitiesPath(sourceRoot);
   const state = storedPreviewApplicationIdentities(identities);
   const modes = vibe64SharedModes();
-  await writeJsonFileAtomic(filePath, state, { directoryMode: modes.inheritingDirectory, fileMode: modes.file });
+  await writeSourceFileAtomic(resolvePreviewIdentitySourceRoot(sourceRoot), filePath, `${JSON.stringify(state, null, 2)}\n`, {
+    area: "the project's source",
+    directoryMode: modes.inheritingDirectory,
+    fileMode: modes.file
+  });
   return {
     filePath,
     identities: state.identities

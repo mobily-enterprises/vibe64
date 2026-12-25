@@ -1849,7 +1849,13 @@ test("no unit sees the workspace's Staging area, and of its services each sees o
   const source = await helperSource();
   const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf("const started = startManagedExecutionUnit("));
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : stagingWorkspaceAreaLines\(owner, settings\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
-  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : managedServicesLines\(owner, \{ serviceFolder, sessionFolders \}\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : managedServicesLines\(owner, \{ serviceFolder, sessionFolders, walled \}\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+  // A unit of a session's view gets the folders holding a folder per project back only through its view.
+  assert.match(source, /const walled = sessionView \? projectServiceFolders\(settings\) : \[\];/u);
+  assert.deepEqual(managedServicesLines(owner, { sessionFolders: ["opencode", "sqlite", "voice"], walled: ["sqlite", "voice"] }), [
+    `TemporaryFileSystem=${services}:ro`,
+    `BindPaths=${services}/opencode`
+  ]);
 });
 
 // The host may name folders of the workspace's own folder that the editor alone writes (on one host, the execution

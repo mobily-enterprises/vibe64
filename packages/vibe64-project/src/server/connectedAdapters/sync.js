@@ -6,9 +6,12 @@
 import path from "node:path";
 import { watch } from "chokidar";
 import { serializeByKey } from "@local/vibe64-core/server/atomicFile";
+import { projectSessionKey } from "@local/vibe64-core/server/projectRequestContext";
 
 const SETTLE_MS = 40;
 const IGNORED = /(?:^|[\\/])(?:node_modules|\.git)(?:[\\/]|$)/u;
+// This process's file watchers, one per running session, by project and session (projectSessionKey): one editor serves
+// every project, and a session id is unique only within its project. Every caller runs in its session's project context.
 // readable-check: allow no-process-state - per-process: this process's file watchers, one per running session
 const watchers = new Map();
 
@@ -36,11 +39,12 @@ function serializeForTrees(sessionSourceRoot, operation) {
  * @param {(event: { kind: "synced" | "reapplied" | "failed", repository: string, ms: number, message?: string }) => void} [input.onEvent]
  */
 function startConnectedSync(input) {
-  return serializeByKey(pendingBySession, input.sessionId, () => startWatcher(input));
+  const key = projectSessionKey(input.sessionId);
+  return serializeByKey(pendingBySession, key, () => startWatcher(key, input));
 }
 
-async function startWatcher({ sessionId, sessionSourceRoot, watched, sync: follow, reapply, onEvent = () => {} }) {
-  await stopWatcher(sessionId);
+async function startWatcher(key, { sessionSourceRoot, watched, sync: follow, reapply, onEvent = () => {} }) {
+  await stopWatcher(key);
   const sources = await watched();
   if (!sources.size) return null;
   const timers = new Map();
@@ -50,7 +54,7 @@ async function startWatcher({ sessionId, sessionSourceRoot, watched, sync: follo
     persistent: false
   });
   const entry = { sessionSourceRoot, watcher, timers, closed: false };
-  watchers.set(sessionId, entry);
+  watchers.set(key, entry);
   const sync = async (sourceDir, startedAt) => {
     const repository = sources.get(sourceDir);
     try {
@@ -95,20 +99,21 @@ async function startWatcher({ sessionId, sessionSourceRoot, watched, sync: follo
 
 /** Stops the session's watcher, if it has one, once any start of it under way has kept its watcher. */
 function stopConnectedSync(sessionId) {
-  return serializeByKey(pendingBySession, sessionId, () => stopWatcher(sessionId));
+  const key = projectSessionKey(sessionId);
+  return serializeByKey(pendingBySession, key, () => stopWatcher(key));
 }
 
-async function stopWatcher(sessionId) {
-  const entry = watchers.get(sessionId);
+async function stopWatcher(key) {
+  const entry = watchers.get(key);
   if (!entry) return;
-  watchers.delete(sessionId);
+  watchers.delete(key);
   entry.closed = true;
   for (const { timer } of entry.timers.values()) clearTimeout(timer);
   await entry.watcher.close();
 }
 
 function connectedSyncRunning(sessionId) {
-  return watchers.has(sessionId);
+  return watchers.has(projectSessionKey(sessionId));
 }
 
 export { connectedSyncRunning, serializeForTrees, startConnectedSync, stopConnectedSync };

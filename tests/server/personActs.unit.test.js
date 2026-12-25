@@ -74,7 +74,7 @@ test("an accept question or answer is no act: accept is a yes to nothing", () =>
   }
   assert.deepEqual(personActsAnswered("[1] Accept these parts as they are? “A”, “B” Generated.", "Yes"), []);
   assert.doesNotMatch(PERSON_ACTS_INSTRUCTION, /Accept “|as it is|as they are|part's title/u);
-  assert.match(PERSON_ACTS_INSTRUCTION, /`vibe64-helper pass leave-out --person --reason '<why>' <file>`/u);
+  assert.match(PERSON_ACTS_INSTRUCTION, /`vibe64-helper pass leave-out --person --reason '<why>' <file>`, then tell them it waits for their Leave out in the chat's Passes/u);
 });
 
 test("the person's “accept part 3 as it is” goes to the AI as their own words, with no act and no note", async () => {

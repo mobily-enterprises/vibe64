@@ -5,7 +5,9 @@
 // started with, whose PATH and locale reach the tools they run. dryRun, upload,
 // readBack and verifyCredential receive `tempRoot`, the caller's own temporary
 // folder, where any tool home they make (withToolHome; a registry token among
-// what it holds) is made.
+// what it holds) is made, and may receive `addressPolicy`, the outbound address
+// policy every registry request they make is held to (registryCommon.js; by
+// default `notMetadata`, `public` for a host whose registries must be public).
 import { publishError } from "../errors.js";
 import { androidSideloadDestination } from "./androidSideload/index.js";
 import { githubReleasesDestination } from "./githubReleases/index.js";

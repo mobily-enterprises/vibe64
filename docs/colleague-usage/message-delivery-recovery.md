@@ -17,6 +17,13 @@ reach the server — Cancel again**; press Cancel again, or reconnect and the ch
 retries it. If the assistant had already received the message, the conversation
 still shows it with its answer.
 
+Only the person who sent a request, or the workspace owner, can check its
+delivery with **Retry** or **Continue** it: its next step goes on as its
+sender, on their AI. Anyone else gets **Only the person who sent this request,
+or the workspace owner, can continue it or check its delivery: it goes on as
+them. Nothing changed.**, and nothing is sent. Colleague, asked to check a
+delivery, gets the same answer for someone else's request.
+
 A historical Claude pre-write rejection can leave that receipt uncertain even
 though the native send was refused. An operator can apply the numbered stopped
 workspace repair after proving the original rejection and checking native history.

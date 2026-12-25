@@ -141,8 +141,9 @@ test("app-owned CI verifies the application on Node 26", async () => {
   assert.match(workflowSource, /^on:\n(?: .*\n)*? {2}workflow_dispatch:/mu);
   assert.match(workflowSource, /npm_config_engine_strict: "true"/);
   assert.match(workflowSource, /npm_config_strict_allow_scripts: "true"/);
-  assert.match(workflowSource, /actions\/checkout@v7/);
-  assert.match(workflowSource, /actions\/setup-node@v7/);
+  // Actions run pinned by full commit id, their tag in a trailing comment (workflowActionPins.unit.test.js).
+  assert.match(workflowSource, /actions\/checkout@[0-9a-f]{40} # v7$/mu);
+  assert.match(workflowSource, /actions\/setup-node@[0-9a-f]{40} # v7$/mu);
   assert.match(workflowSource, /node-version: 26/);
   assert.doesNotMatch(workflowSource, /id: database-migrations/);
   assert.doesNotMatch(workflowSource, /run: npm run db:migrate/);
@@ -198,7 +199,7 @@ test("docs deployment follows successful Vibe64 verification on main", async () 
   // every page would show the deployed commit's date.
   const siteConfig = await readFile(path.join(APP_ROOT, "docs", "site", ".vitepress", "config.mjs"), "utf8");
   if (/^ {2}lastUpdated: true,$/mu.test(siteConfig)) {
-    assert.match(workflowSource, /^ {6}- name: Checkout verified revision\n {8}uses: actions\/checkout@v\d+\n {8}with:\n( {10}.+\n)* {10}fetch-depth: 0$/mu);
+    assert.match(workflowSource, /^ {6}- name: Checkout verified revision\n {8}uses: actions\/checkout@[0-9a-f]{40} # v\d+\n {8}with:\n( {10}.+\n)* {10}fetch-depth: 0$/mu);
   }
 });
 

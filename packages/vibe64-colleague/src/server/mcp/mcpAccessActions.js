@@ -52,7 +52,11 @@ function createMcpAccessActions({ agents }) {
       execute: (input, context) => agents.revoke(input, { context })
     }),
     Object.freeze({
-      ...definition(VIBE64_COMMAND, { name: { type: "string", minLength: 1, maxLength: 80, required: true } }),
+      ...definition(VIBE64_COMMAND, {
+        name: { type: "string", minLength: 1, maxLength: 80, required: true },
+        // Without it, the token expires after 90 days unused (mcpAccessStore.js).
+        neverExpires: { type: "boolean", required: false }
+      }),
       id: ACTION_AGENT_TOKEN_CREATE,
       execute: (input, context) => agents.createToken(input, { context })
     }),
@@ -98,7 +102,7 @@ function registerMcpAccessRoutes(http, { localhostCheckBypassed }) {
   routes.actionRoute("POST", "/tokens", {
     actionId: ACTION_AGENT_TOKEN_CREATE,
     buildInput: requestBody,
-    summary: "Create a personal access token for an agent without OAuth; it is shown once."
+    summary: "Create a personal access token for an agent without OAuth; it is shown once, and expires after 90 days unused unless made never to expire."
   });
   routes.actionRoute("POST", "/tokens/revoke", {
     actionId: ACTION_AGENT_TOKEN_REVOKE,

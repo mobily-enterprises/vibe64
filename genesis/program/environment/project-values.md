@@ -311,9 +311,17 @@ and is followed by the usage.
 `env remove` of a name the scope doesn't store is refused
 (`vibe64_agent_env_command_key_not_stored`) instead of answering a removal that
 changed nothing. A staging or production `set` or
-`remove` carries the bound session's `actor`, the person whose request prepared
-the agent (as saved-value links do), so the host applies that person's
-permission; a host refusal reaches the agent as the host words it. The same provider's
+`remove` carries the command's `actor`, read for each command (as saved-value
+links do): the person whose open request the session's AI works on
+(`sessionRequestPerson.js`), never whoever's request prepared the agent. With no
+request open (a session used only through its AI terminal), it is the person
+who made the session, by its trusted record `created_by` (`readSessionMaker`,
+never a `created_by` the session writes in its own folder), as the host
+resolves them now (`terminals.resolvePerson`): the owner's own session keeps the
+owner's permission and a member's session has the member's. A session with no
+such record, whose maker is no longer a member, or whose last request someone
+else sent has no person. The host applies that person's permission; a host
+refusal reaches the agent as the host words it. The same provider's
 `readStagingStatus()` answers `vibe64-helper staging status`, which the helper
 dispatches to the Env command: the bound project's Staging state (shown
 as published, publishing, failed, not published or offline), public

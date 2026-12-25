@@ -148,6 +148,9 @@ function createAiTasksService({
    * it; one that has ended and only waits for Close is closed first. A caller that names the task, as
    * Colleague does so a retry is safe, gets that task back while it exists. The person's own press of the open
    * task's problem gives it what the kind reads of their press (`pressed`), and runs again a check that refused it.
+   * A kind whose check does an act only the person does (personAct: Fix Save's check runs Save) is refused, before
+   * anything is read, to every start but the person's own press: Colleague, an automation or another session never
+   * opens one, so its act never runs without the person's yes.
    * @param {string} sessionId
    * @param {{ kind: string, input?: object, taskId?: string, vibe64User?: object | null, byPerson?: boolean }} request
    *   byPerson: the person's own press started it (personTyped), which a kind's problem may count as their yes
@@ -155,6 +158,10 @@ function createAiTasksService({
   async function start(sessionId, { kind: kindId, input = {}, taskId: requestedId = "", vibe64User = null, byPerson = false }) {
     const kind = kinds[kindId];
     if (!kind) throw new AppError(400, "Vibe64 has no such AI task.", { code: "vibe64_ai_task_kind_unknown" });
+    if (kind.personAct && byPerson !== true) {
+      throw new AppError(403, `Only the person starts ${kind.title}, with its button: when its AI is done, Vibe64 runs ` +
+        `${kind.personAct}, which only the person's own press says yes to. Nothing started.`, { code: "vibe64_ai_task_person_only" });
+    }
     const records = await taskRecords(sessionId);
     const named = requestedId && records.find(record => record.conversationId === requestedId);
     if (named) return { ok: true, task: presentAiTask(named) };

@@ -20,7 +20,6 @@ import {
 import {
   assertActorHomeEnv,
   assertManagedSourceFilesystemActor,
-  hostIsManaged,
   processMatchesActor,
   realUserActorRequiresInstalledHelper
 } from "../../packages/vibe64-execution/src/server/policy/permissionPolicy.js";
@@ -46,7 +45,7 @@ import { helperChildEnv } from "../../packages/vibe64-execution/src/host/command
 import { readEnvUserValues, saveEnvUserValues } from "../../packages/vibe64-core/src/server/envUserValues.js";
 import { RUNTIME_CONFIG_SCOPES, runtimeConfigEnv } from "../../packages/vibe64-core/src/server/runtimeConfig.js";
 import { currentActorUser } from "../../packages/vibe64-execution/src/server/actor/userIdentity.js";
-import { configureVibe64Host } from "../../packages/vibe64-execution/src/server/hostProfile.js";
+import { configureVibe64Host, hostIsManaged } from "../../packages/vibe64-execution/src/server/hostProfile.js";
 import { linuxProcessStat, processEnded } from "../../packages/vibe64-execution/src/server/runtime/processEnded.js";
 
 // The gateway reads the person's Git identity with each command's own env and
@@ -1425,6 +1424,8 @@ test("execution gateway gives staging commands staging DB env, Git identity, sha
   assert.deepEqual(env.transport, [
     ["url.https://github.com/.insteadOf", "git@github.com:"],
     ["url.https://github.com/.insteadOf", "ssh://git@github.com/"],
+    // The empty helper first: no helper the repository names is asked for, or handed, the person's credential.
+    ["credential.helper", ""],
     ["credential.https://github.com.helper", "!/usr/bin/env gh auth git-credential"]
   ]);
 });

@@ -6,6 +6,23 @@ import path from "node:path";
 import test from "node:test";
 
 import { createAgentPreviewBrowserTests } from "../../packages/vibe64-terminals/src/server/agentPreviewBrowserTests.js";
+import { sessionTempPath } from "../../packages/vibe64-core/src/server/sessionSourcePath.js";
+
+const SOCKET = "/sessions/session-1/browser.sock";
+
+/**
+ * Browser test state with session-1's browser registered, its source `<root>/sessions/active/session-1/source` (made),
+ * as the editor registers it.
+ */
+async function registeredSession(root) {
+  const source = path.join(root, "sessions", "active", "session-1", "source");
+  await mkdir(source, { recursive: true });
+  const state = {
+    browserTestRuns: new Map(),
+    browserWorkers: new Map([["session-1", new Map([[SOCKET, { socketPath: SOCKET, worktreePath: source }]])]])
+  };
+  return { source, state };
+}
 
 /** A logger that keeps what it is told: each level its own list of [fields, message]. */
 function quietLogger() {
@@ -19,8 +36,9 @@ test("a browser test whose own directory cannot be made still ends: a cancel wai
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-browser-tests-"));
   t.after(() => rm(root, { force: true, recursive: true }));
   const published = [];
+  const { state } = await registeredSession(root);
   const browserTests = createAgentPreviewBrowserTests({
-    state: { browserTestRuns: new Map(), browserWorkers: new Map() },
+    state,
     workerRegistry: { sessionProjectSlug: () => "shop" },
     launchTarget: { previewTestRunAdmission: () => null },
     publishSessionChanged: async (sessionId, options) => {
@@ -36,7 +54,7 @@ test("a browser test whose own directory cannot be made still ends: a cancel wai
   process.env.TMPDIR = path.join(root, "missing");
   let running;
   try {
-    running = browserTests.playwrightRun("session-1", { targetId: "test-app" });
+    running = browserTests.playwrightRun("session-1", { targetId: "test-app", browserSocketPath: SOCKET });
   } finally {
     if (temporaryFolder === undefined) delete process.env.TMPDIR;
     else process.env.TMPDIR = temporaryFolder;
@@ -64,8 +82,9 @@ test("a browser test whose own directory is made but cannot take its mode leaves
   t.after(() => rm(root, { force: true, recursive: true }));
   const temporary = path.join(root, "tmp");
   await mkdir(temporary);
+  const { source, state } = await registeredSession(root);
   const browserTests = createAgentPreviewBrowserTests({
-    state: { browserTestRuns: new Map(), browserWorkers: new Map() },
+    state,
     workerRegistry: { sessionProjectSlug: () => "shop" },
     launchTarget: { previewTestRunAdmission: () => null },
     publishSessionChanged: async () => {},
@@ -87,15 +106,17 @@ test("a browser test whose own directory is made but cannot take its mode leaves
   const temporaryFolder = process.env.TMPDIR;
   process.env.TMPDIR = temporary;
   let running;
+  let sessionTemp;
   try {
-    running = browserTests.playwrightRun("session-1", { targetId: "test-app" });
+    running = browserTests.playwrightRun("session-1", { targetId: "test-app", browserSocketPath: SOCKET });
+    sessionTemp = sessionTempPath(source);
   } finally {
     if (temporaryFolder === undefined) delete process.env.TMPDIR;
     else process.env.TMPDIR = temporaryFolder;
   }
   const failed = await running;
   assert.match(failed.error, /could not make the browser test's own directory: operation not permitted/u);
-  assert.deepEqual(await readdir(temporary), [], "the run's directory is removed as any run's is");
+  assert.deepEqual(await readdir(sessionTemp), [], "the run's directory is removed as any run's is");
   assert.equal(browserTests.playwrightStatus("session-1").run, null);
 });
 
@@ -125,7 +146,7 @@ function startRun(browserTests, temporary) {
   const temporaryFolder = process.env.TMPDIR;
   process.env.TMPDIR = temporary;
   try {
-    return browserTests.playwrightRun("session-1", { targetId: "test-app" });
+    return browserTests.playwrightRun("session-1", { targetId: "test-app", browserSocketPath: SOCKET });
   } finally {
     if (temporaryFolder === undefined) delete process.env.TMPDIR;
     else process.env.TMPDIR = temporaryFolder;
@@ -154,8 +175,9 @@ for (const { name, chmodFails, code } of [
     const temporary = path.join(root, "tmp");
     await mkdir(temporary);
     const logger = quietLogger();
+    const { state } = await registeredSession(root);
     const browserTests = createAgentPreviewBrowserTests({
-      state: { browserTestRuns: new Map(), browserWorkers: new Map() },
+      state,
       workerRegistry: { sessionProjectSlug: () => "shop" },
       launchTarget: { previewTestRunAdmission: () => null },
       publishSessionChanged: async () => {},
@@ -185,3 +207,88 @@ for (const { name, chmodFails, code } of [
     assert.doesNotMatch(String(next.error), /still owns this session|resource busy or locked/u);
   });
 }
+
+test("a browser test's own directory, which holds its Preview sign-in states, is in its session's temporary folder, never the workspace's", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-browser-tests-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const temporary = path.join(root, "tmp");
+  await mkdir(temporary);
+  const { source, state } = await registeredSession(root);
+  const browserTests = createAgentPreviewBrowserTests({
+    state,
+    workerRegistry: { sessionProjectSlug: () => "shop" },
+    launchTarget: { previewTestRunAdmission: () => null },
+    publishSessionChanged: async () => {},
+    resourceProvider: () => assert.fail("a run its browser check refuses asks for no resources"),
+    stopManagedExecution: async () => assert.fail("a run its browser check refuses has nothing to stop"),
+    logger: quietLogger()
+  });
+  // Where the run makes its directory, seen as it takes its mode.
+  const made = [];
+  const chmod = fsPromises.chmod;
+  const modes = t.mock.method(fsPromises, "chmod", async (target, mode) => {
+    if (path.basename(String(target)).startsWith("vibe64-playwright-run-")) made.push(String(target));
+    return chmod(target, mode);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { modes.mock.restore(); syncBuiltinESMExports(); });
+
+  const temporaryFolder = process.env.TMPDIR;
+  process.env.TMPDIR = temporary;
+  let running;
+  let sessionTemp;
+  try {
+    running = browserTests.playwrightRun("session-1", { targetId: "test-app", browserSocketPath: SOCKET });
+    sessionTemp = sessionTempPath(source);
+  } finally {
+    if (temporaryFolder === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = temporaryFolder;
+  }
+  await running;
+  assert.equal(made.length, 1, "the run made its own directory");
+  assert.equal(path.dirname(made[0]), sessionTemp, "in the session's own temporary folder");
+  assert.deepEqual(await readdir(temporary), [path.basename(sessionTemp)],
+    "nothing of the run's is listed in the workspace's temporary folder beside the sessions' own");
+});
+
+test("a browser test whose browser is not registered makes no directory in the workspace's temporary folder", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-browser-tests-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const temporary = path.join(root, "tmp");
+  await mkdir(temporary);
+  const browserTests = createAgentPreviewBrowserTests({
+    state: { browserTestRuns: new Map(), browserWorkers: new Map() },
+    workerRegistry: { sessionProjectSlug: () => "shop" },
+    launchTarget: { previewTestRunAdmission: () => null },
+    publishSessionChanged: async () => {},
+    resourceProvider: () => assert.fail("a run that never started asks for no resources"),
+    stopManagedExecution: async () => assert.fail("a run that never started has nothing to stop"),
+    logger: quietLogger()
+  });
+  const failed = await startRun(browserTests, temporary);
+  assert.equal(failed.code, "vibe64_managed_playwright_run_failed");
+  assert.deepEqual(await readdir(temporary), []);
+});
+
+test("a browser test makes its directory only in its own project's session, never in another project's session of the same id", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-browser-tests-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const temporary = path.join(root, "tmp");
+  await mkdir(temporary);
+  const { state } = await registeredSession(root);
+  // session-1's browser at SOCKET is blog's session-1; the run is shop's session-1.
+  state.browserWorkers.get("session-1").get(SOCKET).project = { slug: "blog" };
+  const browserTests = createAgentPreviewBrowserTests({
+    state,
+    workerRegistry: { sessionProjectSlug: () => "shop" },
+    launchTarget: { previewTestRunAdmission: () => null },
+    publishSessionChanged: async () => {},
+    resourceProvider: () => assert.fail("a run that never started asks for no resources"),
+    stopManagedExecution: async () => assert.fail("a run that never started has nothing to stop"),
+    logger: quietLogger()
+  });
+  const failed = await startRun(browserTests, temporary);
+  assert.equal(failed.code, "vibe64_managed_playwright_run_failed");
+  assert.match(failed.error, /this session's browser is not registered/u);
+  assert.deepEqual(await readdir(temporary), [], "no folder, blog's session-1's included, gets shop's run's directory");
+});

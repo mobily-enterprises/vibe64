@@ -3,6 +3,7 @@ import path from "node:path";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import { managedSessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
+import { trustedSessionRenewalsRoot } from "@local/vibe64-core/server/trustedSessionRecords";
 import { assertValidVibe64SessionId } from "./sessionRecordRules.js";
 import {
   buildingRenewalArchiveRoot,
@@ -50,8 +51,11 @@ function createSessionStorePaths({ state }) {
     }
   }
 
+  // The session-renewal workflow's records, each naming the person the renewal resumes as, are the editor's alone: in
+  // the project's private folder (Core's trustedSessionRecords.js), never below the state root, where every session's
+  // AI writes; a record a session leaves at the former place, projects/<key>/session-renewals/, is never read.
   function renewalStateRoot() {
-    return path.join(state.normalizedStateRoot, "session-renewals");
+    return trustedSessionRenewalsRoot(state.normalizedStateRoot);
   }
 
   function renewalStatePath(sessionId = "") {

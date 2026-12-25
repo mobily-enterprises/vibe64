@@ -6,19 +6,21 @@ import { NO_STAGING_ENVIRONMENT } from "../../packages/vibe64-terminals/src/serv
 import { NO_SAVED_ENV_VALUE_LINKS, assertSavedEnvValueLinks } from "../../packages/vibe64-terminals/src/server/savedEnvValueLinks.js";
 import { runWithProjectRequestContext } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
+import { openRequest, withSessionRequests } from "../fixtures/agentEnvRequests.js";
 
 const linkedRecord = {
   editable: false, key: "PAYMENTS_KEY", label: "From Test vault: Payments — main", owner: "system",
   requiredFor: [], scope: "dev", secret: true, source: "vibe64-host:saved-value", value: "********", valuePresent: true
 };
 
-function project(records = []) {
-  return {
+// The session's AI works on the request `actor` sent.
+function project(records = [], actor = null) {
+  return withSessionRequests({
     async readCurrentProject() { return { projectRoot: "/srv/projects/demo", slug: "demo" }; },
     async readEnv() { return { ok: true, env: { records } }; },
     async runInProjectContext(_slug, operation) { return operation(); },
     async saveEnvUserValues() { return { ok: true, env: { records } }; }
-  };
+  }, new Map(actor ? [["saved-session", openRequest(actor)]] : []));
 }
 
 function testVault() {
@@ -45,7 +47,7 @@ function testVault() {
 
 async function boundCommand(records = [], actor = { username: "teammate", role: "member" }, savedEnvValueLinks = NO_SAVED_ENV_VALUE_LINKS) {
   const command = createAgentEnvCommandService({ logger: silentLogger, stagingEnvironmentProvider: NO_STAGING_ENVIRONMENT,
-    project: project(records), savedEnvValueLinks });
+    project: project(records, actor), savedEnvValueLinks });
   await runWithProjectRequestContext({ slug: "demo", vibe64User: actor }, () => command.bindSession("saved-session"));
   return command;
 }

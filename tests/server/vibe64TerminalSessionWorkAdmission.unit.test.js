@@ -60,8 +60,9 @@ import process from "node:process";
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
 import { recordCodexSignInKind } from "../../packages/vibe64-core/src/server/codexAuthState.js";
 
-// The server configures the Studio project context before any feature reads it.
-configureStudioProjectContext({ env: process.env });
+// The server configures the Studio project context before any feature reads it. These tests' work carries no person,
+// which only the standalone editor takes for its owner (actsAsWorkspaceOwner): this file is that editor.
+configureStudioProjectContext({ env: process.env, runtimeProfile: { projectCatalogEnabled: false } });
 
 const execFileAsync = promisify(execFile);
 const CODEX_SELECTION = { engineId: "codex", agentId: "codex", modelProviderId: "openai",
@@ -190,7 +191,7 @@ async function terminalServiceFixture(t, lock, {
     logger,
     projectContextRoot,
     projectRuntimeRoot,
-    projectSessionSourceRoot: path.join(root, "managed", "sessions")
+    projectSessionSourceRoot: path.join(root, "managed")
   });
   await sessionStore.createSession({
     metadata: session.metadata,

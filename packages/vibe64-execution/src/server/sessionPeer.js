@@ -12,7 +12,7 @@ import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { execFileCommand } from "./engines/commandSpawner.js";
-import { vibe64ExecutionServesSession, vibe64ManagedExecutionProvider } from "./managedExecution.js";
+import { vibe64ExecutionMayActForSession, vibe64ManagedExecutionProvider } from "./managedExecution.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 
@@ -107,19 +107,22 @@ function executionOfCgroup(cgroup = "") {
 
 /**
  * Whether a session's control admits the caller at the other end of `socket`: on a managed host, the editor itself, or
- * a process in a unit of one of that session's executions (or of an engine runtime that serves every session).
+ * a process in a unit of one of that session's executions, in that session's project (another project's session of the
+ * same id is another session), or of an engine runtime that serves the person who made that session (or, until each
+ * names its person, every session).
  * @param {import("node:net").Socket} socket
  * @param {string} sessionId
- * @param {{ env: RuntimeEnv, trusts?: (file: string) => Promise<boolean> }} options the editor's environment, whose PATH
- *   names python3; `trusts` defaults to "only root can change the file and every folder above it"
+ * @param {{ env: RuntimeEnv, projectSlug?: string, trusts?: (file: string) => Promise<boolean> }} options the editor's
+ *   environment, whose PATH names python3; the project of the session whose control it is; `trusts` defaults to "only
+ *   root can change the file and every folder above it"
  * @returns {Promise<{ admitted: boolean, executionId?: string, pid?: number }>} throws when the caller cannot be read
  */
-async function admitSessionControlCaller(socket, sessionId, { env, trusts = onlyRootChanges }) {
+async function admitSessionControlCaller(socket, sessionId, { env, projectSlug = "", trusts = onlyRootChanges }) {
   if (!vibe64ManagedExecutionProvider()) return { admitted: true };
   const peer = await socketPeerProcess(socket, env, trusts);
   if (peer.pid === process.pid) return { admitted: true, pid: peer.pid };
   const executionId = executionOfCgroup(peer.cgroup);
-  return { admitted: vibe64ExecutionServesSession(executionId, sessionId), executionId, pid: peer.pid };
+  return { admitted: await vibe64ExecutionMayActForSession(executionId, sessionId, projectSlug), executionId, pid: peer.pid };
 }
 
 export {

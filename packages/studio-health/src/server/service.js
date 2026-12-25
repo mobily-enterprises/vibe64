@@ -1,4 +1,5 @@
-import { access, chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, mkdir, mkdtemp, open, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import {
@@ -15,6 +16,7 @@ import {
   summarizePlaywrightBrowserLaunchOutput,
   summarizePlaywrightRuntimeOutput
 } from "@local/vibe64-execution/server";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 import {
   genesisPackageBinDirectory
 } from "@local/vibe64-genesis/server";
@@ -136,8 +138,13 @@ const AI_TOOLS = ["claude", "codex", "opencode"];
 // Codex's, starts through a helper Vibe64 writes there for the session (its PreToolUse hook makes each command
 // "$VIBE64_WRAPPER" and the command). Where programs may not start, as on a noexec mount, the kernel refuses each one
 // (exit 126, "Permission denied") before it runs. The row writes one such helper beside the sessions' own and starts
-// it as a session's shell starts its helper, through the same command path as Health's other commands.
-const AI_COMMAND_HELPER = path.join("codex-git-command", "health-check", "vibe64-command-check");
+// it as a session's shell starts its helper, through the same command path as Health's other commands. Sessions may
+// write there, so the helper never goes to a fixed name: each check makes a fresh folder of its own (mkdtemp, 0700),
+// creates the helper in it exclusively and never through a link, sets its mode on the open file, and removes the folder
+// after. A file or link a session left at a name of its choosing is never written, changed or started.
+const AI_COMMAND_FOLDER = "codex-git-command";
+const AI_COMMAND_CHECK_PREFIX = "health-check-";
+const AI_COMMAND_HELPER = "vibe64-command-check";
 const AI_COMMAND_ANSWER = "AI commands start here.";
 
 /** Linux's mount table for this process; elsewhere reading it fails. */
@@ -181,9 +188,35 @@ async function aiCommandCheck(dependencies) {
   return { ...await aiCommandRow(dependencies), need: "needed" };
 }
 
+/**
+ * Writes the check's helper in a folder made for this check alone below the session helpers' folder: created
+ * exclusively (never through a link, never over a file already there), its mode set on the open file.
+ * @param {string} root the session helpers' folder
+ * @returns {Promise<{ folder: string, helper: string }>}
+ */
+async function writeCommandCheckHelper(root) {
+  const parent = path.join(root, AI_COMMAND_FOLDER);
+  await mkdir(parent, { recursive: true, mode: 0o700 });
+  const folder = await mkdtemp(path.join(parent, AI_COMMAND_CHECK_PREFIX));
+  const helper = path.join(folder, AI_COMMAND_HELPER);
+  try {
+    const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW;
+    const handle = await open(helper, flags, 0o700);
+    try {
+      await handle.writeFile(`#!/bin/sh\necho "${AI_COMMAND_ANSWER}"\n`);
+      await handle.chmod(0o755);
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    await removeTree(folder);
+    throw error;
+  }
+  return { folder, helper };
+}
+
 async function aiCommandRow({ env, mountTable, runCommand, studioRoot }) {
   const root = codexAttachmentHostRoot({ env });
-  const helper = path.join(root, AI_COMMAND_HELPER);
   const check = {
     id: "ai-commands",
     label: "AI commands",
@@ -191,23 +224,27 @@ async function aiCommandRow({ env, mountTable, runCommand, studioRoot }) {
     expected: "A command an AI session runs starts here.",
     explanation: `Every command your AI runs starts through a small Vibe64 helper in ${root}.`
   };
+  let written;
   try {
-    await mkdir(path.dirname(helper), { recursive: true, mode: 0o700 });
-    await writeFile(helper, `#!/bin/sh\necho "${AI_COMMAND_ANSWER}"\n`, { mode: 0o755 });
-    await chmod(helper, 0o755);
+    written = await writeCommandCheckHelper(root);
   } catch (error) {
     return failedCheck({ ...check, observed: `Vibe64 cannot write its helper in ${root}: ${error.message}` });
   }
-  const result = await runCommand({
-    actor: "app",
-    args: ["-c", '"$0"', helper],
-    command: "sh",
-    cwd: studioRoot,
-    mode: "capture",
-    purpose: "health",
-    runtimes: [],
-    timeout: COMMAND_TIMEOUT_MS
-  });
+  let result;
+  try {
+    result = await runCommand({
+      actor: "app",
+      args: ["-c", '"$0"', written.helper],
+      command: "sh",
+      cwd: studioRoot,
+      mode: "capture",
+      purpose: "health",
+      runtimes: [],
+      timeout: COMMAND_TIMEOUT_MS
+    });
+  } finally {
+    await removeTree(written.folder);
+  }
   const output = compactOutput(result?.output);
   if (result?.ok && output === AI_COMMAND_ANSWER) {
     return passedCheck({ ...check, observed: `A command started from ${root}.` });

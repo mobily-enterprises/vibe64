@@ -306,6 +306,13 @@ const passRecommendationInputValidator = validator({
   passId: { ...requiredText, pattern: /^[a-z][a-z0-9-]{0,63}$/u },
   action: { type: "string", enum: ["snooze", "dismiss"], required: true }
 });
+// The person's Leave out or Add in Passes: the running pass's id (passLedger.js), and the files, checked by the decision.
+const passFilesDecisionInputValidator = validator({
+  sessionId: sessionIdField,
+  pass: { ...requiredText, pattern: /^[a-z0-9][a-z0-9_-]{0,63}$/u },
+  decision: { type: "string", enum: ["leave-out", "add"], required: true },
+  files: { ...attachmentIdsField, required: true }
+});
 const outputStatusInputValidator = validator({
   sessionId: sessionIdField,
   editorOrigin: optionalText,
@@ -353,6 +360,7 @@ function terminalControlActionInputValidator(global, control) {
 
 export {
   passRecommendationInputValidator,
+  passFilesDecisionInputValidator,
   previewDiagnosticInputValidator,
   previewDiagnosticActionInputValidator,
   workPlanReadInputValidator,

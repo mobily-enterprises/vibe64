@@ -17,8 +17,8 @@ import { assertPublishedContents } from "../../stages.js";
 import {
   artifactFiles,
   commandPrefix,
+  httpBytes,
   httpJson,
-  httpRequest,
   httpUrl,
   namedFilesChecksum,
   readCredentialText,
@@ -36,6 +36,17 @@ const CREDENTIAL = Object.freeze({
 const REPOSITORY = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/u;
 const TAG = /^[0-9A-Za-z][0-9A-Za-z._@/+-]{0,199}$/u;
 const CHANNELS = Object.freeze(["draft", "prerelease", "latest"]);
+
+// The release page the API names is shown to the person as a link, so only an http or https address without a user
+// name is kept: anything else (a javascript: address a hostile or compromised API answers) becomes null.
+function webPage(value) {
+  try {
+    const url = new URL(String(value ?? ""));
+    return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
+}
 
 function releaseSettings(target, version) {
   const settings = settingsOf(target);
@@ -73,11 +84,12 @@ function apiHeaders(token) {
 /**
  * Drafts have no public tag yet, so the release is found in the list by tag name.
  */
-async function findRelease({ api, repository, tag, token }) {
+async function findRelease({ api, repository, tag, token, addressPolicy }) {
   for (let page = 1; page <= 10; page += 1) {
     const response = await httpJson(new URL(`repos/${repository}/releases?per_page=100&page=${page}`, api).href, {
       accept: "application/vnd.github+json",
-      headers: apiHeaders(token)
+      headers: apiHeaders(token),
+      addressPolicy
     });
     if (response.status === 404) {
       throw publishError("VIBE64_PUBLISH_GITHUB_REPOSITORY_NOT_VISIBLE", `GitHub has no repository ${repository} this sign-in can see.`);
@@ -92,15 +104,21 @@ async function findRelease({ api, repository, tag, token }) {
 }
 
 /**
- * GitHub reports `digest: "sha256:..."` for assets; older assets without one are hashed.
+ * GitHub reports `digest: "sha256:..."` for assets; older assets without one are hashed. The answer names the asset's
+ * address; the sign-in goes only to the API's own origin.
  */
-async function assetDigest(asset, token) {
+async function assetDigest(asset, { api, token, addressPolicy }) {
   if (/^sha256:[0-9a-f]{64}$/u.test(asset.digest || "")) return asset.digest;
-  const response = await httpRequest(asset.url, { accept: "application/octet-stream", headers: apiHeaders(token) });
+  const address = new URL(asset.url, api);
+  const response = await httpBytes(address.href, {
+    accept: "application/octet-stream",
+    headers: address.origin === new URL(api).origin ? apiHeaders(token) : {},
+    addressPolicy
+  });
   if (!response.ok) {
     throw publishError("VIBE64_PUBLISH_GITHUB_ASSET_FAILED", `GitHub did not return asset ${asset.name} (${response.status}).`);
   }
-  return `sha256:${createHash("sha256").update(Buffer.from(await response.arrayBuffer())).digest("hex")}`;
+  return `sha256:${createHash("sha256").update(response.bytes).digest("hex")}`;
 }
 
 function channelOf(release, latestId) {
@@ -109,16 +127,17 @@ function channelOf(release, latestId) {
   return release.id === latestId ? "latest" : "release";
 }
 
-async function latestReleaseId({ api, repository, token }) {
+async function latestReleaseId({ api, repository, token, addressPolicy }) {
   const response = await httpJson(new URL(`repos/${repository}/releases/latest`, api).href, {
     accept: "application/vnd.github+json",
-    headers: apiHeaders(token)
+    headers: apiHeaders(token),
+    addressPolicy
   });
   return response.ok ? response.json?.id ?? null : null;
 }
 
-async function readBack({ target, version, artifacts, credentials }) {
-  const settings = releaseSettings(target, version);
+async function readBack({ target, version, artifacts, credentials, addressPolicy }) {
+  const settings = { ...releaseSettings(target, version), addressPolicy };
   const token = await credentialToken(credentials);
   return publishedState({ settings, token, release: await findRelease({ ...settings, token }), files: artifactFiles(artifacts) });
 }
@@ -131,7 +150,7 @@ async function publishedState({ settings, token, release, files }) {
   const ours = new Map(files.map((file) => [file.name, file.sha256]));
   const assets = [];
   for (const asset of release.assets || []) {
-    if (ours.has(asset.name)) assets.push({ name: asset.name, sha256: await assetDigest(asset, token), size: asset.size });
+    if (ours.has(asset.name)) assets.push({ name: asset.name, sha256: await assetDigest(asset, { ...settings, token }), size: asset.size });
   }
   const differing = assets.some((asset) => ours.get(asset.name) !== asset.sha256);
   if (!differing && assets.length < files.length) {
@@ -148,7 +167,7 @@ async function publishedState({ settings, token, release, files }) {
       repository: settings.repository,
       tag: settings.tag,
       release: release.id,
-      url: release.html_url,
+      url: webPage(release.html_url),
       channel: channelOf(release, release.draft ? null : await latestReleaseId({ ...settings, token })),
       immutable: typeof release.immutable === "boolean" ? release.immutable : null,
       assets: assets.sort((left, right) => left.name.localeCompare(right.name))
@@ -187,8 +206,8 @@ function channelFlags(channel) {
  * Creates the release on the existing tag with every file, or, resuming, attaches
  * only the files it still lacks (never `--clobber`).
  */
-async function upload({ target, version, artifacts, credentials, baseEnvironment, tempRoot }) {
-  const settings = releaseSettings(target, version);
+async function upload({ target, version, artifacts, credentials, baseEnvironment, tempRoot, addressPolicy }) {
+  const settings = { ...releaseSettings(target, version), addressPolicy };
   const token = await credentialToken(credentials);
   const files = artifactFiles(artifacts);
   const existing = await findRelease({ ...settings, token });
@@ -226,15 +245,16 @@ async function upload({ target, version, artifacts, credentials, baseEnvironment
 /**
  * What would be attached, and whether the tag and release exist already.
  */
-async function dryRun({ target, version, artifacts, credentials }) {
-  const settings = releaseSettings(target, version);
+async function dryRun({ target, version, artifacts, credentials, addressPolicy }) {
+  const settings = { ...releaseSettings(target, version), addressPolicy };
   const token = await credentialToken(credentials);
   const files = artifactFiles(artifacts);
   const [release, tag] = await Promise.all([
     findRelease({ ...settings, token }),
     httpJson(new URL(`repos/${settings.repository}/git/ref/tags/${encodeURIComponent(settings.tag)}`, settings.api).href, {
       accept: "application/vnd.github+json",
-      headers: apiHeaders(token)
+      headers: apiHeaders(token),
+      addressPolicy
     })
   ]);
   const present = new Map((release?.assets || []).map((asset) => [asset.name, asset]));
@@ -257,7 +277,7 @@ async function dryRun({ target, version, artifacts, credentials }) {
 /**
  * A read-only proof that the sign-in can see the repository and write to it.
  */
-async function verifyCredential({ target, credentials }) {
+async function verifyCredential({ target, credentials, addressPolicy }) {
   const settings = releaseSettings(target, "0.0.0");
   let token;
   try {
@@ -267,7 +287,8 @@ async function verifyCredential({ target, credentials }) {
   }
   const response = await httpJson(new URL(`repos/${settings.repository}`, settings.api).href, {
     accept: "application/vnd.github+json",
-    headers: apiHeaders(token)
+    headers: apiHeaders(token),
+    addressPolicy
   });
   if (!response.ok) return { ok: false, message: `GitHub did not show ${settings.repository} to this sign-in (${response.status}).` };
   if (response.json?.permissions && !response.json.permissions.push) {

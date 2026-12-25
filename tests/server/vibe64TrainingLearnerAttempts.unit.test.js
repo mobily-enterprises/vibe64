@@ -53,8 +53,10 @@ test("preparation explicitly preserves untouched reserved records and saves one 
   const beforeReplay = await treeState(f.systemRoot);
   assert.deepEqual(await fresh.beginPreparation(input), { ...prepared, replayed: true });
   assert.deepEqual(await treeState(f.systemRoot), beforeReplay);
-  assert.deepEqual((await fs.readdir(f.systemRoot)).sort(), ["training"]);
-  assert.deepEqual((await fs.readdir(path.join(f.systemRoot, "training"))).sort(), [".install-locks", "content", "users"]);
+  assert.deepEqual((await fs.readdir(f.systemRoot)).sort(), ["editor-private", "training"]);
+  assert.deepEqual((await fs.readdir(path.join(f.systemRoot, "training"))).sort(), [".install-locks", "content"]);
+  // The learner's records are in the editor's private state, which no session reads or writes.
+  assert.deepEqual(await fs.readdir(path.join(f.systemRoot, "editor-private", "training")), ["learners"]);
 });
 
 test("preparation records bounded failures and observed readiness without changing retry identity or overriding newer observations", async t => {
@@ -967,7 +969,7 @@ test("an isolated original store admits drafts only through its configured autho
   assert.equal((await preview.readState({ actor: { uid: 43 } })).active, null);
   await assert.rejects(() => f.reserve(), /draft and cannot be taught/u);
   assert.deepEqual(await treeState(f.systemRoot), before);
-  await assert.rejects(() => fs.lstat(path.join(f.systemRoot, "training/users")), { code: "ENOENT" });
+  await assert.rejects(() => fs.lstat(path.join(f.systemRoot, "editor-private/training/learners")), { code: "ENOENT" });
 });
 
 test("actual saved exercise caller admits only its same original local Project record inside the owning callback", async t => {

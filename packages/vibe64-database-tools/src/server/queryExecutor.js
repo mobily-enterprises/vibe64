@@ -18,7 +18,7 @@ import {
   statementCommand
 } from "./sqlPolicy.js";
 import { tableQuery } from "./tableQuery.js";
-import { dataChangingCommand } from "../shared/sqlStatement.js";
+import { dataChangingCommand, statementWrites } from "../shared/sqlStatement.js";
 
 const QUERY_TIMEOUT_MS = 20_000;
 const QUERY_ROW_LIMIT = 500;
@@ -401,6 +401,15 @@ async function executeDatabaseQuery({
   signal
 }) {
   const statement = assertSingleStatement(sql, descriptor.engine);
+  // A read-only transaction is not enough by itself: on MySQL and MariaDB a statement that commits implicitly (DROP,
+  // TRUNCATE, ALTER, CREATE) ends it before it runs, and SELECT … INTO OUTFILE is not refused by one. So every
+  // read-only run, the database copilot's included, refuses a statement that may write, as the editor's Run does.
+  if (readOnly && statementWrites(statement)) {
+    throw vibe64Error(
+      "A read-only run cannot run a statement that may write. Unlock writes and confirm it to run it.",
+      "vibe64_database_read_only_statement_writes"
+    );
+  }
   signal?.throwIfAborted();
   const normalizedId = normalizeQueryId(queryId);
   if (activeQueries.has(normalizedId)) {

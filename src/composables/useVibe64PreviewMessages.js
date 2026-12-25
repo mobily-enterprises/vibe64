@@ -98,6 +98,7 @@ function useVibe64PreviewMessages({ address, frame, outputs, pick, reload }) {
     }
   }
 
+  // Only a known Preview origin may speak for the frame: with none known yet, every message is refused.
   function previewMessageOriginAllowed(event) {
     const origins = [
       previewBaseUrl.value,
@@ -109,7 +110,7 @@ function useVibe64PreviewMessages({ address, frame, outputs, pick, reload }) {
         return "";
       }
     }).filter(Boolean);
-    return origins.length < 1 || origins.includes(String(event?.origin || ""));
+    return origins.includes(String(event?.origin || ""));
   }
 
   /** A posted message's type; any window can post anything, null included. */

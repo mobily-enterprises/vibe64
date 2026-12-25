@@ -45,6 +45,25 @@ function isWorkspaceOwner(user) {
 }
 
 /**
+ * Whether a caller with no signed-in person is the owner: only on the standalone editor (no project catalog), whose
+ * routes admit only this computer's Studio (featureRoutes' requireLocalStudioRequest, isTrustedStudioWebSocketRequest)
+ * and whose owner-only operations the policy admits only for such a request (executeVibe64Action's localOwner). On a
+ * host with people a missing person is nobody: nothing configured never means the owner.
+ */
+function noPersonIsLocalOwner() {
+  return getStudioProjectContext().projectCatalogEnabled === false;
+}
+
+/**
+ * The one owner rule a service's own owner-only check applies to the user its trusted input or project request
+ * context carries: the workspace owner, or no person only as noPersonIsLocalOwner says. Never `!user || owner`.
+ * @param {object | null | undefined} user
+ */
+function actsAsWorkspaceOwner(user) {
+  return user ? isWorkspaceOwner(user) : noPersonIsLocalOwner();
+}
+
+/**
  * Whether an action context is the person's own request: channel api, never Colleague's (its in-app tools carry
  * `colleague`, its MCP door `orchestrator`), an automation's, Vibe64's own or another session's (none of which is a
  * person's request). Only server code sets these.
@@ -322,6 +341,7 @@ function registerVibe64ActionContext(actions, {
 }
 
 export {
+  actsAsWorkspaceOwner,
   authenticatedVibe64User,
   CONTEXT_IDENTITY_FIELDS,
   NOT_A_TOOL,
@@ -330,6 +350,7 @@ export {
   PROJECT_OWNER_OPERATION,
   createVibe64ActionPolicy,
   isWorkspaceOwner,
+  noPersonIsLocalOwner,
   personTyped,
   registerVibe64ActionContext,
   WORKSPACE_OPERATION,

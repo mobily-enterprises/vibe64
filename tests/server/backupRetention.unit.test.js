@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import fsPromises, { mkdtemp, mkdir, readFile, readdir, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -48,6 +49,40 @@ test("copied old timestamps get a fresh retention window and symlink roots are r
   await rm(root, { recursive: true });
   await symlink(stateRoot, root);
   assert.equal((await maintainProjectBackups({ stateRoot })).issues[0].code, "project_backups_path_unverified");
+});
+
+test("project retention removes an expired file through its held folder, never through a link swapped in for the folder after its last check", async (t) => {
+  const stateRoot = await fixture(t);
+  const root = path.join(stateRoot, "backups");
+  await mkdir(path.join(root, "nested"), { recursive: true });
+  await writeFile(path.join(root, "nested/old.txt"), "old backup");
+  // A file of the editor's own, of the same name, in a folder the agent can name.
+  await mkdir(path.join(stateRoot, "victim"));
+  await writeFile(path.join(stateRoot, "victim/old.txt"), "protected");
+  const realLstat = fsPromises.lstat;
+  let looks = 0;
+  // The agent swaps the folder for a link to the editor's folder just after retention's last look at the file,
+  // before it is removed: the window a removal by path leaves open.
+  fsPromises.lstat = async (target, ...rest) => {
+    const info = await realLstat(target, ...rest);
+    if (path.basename(String(target)) === "old.txt" && ++looks === 2) {
+      await rename(path.join(root, "nested"), path.join(root, "moved"));
+      await symlink(path.join(stateRoot, "victim"), path.join(root, "nested"));
+    }
+    return info;
+  };
+  syncBuiltinESMExports();
+  let applied;
+  try {
+    applied = await maintainProjectBackups({ stateRoot, now: Date.now() + 15 * 86400000 });
+  } finally {
+    fsPromises.lstat = realLstat;
+    syncBuiltinESMExports();
+  }
+  assert.equal(looks, 2, "the file was looked at, then rechecked, before its removal");
+  assert.equal(await readFile(path.join(stateRoot, "victim/old.txt"), "utf8"), "protected", "nothing the link leads to is removed");
+  assert.deepEqual(await readdir(path.join(root, "moved")), [], "the expired file itself is removed, in the folder that was held");
+  assert.ok(applied.reclaimedBytes > 0);
 });
 
 test("upgrade retention requires a valid completion ledger, age and an idle upgrade lock", async (t) => {

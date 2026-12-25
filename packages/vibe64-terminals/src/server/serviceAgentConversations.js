@@ -549,9 +549,15 @@ function createServiceAgentConversations({
     return sessionAgent.stopEphemeralConversation(scope, ephemeralInput(input), options);
   }
 
+  /**
+   * Stores an upload for the session. `options.person` is who uploads it, the upload action's signed-in person, which
+   * goes with the upload's input to its storage (codexAttachments.js) for the person's limit; never the request's input.
+   */
   function uploadAgentAttachment(sessionId, input = {}, options = {}) {
-    return sessionAccess.runMainAgentWrite(sessionId, options, (context) => (
-      sessionAgent.uploadAttachment(sessionId, input, context)
+    const { person = "", ...accessOptions } = options;
+    const upload = { ...input, attachmentPerson: String(person ?? "") };
+    return sessionAccess.runMainAgentWrite(sessionId, accessOptions, (context) => (
+      sessionAgent.uploadAttachment(sessionId, upload, context)
     ), { operation: "upload-agent-attachment", waitMs: ATTACHMENT_UPLOAD_LOCK_WAIT_MS });
   }
 

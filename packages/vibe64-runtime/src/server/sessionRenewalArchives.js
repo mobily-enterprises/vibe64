@@ -5,7 +5,7 @@ import { pipeline } from "node:stream/promises";
 import { pathExists, vibe64Error } from "@local/vibe64-core/server/core";
 import { rmBeneath, withFolderBeneath, writeFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { assertRenewalId } from "./sessionRenewalIds.js";
-import { writeJsonFile, writeTextFile } from "./sessionFiles.js";
+import { writeJsonFile } from "./sessionFiles.js";
 import { readVibe64CurrentSessionAlias } from "./currentSessionAlias.js";
 import {
   assertValidVibe64SessionId,
@@ -23,10 +23,12 @@ import {
   metadataFilePath,
   preparedRenewalArchiveRoot,
   publishingRenewalArchiveRoot,
+  removeSessionFile,
   runCommand,
   sessionArchiveMetadataPath,
   sessionArchivePath,
-  sessionArchiveRecordExists
+  sessionArchiveRecordExists,
+  writeSessionFile
 } from "./sessionStoreLayout.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
@@ -269,10 +271,17 @@ function createSessionRenewalArchives({
       toText(successorMetadata.renewal_id) !== normalizedRenewalId ||
       toText(successorMetadata.renewed_from) !== normalizedSourceSessionId
     ) {
+      // Statuses are read from files a session can write: the refusal names the ones it needs, never theirs.
       throw vibe64Error(
-        `Renewal archive cannot be prepared from ${sourceStatus} -> ${successorStatus}.`,
+        `A renewal archive is prepared only from a ${VIBE64_SESSION_STATUS.RENEWAL_QUIESCED} session whose ` +
+          `${VIBE64_SESSION_STATUS.RENEWAL_PENDING} successor belongs to this renewal.`,
         "vibe64_session_renewal_archive_status_pair_invalid",
-        { params: { sourceStatus, successorStatus } }
+        {
+          params: {
+            expectedSourceStatus: VIBE64_SESSION_STATUS.RENEWAL_QUIESCED,
+            expectedSuccessorStatus: VIBE64_SESSION_STATUS.RENEWAL_PENDING
+          }
+        }
       );
     }
     const selectedSessionId = rootPaths.currentSessionAliasPath
@@ -443,9 +452,9 @@ function createSessionRenewalArchives({
           toText(metadata.renewal_quiesced_id) !== normalizedRenewalId
         ) {
           throw vibe64Error(
-            `Renewal predecessor cannot be restored from status ${status}: ${normalizedSourceSessionId}`,
+            `Renewal predecessor ${normalizedSourceSessionId} is restored only while it is ${VIBE64_SESSION_STATUS.RENEWAL_QUIESCED} for this renewal.`,
             "vibe64_session_renewal_archive_status_invalid",
-            { params: { status, sessionId: normalizedSourceSessionId } }
+            { params: { expectedStatus: VIBE64_SESSION_STATUS.RENEWAL_QUIESCED, sessionId: normalizedSourceSessionId } }
           );
         }
         let selectedBeforeArchive = RENEWAL_ARCHIVE_SELECTION_NONE;
@@ -537,9 +546,9 @@ function createSessionRenewalArchives({
             toText(metadata.renewal_quiesced_id) !== normalizedRenewalId
           ) {
             throw vibe64Error(
-              `Renewal predecessor cannot be committed from status ${status}: ${normalizedSourceSessionId}`,
+              `Renewal predecessor ${normalizedSourceSessionId} is committed only while it is ${VIBE64_SESSION_STATUS.RENEWAL_QUIESCED} for this renewal.`,
               "vibe64_session_renewal_archive_commit_status_invalid",
-              { params: { status, sessionId: normalizedSourceSessionId } }
+              { params: { expectedStatus: VIBE64_SESSION_STATUS.RENEWAL_QUIESCED, sessionId: normalizedSourceSessionId } }
             );
           }
           await archivePublishing.moveActiveSessionToClosing(activePaths, closingPaths);
@@ -568,7 +577,7 @@ function createSessionRenewalArchives({
             );
           }
           for (const name of RENEWAL_ARCHIVE_RESET_METADATA_NAMES) {
-            await rm(metadataFilePath(closingPaths, name), { force: true });
+            await removeSessionFile(closingPaths.sessionRoot, metadataFilePath(closingPaths, name));
           }
           for (const [name, value] of Object.entries(renewalArchiveMetadata(preparedSession.metadata, {
             archivedAt: toText(preparedSession.metadata.renewal_archived_at),
@@ -576,7 +585,7 @@ function createSessionRenewalArchives({
             selectedBeforeArchive: ownership.selectedBeforeArchive,
             successorSessionId: normalizedSuccessorSessionId
           }))) {
-            await writeTextFile(metadataFilePath(closingPaths, name), `${value}\n`);
+            await writeSessionFile(closingPaths.sessionRoot, metadataFilePath(closingPaths, name), `${value}\n`);
             await state.renewalArchiveCommitStep({
               metadataName: name,
               renewalId: normalizedRenewalId,
@@ -584,7 +593,8 @@ function createSessionRenewalArchives({
               step: "closing-metadata-written"
             });
           }
-          await writeTextFile(
+          await writeSessionFile(
+            closingPaths.sessionRoot,
             closingPaths.statusPath,
             `${VIBE64_SESSION_STATUS.ARCHIVED}\n`
           );

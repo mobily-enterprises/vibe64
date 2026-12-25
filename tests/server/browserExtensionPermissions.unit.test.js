@@ -53,7 +53,7 @@ test("the first action on a site asks, and Allow this action covers only that ac
   await answer(context, second.window, "decline");
   assert.deepEqual([(await second.running).error.reason], ["declined"]);
   assert.equal(calls.windows.length, 2);
-  assert.equal(calls.sendCommand.length, 1);
+  assert.equal(calls.sendCommand.filter(([, , params]) => params?.expression === "6*7").length, 1);
   await extension.stop();
 });
 

@@ -60,6 +60,7 @@ The loan ends:
 - when you close the tab group's last tab (that is a Stop);
 - when the browser disconnects, for example when you close it, or stops answering for 45 seconds;
 - when the session it is lent to is archived;
+- on a host that signs you in, when you sign out of the editor where you lent it (or that sign-in ends any other way);
 - when the editor restarts.
 
 The tab group stays, renamed **Vibe64 (ended)**, with its tabs yours again.
@@ -74,9 +75,11 @@ refused.
 - It reaches only the tabs in the **Vibe64** group. Drag a tab into the group to share it; drag it out to take it
   back at once.
 - Its DevTools commands are a fixed list that reads and drives the page itself. It cannot read the browser's cookie
-  store or other sites' stored data, use your clipboard (no copy, cut or paste, by keys or menu commands), drop files
+  store or other sites' stored data, press copy, cut or paste (by keys, menu commands or the middle button), drop files
   onto a page or upload a file, change where Chrome saves files, or reach your other tabs, windows or the browser
-  itself. `vibe64-helper browser` refuses any other DevTools command before it reaches your browser.
+  itself. Its scripts never run as your own gesture, nor with DevTools' console helpers, so they cannot read your
+  clipboard; a page's own script can still write to it, as that site could while you use it. `vibe64-helper browser`
+  refuses any other DevTools command before it reaches your browser.
 - On a page you let it use, a script it runs sees what that page's own scripts see, including the cookies and stored
   data that page can read. Allow a site only when the work needs it. Frames inside that page, even from other sites,
   are used under that page's permission, by clicking and typing; its scripts run only in the page's own main world.
@@ -108,7 +111,7 @@ Some steps ask every time, whatever that switch says and even on a site you alwa
 
 - typing into a password, one-time code, PIN or payment field, including a payment field the extension cannot see
   into (a frame from another site);
-- running a script that looks like it fills in a field, while the page has any such field;
+- running any script, reading ones included, while the page has any such field;
 - downloading a file from a tab of the group;
 - acting on a page that grants another application access to an account, such as a sign-in-with page, an OAuth
   consent page or a device-login page (GitHub's, Microsoft's or Google's).

@@ -7,8 +7,10 @@ import {
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { createHeldWork } from "@local/vibe64-core/server/heldWork";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
+import { projectSessionKey } from "@local/vibe64-core/server/projectRequestContext";
 import { startResourceWorkflow } from "./resourceWorkflow.js";
 import { createOutputTargetTerminalState } from "./outputTargetTerminalState.js";
+import { NO_PREVIEW_LAUNCH_HOST } from "./previewLaunchHost.js";
 import { createOutputTargetLaunchCoordination } from "./outputTargetLaunchCoordination.js";
 import { createOutputTargetLaunchStart, previewStartedBefore } from "./outputTargetLaunchStart.js";
 import { createOutputTargetPreviewTests } from "./outputTargetPreviewTests.js";
@@ -65,6 +67,8 @@ function previewStoppedAfterSetupReason(refusal) {
  * @param {() => Promise<number | null>} [dependencies.availableMemory] the memory free for a browser-test run's app
  *   servers (browserTestWorkers.js)
  * @param {() => number} [dependencies.testBudget] the machine's test budget
+ * @param {import("./previewLaunchHost.js").PreviewLaunchHost} [dependencies.previewLaunchHost] the host's part in a web
+ *   Preview's launch: what its process gets, the headers its proxy sets, its word when the process ends
  */
 function createOutputTargetTerminalController({
   ensureWorkspacePrepared,
@@ -84,9 +88,10 @@ function createOutputTargetTerminalController({
   logger = silentLogger,
   previewPrepareWaitMs,
   availableMemory,
-  testBudget
+  testBudget,
+  previewLaunchHost = NO_PREVIEW_LAUNCH_HOST
 }) {
-  const state = createOutputTargetTerminalState({ env, logger });
+  const state = createOutputTargetTerminalState({ env, logger, previewLaunchHost });
   const launchCoordination = createOutputTargetLaunchCoordination({
     state,
     env,
@@ -140,9 +145,11 @@ function createOutputTargetTerminalController({
   // preparation, after a restart for minutes) and goes on: the hosted edge ends a request after about a minute. Its
   // repeat after a lost answer joins it, or reads its outcome once it ended; the outputs read reports it
   // (`launchStarts`), and its end is announced so the page reads it at once.
+  // Both are kept by project and session (projectSessionKey): a session's id is unique only within its project, so
+  // another project's session of the same id never joins a start, reads its outcome or lists it.
   const heldStarts = createHeldWork({ component: "vibe64.preview_start" });
   const sessionStarts = new Map();
-  const startKey = (sessionId, startId) => `${sessionId}\0${startId}`;
+  const startKey = (sessionId, startId) => `${projectSessionKey(sessionId)}\0${startId}`;
 
   async function startTerminal(sessionId, input = {}) {
     const { startId: requestedStartId, ...start } = input;
@@ -155,7 +162,8 @@ function createOutputTargetTerminalController({
     const ended = heldStarts.inspect(key);
     if (ended?.settled) return ended.result;
     const projectSlug = currentProjectSlug(project);
-    sessionStarts.set(sessionId, [...(sessionStarts.get(sessionId) || []).filter(id => id !== startId), startId]
+    const startsKey = projectSessionKey(sessionId);
+    sessionStarts.set(startsKey, [...(sessionStarts.get(startsKey) || []).filter(id => id !== startId), startId]
       .slice(-REPORTED_STARTS));
     const answer = await heldStarts.run(key, async ({ stage }) => {
       const result = await startNow(stage);
@@ -172,7 +180,7 @@ function createOutputTargetTerminalController({
    * @param {string} sessionId
    */
   function launchStarts(sessionId) {
-    return (sessionStarts.get(sessionId) || []).flatMap((startId) => {
+    return (sessionStarts.get(projectSessionKey(sessionId)) || []).flatMap((startId) => {
       const operation = heldStarts.inspect(startKey(sessionId, startId));
       if (!operation) return [];
       if (!operation.settled) return [{ startId, status: "starting", waitingFor: operation.waitingFor }];

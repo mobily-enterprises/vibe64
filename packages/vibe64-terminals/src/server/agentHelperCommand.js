@@ -25,7 +25,7 @@ const VIBE64_HELPER_GROUPS = Object.freeze([
   [SERVICES_GROUP_NAME, SERVICES_GROUP_SUMMARY],
   ["plan", "Read and maintain the current plan and archived plans"],
   ["passes", "A live page of this session's pass or Master pass"],
-  ["pass", "A pass's file ledger: tick the files its agents read whole, its counts, and adding or leaving out a file"],
+  ["pass", "A pass's file ledger: tick the files its agents read whole, show its counts, and add or leave out files"],
   ["coverage", "Which files this session's agents read in full, partly or not at all, at a commit or in the working tree"],
   ["raise-problem", "Raise a problem this session can't fix itself (the platform, a managed service, access) with the host"],
   ["secret", "Ask the person for a private value (a password, token or key) kept in a file, never the chat"],

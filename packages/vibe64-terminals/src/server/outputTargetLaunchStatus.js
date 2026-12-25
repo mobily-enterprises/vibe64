@@ -4,6 +4,7 @@ import {
   previewAuthIdentityAvailable
 } from "@local/vibe64-core/server/previewAuth";
 import { vibe64Error } from "@local/vibe64-core/server/core";
+import { currentProjectScopeKey } from "@local/vibe64-core/server/projectRequestContext";
 import { vibe64Result } from "./terminalShared.js";
 import { inspectVibe64OutputsForContext, normalizedRuntimeRequirements } from "./vibe64OutputTargets.js";
 import { listOutputResults } from "./outputResults.js";
@@ -132,9 +133,11 @@ function createOutputTargetLaunchStatus({
     return response;
   }
 
-  // The outputs reads waiting for a session's launch lock, by session and request: a read that arrives while another
-  // runs shares the one that runs next, which still starts after it asked, so pages polling a busy session no longer
-  // queue one whole read per poll behind the lock.
+  // The outputs reads waiting for a session's launch lock, by project, session and request: a read that arrives while
+  // another runs shares the one that runs next, which still starts after it asked, so pages polling a busy session no
+  // longer queue one whole read per poll behind the lock. A session's id is unique only within its project, and a read
+  // answers its own project's session (its Preview address and access), so another project's session of the same id
+  // never shares it.
   const queuedReads = new Map();
 
   async function launchStatus(sessionId, options = {}) {
@@ -143,7 +146,7 @@ function createOutputTargetLaunchStatus({
         readLaunchStatus(sessionId, options, true)
       )));
     }
-    const key = JSON.stringify([String(sessionId || ""), options]);
+    const key = JSON.stringify([currentProjectScopeKey(), String(sessionId || ""), options]);
     const queued = queuedReads.get(key);
     if (queued) return queued.result;
     const read = {};

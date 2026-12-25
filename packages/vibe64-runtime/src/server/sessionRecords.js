@@ -1,4 +1,3 @@
-import { rm } from "node:fs/promises";
 import path from "node:path";
 import {
   createConversationOperationLease as createSessionOperationLease,
@@ -10,7 +9,6 @@ import { isMissingPathError, pathExists, vibe64Error } from "@local/vibe64-core/
 import { readFileBeneath, writeFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
-import { writeJsonFile, writePrivateTextFile, writeTextFile } from "./sessionFiles.js";
 import { sessionLockPath } from "./sessionLocks.js";
 import {
   assertNormalSessionIsMutable,
@@ -44,8 +42,10 @@ import {
   metadataFilePath,
   metadataIsPrivate,
   readTextIfExists,
+  removeSessionFile,
   revisionNumber,
-  withRevisionMarker
+  withRevisionMarker,
+  writeSessionFile
 } from "./sessionStoreLayout.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 
@@ -65,9 +65,24 @@ const writeEveryEvent = () => true;
  */
 const ARTIFACT_FILES = Object.freeze({ links: "none", area: "the session's artifacts", encoding: "utf8" });
 
-/** A JSON artifact's text, as writeJsonFile writes it. */
+/** A JSON record's or artifact's text. */
 function jsonText(value) {
   return `${JSON.stringify(value, null, 2)}\n`;
+}
+
+/**
+ * Writes one of the session's records (session.json, status, a metadata value, an agent run, a background task) whole
+ * and durably, through the session's folder as itself: a folder of it the session swapped for a link is refused, and
+ * a link left in the record's place is replaced, never written through (sessionStoreLayout.js, SESSION_FOLDER_FILES).
+ * A trusted record, in the editor's private state, is the editor's alone (0600, its folders 0700).
+ * @param {{ sessionRoot: string }} sessionPaths
+ * @param {string} filePath
+ * @param {string} text
+ * @param {{ private?: boolean }} [options]
+ */
+async function writeSessionRecord(sessionPaths, filePath, text, options = {}) {
+  const modes = options.private === true ? { directoryMode: 0o700, fileMode: 0o600 } : {};
+  await writeSessionFile(sessionPaths.sessionRoot, filePath, String(text), modes);
 }
 
 /**
@@ -127,7 +142,7 @@ function createSessionRecords({
       revision: revisionNumber(manifest.revision) + 1,
       updatedAt: state.now().toISOString()
     };
-    await writeJsonFile(sessionPaths.manifestPath, nextManifest);
+    await writeSessionRecord(sessionPaths, sessionPaths.manifestPath, jsonText(nextManifest));
     return nextManifest;
   }
 
@@ -240,8 +255,8 @@ function createSessionRecords({
   async function writeMetadataFile(sessionPaths, name, value) {
     const filePath = metadataFilePath(sessionPaths, name);
     const text = `${toText(value)}\n`;
-    if (await readTextIfExists(filePath) === text) return false;
-    await (metadataIsPrivate(sessionPaths, name) ? writePrivateTextFile : writeTextFile)(filePath, text);
+    if (await readTextIfExists(filePath, sessionPaths.sessionRoot) === text) return false;
+    await writeSessionRecord(sessionPaths, filePath, text, { private: metadataIsPrivate(sessionPaths, name) });
     return true;
   }
 
@@ -251,7 +266,7 @@ function createSessionRecords({
   async function removeMetadataFile(sessionPaths, name) {
     const filePath = metadataFilePath(sessionPaths, name);
     if (!await pathExists(filePath)) return false;
-    await rm(filePath, { force: true });
+    await removeSessionFile(sessionPaths.sessionRoot, filePath);
     return true;
   }
 
@@ -322,7 +337,7 @@ function createSessionRecords({
           { params: { status: currentStatus } }
         );
       }
-      await writeTextFile(sessionPaths.statusPath, `${normalizedStatus}\n`);
+      await writeSessionRecord(sessionPaths, sessionPaths.statusPath, `${normalizedStatus}\n`);
     });
   }
 
@@ -382,7 +397,7 @@ function createSessionRecords({
         throw vibe64Error("Use a session name between 1 and 120 characters on one line.", "vibe64_session_name_invalid");
       }
       if (onlyIfUnnamed) {
-        const current = toText(await readTextIfExists(metadataFilePath(sessionPaths, SESSION_LABEL_METADATA)));
+        const current = toText(await readTextIfExists(metadataFilePath(sessionPaths, SESSION_LABEL_METADATA), sessionPaths.sessionRoot));
         if (current) return current;
       }
       wrote = await writeMetadataFile(sessionPaths, SESSION_LABEL_METADATA, sessionName);
@@ -392,7 +407,7 @@ function createSessionRecords({
 
   async function readMetadataValue(sessionId, name) {
     return archiveAccess.withReadableSessionPaths(sessionId, async (sessionPaths) => {
-      return toText(await readTextIfExists(metadataFilePath(sessionPaths, name)));
+      return toText(await readTextIfExists(metadataFilePath(sessionPaths, name), sessionPaths.sessionRoot));
     });
   }
 
@@ -406,7 +421,7 @@ function createSessionRecords({
     return archiveAccess.withReadableSessionPaths(sessionId, async (sessionPaths) => Object.fromEntries(
       await Promise.all(names.map(async (name) => [
         name,
-        toText(await readTextIfExists(metadataFilePath(sessionPaths, name)))
+        toText(await readTextIfExists(metadataFilePath(sessionPaths, name), sessionPaths.sessionRoot))
       ]))
     ));
   }
@@ -506,7 +521,7 @@ function createSessionRecords({
           isTerminal: vibe64AgentRunStateIsTerminal
         })
       );
-      await writeJsonFile(agentRunFilePath(sessionPaths, normalizedRunId), record);
+      await writeSessionRecord(sessionPaths, agentRunFilePath(sessionPaths, normalizedRunId), jsonText(record));
       recordFiles.forgetAgentRunActivity(sessionPaths);
       return record;
     });
@@ -589,7 +604,7 @@ function createSessionRecords({
       if (status !== BACKGROUND_TASK_STATUS.FAILED && !Object.hasOwn(patch, "error")) {
         record.error = "";
       }
-      await writeJsonFile(backgroundTaskFilePath(sessionPaths, normalizedTaskId), record);
+      await writeSessionRecord(sessionPaths, backgroundTaskFilePath(sessionPaths, normalizedTaskId), jsonText(record));
       return record;
     }, { changed: () => !declined });
   }

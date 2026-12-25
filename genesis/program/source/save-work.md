@@ -599,7 +599,11 @@ merge or diff driver, `diff.external`, a Git LFS program or a non-builtin
 which check out, merge and diff, get every refusal. Global and system config
 belong to the person and the host and are not read. The refusal names the
 setting, its file and the `git config --local`, `--worktree` or `--file`
-command that removes it: the AI's command returns
+command that removes it, and, for a Git LFS setting (`filter.lfs.*` or a Git
+LFS program; `gitConfigEnv.js`'s `advice`), that Vibe64's own Git never runs
+Git LFS, that Save, Update and Genesis refuse it, and what a project that needs
+Git LFS does (`git lfs uninstall --local` when it does not use it; else move
+its files out of LFS with `git lfs migrate export`, or work outside Vibe64): the AI's command returns
 `vibe64_codex_git_command_token_refused`, Save's and Update's
 `vibe64_session_work_git_config_refused`, before anything runs with the token.
 The command then runs with `GITHUB_TOKEN_COMMAND_ENV`, which every Git it
@@ -619,10 +623,48 @@ training's Git) runs with the same command-scope `core.hooksPath=/dev/null` and
 `core.fsmonitor=false` (`editorGitProgramsOffEnv`, `gitEnv.js`), so a hook or an
 fsmonitor an AI planted in the repository's `.git` never runs with what the
 editor's command holds; an AI's own Git (purpose `codex`) still runs the
-session's hooks. Sources: `tests/server/codexGitCommandToken.unit.test.js`,
+session's hooks. Those commands read no global Git config a session can write
+(`editorGitGlobalConfigEnv`): on a managed host (its host profile names a
+privileged helper) every session runs as the editor's own account, so its Git
+reads none at all (`GIT_CONFIG_GLOBAL=/dev/null`) and a filter, driver, ssh
+command, include or credential helper planted in the daemon's `~/.gitconfig`
+or `$XDG_CONFIG_HOME/git/config` never runs inside Save, Update or a
+checkpoint; what they need comes at command scope (the Git name and email,
+`safe.directory`, the transport). On a person's own
+computer they read a global config only root or the editor's account can
+write, the person's own. Sources: `tests/server/codexGitCommandToken.unit.test.js`,
 `tests/server/sessionWorkGitToken.unit.test.js`,
 `tests/server/codexGitCommand.unit.test.js` and
 `tests/server/editorGitProgramsOff.unit.test.js`.
+
+Before each of those editor-purpose Git commands, wherever it runs, the editor
+reads the repository it would work on, with no global or system config and
+none of the session's credential: the gateway for its own `git`
+(`refuseEditorGitRepositoryConfig` in `gitRepositoryConfigCheck.js`), the editor's
+own process for a program that runs Git itself, Save's operation child and a
+shell (`refuseEditorProgramGitRepositoryConfig`, called by `saveCommand` for
+every transport), and the operation child again before each `git` it runs
+(`sessionWorkLocalCommand.js`), since the session's AI can write its config
+while the operation runs. The config read refuses a local or worktree setting
+that names a program the command could run (a filter, merge or diff driver, a
+config-defined hook, `core.alternateRefsCommand`, `core.worktree`, weakened TLS
+and the rest of `gitConfigEnv.js`'s table, narrowed to what a local or a
+network-only command reaches). The layout read (`gitRepositoryLayout.js`) asks
+Git where it found the repository (`rev-parse --path-format=absolute --git-dir
+--git-common-dir --is-bare-repository --show-toplevel`) and accepts only the
+folder's own: its top folder's real `.git`, a linked work tree the repository
+itself registered for that top folder (the editor's own `git worktree add`), or
+a bare repository or Git folder the command runs inside, with the command's
+folder inside the top folder. A `.git` file or link, a `commondir` or a
+`core.worktree` the session writes, which would send the editor's Git to another
+repository's refs or another folder's files, is refused with
+`vibe64_command_git_repository_config_refused` (Save's and Update's
+`vibe64_session_work_git_config_refused`), and a checkpoint with
+`vibe64_checkpoint_git_folder_refused`. A command that names its own repository
+(`--git-dir`, `--work-tree`, `--bare`, `GIT_DIR`, `GIT_WORK_TREE`) is the editor's
+choice and is not read. Sources:
+`tests/server/editorGitRepositoryLayout.unit.test.js` and
+`tests/server/sessionWorkChildGit.unit.test.js`.
 
 Native Save confirms a lost push acknowledgement when the remote contains its
 exact proposed commit, then uses the original reconciliation path. Recovery also
@@ -858,7 +900,9 @@ chat).
 Nothing written while either runs is lost, because neither replaces the
 session's files wholesale. Both move the worktree with Git's two-tree switch
 (`switchSessionWorktree` in `sessionWorktreeSwitch.js`: read the starting tree into
-an index of its own under the Git directory's `vibe64-checkpoints`, whose sweep of
+an index of its own under the Git directory's `vibe64-checkpoints`, held open as
+the checkpoint holds it (`openCheckpointFolder`, so a link the session leaves
+there is removed, never followed), whose sweep of
 stale temporary trees also removes one a crash leaves behind, refresh its file
 stats, then `read-tree -m -u`), which changes only the paths that differ and refuses, changing
 nothing, rather than overwrite a file that no longer matches its starting version.
@@ -956,6 +1000,20 @@ no other code of Update's.
 The command exits 0 only when Update finished and allows 30 minutes; it never
 Saves. Sources: `tests/server/agentSessionUpdate.unit.test.js` and
 `tests/server/agentSessionUpdate.integration.test.js`.
+
+**Where a session's work goes.** The session records Save and its Git commands
+act on, `github_pull_request` (a pull request's head repository and branch,
+where Save pushes), `source_remote_url` (the repository its Git fetches from and
+whose sign-in it needs) and `connected_copies` (each connected copy's folder and
+repository), are trusted records: the session store keeps them in the editor's
+private state (`trustedSessionRecords.js`) and never reads one the session's AI
+leaves in its own metadata folder, so an AI cannot point Save at another
+repository. `20261224-session-repository-records` moved earlier ones there.
+So are `repository_mode` and `github_repository` (whether its Git needs the
+person's sign-in, and for which repository), and `source_recovery_remote_url`
+and `connected_copies_recovery` (where recovery fetches from), which
+`20261224-session-repository-authority` moved.
+Sources: `tests/server/sessionRepositoryRecords.unit.test.js`.
 
 **Bring in a branch.** A session saving to its own branch takes in another
 branch of the project's repository through Update's own path: `updateSessionWork`
@@ -1446,14 +1504,21 @@ details; the files remain but a successful recovery point is not claimed. This i
 backup of arbitrary terminal edits, unsaved editor buffers or database contents.
 
 GitHub project owners can require PR publication through
-`settings/repository-workflow.json` in private project runtime state. Absence
+`settings/repository-workflow.json` in the project's private folder in the
+editor's private state (`editor-private/projects/<key>/`, Core's
+`trustedProjectRoot`, `repositoryWorkflowPath`), which every session, agent and
+Preview has hidden. Until 24 Dec 2026 it was in the project's own
+`projects/<key>/settings/`, below the state root, where any session's AI could
+turn the requirement off; `20261224-repository-workflow-private` moved it, and a
+file left or planted there is never read. Absence
 means false and reads never create or rewrite a file. The owner-only command
 atomically replaces the validated setting. Direct publication is rejected
 unless the session has a numbered PR; server-owned PR creation may publish its
 head first. This is checked again immediately before publication. Existing
 session destinations are unchanged. Native GitHub rules remain the authority
-for pushes made outside this workflow. No historical data upgrade is needed:
-the optional setting and branch binding have no historical rewrite.
+for pushes made outside this workflow. Apart from that move, no historical data
+upgrade is needed: the optional setting and branch binding have no historical
+rewrite.
 The Git workflow setting has its own Project settings section. Its existing
 project event carries the changed boolean to open session reviews without a Git
 inspection or account refresh. Work and Changes reads both carry the policy and

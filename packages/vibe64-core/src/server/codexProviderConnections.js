@@ -22,6 +22,7 @@ import {
 import { doNothing } from "../shared/doNothing.js";
 import { codexAuthMarkerPath, clearCodexAuthStatus, markCodexAuthReconnecting, readCodexAuthStatus } from "./codexAuthState.js";
 import { privateStatePath } from "./privateStores.js";
+import { createOutboundFetch, outboundAddressRefusal } from "./outboundFetch.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 const changes = new Map();
@@ -63,7 +64,10 @@ function invalidKey(key) {
 /**
  * The endpoint fields a person entered: an http(s) base URL without
  * credentials, the server's exact model name and the context the server loads.
- * Any address is accepted; it only has to be reachable from this computer.
+ * Any address reachable from this computer is accepted (a model server on this
+ * computer or its network is the usual one) but where clouds answer their
+ * metadata, which the store refuses once the name is resolved
+ * (customEndpointRefusal).
  */
 function customEndpointInput(input) {
   const text = (value) => typeof value === "string" ? value.trim() : "";
@@ -121,7 +125,10 @@ async function changeKeyWithoutRuntimes({ prepare = doNothing, publish = doNothi
  * @param {string} options.systemRoot
  * @param {(request: object) => Promise<{ ok?: boolean, failed?: Array<{ error?: string }> }>} [options.invalidateRuntimes]
  *   stops the agent runtimes that use a provider whose key changes
- * @param {typeof fetch} [options.fetchImpl]
+ * @param {typeof fetch} [options.fetchImpl] how curated providers' keys are checked
+ * @param {typeof fetch} [options.customEndpointFetch] how a custom endpoint is reached: never where clouds answer their
+ *   metadata, at the address checked (createOutboundFetch's `notMetadata` policy)
+ * @param {typeof import("node:dns").lookup} [options.lookup] how a custom endpoint's name resolves (tests give their own)
  * @param {boolean} [options.formerKeys] reads each key where editors before 1 Dec 2026 kept it (formerConnectionPath),
  *   for the numbered upgrades before 20261201-private-secret-stores, which run on state from before that move; such a
  *   store only reads
@@ -130,8 +137,15 @@ function createCodexProviderConnectionStore({
   systemRoot,
   invalidateRuntimes = changeKeyWithoutRuntimes,
   fetchImpl = fetch,
+  customEndpointFetch = createOutboundFetch({ policy: "notMetadata" }),
+  lookup,
   formerKeys = false
 }) {
+  /** Why a custom endpoint's address is refused once its name is resolved, or "". @param {string} baseUrl */
+  function customEndpointRefusal(baseUrl) {
+    return outboundAddressRefusal(new URL(baseUrl).hostname, { policy: "notMetadata", lookup });
+  }
+
   async function read(providerId, engineId = "codex") {
     const paths = codexProviderPaths(systemRoot, providerId, engineId);
     try {
@@ -259,7 +273,8 @@ function createCodexProviderConnectionStore({
       engineId,
       baseUrl: connection.baseUrl,
       model: connection.model,
-      answers: await probeCustomEndpoint({ engineId, baseUrl: connection.baseUrl, fetchImpl })
+      answers: !await customEndpointRefusal(connection.baseUrl) &&
+        await probeCustomEndpoint({ engineId, baseUrl: connection.baseUrl, fetchImpl: customEndpointFetch })
     })));
   }
   async function change(providerId, input = {}) {
@@ -280,8 +295,12 @@ function createCodexProviderConnectionStore({
           throw vibe64Error("Enter a valid provider API key.", "vibe64_invalid_provider_api_key");
         }
         if (custom) {
+          const refused = await customEndpointRefusal(endpoint.baseUrl);
+          if (refused) {
+            throw vibe64Error(`${refused} Enter your model server's own address.`, "vibe64_custom_endpoint_url_refused");
+          }
           try {
-            await checkCustomEndpoint({ engineId, ...endpoint, apiKey: key, fetchImpl });
+            await checkCustomEndpoint({ engineId, ...endpoint, apiKey: key, fetchImpl: customEndpointFetch });
           } catch (error) {
             if (!String(error?.code || "").startsWith("custom_endpoint_")) throw error;
             throw vibe64Error(error.message, `vibe64_${error.code}`);

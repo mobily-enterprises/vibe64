@@ -11,6 +11,7 @@ import {
   codexAppServerContextRefreshReason,
   codexAppServerProviderThreadAssistantSegments
 } from "@jskit-ai/assistant-core/server/codex-events";
+import { runWithProjectRequestContext } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
 import { createCodexBackgroundItems } from "../../packages/vibe64-terminals/src/server/backgroundItems.js";
 
 test("Codex output belongs to the active Vibe64 turn across internal provider turns", () => {
@@ -415,4 +416,30 @@ test("Codex background lists waiting for a turn snapshot are kept for the newest
   assert.deepEqual(await waitingSessions(1), { first: ["watch"], last: ["watch"] });
   assert.deepEqual(await waitingSessions(64), { first: ["watch"], last: ["watch"] }, "the newest 64 sessions' lists wait");
   assert.deepEqual(await waitingSessions(65), { first: [], last: ["watch"] }, "an older session's list is dropped");
+});
+
+// 24 Dec 2026 (security pass): the lists and turn snapshots were kept by session id alone, and one editor serves every
+// project, whose session ids (start times) are unique only within it. Project-b's session "same-second" read showed
+// project-a's background commands, and a list of its own republished project-a's turn snapshot to it.
+test("a Codex session's background commands and turn snapshot never reach another project's session of the same id", async () => {
+  const codex = createCodexBackgroundItems({ createStore: async () => ({
+    async mutateSession(sessionId, operation) { return { ...await operation(), sessionId, revision: 1 }; }
+  }) });
+  const inProject = (slug, operation) => runWithProjectRequestContext({ slug }, operation);
+  const turnState = (turnId) => ({ reason: "codex-app-server-turn-state", session: { sessionId: "same-second", revision: 7 }, payload: {
+    agentRun: { active: true }, agentSession: { providerId: "codex", transportId: "codex_app_server", thread: { id: "thread-1" },
+      turn: { active: true, id: turnId, state: "active" } } } });
+  const listed = (...tasks) => ({ type: "diagnostic", stage: "background_tasks", nativeEvent: "item/started", threadId: "thread-1",
+    backgroundTasks: tasks.length, tasks });
+  const secret = { id: "deploy", kind: "command", description: "project-a's own command", startedAt: "2026-12-11T10:00:00.000Z", status: "running" };
+
+  await inProject("project-a", () => codex.applicationEvent("same-second", turnState("turn-a")));
+  await inProject("project-a", () => codex.applicationEvent("same-second", listed(secret)));
+  const theirTurn = { active: true, id: "turn-b", state: "active" };
+  assert.equal(await inProject("project-b", () => codex.readTurn("same-second", theirTurn)), theirTurn,
+    "project-b's session read carries none of project-a's commands");
+  // Project-b's own list, before its own first snapshot, waits for it: it never republishes project-a's turn.
+  assert.equal(await inProject("project-b", () => codex.applicationEvent("same-second", listed())), null);
+  assert.deepEqual((await inProject("project-a", () => codex.readTurn("same-second", { active: true, id: "turn-a" }))).backgroundItems
+    .map(({ label }) => label), ["project-a's own command"], "project-a's session keeps its own");
 });

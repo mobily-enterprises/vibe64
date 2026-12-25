@@ -204,6 +204,8 @@ function joinedLabels(labels) {
 function resolveAssistantPurpose({
   purpose,
   actor,
+  // The server's owner decision (actsAsWorkspaceOwner); without it only a signed-in owner is the owner.
+  owner,
   configuration,
   catalogs = [],
   connectionAccess = [],
@@ -215,7 +217,7 @@ function resolveAssistantPurpose({
   practice = false
 } = {}) {
   const role = ASSISTANT_PURPOSE_ROLES[purpose];
-  const setup = assistantRoutingSetupFor(purpose, actor, { temporaryChat, practice });
+  const setup = assistantRoutingSetupFor(purpose, actor, { owner, temporaryChat, practice });
   const result = {
     available: false,
     reasonCode: "",
@@ -233,7 +235,7 @@ function resolveAssistantPurpose({
   try {
     if (actor === undefined) throw routingError("The requesting user is required to resolve model routing.", "vibe64_assistant_routing_actor_required");
     if (configuration && (configuration.orchestrators || !configuration.owner)) throw upgradeRequired();
-    if (needsMainChatApproval(purpose, actor, { temporaryChat, practice })) {
+    if (needsMainChatApproval(purpose, actor, { owner, temporaryChat, practice })) {
       return {
         ...result,
         reasonCode: "vibe64_main_chat_approval_required",
@@ -241,7 +243,7 @@ function resolveAssistantPurpose({
         message: "Main chat runs on the owner's AI. Your messages wait for their approval."
       };
     }
-    const values = assistantRoutingSetupValues(configuration, purpose, actor, { temporaryChat, practice });
+    const values = assistantRoutingSetupValues(configuration, purpose, actor, { owner, temporaryChat, practice });
     if (purpose === "auto") {
       const missingRoles = ["senior", "junior", "router"].filter((name) =>
         !isRoutingSelection(assistantSetupRoleValue(values, name).value));
@@ -264,7 +266,7 @@ function resolveAssistantPurpose({
             : `Auto needs models for ${names}. Choose them in Models.`
         };
       }
-      const input = { actor, configuration, catalogs, connectionAccess, validateModels, practice };
+      const input = { actor, owner, configuration, catalogs, connectionAccess, validateModels, practice };
       // Auto picks only the model: Senior's review model is checked where a request's own turn needs it, never before
       // Auto routes (the owner, 23 Dec 2026).
       const junior = resolveAssistantPurpose({ ...input, purpose: "junior", requirements });
@@ -309,7 +311,7 @@ function resolveAssistantPurpose({
           { messageCode: "vibe64_assistant_connection_unrecognised" }
         );
       }
-      if (!canUseVibe64Assistant({ ...access, available: true }, actor)) {
+      if (!canUseVibe64Assistant({ ...access, available: true }, actor, { owner })) {
         if (roleName === "custom") {
           throw routingError(
             "This custom model uses a personal connection. Choose a model you can access.",

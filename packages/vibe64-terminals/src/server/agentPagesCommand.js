@@ -15,6 +15,7 @@ import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { createAgentCommandProjectBinding } from "./agentCommandProjectBinding.js";
 import { commandLineFailure } from "./commandFailure.js";
 import { conversationActorMetadata } from "./conversationActor.js";
+import { sessionRequestPerson } from "./sessionRequestPerson.js";
 import {
   createSessionCommandServers,
   unixCommandSocketPath
@@ -304,17 +305,17 @@ const commandServers = createSessionCommandServers({
 
 /**
  * Who a page from this session is by, and so whom a refresh it sets runs as, from the records the editor alone keeps
- * (Core's trustedSessionRecords.js): the person who submitted the session's current request, else the person who last
- * spoke in it (its GitHub actor). Where the workspace has a team and neither is known, it is refused, rather than
- * taken as whoever runs Vibe64; alone, that is the person. The chat's turns name who sent each message too, but a
- * session's AI can write them.
+ * (Core's trustedSessionRecords.js): the person whose open request the session's AI works on (sessionRequestPerson.js;
+ * never an ended request's submitter), else the person who last spoke or typed in it (its GitHub actor). Where the
+ * workspace has a team and neither is known, it is refused, rather than taken as whoever runs Vibe64; alone, that is
+ * the person. The chat's turns name who sent each message too, but a session's AI can write them.
  * @param {{ readMetadataValue: (sessionId: string, name: string) => Promise<string> }} store
  * @param {string} sessionId
  */
 async function pageAuthor(store, sessionId) {
-  const request = JSON.parse(await store.readMetadataValue(sessionId, "assistant_routing_request") || "null");
+  const person = await sessionRequestPerson(store, sessionId);
   const byActor = (actor) => ({ id: toText(actor.actorId), name: toText(actor.actorDisplayName) });
-  if (request?.submittedBy) return byActor(await conversationActorMetadata({ vibe64User: request.submittedBy }));
+  if (person) return byActor(await conversationActorMetadata({ vibe64User: person }));
   const scope = toText(await store.readMetadataValue(sessionId, "session_git_command_actor_scope"));
   const userKey = toText(await store.readMetadataValue(sessionId, "session_git_command_actor_user_key"));
   if (scope === "user" && userKey) return { id: userKey, name: userKey };

@@ -34,15 +34,17 @@ test("SQLite maps a declared filename and keeps browser reads enforced on the sa
   const browser = applicationDatabaseToolEnvironment([resource], { DB_DATABASE: "database/app.sqlite" }, "/workspace/source");
   assert.deepEqual(browser, {
     contract: "vibe64.database-tool-environment.v1", kind: "sqlite",
-    read: { database: "/workspace/source/database/app.sqlite", readOnly: true },
-    write: { database: "/workspace/source/database/app.sqlite", readOnly: false }
+    read: { database: "/workspace/source/database/app.sqlite", readOnly: true, roots: ["/workspace/source"] },
+    write: { database: "/workspace/source/database/app.sqlite", readOnly: false, roots: ["/workspace/source"] }
   });
   const provided = {
     contract: "vibe64.resource-environment.v2", databaseToolEnvironment: browser,
     resourceValues: [{ declaration: { component: "application", id: "database", kind: "sqlite" }, values: { database: browser.write.database } }]
   };
   assert.deepEqual(normalizeResourceEnvironment([resource], provided).environment, { DB_DATABASE: browser.write.database });
-  for (const read of [{ ...browser.read, readOnly: false }, { ...browser.read, database: "/other.sqlite" }]) {
+  for (const read of [
+    { ...browser.read, readOnly: false }, { ...browser.read, database: "/other.sqlite" }, { ...browser.read, roots: ["/"] }
+  ]) {
     assert.throws(() => normalizeDatabaseToolEnvironment({ ...browser, read }), { code: "vibe64_database_tool_sqlite_reader_required" });
   }
   assert.throws(() => normalizeResourceEnvironment([resource], { ...provided, resourceValues: [{
@@ -55,8 +57,10 @@ test("SQLite maps a declared filename and keeps browser reads enforced on the sa
   }
   assert.throws(() => applicationDatabaseToolEnvironment([resource], { DB_DATABASE: "" }),
     { code: "vibe64_session_database_environment_incomplete" });
-  assert.throws(() => normalizeDatabaseToolEnvironment({ ...browser, read: { ...browser.read, host: "localhost" } }),
-    { code: "vibe64_database_tool_sqlite_endpoint_invalid" });
+  for (const read of [{ ...browser.read, host: "localhost" }, { ...browser.read, roots: ["relative"] }, { ...browser.read, roots: "/" }]) {
+    assert.throws(() => normalizeDatabaseToolEnvironment({ ...browser, read }),
+      { code: "vibe64_database_tool_sqlite_endpoint_invalid" });
+  }
   assert.deepEqual(normalizeResourceEnvironment([resource], {
     ...provided, databaseToolEnvironment: undefined
   }, { requireDatabaseTool: false }).environment, { DB_DATABASE: browser.write.database });

@@ -56,9 +56,22 @@ schedule, from the project as last saved. Nothing runs between refreshes.
   in that session skips the turn. A session that is no longer open, or an AI
   account that isn't available, fails the run and pauses the schedule with why.
 - Before every run the pages host, set with the service's `setRefreshHost`,
-  says whom it runs as (`runAs(scheduledBy, slug)`): the user an AI refresh's
-  task starts as, or why that person can't run it now, which fails the run and
-  pauses the schedule with that reason. A host can also refuse refresh scripts
+  says whom it runs as (`runAs(person, slug)`): the user an AI refresh's
+  task starts as, or why that person can't run it now. A scheduled turn runs as
+  the person who set or last resumed the refresh (`scheduledBy`), and a refusal
+  fails the run and pauses the schedule with that reason. Refresh now runs as
+  the person who pressed it, on their AI account and with their access, and
+  writes a command refresh's version as theirs; a press without a person, or
+  one the host refuses, starts nothing and leaves the schedule as it was
+  (`vibe64_pages_refresh_person_required`, `vibe64_pages_refresh_person_refused`,
+  403).
+- A change to the page's files (an update, new data or a restored version,
+  `noteChange`) by anyone other than the person an AI refresh runs as pauses
+  that refresh ("<who> changed this page, and its AI refresh runs as <whom>.
+  Resume it to run it as you."), so nobody's AI account and access acts on what
+  another member or their AI wrote; the refresh's own run, writing from its
+  session while it runs, never pauses it, and a script refresh, which reads only
+  the saved project and its script, is left as it is. A host can also refuse refresh scripts
   (`scriptRefusal`): `pages refresh --command` is then refused with the reason
   and a pointer to `--prompt`, and a script refresh already set pauses at its
   next run without running. With no host, nothing is refused and the task starts
@@ -91,9 +104,9 @@ schedule, from the project as last saved. Nothing runs between refreshes.
   never AI tools: `vibe64.pages.refresh.runs`
   (`GET /api/app/:slug/vibe64/pages/:pageId/refresh/runs`, newest first, with
   logs), `vibe64.pages.refresh.run`, `.cancel`, `.pause` and `.resume`
-  (`POST …/pages/:pageId/refresh/run|cancel|pause|resume`). Refresh now refuses
-  while a refresh runs or the page is archived, and leaves the schedule as it
-  was. Pause records who paused it; Resume runs it as the member who resumed it,
+  (`POST …/pages/:pageId/refresh/run|cancel|pause|resume`). Refresh now passes
+  the member who pressed it (above), refuses while a refresh runs or the page is
+  archived, and leaves the schedule as it was. Pause records who paused it; Resume runs it as the member who resumed it,
   from then on, with the failure count cleared.
 - Every page summary carries `refresh`: kind, schedule text ("Every 30 minutes",
   "Every hour", "Daily at 07:30 (Europe/Rome)"), who scheduled it, session, next time,

@@ -59,6 +59,22 @@ test("a problem report's text loses every planted secret shape and exact value, 
   assert.ok(masker.hidden >= 11, `hid ${masker.hidden}`);
 });
 
+// R5-2b: the report's assignment rule was a copy of the log's that missed a name ending in _PWD and a cookie, so a
+// report the person sends could carry MYSQL_PWD=... or session_cookie=... the log already hid.
+test("a problem report hides every assignment the log hides, a name ending in _PWD and a cookie among them, and keeps working folders", () => {
+  const masked = maskProblemText([
+    "MYSQL_PWD=root-secret db-pwd: other SMTP_PASS=mail-secret PRIVATE_KEY=pem-body private-key='k'",
+    "session_cookie=abc123 csrf_cookie: xyz789",
+    "PWD=/home/dev/shop OLDPWD=/home/dev cd /tmp"
+  ].join("\n"), { secrets: [] });
+
+  assert.equal(masked, [
+    "MYSQL_PWD=[hidden] db-pwd: [hidden] SMTP_PASS=[hidden] PRIVATE_KEY=[hidden] private-key=[hidden]",
+    "session_cookie=[hidden] csrf_cookie: [hidden]",
+    "PWD=/home/dev/shop OLDPWD=/home/dev cd /tmp"
+  ].join("\n"));
+});
+
 test("a secret is masked before the text is cut, so a cut never leaves part of it", () => {
   const secret = `cutsecret-${tail(30, "x")}`;
   const before = "x".repeat(PROBLEM_REPORT_LIMITS.textCharacters - 10);

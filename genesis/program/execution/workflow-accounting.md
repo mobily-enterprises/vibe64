@@ -88,7 +88,14 @@ themselves, because a spawner there costs more than their own fork. So the
 editor never forks its own heap for a command, which held its main thread for
 10 ms at 158 MB and 33 ms at 1.5 GB per start. Genesis's commands (Git above
 all, several for each inspection a session page runs) start there too: the
-Genesis boundary hands Genesis `spawnCommand` as its process starter. Neither
+Genesis boundary hands Genesis its own process starter
+(`genesisProcessStarter.js`), which starts each command through `spawnCommand`
+and gives each `git` command the editor's Git rules first (the environment
+that switches off the programs a repository can name, and the refusal of a
+repository whose config names one Git cannot switch off, or that is not its
+folder's own). A Stack's Verification commands, the project's own code, never
+reach that starter: the boundary's verify takes the caller's runner, the
+project command gateway, and refuses a call without one. Neither starter
 decides anything: for a
 gateway command, the gateway, cwd and permission policy and managed execution
 approve it before it gets there, and the few direct callers of the starters
@@ -328,8 +335,10 @@ a process has ended is one rule, `processEnded` in `runtime/processEnded.js`, th
 every check of a process or group uses: a zombie (Z) on its last thread has
 ended, but a zombie leader whose process still runs other threads (its main
 thread called `pthread_exit`) has not, as /proc's thread count shows. A streamed
-command's stdio bridge, its group's leader, ends its child's input at SIGTERM
-and ends only after reaping that child, so the child is never left for init to
+command's stdio bridge, its group's leader, serves only the connection that
+first sends the editor's per-stream token and a newline (the token reaches it in
+its private environment, which it removes before starting its child), ends
+its child's input at SIGTERM and ends only after reaping that child, so the child is never left for init to
 reap, and a SIGTERM that reached the bridge alone still ends a child that reads
 its input to the end. Terminal commands, including Preview launches,
 end with the kernel's hangup of their terminal instead; a program that ignores
@@ -399,13 +408,18 @@ PTY terminal's re-resolved one, so the recorder's variables follow from the PATH
 the target runs with. What it returns may name only what a caller's env may.
 A command whose folder is in a tree holding the gradle adapter's init script, in
 `.development/gradle-home/init.d`, gets that session's own Gradle user home as
-`GRADLE_USER_HOME` and the shared read-only dependency cache as
-`GRADLE_RO_DEP_CACHE` when one is published
-(`packages/vibe64-execution/src/server/env/connectedGradleEnv.js`), over the
+`GRADLE_USER_HOME`, and a command of any other managed session source (or of
+a connected copy beside one) gets that session's own home,
+`.git/vibe64-gradle-home` in the source's clone, so no session's Gradle reads
+or writes the login's home, which every session of every project and person
+writes (`packages/vibe64-execution/src/server/env/sessionGradleEnv.js`), over the
 login's tool homes and the project's Env, unless the command's own environment
-names them, so every Gradle command of a session with a gradle connection takes
-it with no flag. A session home whose connection is gone is dropped from whatever
-environment still names it, such as an agent's started while it was connected.
+names it, so every Gradle command of a session with a gradle connection takes
+it with no flag. A session home whose connection is gone, and the read-only
+dependency cache (`GRADLE_RO_DEP_CACHE`) an earlier Vibe64 filled from the
+machine's Gradle home, are dropped from whatever environment still names them,
+such as an agent's started while it was connected; a read-only cache of the
+person's own stays.
 On a host whose homes cannot start programs, the host profile's
 `loginEnvironment` names the tool homes the host gives each login, `%u` standing
 for the login (`packages/vibe64-execution/src/server/env/loginToolEnv.js`): a
@@ -711,7 +725,12 @@ point, so no session moves it. Every execution for the daemon or a person gets
 back the folders sessions use directly, which root makes where missing: public
 Vibe64's own OpenCode server keeps its database in `opencode`, and
 `VIBE64_SESSION_SERVICE_FOLDERS` names the host's (a project's SQLite database
-lives in one, which its Preview, tests and database tool open).
+lives in one, which its Preview, tests and database tool open). Of those,
+`VIBE64_PROJECT_SERVICE_FOLDERS` names the ones holding a folder per project: a
+unit of a session does not get them back whole, only the folders its view names
+(`serviceFolders`, `<folder>/<project's folder>`, each checked by root as a real
+folder of one of them, never a link), those of the projects its own person has
+sessions in (`workspaceHiddenFolders.js`, `sessionView.js`).
 `VIBE64_MANAGED_SERVICE_FOLDERS` names the managed services' folders: a managed
 service's own unit gets back the one its working folder, start script and PID
 file all lie in (`managedServiceFolder`), and nothing else, and an operation the
@@ -722,11 +741,28 @@ or one that is not a plain folder of the daemon's directly below the services
 folder, reached without a link. The values a person gives a session's secret
 questions are the daemon's files too, in the session's folder of the sessions'
 secrets folder (`v64-session-secrets/<the session's temporary folder's name>`
-in the workspace's temporary folder, Execution's `sessionSecrets.js`). A
-workspace is one trust domain and its sessions one another's (the owner's
-principle, 1 Dec 2026), so every execution of the daemon or a person sees every
-session's values; a managed service, which needs none, sees that folder as an
-empty, read-only folder (`sessionSecretsLines`). Root makes the folder, and the
+in the workspace's temporary folder, Execution's `sessionSecrets.js`). The
+sessions one person made are one another's, another person's are not (the
+owner's decision of 9 Dec 2026). A unit of a session sees only its own
+session's person's sessions (Execution's `sessionView.js`): its request's
+`sessionView`, which the editor answers from each session's trusted
+`created_by` through the resolver a host installs
+(`installVibe64SessionViewResolver`) and root checks folder by folder, makes
+each project's `sessions/active`, each folder of the workspace's session helpers
+(below the host's `VIBE64_SESSION_HELPERS_ROOT`: controls, wrappers, uploads)
+and the sessions' secrets folder empty and read-only, with that person's
+sessions' folders bound back, and hides every other session's temporary folder
+there when the unit starts. A unit of a session the workspace owner started
+(`sessionView.ownerSession`) also gets the owner's credentials,
+`editor-private/owner-credentials` bound at `owner-credentials` in the
+sessions' secrets folder (`ownerCredentialLines`, after root makes the folder
+with `ensureOwnerCredentialsFolder`); any other unit sees nothing there. An execution
+of no session (the editor's own work) keeps every session's values in view; a
+managed service, which needs none, sees that folder as an empty, read-only
+folder (`sessionSecretsLines`). An engine runtime that runs several sessions'
+turns in one process is admitted to the controls of the sessions of the person
+it names (`noteVibe64SharedExecution(id, { person })`), or, naming none, of
+every session. Root makes the folder, and the
 session's whose temporary folder is an execution's `TMPDIR` (as
 `sessionTempDirectory` checks it), where missing before it starts the unit. Every unit the helper starts, executions, managed services and
 staging services alike, also hides the host provider's runtime folder

@@ -302,6 +302,7 @@ POST /api/app/:slug/vibe64/sessions/:sessionId/master-pass/record-retry public a
 POST /api/app/:slug/vibe64/sessions/:sessionId/output-runs public app - vibe64.terminals.output-target.start
 POST /api/app/:slug/vibe64/sessions/:sessionId/output-runs/:terminalSessionId/stop public app - vibe64.terminals.output-target.stop
 POST /api/app/:slug/vibe64/sessions/:sessionId/output-runs/open public app - vibe64.terminals.output-target.open
+POST /api/app/:slug/vibe64/sessions/:sessionId/passes/ledger public app - vibe64.terminals.pass-files.decide
 POST /api/app/:slug/vibe64/sessions/:sessionId/passes/recommendation public app - vibe64.terminals.pass-recommendation.change
 POST /api/app/:slug/vibe64/sessions/:sessionId/presence public app 4096 vibe64.sessions.presence.update
 POST /api/app/:slug/vibe64/sessions/:sessionId/preview-diagnostics public app - vibe64.terminals.preview-diagnostics.record

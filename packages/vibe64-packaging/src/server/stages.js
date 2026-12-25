@@ -387,9 +387,10 @@ function expectedChecksum(destination, artifacts) {
  * Stage 3 alone: what the destination reports for this target and version. A
  * destination that cannot read without signing in declares readBackCredentials.
  * `toolchains` (such as { javaHome, androidHome }) passes through to destinations
- * that run local signing tools; registry destinations ignore it.
+ * that run local signing tools; registry destinations ignore it. `addressPolicy`, the
+ * outbound address policy a host holds registry requests to, passes through too.
  */
-async function readBackTarget({ destination, target, version, artifacts, obtainCredential, tempRoot, toolchains = {} }) {
+async function readBackTarget({ destination, target, version, artifacts, obtainCredential, tempRoot, toolchains = {}, addressPolicy }) {
   const credentials = destination.readBackCredentials(target);
   const result = credentials.length
     ? await withStageCredentials({
@@ -402,9 +403,10 @@ async function readBackTarget({ destination, target, version, artifacts, obtainC
       artifacts,
       credentials: supplied,
       tempRoot,
-      toolchains
+      toolchains,
+      addressPolicy
     }))
-    : await destination.readBack({ target, version, artifacts, tempRoot, toolchains });
+    : await destination.readBack({ target, version, artifacts, tempRoot, toolchains, addressPolicy });
   if (!result || typeof result.published !== "boolean") {
     throw publishError("VIBE64_PUBLISH_READ_BACK_INVALID", `${destination.label} returned no read-back result.`);
   }
@@ -444,13 +446,14 @@ async function publishTarget({
   tempRoot,
   baseEnvironment,
   toolchains = {},
+  addressPolicy,
   now = () => new Date().toISOString()
 }) {
   const startedAt = now();
   await verifyArtifacts(artifacts);
   const checksum = expectedChecksum(destination, artifacts);
   if (previous?.status === "proven" && previous.version === version && previous.checksum === checksum) return previous;
-  const before = await readBackTarget({ destination, target, version, artifacts, obtainCredential, tempRoot, toolchains });
+  const before = await readBackTarget({ destination, target, version, artifacts, obtainCredential, tempRoot, toolchains, addressPolicy });
   if (before.published) {
     return {
       target: target.id,
@@ -467,8 +470,10 @@ async function publishTarget({
     credentials: destination.credentials,
     obtainCredential,
     tempRoot
-  }, (credentials) => destination.upload({ target, version, artifacts, credentials, baseEnvironment, tempRoot, toolchains }));
-  const after = await readBackTarget({ destination, target, version, artifacts, obtainCredential, tempRoot, toolchains });
+  }, (credentials) => destination.upload({
+    target, version, artifacts, credentials, baseEnvironment, tempRoot, toolchains, addressPolicy
+  }));
+  const after = await readBackTarget({ destination, target, version, artifacts, obtainCredential, tempRoot, toolchains, addressPolicy });
   if (!after.published) {
     throw publishError("VIBE64_PUBLISH_NOT_PROVEN", `${destination.label} accepted the upload but does not show ${version} yet.`, {
       target: target.id,

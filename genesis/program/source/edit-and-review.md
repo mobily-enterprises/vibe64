@@ -101,6 +101,7 @@ from saved project work, and inspect one exact file change at a time.
 - `src/components/studio/vibe64-session/Vibe64SourceEditorSidebar.vue`
 - `src/components/studio/vibe64-session/Vibe64SourceEditorSideRail.vue`
 - `src/components/studio/vibe64-session/Vibe64SourceNewFileDialog.vue`
+- `src/components/studio/vibe64-session/Vibe64SourceMarkdown.vue`
 - `src/composables/useVibe64SourceCodeMirror.js`
 - `src/composables/useVibe64SourceFilePresentation.js`
 - `src/composables/useVibe64SourceEditorDownloads.js`
@@ -728,6 +729,20 @@ attempt resumes consent. Switching to personal-token mode hides discovered
 OAuth permissions and displays the six token setup and rotation steps. Static
 permission controls of other providers remain unchanged. Provider calls remain
 controlled fixtures.
+n8n discovery and every provider's OAuth client registration reach the server a
+person typed through the service's `integrationDiscoveryFetch`, by default
+`createOutboundFetch`'s `public` policy (`vibe64-core/src/server/outboundFetch.js`,
+reusing vibe64-deploy's `internalWhy`): it resolves the name itself, refuses a
+loopback, private, link-local, unique-local or own-network address, a one-label
+name or a name resolving to any of them before connecting, connects only to the
+address it checked (so DNS rebinding cannot pass) and follows no redirect. It
+reads at most 1 MB of each answer (`maxResponseBytes`,
+`INTEGRATION_ANSWER_MAX_BYTES` in `vibe64-source-editor/src/server/service.js`):
+a larger declared length is refused before its body is read, and a body that
+grows past it is cut off, and that discovery or registration fails. A refused
+server ends in the catalogue's ordinary discovery or registration failure,
+having been sent nothing; a self-hosted n8n on a local network therefore cannot be
+discovered or registered.
 Amplitude instead uses an assistant OAuth registration, with US/EU region
 selection and separate read, write and refresh permissions. Its form saves the
 client ID, secret/callback references and chosen scopes. The JSKIT setup helper
@@ -954,6 +969,15 @@ and conversation authorization. The browser submits the explanation identity
 and question, not a provider thread or model configuration. Failed conversations
 offer regeneration instead of another follow-up; unavailable assistants leave
 the existing answer readable with generation and follow-up actions disabled.
+An explanation answers only the person who started it: start (a fresh start
+under an existing id included), follow-up, stop and delete pass one owner check
+(`requireSourceEditorExplanationOwner` in `explanationRecords.js`), decided from
+the signed-in person (`context.agentAccountIdentity`), never from ids the browser
+sends, using the owner kept on the running turn, in memory and in the cleanup
+ledger (which outlives a restart); another person's explanation is refused as not
+found. The ledger's reads and rewrites see only the caller's own records, and
+cleanup by tab (`originId`) stops only the caller's own turns; closing the session
+still closes every explanation.
 Stop targets the selected explanation. Closing keeps its answer visible and
 disables conflicting actions until cleanup is acknowledged. Failed cleanup
 retains the answer and reports action feedback so Close can be retried. Changing
@@ -1051,13 +1075,17 @@ above the difference. Resizing preserves the selected file and mounted diff.
 
 Files opens Markdown (`.md`, `.markdown`, todo files) in a formatted `rendered`
 presentation; its header switches between **Rendered** and **Markdown** (the
-CodeMirror source). `marked` (GFM) converts the current editor text, including
-unsaved edits, and the existing `GithubMarkdown` component sanitizes that HTML
-with its DOMPurify allowlist. Clicks are intercepted: web and mail links open a
-new tab, and `markdownDocumentLinkTarget` resolves other links relative to the
-document without leaving the source tree. Project images load through the source
-download route. An embedded single-file view (`singleFile`) keeps
-Interface/Code, whose presentation its host records.
+CodeMirror source). `Vibe64SourceMarkdown` converts the current editor text,
+including unsaved edits, with `marked` (GFM), and the existing `GithubMarkdown`
+component sanitizes that HTML with its DOMPurify allowlist. An AI writes these
+files, so the preview loads no image (`images: false`, as lesson text and
+teacher notes do): an image would make the browser request any address the file
+names. A Markdown image of a project file becomes a link that opens it in the
+image preview; any other image shows its alt text, and raw HTML `<img>` is
+dropped (`tests/client/sourceEditorMarkdownImages.vitest.js`). Clicks are intercepted: web and mail links open a new tab, and
+`markdownDocumentLinkTarget` resolves other links relative to the document
+without leaving the source tree. An embedded single-file view (`singleFile`)
+keeps Interface/Code, whose presentation its host records.
 
 ## Implementation map
 
@@ -1104,7 +1132,11 @@ Interface/Code, whose presentation its host records.
   questions, source contents or answers. Ownership is retained before native work
   and before acknowledging new native identifiers. Confirmed deletion removes the
   reference and scope; failure keeps them for explicit Close or session-close retry,
-  including after restart. Old thread-only references retain their cleanup path.
+  including after restart. The ledger is in the editor's temporary folder, which
+  a session can write, so a close or delete takes the conversation and AI only
+  from the owner the helper's own turn kept (`helperExecutions.js`); a reference
+  that names only a thread has no kept owner and is retired with no native call,
+  never deleting a thread in the session's own agent.
 - Source explanations use a lock for their own conversation rather than holding
   the session source lock while awaiting an answer. Source edits, previews and
   other explanations can proceed; a second turn in the same explanation receives

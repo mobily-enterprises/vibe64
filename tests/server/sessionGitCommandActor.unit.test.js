@@ -8,6 +8,8 @@ import {
   createOpenCodeMainMessagePreparation
 } from "../../packages/vibe64-terminals/src/server/mainConversationMessages.js";
 import { createOpenCodeInteractiveTerminals } from "../../packages/vibe64-terminals/src/server/openCodeInteractiveTerminals.js";
+import { createCodexInteractiveTerminals } from "../../packages/vibe64-terminals/src/server/codexInteractiveTerminals.js";
+import { createClaudeConversationEnvironment } from "../../packages/vibe64-terminals/src/server/claudeConversationEnvironment.js";
 import {
   recordSessionGitCommandActor
 } from "../../packages/vibe64-terminals/src/server/sessionGitCommandActor.js";
@@ -147,7 +149,8 @@ function openCodeMessages() {
   return { preparation, terminals };
 }
 
-test("a new Codex turn makes its sender the session's Git actor; a message steering the running turn keeps it", async () => {
+// A steer from another person ran their instruction with the turn starter's GitHub sign-in.
+test("a new Codex turn makes its sender the session's Git actor; a person steering the running turn becomes it, a steer with no person keeps it", async () => {
   const preparation = createCodexMainMessagePreparation("session-1", USER_ACCOUNT_MODE, {});
   const started = sessionActedForBy("kim");
   await preparation.prepareMessage({}, {
@@ -163,44 +166,46 @@ test("a new Codex turn makes its sender the session's Git actor; a message steer
   }, { starting: true });
   assert.equal(started.session.metadata.session_git_command_actor_user_key, "geoff");
 
-  const steered = sessionActedForBy("kim");
-  const steer = await preparation.prepareMessage({}, {
-    actorContext: GEOFF,
-    executionRoot: SOURCE,
-    messageId: "message-2",
-    runtime: steered.runtime,
-    workdir: SOURCE
-  }, { starting: false, selected: { session: steered.session, threadId: "codex-thread", turnId: "turn-1" } });
-  assert.equal(steer, null);
-  assert.equal(steered.session.metadata.session_git_command_actor_user_key, "kim");
+  for (const [actorContext, owner] of [[GEOFF, "geoff"], [null, "kim"]]) {
+    const steered = sessionActedForBy("kim");
+    const steer = await preparation.prepareMessage({}, {
+      actorContext,
+      executionRoot: SOURCE,
+      messageId: "message-2",
+      runtime: steered.runtime,
+      workdir: SOURCE
+    }, { starting: false, selected: { session: steered.session, threadId: "codex-thread", turnId: "turn-1" } });
+    assert.equal(steer, null);
+    assert.equal(steered.session.metadata.session_git_command_actor_user_key, owner, `steered by: ${actorContext?.username}`);
+  }
 });
 
-test("a new Claude turn makes its sender the session's Git actor; a message steering the running turn keeps it", async () => {
+test("a new Claude turn makes its sender the session's Git actor; a person steering the running turn becomes it, a steer with no person keeps it", async () => {
   const policy = createClaudeConversationMessagePolicy({
     env: USER_ACCOUNT_MODE,
     onTiming() {},
     publishSessionChanged: async () => {},
     recordGitActor: recordSessionGitCommandActor
   });
-  for (const [steering, owner] of [[false, "geoff"], [true, "kim"]]) {
+  for (const [steering, vibe64User, owner] of [[false, GEOFF, "geoff"], [true, GEOFF, "geoff"], [true, null, "kim"]]) {
     const { runtime, session } = sessionActedForBy("kim");
     await policy.prepareMessage({ id: "claude-conversation", main: true, sent: true }, {}, {
-      context: { runtime, session, sessionId: "session-1", vibe64User: GEOFF, workdir: SOURCE },
+      context: { runtime, session, sessionId: "session-1", vibe64User, workdir: SOURCE },
       message: "Fix the bookings page",
       steering
     });
-    assert.equal(session.metadata.session_git_command_actor_user_key, owner, `steering: ${steering}`);
+    assert.equal(session.metadata.session_git_command_actor_user_key, owner, `steering: ${steering}, by: ${vibe64User?.username}`);
   }
 });
 
-test("an OpenCode message replaces the session's Git actor exactly when the shared turn owner says it starts a turn", async () => {
+test("an OpenCode message makes its person the session's Git actor, whether it starts a turn or steers the running one; a steer with no person keeps it", async () => {
   const { preparation } = openCodeMessages();
-  for (const [overwrite, owner] of [[true, "geoff"], [false, "kim"]]) {
+  for (const [overwrite, vibe64User, owner] of [[true, GEOFF, "geoff"], [false, GEOFF, "geoff"], [false, null, "kim"]]) {
     const { runtime, session } = sessionActedForBy("kim");
     const delivered = await preparation.message("session-1", { message: "Fix the bookings page", messageId: "message-1" },
-      { runtime, session, vibe64User: GEOFF });
+      { runtime, session, vibe64User });
     await delivered.application.prepare({ overwrite, threadId: "opencode-thread" });
-    assert.equal(session.metadata.session_git_command_actor_user_key, owner, `overwrite: ${overwrite}`);
+    assert.equal(session.metadata.session_git_command_actor_user_key, owner, `overwrite: ${overwrite}, by: ${vibe64User?.username}`);
   }
 });
 
@@ -215,13 +220,48 @@ test("JSKIT's OpenCode turns ask for the Git actor to be replaced only when no t
   );
 });
 
-test("native OpenCode terminal input keeps the Git actor the latest UI turn recorded", async () => {
+// 127-1: a member's `git push` typed into a session the owner last spoke to ran with the owner's GitHub sign-in.
+test("native OpenCode terminal input makes its typing person the session's Git actor; input with no person keeps it", async () => {
   const { terminals } = openCodeMessages();
-  const { runtime, session } = sessionActedForBy("kim");
-  await terminals.writeTerminal("session-1", "terminal-1", "git push\r", { trackGitActor: true },
-    { runtime, session, vibe64User: GEOFF });
-  assert.equal(session.metadata.session_git_command_actor_user_key, "kim");
-  assert.equal(session.metadata.session_git_command_actor_reason, "opencode-terminal-input");
+  for (const [vibe64User, owner] of [[GEOFF, "geoff"], [null, "kim"]]) {
+    const { runtime, session } = sessionActedForBy("kim");
+    await terminals.writeTerminal("session-1", "terminal-1", "git push\r", { trackGitActor: true },
+      { runtime, session, vibe64User });
+    assert.equal(session.metadata.session_git_command_actor_user_key, owner, `typed by: ${vibe64User?.username}`);
+    assert.equal(session.metadata.session_git_command_actor_reason, "opencode-terminal-input");
+  }
+});
+
+test("native Codex terminal input makes its typing person the session's Git actor; input with no person keeps it", async () => {
+  for (const [vibe64User, owner] of [[GEOFF, "geoff"], [null, "kim"]]) {
+    const { runtime, session } = sessionActedForBy("kim");
+    const terminals = createCodexInteractiveTerminals({
+      env: USER_ACCOUNT_MODE,
+      runtimeHost: {},
+      sessionRuntimeHost: { createRuntimeForSession: async () => ({ ...runtime, getSession: async () => session }) },
+      accountPreparation: {},
+      sessionEnvironment: {}
+    });
+    await terminals.writeTerminal("session-1", "terminal-1", "git push\r", { trackGitActor: true, vibe64User });
+    assert.equal(session.metadata.session_git_command_actor_user_key, owner, `typed by: ${vibe64User?.username}`);
+    assert.equal(session.metadata.session_git_command_actor_reason, "codex-terminal-input");
+  }
+});
+
+test("native Claude terminal input makes its typing person the session's Git actor; input with no person keeps it", async () => {
+  for (const [vibe64User, owner] of [[GEOFF, "geoff"], [null, "kim"]]) {
+    const { runtime, session } = sessionActedForBy("kim");
+    const environment = createClaudeConversationEnvironment({ env: USER_ACCOUNT_MODE });
+    // The Claude owner's entry for the session, as it reads its context (the terminal's person among it).
+    const conversations = {
+      acquire: async (context) => ({ id: "claude-conversation", context: { ...context, runtime, session, workdir: SOURCE } })
+    };
+    const terminal = environment.createTerminalAccess(conversations, recordSessionGitCommandActor);
+    await terminal.writeTerminal({ sessionId: "session-1", session: null, vibe64User },
+      { terminalSessionId: "terminal-1", data: "git push\r", input: { trackGitActor: true } });
+    assert.equal(session.metadata.session_git_command_actor_user_key, owner, `typed by: ${vibe64User?.username}`);
+    assert.equal(session.metadata.session_git_command_actor_reason, "claude-terminal-input");
+  }
 });
 
 test("recording a session's GitHub owner says no person started it when none did, and keeps the OS username refusal for a person without one", async () => {

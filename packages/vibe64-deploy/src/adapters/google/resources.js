@@ -64,6 +64,28 @@ function createGoogleResources(g) {
     return one && !one.labels?.[SHARED_LABEL] ? bucketThing(one) : null;
   }
 
+  // --- Ownership --------------------------------------------------------------------------------------------------------
+
+  /**
+   * Whether a thing's labels (in the engine's form) are a Vibe64 deployment's, and the adapter's own deployment's when
+   * it was made for one (`g.deployment`): the project may hold things Vibe64 didn't make, or another deployment's.
+   * @param {Record<string, string> | undefined} labels
+   */
+  function isOwn(labels) {
+    const deploymentId = labels?.[LABEL.deployment];
+    return Boolean(deploymentId) && (!g.deployment || deploymentId === g.deployment.id);
+  }
+
+  /** The refusal of a change to a thing that isn't this deployment's. */
+  const notOurs = (name) => failed(`${name} is in this Google Cloud project but isn't labelled as this deployment's, so Vibe64 leaves it alone.`, "google_not_ours");
+
+  /** A resource a step changes, read alone, or null once it is gone; refused when it isn't this deployment's. */
+  async function ownResource(id) {
+    const thing = await resourceOf(id);
+    if (thing && !isOwn(thing.labels)) throw notOurs(thing.name);
+    return thing;
+  }
+
   /** The resource of a deployment labelled as an item, among those resourcesNow read. */
   function resourceLabelled(things, deploymentId, resource) {
     const found = things.find((one) => one.labels[LABEL.deployment] === deploymentId && one.labels[LABEL.item] === `resource.${resource}`);
@@ -229,9 +251,9 @@ function createGoogleResources(g) {
    * resource gone, finds none left.
    */
   async function deleteResource(id) {
-    const thing = await resourceOf(id);
+    const thing = await ownResource(id);
     if (!thing) return { removed: true };
-    const keys = thing.labels[LABEL.deployment] ? await secretsOf(googleLabels(thing.labels)) : [];
+    const keys = await secretsOf(googleLabels(thing.labels));
     for (const key of keys) await deleteBucketKey(key);
     if (thing.resourceKind === "bucket") {
       const objects = await call("storage", "GET", `storage/v1/b/${thing.name}/o`, { query: { maxResults: OBJECTS_PER_DELETE } });
@@ -251,9 +273,18 @@ function createGoogleResources(g) {
   const linkIdOf = (resource, service) => `${resource}~${service}`;
 
   /** A database's tier changed (a bucket has one size). */
-  const resizeResource = async (id, size) => (kindOf(id) === "database" ? sql("PATCH", `instances/${last(id)}`, { body: { settings: { tier: size } } }) : null);
+  async function resizeResource(id, size) {
+    if (kindOf(id) !== "database") return null;
+    const thing = await ownResource(id);
+    if (!thing) throw failed(`${last(id)} is gone at Google Cloud.`, "resource_missing");
+    return sql("PATCH", `instances/${thing.name}`, { body: { settings: { tier: size } } });
+  }
 
-  /** Links a resource to a service: its credential, made when the service was made or released, answered. */
+  /**
+   * Links a resource to a service: its credential, made when the service was made or released, answered. Linking and
+   * unlinking change only who may use a resource, which may be one the person connected that this deployment didn't
+   * make (an `existing` source the Plan showed), so neither asks whose it is; deleting and resizing do.
+   */
   async function linkResource(id, serviceId, need) {
     const thing = await resourceOf(id);
     if (!thing) throw failed(`${last(id)} is gone at Google Cloud.`, "resource_missing");
@@ -281,7 +312,7 @@ function createGoogleResources(g) {
     return { removed: true };
   }
 
-  return { resourcesNow, credentialEnv, deleteBucketKey, linksEnv, createResource, deleteResource, resizeResource, linkResource, unlinkResource };
+  return { resourcesNow, credentialEnv, deleteBucketKey, linksEnv, createResource, deleteResource, resizeResource, linkResource, unlinkResource, isOwn, notOurs };
 }
 
 export { createGoogleResources };

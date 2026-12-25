@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { addressedSession, sessionReceivesMessages } from "./projectMessage.js";
 import { queuerOf, refuseQueueingForOthers } from "./assistantRoutingPlanQueue.js";
+import { trustedQueueEntry } from "./planQueueQueuers.js";
 import { workPlanTitleInText } from "../shared/assistantWorkPlan.js";
 import { writeSessionSystemTurn } from "./sessionSystemTurn.js";
 import { trimSentenceEnd } from "../shared/turnInterruptionText.js";
@@ -123,8 +124,10 @@ function senderLine(event, title, target, detail) {
  * The note to the session a plan was queued from (routing's noteSender, assistantRoutingPlanQueue.js's NoteSender): a
  * line of Vibe64's in that session's chat, naming the session the plan is in, each time the plan starts there,
  * completes, pauses, is removed from its queue or is archived there by hand. Nothing for a plan queued in its own
- * session. A session that is no longer active (closed, closing or archived) has nobody to tell, so it is skipped; a
- * note that can't be written is logged, and never fails the plan's own step.
+ * session. The session told is the one Vibe64's record of the plan's queueing names (planQueueQueuers.js), never the
+ * `from` its queue file or the current plan's origin file carries, which any session can write: a plan with no such
+ * record tells nobody. A session that is no longer active (closed, closing or archived) has nobody to tell, so it is
+ * skipped; a note that can't be written is logged, and never fails the plan's own step.
  * @param {object} dependencies
  * @param {ProjectService} dependencies.project
  * @param {PublishSessionChanged} dependencies.publish
@@ -133,8 +136,8 @@ function senderLine(event, title, target, detail) {
  */
 function noteQueuedPlanToSender({ project, publish, logger }) {
   return async (context, entry, event, detail = {}) => {
-    const from = entry?.from;
     const sessionId = context.session.sessionId;
+    const from = (await trustedQueueEntry(context, entry).catch(() => null))?.from;
     if (!from?.projectSlug || !from.sessionId || from.sessionId === sessionId) return null;
     const skipped = (why, error) => {
       const fields = { sessionId, senderSessionId: from.sessionId, event, why, error: error?.message };

@@ -64,12 +64,18 @@ function structuredConnection(endpoint, dialect) {
   };
 }
 
+function absolutePath(value) {
+  return typeof value === "string" && path.isAbsolute(value) && !value.includes("\0");
+}
+
 function resolveDatabaseConnection(endpoint = {}) {
   const dialect = databaseDialect(endpoint.kind);
   if (dialect.engine === "sqlite") {
+    const roots = endpoint.roots === undefined ? [] : endpoint.roots;
     if (!path.isAbsolute(toText(endpoint.database)) || toText(endpoint.database).includes("\0") ||
         typeof endpoint.readOnly !== "boolean" ||
-        Object.keys(endpoint).some((name) => !["kind", "database", "readOnly"].includes(name))) {
+        !Array.isArray(roots) || roots.some((root) => !absolutePath(root)) ||
+        Object.keys(endpoint).some((name) => !["kind", "database", "readOnly", "roots"].includes(name))) {
       throw vibe64Error(
         "SQLite requires an absolute filename and explicit access mode.",
         "vibe64_session_database_sqlite_invalid"
@@ -77,7 +83,9 @@ function resolveDatabaseConnection(endpoint = {}) {
     }
     return Object.freeze({
       client: dialect.client,
-      connection: { filename: endpoint.database, readOnly: endpoint.readOnly },
+      // A file the session chose is opened only inside its roots: the connection process, the editor's own, checks
+      // the file's real path against them as it opens it (sqliteWorker.js).
+      connection: { filename: endpoint.database, readOnly: endpoint.readOnly, ...(roots.length ? { roots: [...roots] } : {}) },
       database: path.basename(endpoint.database),
       engine: dialect.engine,
       label: dialect.label

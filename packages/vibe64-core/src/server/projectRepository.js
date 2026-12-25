@@ -8,7 +8,7 @@ import {
   resolveProjectCanonicalRepositoryPath,
   resolveProjectGithubMirrorPath
 } from "./projectState.js";
-import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
+import { trustedProjectRoot } from "./trustedSessionRecords.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 
 const PROJECT_REPOSITORY_MODE_GITHUB = "github";
@@ -16,10 +16,24 @@ const PROJECT_REPOSITORY_MODE_MANAGED_GIT = "managed_git";
 const PROJECT_REPOSITORY_MODE_LOCAL_SOURCE = "local_source";
 const PROJECT_REPOSITORY_LOCAL_SOURCE_BRANCH = "main";
 
+// Whether a project's Save must open a pull request is the owner's choice, which the publication gate trusts. It is kept
+// in the project's private folder in the editor's private state (trustedSessionRecords.js's trustedProjectRoot), which
+// every session, agent and Preview has hidden though each runs as the editor's own account, at
+// editor-private/projects/<key>/settings/repository-workflow.json. Until 24 Dec 2026 it was below the state root, at
+// projects/<key>/settings/repository-workflow.json, where any session's AI could turn the requirement off;
+// 20261224-repository-workflow-private moves it, and a file left or planted in the old place is never read. A runtime
+// root with no private state (not below a state root's projects folder: a test's) keeps it in its own settings/.
+const REPOSITORY_WORKFLOW_FILE = path.join("settings", "repository-workflow.json");
+
+/** Where a project's pull-request workflow is kept, for its runtime root. @param {string} projectRuntimeRoot */
+function repositoryWorkflowPath(projectRuntimeRoot) {
+  return path.join(trustedProjectRoot(projectRuntimeRoot) || projectRuntimeRoot, REPOSITORY_WORKFLOW_FILE);
+}
+
 async function readProjectRepositoryWorkflow(projectRuntimeRoot) {
   if (!path.isAbsolute(projectRuntimeRoot || "")) throw new Error("Repository workflow requires a project runtime root.");
   try {
-    const settings = JSON.parse(await readFile(path.join(projectRuntimeRoot, "settings", "repository-workflow.json"), "utf8"));
+    const settings = JSON.parse(await readFile(repositoryWorkflowPath(projectRuntimeRoot), "utf8"));
     if (Object.keys(settings).length !== 1 || typeof settings.requirePullRequest !== "boolean") {
       throw new Error("Repository workflow settings are invalid.");
     }
@@ -35,9 +49,9 @@ async function saveProjectRepositoryWorkflow(projectRuntimeRoot, requirePullRequ
     throw new Error("Choose whether to require pull requests.");
   }
   await writeFileAtomic(
-    path.join(projectRuntimeRoot, "settings", "repository-workflow.json"),
+    repositoryWorkflowPath(projectRuntimeRoot),
     JSON.stringify({ requirePullRequest }) + "\n",
-    { fileMode: vibe64SharedModes().file }
+    { directoryMode: 0o700, fileMode: 0o600 }
   );
   return { requirePullRequest };
 }
@@ -411,6 +425,7 @@ function assertSessionRepositoryReview(project, session, review) {
 
 export {
   readProjectRepositoryWorkflow,
+  repositoryWorkflowPath,
   saveProjectRepositoryWorkflow,
   validRepositoryBranch,
   assertSessionRepositoryReview,

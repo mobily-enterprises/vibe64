@@ -18,8 +18,20 @@ async function sessionEnvironments() {
   return readOpenCodeEnvironments(text(process.env.VIBE64_OPENCODE_SESSION_ENV_REGISTRY));
 }
 
-async function sessionEnvironment(cwd = "") {
-  return openCodeEnvironmentForDirectory(await sessionEnvironments(), cwd);
+/**
+ * The registered environment a shell starts with: its conversation's (a helper's, its registered parent's), and only
+ * when the shell's directory belongs to that same conversation, so a command run in another session's directory never
+ * gets that session's environment. A shell with no conversation (OpenCode names none) takes its directory's, as JSKIT's.
+ * @param {{ sessionID?: string, sessionId?: string, cwd?: string }} input OpenCode's `shell.env` input
+ * @param {object | null} client OpenCode's client, asked for each parent up a helper's chain
+ */
+async function shellEnvironment(input = {}, client = null) {
+  const environments = await sessionEnvironments();
+  const byDirectory = openCodeEnvironmentForDirectory(environments, input.cwd);
+  const sessionID = text(input.sessionID || input.sessionId);
+  if (!sessionID) return byDirectory;
+  const byConversation = await sessionEnvironmentForUpstreamSession(sessionID, client, environments).catch(() => null);
+  return byConversation && byConversation === byDirectory ? byConversation : null;
 }
 
 /**
@@ -243,7 +255,7 @@ const Vibe64SessionEnvironment = async ({ client } = {}) => {
       }));
     },
     "shell.env": async (input = {}, output = {}) => {
-      const selected = await sessionEnvironment(input.cwd);
+      const selected = await shellEnvironment(input, client);
       if (!selected) {
         return;
       }

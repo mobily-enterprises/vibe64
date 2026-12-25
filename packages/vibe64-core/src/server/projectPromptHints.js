@@ -10,8 +10,16 @@ import {
 import {
   resolveProjectRuntimeRoot
 } from "./projectState.js";
-import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
+import { trustedProjectRoot } from "./trustedSessionRecords.js";
 
+// Whether Vibe64 offers a project's sessions next-message suggestions is the project owner's choice. It is kept in the
+// project's private folder in the editor's private state (trustedSessionRecords.js's trustedProjectRoot), which every
+// session, agent and Preview has hidden though each runs as the editor's own account, at
+// editor-private/projects/<key>/settings/prompt-hints.json. Until 24 Dec 2026 it was below the state root, at
+// projects/<key>/settings/prompt-hints.json, where any session's AI could change the owner's choice or make every read
+// of the project's settings fail with an invalid file; 20261224-prompt-hints-private moves it, and a file left or
+// planted in the old place is never read. A runtime root with no private state (not below a state root's projects
+// folder: a test's) keeps it in its own settings/.
 const PROJECT_PROMPT_HINTS_FILE = "prompt-hints.json";
 
 function projectPromptHintsError(message = "Project prompt-hint settings are invalid.") {
@@ -30,11 +38,8 @@ function normalizeProjectPromptHints(value = {}) {
 }
 
 function projectPromptHintsPath(projectRuntimeRoot = "") {
-  return path.join(
-    resolveProjectRuntimeRoot({ projectRuntimeRoot }),
-    "settings",
-    PROJECT_PROMPT_HINTS_FILE
-  );
+  const root = resolveProjectRuntimeRoot({ projectRuntimeRoot });
+  return path.join(trustedProjectRoot(root) || root, "settings", PROJECT_PROMPT_HINTS_FILE);
 }
 
 async function readProjectPromptHints({ projectRuntimeRoot = "" } = {}) {
@@ -64,7 +69,7 @@ async function saveProjectPromptHints({
 } = {}) {
   const filePath = projectPromptHintsPath(projectRuntimeRoot);
   const normalized = normalizeProjectPromptHints(settings);
-  await writeJsonFileAtomic(filePath, normalized, { fileMode: vibe64SharedModes().file });
+  await writeJsonFileAtomic(filePath, normalized, { directoryMode: 0o700, fileMode: 0o600 });
   return { filePath, settings: normalized };
 }
 

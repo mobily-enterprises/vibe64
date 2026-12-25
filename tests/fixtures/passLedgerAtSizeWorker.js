@@ -1,11 +1,12 @@
 // A helper ticking a pass's ledger, or a restarted editor, each in a process of its own, over the at-size pass of
 // passLedgerAtSize.unit.test.js; `<mode> <setup JSON>`. Each answers one JSON line per line it reads on its input.
 // - `tick`: prints "ready" once loaded; each "tick" ticks its next `batch` of `files` (tickPass over read coverage of
-//   the session's transcripts) and answers `{ ms, ticked, unread }`.
+//   the session's transcripts) and answers `{ ms, workMs, ticked, unread }`.
 // - `editor`: an editor just started: new module instances, empty caches. Prints its first plan read's `{ ms, pass }`;
 //   then "watch" reads the ledger over and over until "stop", which answers the read counts it saw; "fold" answers the
 //   ledger as this process has folded it; "measure" times a plan read, a refused complete, a plan write (with the
 //   source's state, as the agent's plan command takes it) and a tick of `files`, and answers each with its time.
+// Each time is its wall-clock `ms` and its `workMs`, the CPU time it took (commandWork.js), which the test bounds.
 import path from "node:path";
 import { createInterface } from "node:readline";
 
@@ -14,6 +15,7 @@ import { readPassLedger } from "../../packages/vibe64-terminals/src/server/passL
 import { tickPass } from "../../packages/vibe64-terminals/src/server/passLedgerCommands.js";
 import { sessionSourceState } from "../../packages/vibe64-terminals/src/server/planSourceChanges.js";
 import { createReadCoverage } from "../../packages/vibe64-terminals/src/server/readCoverage/readCoverage.js";
+import { timedWork as timed } from "./commandWork.js";
 
 const [mode, setupJson] = process.argv.slice(2);
 const setup = JSON.parse(setupJson);
@@ -25,15 +27,9 @@ const context = { runtime: { store }, session: setup.session };
 const planFolder = planDirectory(context);
 // A command's read coverage, made for it as the editor makes one per command (agentSessionCommand.js coverageFor).
 const coverage = () => createReadCoverage({
-  sourceRoot: setup.source, transcripts: async () => setup.transcripts, stateDirectory: setup.coverageDirectory, resolveTurn: async () => null
+  sourceRoot: setup.source, connectedRoots: [], transcripts: async () => setup.transcripts, stateDirectory: setup.coverageDirectory, resolveTurn: async () => null
 });
 const print = (value) => process.stdout.write(`${typeof value === "string" ? value : JSON.stringify(value)}\n`);
-
-async function timed(work) {
-  const began = performance.now();
-  const result = await work();
-  return { ms: Math.round(performance.now() - began), result };
-}
 
 const planRead = () => manageWorkPlan(context, { operation: "read" }, "junior");
 const fold = async () => {
@@ -68,11 +64,11 @@ async function measure() {
   const tick = await timed(() => tickPass(context, coverage(), { pass: setup.pass, files: setup.files }));
   const after = await timed(planRead);
   return {
-    read: { ms: read.ms, pass: read.result.pass },
-    complete: { ms: complete.ms, refused: complete.result },
-    write: { ms: write.ms, changed: write.result.revision !== page.revision },
-    tick: { ms: tick.ms, asked: tick.result.asked, ticked: tick.result.ticked.length, counts: tick.result.counts },
-    after: { ms: after.ms, pass: after.result.pass }
+    read: { ms: read.ms, workMs: read.workMs, pass: read.result.pass },
+    complete: { ms: complete.ms, workMs: complete.workMs, refused: complete.result },
+    write: { ms: write.ms, workMs: write.workMs, changed: write.result.revision !== page.revision },
+    tick: { ms: tick.ms, workMs: tick.workMs, asked: tick.result.asked, ticked: tick.result.ticked.length, counts: tick.result.counts },
+    after: { ms: after.ms, workMs: after.workMs, pass: after.result.pass }
   };
 }
 
@@ -83,12 +79,12 @@ if (mode === "tick") {
   for await (const line of input) {
     if (line !== "tick") continue;
     const files = setup.files.slice(next, next += setup.batch);
-    const { ms, result } = await timed(() => tickPass(context, coverage(), { pass: setup.pass, files }));
-    print({ ms, ticked: result.ticked.length, unread: result.stillUnread.count });
+    const { ms, workMs, result } = await timed(() => tickPass(context, coverage(), { pass: setup.pass, files }));
+    print({ ms, workMs, ticked: result.ticked.length, unread: result.stillUnread.count });
   }
 } else {
   const first = await timed(planRead);
-  print({ ms: first.ms, pass: first.result.pass });
+  print({ ms: first.ms, workMs: first.workMs, pass: first.result.pass });
   let watching = null;
   for await (const line of input) {
     if (line === "watch") {

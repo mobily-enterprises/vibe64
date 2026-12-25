@@ -14,8 +14,8 @@ import { publishError } from "../../errors.js";
 import {
   artifactFiles,
   commandPrefix,
+  httpBytes,
   httpJson,
-  httpRequest,
   httpUrl,
   readCredentialText,
   runTool,
@@ -108,9 +108,10 @@ function assertVersion(manifest, version) {
   }
 }
 
-async function readPackument({ registry, name, token = "" }) {
+async function readPackument({ registry, name, token = "", addressPolicy }) {
   const response = await httpJson(packumentUrl(registry, name), {
-    headers: token ? { authorization: `Bearer ${token}` } : {}
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+    addressPolicy
   });
   if (response.status === 404) return null;
   if (!response.ok || !response.json) {
@@ -151,12 +152,13 @@ async function runNpm(args, { npm = ["npm"], userconfig = null, secrets = [], ba
   }, { tempRoot });
 }
 
-async function readBack({ target, version, artifacts, credentials }) {
+async function readBack({ target, version, artifacts, credentials, addressPolicy }) {
   const { registry, channel } = npmSettings(target);
   const { manifest } = await tarballDetails(artifacts);
   assertVersion(manifest, version);
   const { token } = await credentialToken(credentials, registry);
-  return publishedState({ packument: await readPackument({ registry, name: manifest.name, token }), manifest, registry, channel });
+  const packument = await readPackument({ registry, name: manifest.name, token, addressPolicy });
+  return publishedState({ packument, manifest, registry, channel });
 }
 
 /**
@@ -205,12 +207,12 @@ async function upload({ target, version, artifacts, credentials, baseEnvironment
  * `npm publish --dry-run` on the exact tarball, plus what changes compared with
  * the version the channel serves today.
  */
-async function dryRun({ target, version, artifacts, credentials, baseEnvironment, tempRoot }) {
+async function dryRun({ target, version, artifacts, credentials, baseEnvironment, tempRoot, addressPolicy }) {
   const { registry, access, channel, npm } = npmSettings(target);
   const { file, bytes, entries, manifest } = await tarballDetails(artifacts);
   assertVersion(manifest, version);
   const { file: userconfig, token } = await credentialToken(credentials, registry);
-  const packument = await readPackument({ registry, name: manifest.name, token });
+  const packument = await readPackument({ registry, name: manifest.name, token, addressPolicy });
   // The same version with another tarball is the conflict the publish would refuse, told now.
   const before = publishedState({ packument, manifest, registry, channel });
   assertPublishedContents({ destination: npmDestination, target, version, artifacts, result: before });
@@ -233,9 +235,12 @@ async function dryRun({ target, version, artifacts, credentials, baseEnvironment
   const previousVersion = packument?.["dist-tags"]?.[channel] || packument?.["dist-tags"]?.latest || null;
   let previousEntries = [];
   if (previousVersion && packument.versions?.[previousVersion]?.dist?.tarball) {
-    const response = await httpRequest(packument.versions[previousVersion].dist.tarball, {
+    // The packument names the tarball's address; the sign-in goes only to the registry's own origin, as npm's does.
+    const tarball = new URL(packument.versions[previousVersion].dist.tarball, registry);
+    const response = await httpBytes(tarball.href, {
       accept: "application/octet-stream",
-      headers: token ? { authorization: `Bearer ${token}` } : {}
+      headers: token && tarball.origin === new URL(registry).origin ? { authorization: `Bearer ${token}` } : {},
+      addressPolicy
     });
     if (!response.ok) {
       throw publishError(
@@ -243,7 +248,7 @@ async function dryRun({ target, version, artifacts, credentials, baseEnvironment
         `Could not download ${manifest.name}@${previousVersion} to compare.`
       );
     }
-    previousEntries = listNpmTarball(Buffer.from(await response.arrayBuffer()));
+    previousEntries = listNpmTarball(response.bytes);
   }
   return {
     ok: true,
@@ -265,11 +270,11 @@ async function dryRun({ target, version, artifacts, credentials, baseEnvironment
 /**
  * A read-only proof that the sign-in works: the registry's whoami.
  */
-async function verifyCredential({ target, credentials }) {
+async function verifyCredential({ target, credentials, addressPolicy }) {
   const { registry } = npmSettings(target);
   const { token } = await credentialToken(credentials, registry);
   if (!token) return { ok: false, message: "The npm sign-in has no token for this registry." };
-  const response = await httpJson(new URL("-/whoami", registry).href, { headers: { authorization: `Bearer ${token}` } });
+  const response = await httpJson(new URL("-/whoami", registry).href, { headers: { authorization: `Bearer ${token}` }, addressPolicy });
   if (!response.ok || typeof response.json?.username !== "string") {
     const refused = [401, 403].includes(response.status);
     return {

@@ -95,9 +95,12 @@ function createSessionWorkRecovery({
   }
 
   async function recoverSave(runtime, session, task, failedPublication) {
+    // As a Save's, the recovery's Git upkeep starts once retiring its prepared ref has ended.
+    const repositoryWork = Promise.withResolvers();
     try {
       const result = await terminals.recoverSessionWorkSave(session.sessionId, {
         recovery: task,
+        repositoryWorkDone: repositoryWork.promise,
         runtime,
         session
       });
@@ -150,6 +153,8 @@ function createSessionWorkRecovery({
         },
         shouldWrite: ({ previous }) => sameOperation(previous, task)
       });
+    } finally {
+      repositoryWork.resolve();
     }
   }
 

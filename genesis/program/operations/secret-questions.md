@@ -78,14 +78,19 @@ The files go with the session's temporary folder: `forget`, archive (**Archive
 session**, which closes it), renewal and project deletion, which removes each
 active session's temporary folder, and its folder of values with it, before its
 namespace. On a managed host every session of a workspace runs as one account,
-and a workspace is one trust domain whose sessions are one another's (the
-owner's principle, 1 Dec 2026), so the values are kept from what is outside the
-workspace's sessions, not from another session: every execution of the daemon
-or a person (a session's commands, Preview and agents, another session's
-included) can read every session's values, and the session's own commands
-read its values by the path the AI is told. A managed service, which needs
-none, sees the sessions' secrets folder as an empty, read-only folder
-(`sessionSecretsLines`; [Workflow accounting](../execution/workflow-accounting.md)).
+and one person's sessions are one another's (the owner's principle, 1 Dec 2026,
+kept for the same person on 24 Dec 2026), so the values are kept from other
+people's sessions, not from the same person's: a session's executions (its
+commands, Preview and agents) see the folders of values of the sessions the
+same person started, their own included, and never another person's (the
+sessions' secrets folder an empty, read-only folder with those bound back), and
+the session's own commands read its values by the path the AI is told. A
+managed service, which needs none, sees the sessions' secrets folder as an
+empty, read-only folder (`sessionSecretsLines`;
+[Workflow accounting](../execution/workflow-accounting.md)). The same folder
+shows a unit of a session the workspace owner started the owner's credentials
+(`owner-credentials`, kept in the editor's private state, `ownerCredentialLines`),
+which no other unit sees.
 An AI that prints the file puts the value in its own transcript.
 
 Each value waiting is a card in the session's chat above the message box, beside

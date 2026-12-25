@@ -34,8 +34,12 @@ function releaseOf(commit, stack, env = ENV) {
 function googleWorld({ gateway = false, answering = (google) => google } = {}) {
   const standIn = createGoogleStandIn();
   const client = createGoogleClient({ ...(gateway ? { baseUrl: standIn.gateway } : {}), credential: standIn.token(), fetch: answering(standIn.fetch) });
-  const adapter = createGoogleAdapter({ client, project: standIn.project, region: standIn.region, nixpkgs: NIXPKGS, pause: async () => standIn.advance() });
   const record = newRecord({ app: "shop", environment: "production", provider: { id: "google", project: standIn.project } });
+  // An adapter acts for one deployment, the record's, as the engine makes it; made without one it only reads.
+  const adapterFor = (deployment) => createGoogleAdapter({
+    client, project: standIn.project, region: standIn.region, nixpkgs: NIXPKGS, pause: async () => standIn.advance(), ...(deployment ? { deployment } : {})
+  });
+  const adapter = adapterFor(deploymentOf(record));
   // `pause` moves the stand-in on between the Deploy's steps; a test may watch what each step left.
   const run = async ({ stack = workersStack(), record: given, commit, env, choices = {}, decisions = {}, maxSteps = 300, secrets, report, pause = () => standIn.advance() }) => {
     const plan = planOf({ needs: stack.needs, record: given, observed: await adapter.inventory(), offer: await adapter.offer(), choices, decisions });
@@ -45,7 +49,10 @@ function googleWorld({ gateway = false, answering = (google) => google } = {}) {
     });
     return { ...result, plan };
   };
-  return { standIn, client, adapter, record, run };
+  return { standIn, client, adapter, adapterFor, record, run };
 }
 
-export { DOMAIN, ENV, NIXPKGS, googleWorld, releaseOf };
+/** The deployment an adapter acts for: the record's id, app and environment. */
+const deploymentOf = (record) => ({ id: record.deploymentId, app: record.app, environment: record.environment });
+
+export { DOMAIN, ENV, NIXPKGS, deploymentOf, googleWorld, releaseOf };

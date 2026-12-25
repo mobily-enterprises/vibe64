@@ -20,14 +20,29 @@ import { envScope } from "./projectEnvironment.js";
 /** @typedef {import("./types.js").ProjectEnvironment} ProjectEnvironment */
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
 
-function projectEnvironmentResult(resolved, input, userRecords) {
-  if (input.includeResourceConfiguration !== true) return resolved.projectEnvironment;
-  const values = [];
-  const userByKey = new Map(runtimeConfigRecordsForScope(
+/** The person's own Env records (typed and linked saved values) that apply, by key. */
+function userRecordsByKey(resolved, input, userRecords) {
+  return new Map(runtimeConfigRecordsForScope(
     [...(resolved.savedRecords || []), ...userRecords],
     envScope(input),
     { target: input.target }
   ).map((record) => [record.key, record]));
+}
+
+/**
+ * The names of the Env's secret values: those the person marked secret (a name that looks secret is, unless they
+ * marked it otherwise) and every managed resource's secret.
+ */
+function secretEnvironmentKeys(resolved, input, userRecords) {
+  const userByKey = userRecordsByKey(resolved, input, userRecords);
+  return Object.keys(resolved.projectEnvironment).filter((key) => resolved.platformEnvironmentSecrets?.has(key) ||
+    (userByKey.get(key) || normalizeRuntimeConfigRecord({ key })).secret);
+}
+
+function projectEnvironmentResult(resolved, input, userRecords) {
+  if (input.includeResourceConfiguration !== true) return resolved.projectEnvironment;
+  const values = [];
+  const userByKey = userRecordsByKey(resolved, input, userRecords);
   for (const [key, value] of Object.entries(resolved.projectEnvironment)) {
     // Managed resource addresses/credentials vary by session, not app size.
     if (Object.hasOwn(resolved.platformEnvironment || {}, key)) continue;
@@ -119,6 +134,16 @@ function createProjectSessionEnvironment({
         };
       }
       return projectEnvironmentResult(resolved, input, records);
+    },
+
+    /**
+     * The names of the project's Env values that are secret (secretEnvironmentKeys), for a failed command's message
+     * to hide whatever their names.
+     * @param {{ sessionId?: string, target?: string }} input
+     */
+    async projectEnvironmentSecretKeys(input = {}) {
+      const records = await environment.userEnvRecords();
+      return secretEnvironmentKeys(await environment.resolvedProjectEnvironment(input, records), input, records);
     },
 
     async projectEnvironmentStatus(input = {}) {

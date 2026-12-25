@@ -44,7 +44,7 @@ async function scriptedUpdate(t, { previewRunning = false, results = [], setupSt
   session.metadata.source_path = session.sourcePath;
   await mkdir(session.sourcePath, { recursive: true });
   const metadata = {
-    assistant_routing_request: JSON.stringify({ submittedBy: PERSON }),
+    assistant_routing_request: JSON.stringify({ status: "working", submittedBy: PERSON }),
     workspace_setup: JSON.stringify({ status: setupStatus })
   };
   const calls = [];

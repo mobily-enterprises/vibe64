@@ -140,6 +140,12 @@ async function commitPreparedRenewal(store, fixture, {
   });
 }
 
+/** The project's private folder, where the editor keeps the session-renewal workflow's records. */
+function privateProjectRoot(targetRoot) {
+  const runtimeRoot = projectRuntimeRoot(targetRoot);
+  return path.join(path.dirname(path.dirname(runtimeRoot)), "editor-private", "projects", path.basename(runtimeRoot));
+}
+
 test("session state requires an explicit runtime root", () => {
   assert.throws(
     () => createVibe64SessionStore({ projectContextRoot: "/srv/host-data/kim/projects/example" }),
@@ -1248,6 +1254,8 @@ test("project renewal state stays mutable after the predecessor archive is commi
     await store.writeSessionRenewalStateRecord(fixture.sourceSessionId, initial);
 
     await store.transitionRenewalSuccessor({
+      actorDisplayName: "Ada",
+      actorId: "ada-owner",
       acknowledgedAt: "2026-08-24T01:03:00.000Z",
       renewalId: fixture.renewalId,
       sourceSessionId: fixture.sourceSessionId,
@@ -1344,6 +1352,46 @@ test("pending renewal creation requires an active predecessor and complete prove
   });
 });
 
+test("a renewal handoff acts only as the renewal record's actor, never as one planted in session metadata", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const store = createStore(targetRoot, {
+      projectSessionSourceRoot: targetRoot
+    });
+    const fixture = await createRenewalFixture(store);
+    const handoff = {
+      acknowledgedAt: "2026-08-24T01:03:00.000Z",
+      renewalId: fixture.renewalId,
+      sourceSessionId: fixture.sourceSessionId,
+      successorSessionId: fixture.successorSessionId
+    };
+    // The successor's metadata is session-writable: a session names someone else.
+    await store.writeMetadataValueForRenewal(fixture.successorSessionId, "renewal_actor_id", "mallory");
+    await store.writeMetadataValueForRenewal(fixture.successorSessionId, "renewal_actor_display_name", "Mallory");
+
+    await assert.rejects(
+      () => store.transitionRenewalSuccessor(handoff),
+      { code: "vibe64_session_renewal_actor_required" }
+    );
+    const refused = await store.readSessionForRenewal(fixture.successorSessionId);
+    assert.equal(refused.status, VIBE64_SESSION_STATUS.RENEWAL_PENDING);
+    assert.equal(refused.metadata.renewal_handover_delivered_at, undefined);
+    assert.equal(
+      (await store.readSessionForRenewal(fixture.sourceSessionId)).status,
+      VIBE64_SESSION_STATUS.RENEWAL_QUIESCED
+    );
+
+    await store.transitionRenewalSuccessor({
+      ...handoff,
+      actorDisplayName: "Ada",
+      actorId: "ada-owner"
+    });
+    const successor = await store.readSessionForRenewal(fixture.successorSessionId);
+    assert.equal(successor.metadata.renewal_actor_id, "ada-owner");
+    assert.equal(successor.metadata.renewal_actor_display_name, "Ada");
+    assert.equal(successor.metadata.renewal_handover_delivered_at, "2026-08-24T01:03:00.000Z");
+  });
+});
+
 test("renewal handoff and private preparation preserve the predecessor projection until commit", async () => {
   await withTemporaryRoot(async (targetRoot) => {
     const store = createStore(targetRoot, {
@@ -1354,6 +1402,8 @@ test("renewal handoff and private preparation preserve the predecessor projectio
 
     await assert.rejects(
       () => store.transitionRenewalSuccessor({
+        actorDisplayName: "Ada",
+        actorId: "ada-owner",
         renewalId: fixture.renewalId,
         sourceSessionId: fixture.sourceSessionId,
         successorSessionId: fixture.successorSessionId
@@ -1361,6 +1411,8 @@ test("renewal handoff and private preparation preserve the predecessor projectio
       { code: "vibe64_session_renewal_handover_required" }
     );
     await store.transitionRenewalSuccessor({
+      actorDisplayName: "Ada",
+      actorId: "ada-owner",
       acknowledgedAt: "2026-08-24T01:03:00.000Z",
       renewedAt: "2026-08-24T01:04:00.000Z",
       renewalId: fixture.renewalId,
@@ -1402,6 +1454,8 @@ test("renewal handoff and private preparation preserve the predecessor projectio
     assert.equal((await store.readCurrentSession()).sessionId, fixture.sourceSessionId);
 
     await store.transitionRenewalSuccessor({
+      actorDisplayName: "Ada",
+      actorId: "ada-owner",
       acknowledgedAt: "2026-08-24T02:03:00.000Z",
       renewedAt: "2026-08-24T02:04:00.000Z",
       renewalId: fixture.renewalId,
@@ -1452,6 +1506,8 @@ test("renewal handoff can complete after delivery without a model acknowledgemen
     const fixture = await createRenewalFixture(store);
 
     await store.transitionRenewalSuccessor({
+      actorDisplayName: "Ada",
+      actorId: "ada-owner",
       handoverDeliveredAt: "2026-08-24T01:03:00.000Z",
       renewalId: fixture.renewalId,
       sourceSessionId: fixture.sourceSessionId,
@@ -1513,6 +1569,8 @@ test("renewal archive commit resumes every reachable closing-tree interruption",
         const fixture = await createRenewalFixture(store);
         await store.updateCurrentSession(fixture.sourceSessionId);
         await store.transitionRenewalSuccessor({
+          actorDisplayName: "Ada",
+          actorId: "ada-owner",
           acknowledgedAt: "2026-08-24T01:03:00.000Z",
           renewedAt: "2026-08-24T01:04:00.000Z",
           renewalId: fixture.renewalId,
@@ -1664,6 +1722,8 @@ test("renewal refuses an activating successor without its proof, a second commit
     const fixture = await createRenewalFixture(store);
     await store.updateCurrentSession(fixture.sourceSessionId);
     await store.transitionRenewalSuccessor({
+      actorDisplayName: "Ada",
+      actorId: "ada-owner",
       acknowledgedAt: "2026-08-24T01:03:00.000Z",
       renewedAt: "2026-08-24T01:04:00.000Z",
       ...fixture
@@ -1733,6 +1793,8 @@ test("renewed session archives retain bounded handoff provenance", async () => {
       "do not list"
     );
     await store.transitionRenewalSuccessor({
+      actorDisplayName: "Ada",
+      actorId: "ada-owner",
       acknowledgedAt: "2026-08-24T01:03:00.000Z",
       renewedAt: "2026-08-24T01:04:00.000Z",
       renewalId: fixture.renewalId,
@@ -1797,6 +1859,8 @@ test("a renewal successor can later be archived and retain its predecessor link"
     const store = createStore(targetRoot);
     const fixture = await createRenewalFixture(store);
     await store.transitionRenewalSuccessor({
+      actorDisplayName: "Ada",
+      actorId: "ada-owner",
       acknowledgedAt: "2026-08-24T01:03:00.000Z",
       renewedAt: "2026-08-24T01:04:00.000Z",
       renewalId: fixture.renewalId,
@@ -1842,6 +1906,8 @@ test("a finalized successor can renew again but an unfinished successor cannot",
       successorSessionId: "generation-2"
     });
     await store.transitionRenewalSuccessor({
+      actorDisplayName: "Ada",
+      actorId: "ada-owner",
       acknowledgedAt: "2026-08-24T01:03:00.000Z",
       renewedAt: "2026-08-24T01:04:00.000Z",
       renewalId: first.renewalId,
@@ -1885,6 +1951,8 @@ test("a finalized successor can renew again but an unfinished successor cannot",
     });
 
     await store.transitionRenewalSuccessor({
+      actorDisplayName: "Bea",
+      actorId: "bea-owner",
       acknowledgedAt: "2026-08-24T02:03:00.000Z",
       renewedAt: "2026-08-24T02:04:00.000Z",
       renewalId: "renewal-generation-2",
@@ -2606,7 +2674,8 @@ test("session creation absence refuses every exact lifecycle and source residue 
     ["prepared renewal", "sessions/archived/.renewals/reserved-session"],
     ["building renewal", "sessions/archived/.renewals/.building/reserved-session"],
     ["publishing renewal", "sessions/archived/.renewals/.publishing/reserved-session"],
-    ["renewal state alone", "session-renewals/reserved-session.json", "file"],
+    // The renewal record is the editor's alone, in the project's private folder (Core's trustedSessionRecords.js).
+    ["renewal state alone", "session-renewals/reserved-session.json", "private-file"],
     ["orphan source", "sessions/active/reserved-session/source", "source"],
     ["partial source namespace", "sessions/active/reserved-session/.vibe64-source-preparing-crash", "source"],
     ["source namespace alias", "sessions/active/reserved-session", "source-symlink"],
@@ -2618,12 +2687,13 @@ test("session creation absence refuses every exact lifecycle and source residue 
       await withTemporaryRoot(async (targetRoot) => {
         const sourceRoot = path.join(targetRoot, "managed-source");
         const store = createStore(targetRoot, { projectSessionSourceRoot: sourceRoot });
-        const stateRoot = kind.startsWith("source") ? sourceRoot : projectRuntimeRoot(targetRoot);
+        const stateRoot = kind.startsWith("source") ? sourceRoot
+          : kind.startsWith("private") ? privateProjectRoot(targetRoot) : projectRuntimeRoot(targetRoot);
         const residue = path.join(stateRoot, relativePath);
         await mkdir(path.dirname(residue), { recursive: true });
         if (kind.endsWith("symlink")) {
           await fs.symlink(path.join(targetRoot, "missing-target"), residue);
-        } else if (kind === "file") {
+        } else if (kind.endsWith("file")) {
           await writeFile(residue, "preserve partial state\n");
         } else {
           await mkdir(residue);
@@ -2637,7 +2707,7 @@ test("session creation absence refuses every exact lifecycle and source residue 
         if (kind.endsWith("symlink")) {
           assert.equal(await fs.readlink(residue), path.join(targetRoot, "missing-target"));
         } else {
-          assert.equal(await readFile(kind === "file" ? residue : path.join(residue, "evidence"), "utf8"), "preserve partial state\n");
+          assert.equal(await readFile(kind.endsWith("file") ? residue : path.join(residue, "evidence"), "utf8"), "preserve partial state\n");
         }
       });
     });
@@ -2668,7 +2738,8 @@ test("session creation absence rejects malformed lifecycle containers but ignore
     await t.test(relativePath, async () => {
       await withTemporaryRoot(async (targetRoot) => {
         const store = createStore(targetRoot);
-        const container = path.join(projectRuntimeRoot(targetRoot), relativePath);
+        const container = relativePath === "session-renewals"
+          ? path.join(privateProjectRoot(targetRoot), relativePath) : path.join(projectRuntimeRoot(targetRoot), relativePath);
         await mkdir(path.dirname(container), { recursive: true });
         await fs.symlink(path.join(targetRoot, "missing-target"), container);
         await assert.rejects(store.assertSessionCreationAbsent("reserved-session"), {

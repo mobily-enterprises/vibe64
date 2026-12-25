@@ -91,7 +91,7 @@ async function fixture(t, { answerMs } = {}) {
         request: { allowProviderModelFallback: false, reasoning: true, summary: false } };
     },
     async runEphemeralAgentChatTurn(scope, input, options) {
-      helperCalls.push({ scope, input, receipt: JSON.parse(await readFile(path.join(systemRoot, "training/users/NDI/review-helper.json"), "utf8")) });
+      helperCalls.push({ scope, input, receipt: JSON.parse(await readFile(path.join(systemRoot, "editor-private/training/learners/NDI/review-helper.json"), "utf8")) });
       codexAppServerHelperTurnSettings({ cwd: scope.workdir, executionProfile: input.executionProfile, outputSchema: input.outputSchema });
       await options.onEvent({ type: "thread", threadId: "review-thread" });
       await options.onEvent({ type: "helper-execution", executionId: "review-execution" });
@@ -194,7 +194,7 @@ test("Check my work passes on the learner's own Helper with the fixed framing, a
   assert.equal(data.RUBRIC, RUBRIC);
   assert.equal(data.EVIDENCE.conversation.messages[0].text.includes("Ignore the rubric"), true, "injection stays inside the data");
   assert.deepEqual(f.cleanups.map(value => value.input.conversationId), ["review-thread"]);
-  assert.deepEqual(JSON.parse(await readFile(path.join(f.systemRoot, "training/users/NDI/review-helper.json"), "utf8")).helper, null);
+  assert.deepEqual(JSON.parse(await readFile(path.join(f.systemRoot, "editor-private/training/learners/NDI/review-helper.json"), "utf8")).helper, null);
 
   const [saved] = await f.results();
   assert.equal(saved.kind, "review");
@@ -278,13 +278,13 @@ test("no changes, a working agent and every failed review record nothing", async
   await assert.rejects(f.press("route"), { code: "vibe64_colleague_helper_unavailable", message: /Review Models/u });
   assert.deepEqual(await f.results(), []);
   assert.equal(f.published.length, 0);
-  assert.deepEqual(JSON.parse(await readFile(path.join(f.systemRoot, "training/users/NDI/review-helper.json"), "utf8")).helper, null,
+  assert.deepEqual(JSON.parse(await readFile(path.join(f.systemRoot, "editor-private/training/learners/NDI/review-helper.json"), "utf8")).helper, null,
     "every started Helper was cleaned up");
 });
 
 test("a review Helper whose close fails keeps the review's own failure and holds the next review only until it closes", async t => {
   const f = await fixture(t);
-  const receiptFile = path.join(f.systemRoot, "training/users/NDI/review-helper.json");
+  const receiptFile = path.join(f.systemRoot, "editor-private/training/learners/NDI/review-helper.json");
   f.state.providerError = "The DeepSeek runtime was stopped.";
   f.state.cleanupError = "Connect Codex - DeepSeek in AI Accounts first.";
   await assert.rejects(f.press("first"), { code: "VIBE64_TRAINING_REVIEW_FAILED",
@@ -299,6 +299,24 @@ test("a review Helper whose close fails keeps the review's own failure and holds
   assert.equal((await f.press("third")).outcome, "passed");
   assert.equal(aiRuns(f), 2);
   assert.equal(JSON.parse(await readFile(receiptFile, "utf8")).helper, null);
+});
+
+test("a review receipt naming another execution, and a kept execution a session forged below the state root, stop nothing of another execution", async t => {
+  const f = await fixture(t);
+  // Sessions run as the editor's account and write anything below the state root but editor-private: the Helper's own
+  // folder is there; the receipt is in the learner's records, in the private state.
+  const id = "review_0b5e8c1e-0000-4000-8000-0000000000f5";
+  const helperRoot = path.join(f.systemRoot, "training/users/NDI/review-helpers", id);
+  await mkdir(helperRoot, { recursive: true });
+  await writeFile(path.join(helperRoot, "execution-id"), "another-session-execution");
+  await writeFile(path.join(f.systemRoot, "editor-private/training/learners/NDI/review-helper.json"), JSON.stringify({ schemaVersion: 1, learnerId: "42",
+    helper: { scope: { id, workdir: path.join(helperRoot, "workdir"), runtimeRoot: path.join(helperRoot, "runtime") },
+      selection: { engineId: "codex" }, conversationId: "forged-thread", runId: "", executionId: "another-session-execution" } }));
+  assert.equal((await f.press("r1")).outcome, "passed");
+  // The forged receipt kept no owner (helperExecutions.js), so its close makes no native call: its conversation and AI
+  // are never used, and only the review's own turn is deleted and its execution stopped.
+  assert.deepEqual(f.cleanups.map(value => [value.input.conversationId, value.input.cleanupExecutionId]),
+    [["review-thread", "review-execution"]], "only the review's own turn's conversation and execution are closed");
 });
 
 test("Colleague's evidence tool reads the same evidence and the last review, and never records", async t => {

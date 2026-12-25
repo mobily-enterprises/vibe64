@@ -34,6 +34,19 @@ const MCP_PUBLIC_PATHS = Object.freeze([
 const FORM_CONTENT_TYPE = "application/x-www-form-urlencoded";
 const MAX_FORM_BYTES = 16 * 1024;
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+/**
+ * How many requests one client address may send to each unauthenticated OAuth path in its window: an agent registers
+ * and signs in a few times a day, and refreshes once an hour, so a flood is refused long before it fills the store's
+ * tables (mcpAccessStore's caps) or rewrites its file. The address is Fastify's `request.ip`, the client behind the
+ * host's trusted proxies.
+ */
+const OAUTH_RATE_LIMITS = Object.freeze({
+  register: Object.freeze({ max: 20, windowMs: 10 * 60 * 1000 }),
+  authorize: Object.freeze({ max: 60, windowMs: 10 * 60 * 1000 }),
+  token: Object.freeze({ max: 60, windowMs: 60 * 1000 }),
+  revoke: Object.freeze({ max: 60, windowMs: 60 * 1000 })
+});
+const MAX_LIMITED_ADDRESSES = 10_000;
 
 /**
  * The editor's address as the client reached it: the issuer, and the base of every address in the metadata.
@@ -58,6 +71,34 @@ function acceptableRedirect(value) {
   }
 }
 
+/**
+ * Fixed-window counts per path and client address. The oldest address is forgotten first once the table is full.
+ * @param {typeof OAUTH_RATE_LIMITS} limits
+ * @param {() => number} now
+ */
+function createRateLimiter(limits, now) {
+  /** @type {Map<string, { count: number, resetAt: number }>} */
+  const windows = new Map();
+  /**
+   * Seconds until this address may send again on this path, or 0 when this request is within its limit.
+   * @param {keyof typeof OAUTH_RATE_LIMITS} name
+   * @param {string} address
+   */
+  return function wait(name, address) {
+    const at = now();
+    const key = `${name} ${address}`;
+    let entry = windows.get(key);
+    if (!entry || entry.resetAt <= at) {
+      windows.delete(key);
+      if (windows.size >= MAX_LIMITED_ADDRESSES) windows.delete(windows.keys().next().value);
+      entry = { count: 0, resetAt: at + limits[name].windowMs };
+      windows.set(key, entry);
+    }
+    entry.count += 1;
+    return entry.count > limits[name].max ? Math.max(1, Math.ceil((entry.resetAt - at) / 1000)) : 0;
+  };
+}
+
 function withParams(address, params) {
   const url = new URL(address);
   for (const [key, value] of Object.entries(params)) if (value) url.searchParams.set(key, value);
@@ -70,10 +111,24 @@ function withParams(address, params) {
  * @param {import("../types.js").McpAccessStore} options.store
  * @param {(grantId: string) => void} options.endAccess closes a revoked grant's connections
  * @param {(request: object, reply: object) => Promise<unknown>} options.handleMcp the MCP endpoint
+ * @param {() => number} [options.now]
  */
-function registerMcpOAuthRoutes(fastify, { store, endAccess, handleMcp }) {
+function registerMcpOAuthRoutes(fastify, { store, endAccess, handleMcp, now = Date.now }) {
+  const rateLimitWait = createRateLimiter(OAUTH_RATE_LIMITS, now);
+
   function oauthError(reply, statusCode, error, description) {
     return reply.code(statusCode).header("cache-control", "no-store").send({ error, error_description: description });
+  }
+
+  /** A path's handler, refusing an address over its limit before it reads anything. */
+  function limited(name, handler) {
+    return async (request, reply) => {
+      const seconds = rateLimitWait(name, String(request.ip || ""));
+      if (!seconds) return handler(request, reply);
+      reply.code(429).header("retry-after", String(seconds)).header("cache-control", "no-store");
+      const words = `Too many requests from this address. Try again in ${seconds} seconds.`;
+      return name === "authorize" ? reply.type("text/plain").send(words) : reply.send({ error: "too_many_requests", error_description: words });
+    };
   }
 
   function protectedResource(request, reply) {
@@ -165,17 +220,23 @@ function registerMcpOAuthRoutes(fastify, { store, endAccess, handleMcp }) {
     if (query.resource && ![`${origin}${MCP_PATH}`, origin, `${origin}/`].includes(String(query.resource))) {
       return back("invalid_target", "This server protects only its own MCP endpoint.");
     }
-    const requestId = store.openRequest({
-      clientId: client.clientId,
-      clientName: client.clientName,
-      redirectUri,
-      // OAuth 2.1: the token request repeats redirect_uri only when this request named it.
-      redirectUriNamed: Boolean(query.redirect_uri),
-      state: String(query.state || ""),
-      codeChallenge: String(query.code_challenge),
-      resource: String(query.resource || ""),
-      issuer: origin
-    });
+    let requestId = "";
+    try {
+      requestId = store.openRequest({
+        clientId: client.clientId,
+        clientName: client.clientName,
+        redirectUri,
+        // OAuth 2.1: the token request repeats redirect_uri only when this request named it.
+        redirectUriNamed: Boolean(query.redirect_uri),
+        state: String(query.state || ""),
+        codeChallenge: String(query.code_challenge),
+        resource: String(query.resource || ""),
+        issuer: origin
+      });
+    } catch (error) {
+      if (error?.code === "too_many_requests") return back("temporarily_unavailable", error.message);
+      throw error;
+    }
     return reply.code(302).header("cache-control", "no-store")
       .header("location", `${CONNECTED_AGENTS_PAGE_PATH}?request=${encodeURIComponent(requestId)}`).send();
   }
@@ -196,6 +257,11 @@ function registerMcpOAuthRoutes(fastify, { store, endAccess, handleMcp }) {
       });
     } else if (body.grant_type === "refresh_token") {
       issued = await store.refresh({ refreshToken: String(body.refresh_token || ""), clientId });
+      // A refresh token presented again was stolen or replayed: the store ended its grant, and its connections end too.
+      if (issued?.reusedGrantId) {
+        endAccess(issued.reusedGrantId);
+        issued = null;
+      }
     } else {
       return oauthError(reply, 400, "unsupported_grant_type", "Use authorization_code or refresh_token.");
     }
@@ -224,10 +290,10 @@ function registerMcpOAuthRoutes(fastify, { store, endAccess, handleMcp }) {
     scope.get(PROTECTED_RESOURCE_PATH, protectedResource);
     scope.get(`${PROTECTED_RESOURCE_PATH}${MCP_PATH}`, protectedResource);
     scope.get(AUTHORIZATION_SERVER_PATH, authorizationServer);
-    scope.post(OAUTH_PATHS.register, { bodyLimit: MAX_FORM_BYTES }, register);
-    scope.get(OAUTH_PATHS.authorize, authorize);
-    scope.post(OAUTH_PATHS.token, token);
-    scope.post(OAUTH_PATHS.revoke, revoke);
+    scope.post(OAUTH_PATHS.register, { bodyLimit: MAX_FORM_BYTES }, limited("register", register));
+    scope.get(OAUTH_PATHS.authorize, limited("authorize", authorize));
+    scope.post(OAUTH_PATHS.token, limited("token", token));
+    scope.post(OAUTH_PATHS.revoke, limited("revoke", revoke));
     scope.route({ method: ["GET", "POST", "DELETE"], url: MCP_PATH, handler: handleMcp });
   });
 }

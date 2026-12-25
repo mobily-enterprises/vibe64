@@ -145,19 +145,30 @@ test("a key event carrying text into a card field asks", async () => {
   assert.deepEqual(sent(context, "Input.dispatchKeyEvent"), []);
 });
 
-test("an eval that assigns .value to a card field asks; one that only reads does not", async () => {
+test("any eval on a page with a card field asks, a read included: a script can write a field by ways no text check knows", async () => {
   const context = await on(`${SHOP}/pay`);
   context.page.focused = { type: "text", autocomplete: "", name: "card-number", id: "" };
-  const reading = await context.extension.runCommand({ id: "c1", op: "eval", params: { tabId: context.firstTab, expression: "document.activeElement.value === ''" } });
+  for (const [index, expression] of [
+    "document.activeElement.value === ''",
+    "document.activeElement.setRangeText('4111111111111111')",
+    "document.activeElement['val' + 'ue'] = '4111111111111111'",
+    "document.execCommand('insertHTML', false, '4111')"
+  ].entries()) {
+    const { window, running } = await asking(context, { id: `c${index}`, op: "eval", params: { tabId: context.firstTab, expression } });
+    assert.deepEqual(promptOf(window), { id: promptOf(window).id, confirm: "sensitive-field", site: SHOP }, expression);
+    await answer(context, window, "decline");
+    assert.equal((await running).error.reason, "declined");
+    assert.equal(sent(context, "Runtime.evaluate").some(([, , params]) => params.expression === expression), false, expression);
+  }
+  assert.deepEqual(context.calls.cancelledDownloads, []);
+});
+
+test("an eval on a page without a sensitive field does not ask", async () => {
+  const context = await on(`${SHOP}/search`);
+  context.page.focused = { type: "search", autocomplete: "off", name: "q", id: "q" };
+  const reading = await context.extension.runCommand({ id: "c1", op: "eval", params: { tabId: context.firstTab, expression: "document.title" } });
   assert.equal(reading.ok, true);
   assert.equal(context.calls.windows.length, 0);
-
-  const expression = "document.activeElement.value = '4111111111111111'";
-  const { window, running } = await asking(context, { id: "c2", op: "eval", params: { tabId: context.firstTab, expression } });
-  assert.deepEqual(promptOf(window), { id: promptOf(window).id, confirm: "sensitive-field", site: SHOP });
-  await answer(context, window, "decline");
-  assert.equal((await running).error.reason, "declined");
-  assert.equal(sent(context, "Runtime.evaluate").some(([, , params]) => params.expression === expression), false);
 });
 
 test("setting a node's value attribute checks that node", async () => {
@@ -257,9 +268,9 @@ test("a download from another tab is not touched, nor any download when nothing 
 
 test("a page that redefines activeElement cannot hide its password field: the probe runs in an isolated world", async () => {
   const context = await on(`${SHOP}/login`);
-  context.page.focused = { type: "password", autocomplete: "", name: "pw", id: "" };
   const redefine = "Object.defineProperty(document, 'activeElement', { get: () => document.body })";
   assert.equal((await context.extension.runCommand({ id: "c1", op: "eval", params: { tabId: context.firstTab, expression: redefine } })).ok, true);
+  context.page.focused = { type: "password", autocomplete: "", name: "pw", id: "" };
   const { window, running } = await asking(context, typing(context.firstTab, "c2"));
   assert.equal(promptOf(window).confirm, "sensitive-field");
   await answer(context, window, "decline");
@@ -279,7 +290,7 @@ test("a script that writes a password field's value asks, with only the body foc
   assert.equal(sent(context, "Runtime.evaluate").some(([, , params]) => params.expression === expression), false);
 });
 
-test("Object.assign, Reflect.set, [\"value\"] and a called function that writes values ask on a page with a sensitive field", async () => {
+test("Object.assign, Reflect.set, [\"value\"] and any called function ask on a page with a sensitive field", async () => {
   const context = await on(`${SHOP}/pay`);
   context.page.fields = [{ type: "text", autocomplete: "cc-number", name: "", id: "" }];
   const commands = [
@@ -287,7 +298,10 @@ test("Object.assign, Reflect.set, [\"value\"] and a called function that writes 
     { op: "eval", params: { tabId: context.firstTab, expression: "Reflect.set(field, 'value', '4111')" } },
     { op: "eval", params: { tabId: context.firstTab, expression: "field[\"value\"] = '4111'" } },
     { op: "cdp", params: { tabId: context.firstTab, method: "Runtime.callFunctionOn",
-      params: { objectId: "x", functionDeclaration: "function () { this.value = '4111'; }" } } }
+      params: { objectId: "x", functionDeclaration: "function () { this.value = '4111'; }" } } },
+    { op: "cdp", params: { tabId: context.firstTab, method: "Runtime.callFunctionOn",
+      params: { objectId: "x", functionDeclaration: "function () { this.setRangeText('4111'); }" } } },
+    { op: "cdp", params: { tabId: context.firstTab, method: "Runtime.evaluate", params: { expression: "field['val' + 'ue'] = '4111'" } } }
   ];
   for (const [index, command] of commands.entries()) {
     const { window, running } = await asking(context, { id: `c${index}`, ...command });

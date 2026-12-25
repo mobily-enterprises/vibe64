@@ -302,7 +302,10 @@ Renewing does the same for the old session's tasks: the fresh session starts
 without them.
 
 Colleague can explain this window and what its state means. It doesn't start, answer
-or end a fix from a notice; choose those controls yourself.
+or end a fix from a notice; choose those controls yourself. Fix Save in particular is
+yours alone: Vibe64 runs Save when its AI is done, and only your own press of **Fix it
+with AI** says yes to that, so Vibe64 refuses Fix Save to Colleague, an automation or
+another session, and nothing starts.
 
 When you ask Colleague to, it can start its own task, read how a task is going, open
 it in this window, and cancel, finish or close it. A Colleague task runs Colleague's

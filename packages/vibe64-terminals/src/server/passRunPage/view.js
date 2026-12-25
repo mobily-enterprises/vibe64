@@ -2,7 +2,8 @@
 // 24 Dec 2026): which pass runs (pass N of M, by name), each pass's state (done with its commit and date, running, not
 // started), and for the running pass its bar of files (or changed ranges) read of those to read, its findings found and
 // fixed where the run records them, and the time since its last file was read, flagged in words after 3 hours with
-// none while files are still unread. The time since is the reader's own clock (`now`), so it moves on while nobody
+// none while files are still unread, and how many files the AI left out wait for the person, who decides each in the
+// session chat's Passes (this page has no buttons). The time since is the reader's own clock (`now`), so it moves on while nobody
 // reads a file and the page gets no new data. Plain words and numbers only: index.html draws them.
 // The page loads this file beside index.html; tests run it in a sandbox and read globalThis.passRunView.
 (function definePassRunView(scope) {
@@ -68,6 +69,10 @@
       runningTitle: running ? String(running.title) : "",
       progress: running ? { percent, label: `${number(running.ticked)} of ${number(running.total)} ${ranges ? "changed ranges" : "files"} read` } : null,
       lastRead: running ? lastReadOf(running, now) : null,
+      waiting: running && isCount(running.waiting) && running.waiting > 0
+        ? `${number(running.waiting)} ${running.waiting === 1 ? "file the AI left out waits" : "files the AI left out wait"} for you: ` +
+          "Leave out or Add each in the session's chat, under Passes. The pass completes once you decide."
+        : null,
       passes: passes.map((pass, index) => {
         const [status, label] = PILLS[pass.state] || PILLS["not-started"];
         return {

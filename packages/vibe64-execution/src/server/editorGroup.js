@@ -14,7 +14,7 @@
 import { readFile } from "node:fs/promises";
 
 import { execFileCommand } from "./engines/commandSpawner.js";
-import { hostIsManaged } from "./policy/permissionPolicy.js";
+import { hostIsManaged } from "./hostProfile.js";
 
 // The group the helper runs sessions with (host/hostAccounts.js).
 const SESSIONS_GROUP = "vibe64";

@@ -234,7 +234,15 @@ const assistantWorkflowRole = (request) => assistantRunsPlanReview(request) && r
  */
 const assistantWorkflowMessageIds = (request) => [request?.messageId, request?.followup?.messageId].filter(Boolean);
 
-const isAssistantRoutingOwner = (actor) => !actor || actor.role === "owner";
+/**
+ * Whether routing serves the workspace owner. The server decides it (`options.owner`, from actsAsWorkspaceOwner, the
+ * one rule that may make a caller with no person the owner, on the standalone editor alone); without that decision only
+ * a signed-in owner is the owner, and no person never is.
+ * @param {{ role?: string } | null | undefined} actor
+ * @param {{ owner?: boolean }} [options]
+ */
+const assistantRoutingServesOwner = (actor, options = {}) =>
+  typeof options.owner === "boolean" ? options.owner : actor?.role === "owner";
 const withArticle = (label) => `${/^[AEIOU]/u.test(label) ? "an" : "a"} ${label}`;
 
 /**
@@ -251,11 +259,11 @@ const isMainChatPurpose = (purpose, options = {}) => {
  */
 const needsMainChatApproval = (purpose, actor, options = {}) => {
   const { practice = false, ...purposeOptions } = options;
-  return isMainChatPurpose(purpose, purposeOptions) && !isAssistantRoutingOwner(actor) && !practice;
+  return isMainChatPurpose(purpose, purposeOptions) && !assistantRoutingServesOwner(actor, options) && !practice;
 };
 
 function assistantRoutingSetupFor(purpose, actor, options = {}) {
-  return isAssistantRoutingOwner(actor) || needsMainChatApproval(purpose, actor, options) ? "owner" : "nonOwner";
+  return assistantRoutingServesOwner(actor, options) || needsMainChatApproval(purpose, actor, options) ? "owner" : "nonOwner";
 }
 
 /**
@@ -611,7 +619,6 @@ export {
   assistantRoutingSetupValues,
   assistantSetupRoleValue,
   assistantMainAiChanged,
-  isAssistantRoutingOwner,
   needsMainChatApproval,
   assistantRoutingFromMetadata,
   savedAssistantRouting,

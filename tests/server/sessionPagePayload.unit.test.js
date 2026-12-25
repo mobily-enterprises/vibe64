@@ -271,7 +271,13 @@ const SERVER_ONLY_RECORDS = Object.freeze({
     untrackedCount: 0
   } }),
   output_target_preview_restore: JSON.stringify({ testTargetId: "test-app", target: { id: "app", label: "App", outputParameters: {} } }),
-  main_chat_note: "Vibe64 updated this session to the saved version while you were working."
+  main_chat_note: "Vibe64 updated this session to the saved version while you were working.",
+  plan_queue_queuers: JSON.stringify({ schemaVersion: 1, entries: [{
+    id: "11111111-2222-4333-8444-555555555555",
+    chat: "",
+    queuedBy: { id: "sam", username: "sam", displayName: "Sam Lee", email: "sam@example.com", role: "member" },
+    from: { projectSlug: "shop", sessionId: "older", sessionName: "Older work" }
+  }] })
 });
 
 test("the session list and a session's read carry none of the metadata records only the server reads, which its reads keep", async () => {
@@ -292,7 +298,8 @@ test("the session list and a session's read carry none of the metadata records o
     }
     for (const session of [...list.sessions, detail]) assert.equal(session.metadata.source_kind, "session_clone", "the other metadata as before");
 
-    // Approvals, the Preview's restart check, delivery checks, connected copies and the chat's note read the store.
+    // Approvals, the Preview's restart check, delivery checks, connected copies, the chat's note and the plan queue's
+    // queuers read the store.
     const server = (await runtime.getSessionWithoutSource(SESSION_IDS[0])).metadata;
     for (const [name, value] of Object.entries(SERVER_ONLY_RECORDS)) {
       assert.equal(server[name], value, `the server's read keeps ${name}`);

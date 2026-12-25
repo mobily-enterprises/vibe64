@@ -1,4 +1,5 @@
 import { imageUpload } from "../../image.js";
+import { LABEL } from "../../record.js";
 import { needAs } from "../mobilynet/needs.js";
 import { HEALTH_RANGES, SERVICE_PORT, createGoogleBase } from "./base.js";
 import { createGoogleFrontends } from "./frontends.js";
@@ -14,11 +15,13 @@ import { createGoogleServices } from "./services.js";
 // needs whole machines of its own (a size from the offer's machineSizes: a sandbox allowance, or reached at each
 // instance), a regional managed instance group of Compute Engine machines running its image (machine.js), public behind
 // the same load balancer, internal behind an internal passthrough load balancer whose DNS name it is reached at. Every
-// service has its own runtime service account. Machines are on the shared network's subnet, tagged per service; Cloud
-// Run services leave through Direct VPC egress from a subnet of their own. Reaches is a firewall rule opening the
-// reached machines' port, to the reaching service's tag (or, from Cloud Run, to Cloud Run's subnet: its egress carries
-// no tag an ingress rule matches). An internal Cloud Run service takes no firewall rule: its internal ingress lets in
-// every service of the project's network. A postgresql or mysql resource is a Cloud SQL instance on a
+// service has its own runtime service account. Machines are on the shared network's subnet, tagged per service; a
+// deployment's Cloud Run services leave through Direct VPC egress from a subnet of that deployment's own. Reaches is a
+// firewall rule opening the reached machines' port, to the reaching service's tag (or, from Cloud Run, to its
+// deployment's egress subnet: Cloud Run's egress carries no tag an ingress rule matches, so the rule lets in that
+// deployment's Cloud Run services and no other's). An internal Cloud Run service takes no firewall rule: its invoker
+// IAM is on, and only the accounts of the services whose Reaches name it hold its invoker role, so a caller sends its
+// account's identity token. A postgresql or mysql resource is a Cloud SQL instance on a
 // private address of the shared network; a bucket is Cloud Storage, reached through its S3-compatible XML API with an
 // HMAC key per service. Secrets are Secret Manager's, read by the service's account: Production's own one secret per
 // name and deployment, each service running the version its Deploy pinned (secrets.js); logs are Cloud Logging's. The
@@ -57,21 +60,45 @@ const HOSTED_NAME_MAX = 40;
  * @param {ReturnType<typeof import("./client.js").createGoogleClient>} options.client
  * @param {string} options.project the Google Cloud project's id
  * @param {string} options.region such as us-central1
+ * @param {{ id: string, app: string, environment: string } | null} [options.deployment] the record's deploymentId, app and
+ *   environment: the deployment the adapter changes (without one it only reads: the offer and the inventory)
  * @param {string} options.nixpkgs the 40-character NixOS/nixpkgs commit images take their packages from
  * @param {string} [options.buildServiceAccount] the email of the account Cloud Build runs as, where the project has no default
  * @param {(ms: number) => Promise<void>} [options.pause] between reads of an operation Google is still at
  * @param {number} [options.waitTries] how many reads of an operation before the step is tried again later
  */
-function createGoogleAdapter({ client, project, region, nixpkgs, buildServiceAccount, pause, waitTries }) {
+function createGoogleAdapter({ client, project, region, nixpkgs, buildServiceAccount, pause, waitTries, deployment = null }) {
   if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/u.test(String(project ?? ""))) throw new TypeError("project is the Google Cloud project's id.");
   if (!/^[a-z]+-[a-z]+[0-9]$/u.test(String(region ?? ""))) throw new TypeError("region is a Google Cloud region, such as us-central1.");
   if (!/^[0-9a-f]{40}$/u.test(String(nixpkgs ?? ""))) throw new TypeError("nixpkgs is the 40-character commit of NixOS/nixpkgs images take their packages from.");
+  if (deployment && !(/^dep_[a-z2-7]{8,}$/u.test(String(deployment.id)) && deployment.app && deployment.environment)) {
+    throw new TypeError("deployment is the record's { id, app, environment }.");
+  }
   const base = createGoogleBase({ client, project, region, buildServiceAccount, ...(pause ? { pause } : {}), ...(waitTries ? { waitTries } : {}) });
   const releases = createGoogleReleases(base);
-  const resources = createGoogleResources(base);
+  // resources.js isOwn holds every change of a resource or service to this deployment's labels.
+  const resources = createGoogleResources({ ...base, deployment });
   const frontends = createGoogleFrontends(base);
-  const services = createGoogleServices({ ...base, ...releases, ...resources, ...frontends });
+  const services = createGoogleServices({ ...base, ...releases, ...resources, ...frontends, deployment });
   const productionSecrets = createGoogleSecrets({ ...base, secretsInUse: services.secretsInUse });
+
+  // The project holds what Vibe64 didn't make and other deployments' things, so a change is made only by an adapter made
+  // for one deployment (fail closed), and makes nothing labelled as another's.
+  /** The deployment this adapter acts for, or the refusal of a change made without one. */
+  function own() {
+    if (!deployment) throw new TypeError("This Google Cloud adapter reads only: it was made without the deployment it would change.");
+    return deployment;
+  }
+  /** A labelled thing to make: refused unless its labels are this deployment's. @param {Record<string, string> | undefined} labels */
+  function ownLabels(labels) {
+    const { id } = own();
+    if (labels?.[LABEL.deployment] !== id) throw new TypeError(`This Google Cloud adapter makes things of deployment ${id} only.`);
+  }
+  /** A change, refused without the deployment. @template {(...args: any[]) => Promise<any>} T @param {T} act */
+  const changing = (act) => async (...args) => {
+    own();
+    return act(...args);
+  };
 
   return Object.freeze({
     provider: "google",
@@ -87,24 +114,40 @@ function createGoogleAdapter({ client, project, region, nixpkgs, buildServiceAcc
     /** A resource's name, made once: the app's and the resource's (a bucket adds a digest of the project). */
     hostedName: (app, resource) => `${app}-${resource}`.toLowerCase().replace(/[^a-z0-9-]/gu, "-").slice(0, HOSTED_NAME_MAX).replace(/-+$/u, ""),
     needOf: (resource) => needAs(resource),
-    createResource: resources.createResource,
-    resizeResource: resources.resizeResource,
-    linkResource: resources.linkResource,
-    unlinkResource: resources.unlinkResource,
-    deleteResource: resources.deleteResource,
+    createResource: async (spec) => {
+      ownLabels(spec?.labels);
+      return resources.createResource(spec);
+    },
+    resizeResource: changing(resources.resizeResource),
+    linkResource: changing(resources.linkResource),
+    unlinkResource: changing(resources.unlinkResource),
+    deleteResource: changing(resources.deleteResource),
     /** A service's upload: the archive with its Containerfile, and the declaration its release keeps. */
     serviceUpload: (archive, declaration) => ({ ...imageUpload(archive, declaration, { nixpkgs }), declaration }),
-    ensureDomain: frontends.ensureDomain,
+    ensureDomain: changing(frontends.ensureDomain),
     domainRecords: frontends.domainRecords,
-    uploadRelease: releases.uploadRelease,
-    releaseService: services.releaseService,
-    createService: services.createService,
+    uploadRelease: changing(releases.uploadRelease),
+    releaseService: changing(services.releaseService),
+    createService: async (spec, ...rest) => {
+      ownLabels(spec?.labels);
+      return services.createService(spec, ...rest);
+    },
     readRefresh: services.readRefresh,
-    putSettings: services.putSettings,
-    changeService: services.changeService,
-    deleteService: services.deleteService,
-    /** Production's secrets of a deployment's app (`{ deploymentId, app }`), Secret Manager's: secrets.js's contract. */
-    secretsOf: productionSecrets.secretsOf,
+    putSettings: changing(services.putSettings),
+    changeService: changing(services.changeService),
+    deleteService: changing(services.deleteService),
+    /**
+     * Production's secrets of this deployment's app (`{ deploymentId, app }`), Secret Manager's: secrets.js's contract;
+     * null for a machine's app, which Google Cloud has none of. Another deployment's or app's is refused.
+     */
+    secretsOf: (where) => {
+      if (!where?.deploymentId) return null;
+      const { id, app } = own();
+      if (where.deploymentId !== id || (where.app !== undefined && where.app !== app)) {
+        throw new TypeError(`This Google Cloud adapter acts for ${app}'s deployment ${id}, not ${where.app ?? "an app"}'s ${where.deploymentId}.`);
+      }
+      return productionSecrets.secretsOf(where);
+    },
     servicePort: SERVICE_PORT,
     lease: null
   });

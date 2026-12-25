@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
-import { isAssistantRoutingOwner } from "@local/vibe64-runtime/shared/assistantRouting";
+import { actsAsWorkspaceOwner } from "@local/vibe64-core/server/actionContext";
 import { readActiveSessionMetadataValues } from "@local/vibe64-runtime/server/sessionStore";
 import { readWorkspaceTeam } from "@local/vibe64-core/server/workspaceTeam";
 import { currentProjectRequestContext, currentRequestIsPracticeProject } from "@local/vibe64-core/server/projectRequestContext";
@@ -129,7 +129,7 @@ function createMainChatApprovals({
   }
 
   function requireOwner(vibe64User) {
-    if (!isAssistantRoutingOwner(vibe64User)) {
+    if (!actsAsWorkspaceOwner(vibe64User)) {
       throw failure("Only the workspace owner can approve messages.", "vibe64_main_chat_approval_owner_only", 403);
     }
   }
@@ -152,7 +152,7 @@ function createMainChatApprovals({
     return {
       ok: true,
       sessionId,
-      owner: isAssistantRoutingOwner(vibe64User),
+      owner: actsAsWorkspaceOwner(vibe64User),
       practice: currentRequestIsPracticeProject(),
       viewer: person(vibe64User),
       ownerName: team.ownerName,

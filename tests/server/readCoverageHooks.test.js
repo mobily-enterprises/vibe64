@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -8,6 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createReadCoverage } from "../../packages/vibe64-terminals/src/server/readCoverage/readCoverage.js";
 import { ordinaryCommand, recordHookEvent } from "../../packages/vibe64-terminals/src/server/readCoverage/readCoverageHooks.js";
+import { FILE_MAX_BYTES, coveragePlaces, readAtMost } from "../../packages/vibe64-terminals/src/server/readCoverage/coveragePlaces.js";
 
 // 12 Dec 2026: Claude Code 2.1.308 stopped keeping a helper agent's Read result in its transcript, and Vibe64's read
 // count, read back from that private format, fell to 548 of 3,008 files without a word. Reads now come from each
@@ -43,8 +44,8 @@ async function fixture(t) {
     return file;
   };
   const directory = path.join(root, "state");
-  const coverage = createReadCoverage({ sourceRoot: source, transcripts: async () => transcripts, stateDirectory: directory, resolveTurn: async () => null });
-  const record = (engine, event) => recordHookEvent({ directory, engine, event });
+  const coverage = createReadCoverage({ sourceRoot: source, connectedRoots: [], transcripts: async () => transcripts, stateDirectory: directory, resolveTurn: async () => null });
+  const record = (engine, event) => recordHookEvent({ directory, sourceRoot: source, engine, event });
   const lines = (name) => FILES[name].replace(/\n$/u, "").split("\n");
   const numbered = (name) => lines(name).map((line, index) => `${String(index + 1).padStart(6)}\t${line}`).join("\n");
   // Claude Code 2.1.346's PostToolUse for a Read: its content with the final newline, counted as one more line.
@@ -170,6 +171,68 @@ test("a run's window counts the hook reads after its marker, an engine's with tr
   await f.record("opencode", { sessionID: "ses_main", directory: f.source, tool: "bash", args: { command: "cat -n src/a.js" },
     output: `${f.numbered("src/a.js")}\n`, metadata: {} });
   assert.deepEqual(await f.status({ files: ["src/a.js", "src/b.js"], since: { marker } }), { "src/a.js": "full", "src/b.js": "full" });
+});
+
+// 24 Dec 2026, security pass: a hook event is the session's AI's to write, and the editor that checks it reads what the
+// session's units cannot. A Read, a cat or an OpenCode read of a file outside the session's source, its content guessed
+// right, matched it and recorded a read; a cd into a folder outside proved the folder was there; a file of gigabytes was
+// read whole. Now each records nothing, and the editor reads no file outside the source, nor more than its limit.
+test("a hook event naming a file or folder outside the session's source records nothing, however it names it", async (t) => {
+  const f = await fixture(t);
+  const outside = path.join(f.root, "private");
+  await mkdir(outside, { recursive: true });
+  const secret = "token = s3cret\n";
+  await writeFile(path.join(outside, "secret.txt"), secret);
+  await symlink(outside, path.join(f.source, "linked"));
+  const claudeRead = (file, content = secret) => f.record("claude", { hook_event_name: "PostToolUse", tool_name: "Read", transcript_path: f.main,
+    cwd: f.source, tool_input: { file_path: file },
+    tool_response: { type: "text", file: { filePath: file, content, numLines: 2, startLine: 1, totalLines: 2 } } });
+  const bash = (command, stdout, cwd = f.source) => f.record("claude", { hook_event_name: "PostToolUse", tool_name: "Bash",
+    transcript_path: f.main, cwd, tool_input: { command }, tool_response: { stdout, stderr: "" } });
+  assert.equal(await claudeRead(path.join(outside, "secret.txt")), 0);
+  assert.equal(await claudeRead(path.join(f.source, "..", "private", "secret.txt")), 0);
+  assert.equal(await claudeRead(path.join(f.source, "linked", "secret.txt")), 0);
+  assert.equal(await bash(`cat ${path.join(outside, "secret.txt")}`, secret), 0);
+  assert.equal(await bash("cat secret.txt", secret, outside), 0);
+  assert.equal(await bash("cat ../private/*.txt", secret), 0);
+  assert.equal(await bash("cat linked/secret.txt", secret), 0);
+  // A folder outside is never entered: a read after a cd into one proves nothing about it.
+  assert.equal(await bash(`for d in x; do cd ${outside} && cat -n ${path.join(f.source, "src/a.js")}; done`, f.numbered("src/a.js")), 0);
+  assert.equal(await f.record("opencode", { sessionID: "ses_main", directory: outside, tool: "read", args: { filePath: "secret.txt" },
+    output: "<content>\n1: token = s3cret\n</content>", metadata: {} }), 0);
+  // A file larger than the limit is never read whole.
+  const large = path.join(f.source, "large.txt");
+  const content = `${"x".repeat(FILE_MAX_BYTES)}\n`;
+  await writeFile(large, content);
+  assert.equal(await claudeRead(large, content), 0);
+  assert.equal(await readFile(path.join(f.directory, "hook-reads.jsonl"), "utf8").catch(() => ""), "");
+  // Without the session's source, nothing is read at all.
+  assert.equal(await recordHookEvent({ directory: f.directory, engine: "claude", event: { hook_event_name: "PostToolUse",
+    tool_name: "Bash", transcript_path: f.main, cwd: f.source, tool_input: { command: "cat src/a.js" },
+    tool_response: { stdout: FILES["src/a.js"], stderr: "" } } }), 0);
+  // The session's own file still counts, read the same ways.
+  assert.equal(await bash("cat src/a.js", FILES["src/a.js"]), 1);
+  assert.equal(await claudeRead(path.join(f.source, "src/a.js"), FILES["src/a.js"]), 1);
+});
+
+test("read coverage reads a file only up to its limit, and never more than one byte past it", async (t) => {
+  const f = await fixture(t);
+  const places = await coveragePlaces(f.source, [], { maxBytes: 16 });
+  await writeFile(path.join(f.source, "at.txt"), "x".repeat(16));
+  await writeFile(path.join(f.source, "over.txt"), "x".repeat(4096));
+  assert.equal(await places.text(path.join(f.source, "at.txt")), "x".repeat(16));
+  assert.equal(await places.text(path.join(f.source, "over.txt")), null);
+  // However large the file, or grown since its size was taken, at most the limit and one byte are read.
+  const handle = await open(path.join(f.source, "over.txt"), "r");
+  t.after(() => handle.close());
+  let read = 0;
+  const counted = { stat: () => handle.stat(), read: async (...args) => {
+    const result = await handle.read(...args);
+    read += result.bytesRead;
+    return result;
+  } };
+  assert.equal(await readAtMost(counted, 16), null);
+  assert.equal(read, 17);
 });
 
 test("a command Vibe64 wrapped is the agent's command again, a wrapper the agent wrote itself is kept", () => {

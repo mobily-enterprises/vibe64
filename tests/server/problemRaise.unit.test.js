@@ -15,7 +15,9 @@ import { createAgentSessionCommandService, prepareAgentSessionCommand } from "..
 import { createReporter } from "../../packages/vibe64-terminals/src/server/problemReport/ProblemReportFeature.js";
 import { NO_PROBLEM_REPORT_HOST } from "../../packages/vibe64-terminals/src/server/problemReport/problemReportHost.js";
 import { createProblemConsentsService } from "../../packages/vibe64-terminals/src/server/problemReport/problemConsentsService.js";
-import { PROBLEM_DETAILS_CHARACTERS, createProblemReportService } from "../../packages/vibe64-terminals/src/server/problemReport/problemReportService.js";
+import {
+  PROBLEM_DETAILS_CHARACTERS, RAISES_PER_PERSON, RAISES_PER_SESSION, RAISE_WINDOW_MS, createProblemReportService
+} from "../../packages/vibe64-terminals/src/server/problemReport/problemReportService.js";
 
 // A session's AI raises a problem with something it can't fix itself through the real vibe64-helper: a report of its
 // session (never its chat's messages) goes to the host's delivery with its words as the note and its title, with no
@@ -50,7 +52,7 @@ function recordingHost(answer = { reference: "PR-RAISE001", link: "https://help.
   };
 }
 
-async function fixture(t, { host = recordingHost(), hosted = true } = {}) {
+async function fixture(t, { host = recordingHost(), hosted = true, now = Date.now } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-problem-raise-"));
   // The session's command service, which this fixture opens below, closes before the folder is removed (node:test
   // runs after hooks in the order they were added, this one first).
@@ -86,7 +88,7 @@ async function fixture(t, { host = recordingHost(), hosted = true } = {}) {
     reporter,
     publishSessionChanged: async (...args) => { events.push(args); }
   });
-  const problemReports = createProblemReportService({ sessions, host, reporter, consents, logger: silentLogger });
+  const problemReports = createProblemReportService({ sessions, host, reporter, consents, logger: silentLogger, now });
   const wrapperHostDir = path.join(root, "wrappers");
   const commands = createAgentSessionCommandService({ waitForWorkspaceSetup: () => null, logger: silentLogger,
     project: {
@@ -102,7 +104,7 @@ async function fixture(t, { host = recordingHost(), hosted = true } = {}) {
   const prepared = await prepareAgentSessionCommand({ commandService: commands, sessionId: SESSION, wrapperHostDir });
   await prepareAgentHelperCommand({ env: process.env, wrapperHostDir });
   const env = { PATH: process.env.PATH, VIBE64_SESSION_RENAME_CONTROL: prepared.env.VIBE64_SESSION_RENAME_CONTROL };
-  return { commands, env, events, host, reads, root, store, wrapperHostDir,
+  return { commands, env, events, host, problemReports, reads, root, store, wrapperHostDir,
     helper: (args, input = "") => helper(wrapperHostDir, env, args, input) };
 }
 
@@ -220,4 +222,84 @@ test("a host's refusal reaches the AI as its words; without the problem reports 
   } finally {
     await commands.closeAllForSession(SESSION);
   }
+});
+
+// 24 Dec 2026 (security pass): every raise gathered a report and reached the host at once, with no limit, so a session's
+// AI in a loop (`for i in $(seq 1000); do vibe64-helper raise-problem "x$i" y; done`) flooded the host under the
+// person's name. A session now raises RAISES_PER_SESSION in RAISE_WINDOW_MS, a person RAISES_PER_PERSON, and the same
+// title and details again in the window are refused as raised already; each refusal says why and sends nothing.
+test("a session's AI raises a few problems an hour, never the same one twice, and is told why when refused", async (t) => {
+  let clock = Date.parse("2026-12-24T09:00:00Z");
+  const f = await fixture(t, { now: () => clock });
+  assert.equal((await f.helper(["raise-problem", TITLE, DETAILS])).code, 0);
+
+  clock += 10 * 60 * 1000;
+  const repeated = await f.helper(["raise-problem", TITLE, DETAILS]);
+  assert.deepEqual([repeated.code, repeated.stderr], [1, "This problem was raised already (reference PR-RAISE001), the same "
+    + "title and details 10 minutes ago: tell the person in your reply. Raise it again only with something new to say.\n"]);
+  assert.equal(f.host.deliveries.length, 1, "the same problem is not sent again");
+
+  for (let raise = 2; raise <= RAISES_PER_SESSION; raise += 1) {
+    assert.equal((await f.helper(["raise-problem", `${TITLE} (${raise})`, DETAILS])).code, 0);
+  }
+  const limited = await f.helper(["raise-problem", `${TITLE}, once more`, DETAILS]);
+  assert.deepEqual([limited.code, limited.stderr], [1, `This session has ${RAISES_PER_SESSION} problems raised in the last `
+    + "hour, the most there may be. Nothing was sent: tell the person what is wrong and what you need. Another can be raised "
+    + "in 50 minutes.\n"]);
+  assert.equal(f.host.deliveries.length, RAISES_PER_SESSION);
+  // A shared server's restart is a raise too, refused the same way: vibe64-helper services raises it in the session's
+  // project, as the raise command does (agentServicesCommand.js, through the helper group's runInSessionProject).
+  const projectRuntimeRoot = path.join(f.root, "state", "projects", SLUG);
+  await assert.rejects(runWithProjectRequestContext({ slug: SLUG, projectRuntimeRoot }, () => (
+    f.problemReports.raise({ sessionId: SESSION, title: "Restart db", details: "Stuck.", actor: ADA })
+  )), { code: "vibe64_problem_raise_limited", status: 429 });
+
+  // The person's other sessions share the person's limit.
+  for (let raise = RAISES_PER_SESSION + 1; raise <= RAISES_PER_PERSON; raise += 1) {
+    await f.problemReports.raise({ sessionId: `other-${raise}`, title: `Other ${raise}`, details: DETAILS, actor: ADA });
+  }
+  await assert.rejects(f.problemReports.raise({ sessionId: "other-new", title: "Other new", details: DETAILS, actor: ADA }),
+    { code: "vibe64_problem_raise_limited", message: new RegExp(`^The person has had ${RAISES_PER_PERSON} problems raised in the last hour`, "u") });
+  // Another person is not limited by Ada's raises.
+  await f.problemReports.raise({ sessionId: "other-new", title: "Other new", details: DETAILS, actor: { uid: 8, username: "bo" } });
+  assert.equal(f.host.deliveries.length, RAISES_PER_PERSON + 1);
+
+  // An hour after the first, the window has room again, and the first problem may be raised again.
+  clock = Date.parse("2026-12-24T09:00:00Z") + RAISE_WINDOW_MS;
+  assert.equal((await f.helper(["raise-problem", TITLE, DETAILS])).code, 0);
+  assert.equal(f.host.deliveries.length, RAISES_PER_PERSON + 2);
+});
+
+// 25 Dec 2026 (security pass review): one editor serves every project, and a session's id is unique only within its
+// project, so a session's limit is counted by project and session: another project's session of the same id raising its
+// limit never refuses this one's.
+test("a session's limit is its own project's: another project's session of the same id has its own", async (t) => {
+  const f = await fixture(t);
+  for (let raise = 1; raise <= RAISES_PER_SESSION; raise += 1) {
+    assert.equal((await f.helper(["raise-problem", `${TITLE} (${raise})`, DETAILS])).code, 0);
+  }
+  const projectRuntimeRoot = path.join(f.root, "state", "projects", SLUG);
+  const raiseIn = (slug, title) => runWithProjectRequestContext({ slug, projectRuntimeRoot }, () => (
+    f.problemReports.raise({ sessionId: SESSION, title, details: DETAILS, actor: ADA })
+  ));
+  await assert.rejects(raiseIn(SLUG, "Shop again"), { code: "vibe64_problem_raise_limited", message: /^This session has /u });
+  const other = await raiseIn("garden", "Garden's own");
+  assert.equal(other.sent, true, "the garden project's session of the same id raises its own");
+  assert.equal(f.host.deliveries.length, RAISES_PER_SESSION + 1);
+});
+
+test("a raise the host refused counts toward the limit but may be raised again", async (t) => {
+  let refuse = true;
+  const f = await fixture(t, { host: recordingHost(() => {
+    if (refuse) throw new AppError(503, "The host is busy.", { code: "host_busy" });
+    return { reference: "PR-AGAIN" };
+  }) });
+  assert.equal((await f.helper(["raise-problem", TITLE, DETAILS])).stderr, "The host is busy.\n");
+  refuse = false;
+  assert.equal((await f.helper(["raise-problem", TITLE, DETAILS])).code, 0);
+  for (let raise = 3; raise <= RAISES_PER_SESSION; raise += 1) {
+    assert.equal((await f.helper(["raise-problem", `${TITLE} (${raise})`, DETAILS])).code, 0);
+  }
+  const limited = await f.helper(["raise-problem", `${TITLE}, once more`, DETAILS]);
+  assert.match(limited.stderr, new RegExp(`^This session has ${RAISES_PER_SESSION} problems raised`, "u"));
 });

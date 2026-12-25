@@ -1,7 +1,5 @@
-import { rm } from "node:fs/promises";
 import { pathExists, vibe64Error } from "@local/vibe64-core/server/core";
 import { assertRenewalId } from "./sessionRenewalIds.js";
-import { writeTextFile } from "./sessionFiles.js";
 import { clearVibe64CurrentSessionAliasIfMatches } from "./currentSessionAlias.js";
 import {
   assertRenewalSuccessorLink,
@@ -9,7 +7,7 @@ import {
   sessionIsUnfinishedRenewalRecord,
   VIBE64_SESSION_STATUS
 } from "./sessionRecordRules.js";
-import { metadataFilePath, toDate } from "./sessionStoreLayout.js";
+import { metadataFilePath, removeSessionFile, toDate, writeSessionFile } from "./sessionStoreLayout.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
@@ -73,11 +71,13 @@ function createSessionRenewalTransitions({
           const normalizedQuiescedAt = toText(metadata.renewal_quiesced_at) ||
             requestedQuiescedAt;
           await Promise.all([
-            writeTextFile(
+            writeSessionFile(
+              sourcePaths.sessionRoot,
               metadataFilePath(sourcePaths, "renewal_quiesced_at"),
               `${normalizedQuiescedAt}\n`
             ),
-            writeTextFile(
+            writeSessionFile(
+              sourcePaths.sessionRoot,
               metadataFilePath(sourcePaths, "renewal_quiesced_id"),
               `${normalizedRenewalId}\n`
             )
@@ -98,7 +98,8 @@ function createSessionRenewalTransitions({
         // Status is the durable write barrier. Once it changes, every ordinary
         // writer and exclusive operation rejects the session, even if this
         // process stops before the provenance files finish writing.
-        await writeTextFile(
+        await writeSessionFile(
+          sourcePaths.sessionRoot,
           sourcePaths.statusPath,
           `${VIBE64_SESSION_STATUS.RENEWAL_QUIESCED}\n`
         );
@@ -108,13 +109,15 @@ function createSessionRenewalTransitions({
           step: "status-written"
         });
         await Promise.all([
-          rm(metadataFilePath(sourcePaths, "renewal_restored_at"), { force: true }),
-          rm(metadataFilePath(sourcePaths, "renewal_restored_id"), { force: true }),
-          writeTextFile(
+          removeSessionFile(sourcePaths.sessionRoot, metadataFilePath(sourcePaths, "renewal_restored_at")),
+          removeSessionFile(sourcePaths.sessionRoot, metadataFilePath(sourcePaths, "renewal_restored_id")),
+          writeSessionFile(
+            sourcePaths.sessionRoot,
             metadataFilePath(sourcePaths, "renewal_quiesced_at"),
             `${requestedQuiescedAt}\n`
           ),
-          writeTextFile(
+          writeSessionFile(
+            sourcePaths.sessionRoot,
             metadataFilePath(sourcePaths, "renewal_quiesced_id"),
             `${normalizedRenewalId}\n`
           )
@@ -147,8 +150,8 @@ function createSessionRenewalTransitions({
           currentRestoredId === normalizedRenewalId
         ) {
           await Promise.all([
-            rm(metadataFilePath(sourcePaths, "renewal_quiesced_at"), { force: true }),
-            rm(metadataFilePath(sourcePaths, "renewal_quiesced_id"), { force: true })
+            removeSessionFile(sourcePaths.sessionRoot, metadataFilePath(sourcePaths, "renewal_quiesced_at")),
+            removeSessionFile(sourcePaths.sessionRoot, metadataFilePath(sourcePaths, "renewal_quiesced_id"))
           ]);
           return recordFiles.readSessionFromPaths(sourcePaths);
         }
@@ -166,19 +169,21 @@ function createSessionRenewalTransitions({
         const normalizedRestoredAt = toText(metadata.renewal_restored_at) ||
           requestedRestoredAt;
         await Promise.all([
-          writeTextFile(
+          writeSessionFile(
+            sourcePaths.sessionRoot,
             metadataFilePath(sourcePaths, "renewal_restored_at"),
             `${normalizedRestoredAt}\n`
           ),
-          writeTextFile(
+          writeSessionFile(
+            sourcePaths.sessionRoot,
             metadataFilePath(sourcePaths, "renewal_restored_id"),
             `${normalizedRenewalId}\n`
           )
         ]);
-        await writeTextFile(sourcePaths.statusPath, `${VIBE64_SESSION_STATUS.ACTIVE}\n`);
+        await writeSessionFile(sourcePaths.sessionRoot, sourcePaths.statusPath, `${VIBE64_SESSION_STATUS.ACTIVE}\n`);
         await Promise.all([
-          rm(metadataFilePath(sourcePaths, "renewal_quiesced_at"), { force: true }),
-          rm(metadataFilePath(sourcePaths, "renewal_quiesced_id"), { force: true })
+          removeSessionFile(sourcePaths.sessionRoot, metadataFilePath(sourcePaths, "renewal_quiesced_at")),
+          removeSessionFile(sourcePaths.sessionRoot, metadataFilePath(sourcePaths, "renewal_quiesced_id"))
         ]);
         return recordFiles.readSessionFromPaths(sourcePaths);
       });
@@ -245,29 +250,30 @@ function createSessionRenewalTransitions({
               { params: { renewalId: normalizedRenewalId, sessionId: normalizedSuccessorSessionId } }
             );
           }
-          if (!toText(successorMetadata.renewal_actor_id)) {
-            throw vibe64Error(
-              "A renewed session requires actor attribution.",
-              "vibe64_session_renewal_actor_required"
-            );
-          }
-          const transitionActorId = toText(actorId) ||
-            toText(successorMetadata.renewal_actor_id);
-          const transitionActorDisplayName = toText(actorDisplayName) ||
-            toText(successorMetadata.renewal_actor_display_name);
+          // The actor comes only from the editor-private renewal record. The
+          // successor's renewal_actor_* metadata is session-writable history.
+          const transitionActorId = toText(actorId);
+          const transitionActorDisplayName = toText(actorDisplayName);
           if (!transitionActorId) {
             throw vibe64Error(
-              "A renewed session requires actor attribution.",
+              "A renewed session requires actor attribution from its renewal record.",
               "vibe64_session_renewal_actor_required"
             );
           }
           const validTransition = sourceStatus === VIBE64_SESSION_STATUS.RENEWAL_QUIESCED &&
             successorStatus === VIBE64_SESSION_STATUS.RENEWAL_PENDING;
           if (!validTransition) {
+            // Statuses are read from files a session can write: the refusal names the ones it needs, never theirs.
             throw vibe64Error(
-              `Invalid renewal transition ${sourceStatus} -> ${successorStatus}.`,
+              `A renewal transitions only a ${VIBE64_SESSION_STATUS.RENEWAL_QUIESCED} session to its ` +
+                `${VIBE64_SESSION_STATUS.RENEWAL_PENDING} successor.`,
               "vibe64_session_renewal_status_pair_invalid",
-              { params: { sourceStatus, successorStatus } }
+              {
+                params: {
+                  expectedSourceStatus: VIBE64_SESSION_STATUS.RENEWAL_QUIESCED,
+                  expectedSuccessorStatus: VIBE64_SESSION_STATUS.RENEWAL_PENDING
+                }
+              }
             );
           }
 
@@ -297,7 +303,7 @@ function createSessionRenewalTransitions({
               ...sharedMetadata,
               renewed_from: normalizedSourceSessionId
             }).map(([name, value]) => (
-              writeTextFile(metadataFilePath(successorPaths, name), `${value}\n`)
+              writeSessionFile(successorPaths.sessionRoot, metadataFilePath(successorPaths, name), `${value}\n`)
             ))
           ]);
 
@@ -359,18 +365,20 @@ function createSessionRenewalTransitions({
         }
         if (status !== VIBE64_SESSION_STATUS.RENEWAL_PENDING) {
           throw vibe64Error(
-            `Renewal successor cannot be activated from status ${status}: ${normalizedSuccessorSessionId}`,
+            `Renewal successor ${normalizedSuccessorSessionId} is activated only while it is ${VIBE64_SESSION_STATUS.RENEWAL_PENDING}.`,
             "vibe64_session_renewal_activation_status_invalid",
-            { params: { status, sessionId: normalizedSuccessorSessionId } }
+            { params: { expectedStatus: VIBE64_SESSION_STATUS.RENEWAL_PENDING, sessionId: normalizedSuccessorSessionId } }
           );
         }
         const normalizedPreparedAt = toText(metadata.renewal_activation_prepared_at) ||
           requestedPreparedAt;
-        await writeTextFile(
+        await writeSessionFile(
+          successorPaths.sessionRoot,
           metadataFilePath(successorPaths, "renewal_activation_prepared_at"),
           `${normalizedPreparedAt}\n`
         );
-        await writeTextFile(
+        await writeSessionFile(
+          successorPaths.sessionRoot,
           successorPaths.statusPath,
           `${VIBE64_SESSION_STATUS.RENEWAL_ACTIVATING}\n`
         );
@@ -399,26 +407,27 @@ function createSessionRenewalTransitions({
           successorSessionId: normalizedSuccessorSessionId
         });
         if (status === VIBE64_SESSION_STATUS.RENEWAL_PENDING) {
-          await rm(
-            metadataFilePath(successorPaths, "renewal_activation_prepared_at"),
-            { force: true }
+          await removeSessionFile(
+            successorPaths.sessionRoot,
+            metadataFilePath(successorPaths, "renewal_activation_prepared_at")
           );
           return recordFiles.readSessionFromPaths(successorPaths);
         }
         if (status !== VIBE64_SESSION_STATUS.RENEWAL_ACTIVATING) {
           throw vibe64Error(
-            `Renewal successor activation cannot be rolled back from status ${status}: ${normalizedSuccessorSessionId}`,
+            `Renewal successor activation ${normalizedSuccessorSessionId} is rolled back only while it is ${VIBE64_SESSION_STATUS.RENEWAL_ACTIVATING}.`,
             "vibe64_session_renewal_rollback_status_invalid",
-            { params: { status, sessionId: normalizedSuccessorSessionId } }
+            { params: { expectedStatus: VIBE64_SESSION_STATUS.RENEWAL_ACTIVATING, sessionId: normalizedSuccessorSessionId } }
           );
         }
-        await writeTextFile(
+        await writeSessionFile(
+          successorPaths.sessionRoot,
           successorPaths.statusPath,
           `${VIBE64_SESSION_STATUS.RENEWAL_PENDING}\n`
         );
-        await rm(
-          metadataFilePath(successorPaths, "renewal_activation_prepared_at"),
-          { force: true }
+        await removeSessionFile(
+          successorPaths.sessionRoot,
+          metadataFilePath(successorPaths, "renewal_activation_prepared_at")
         );
         return recordFiles.readSessionFromPaths(successorPaths);
       })
@@ -474,11 +483,12 @@ function createSessionRenewalTransitions({
             { params: { sessionId: normalizedSuccessorSessionId } }
           );
         }
-        await writeTextFile(
+        await writeSessionFile(
+          successorPaths.sessionRoot,
           metadataFilePath(successorPaths, "renewal_activated_at"),
           `${normalizedCommittedAt}\n`
         );
-        await writeTextFile(successorPaths.statusPath, `${VIBE64_SESSION_STATUS.ACTIVE}\n`);
+        await writeSessionFile(successorPaths.sessionRoot, successorPaths.statusPath, `${VIBE64_SESSION_STATUS.ACTIVE}\n`);
         return recordFiles.readSessionFromPaths(successorPaths);
       })
     ));

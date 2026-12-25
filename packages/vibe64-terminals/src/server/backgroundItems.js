@@ -3,6 +3,8 @@
  * as the engine lists it (JSKIT's `tasks`, oldest first). The label is the engine's own description (Claude's one-line
  * reason, Codex's command), never more than 200 characters, and the list never more than 50 items.
  */
+import { projectSessionKey } from "@local/vibe64-core/server/projectRequestContext";
+
 const LABEL_LIMIT = 200;
 const LISTED_LIMIT = 50;
 
@@ -66,7 +68,9 @@ const WAITING_SESSIONS_LIMIT = 64;
  * turn snapshot only with a newer one. Before a turn snapshot is held for the session (this server's first, or the
  * next after a Main turn ended with nothing listed), Main's thread is not known: each thread's list waits, and the
  * snapshot takes only its own thread's, as another thread's commands (a helper's) are not Main's. Lists wait for the
- * newest WAITING_SESSIONS_LIMIT sessions only.
+ * newest WAITING_SESSIONS_LIMIT sessions only. One editor serves every project, and a session's id is unique only within
+ * its project: each session is kept under its project's key (sessionKey), as its conversation's namespace is, so
+ * another project's session of the same id never gets its turn snapshot or its commands.
  * @param {{ createStore: (sessionId: string) => Promise<{ mutateSession: Function }> | { mutateSession: Function } }} dependencies
  */
 function createCodexBackgroundItems({ createStore }) {
@@ -74,6 +78,7 @@ function createCodexBackgroundItems({ createStore }) {
   const sessions = new Map();
   /** @type {Map<string, Map<string, { items: ReturnType<typeof backgroundItemsFrom>, key: string }>>} */
   const waiting = new Map();
+  const sessionKey = (sessionId) => projectSessionKey(sessionId);
 
   function withItems(agentSession, items) {
     return { ...agentSession, turn: { ...agentSession.turn, backgroundItems: items } };
@@ -86,9 +91,9 @@ function createCodexBackgroundItems({ createStore }) {
    * @param {string} threadId
    */
   function waitingList(sessionId, threadId) {
-    const lists = waiting.get(sessionId);
+    const lists = waiting.get(sessionKey(sessionId));
     if (!lists) return null;
-    waiting.delete(sessionId);
+    waiting.delete(sessionKey(sessionId));
     if (!threadId) return [...lists.values()].at(-1) || null;
     return lists.get(threadId) || lists.get("") || null;
   }
@@ -99,7 +104,7 @@ function createCodexBackgroundItems({ createStore }) {
    * @param {Record<string, any>} event
    */
   async function applicationEvent(sessionId, event) {
-    const shown = sessions.get(sessionId);
+    const shown = sessions.get(sessionKey(sessionId));
     if (event?.type === "diagnostic" && event.stage === "background_tasks") {
       const agentSession = shown?.agentSession;
       const threadId = text(event.threadId);
@@ -108,16 +113,16 @@ function createCodexBackgroundItems({ createStore }) {
       const items = backgroundItemsFrom(event.tasks);
       const key = backgroundItemsKey(items);
       if (!agentSession) {
-        const lists = waiting.get(sessionId) || new Map();
+        const lists = waiting.get(sessionKey(sessionId)) || new Map();
         lists.delete(threadId);
         lists.set(threadId, { items, key });
-        waiting.delete(sessionId);
-        waiting.set(sessionId, lists);
+        waiting.delete(sessionKey(sessionId));
+        waiting.set(sessionKey(sessionId), lists);
         if (waiting.size > WAITING_SESSIONS_LIMIT) waiting.delete(waiting.keys().next().value);
         return null;
       }
       if (shown.key === key) return null;
-      sessions.set(sessionId, { agentSession, items, key });
+      sessions.set(sessionKey(sessionId), { agentSession, items, key });
       let revision;
       try {
         const store = await createStore(sessionId);
@@ -136,8 +141,8 @@ function createCodexBackgroundItems({ createStore }) {
     if (!agentSession?.turn) return event;
     const listed = shown || waitingList(sessionId, text(agentSession.thread?.id));
     const items = listed?.items || [];
-    if (!agentSession.turn.active && !items.length) sessions.delete(sessionId);
-    else sessions.set(sessionId, { agentSession, items, key: listed?.key ?? backgroundItemsKey(items) });
+    if (!agentSession.turn.active && !items.length) sessions.delete(sessionKey(sessionId));
+    else sessions.set(sessionKey(sessionId), { agentSession, items, key: listed?.key ?? backgroundItemsKey(items) });
     // With nothing listed the snapshot goes as Codex's publisher made it, the same event the conversation gets; a list
     // that emptied was already published empty by its diagnostic.
     if (!items.length) return event;
@@ -150,7 +155,7 @@ function createCodexBackgroundItems({ createStore }) {
    * @param {Record<string, any> | null | undefined} turn
    */
   function readTurn(sessionId, turn) {
-    const shown = sessions.get(sessionId);
+    const shown = sessions.get(sessionKey(sessionId));
     // With nothing listed the read goes as it is, as the turn snapshot does.
     if (!shown?.items.length) return turn;
     return withShownBackgroundItems(turn, { turnId: shown.agentSession?.turn?.id, backgroundItems: shown.items });

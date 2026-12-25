@@ -8,6 +8,8 @@
 // then is cut to its field's length. Masking before cutting means a cut never leaves part of a secret behind. Keys are
 // the bundle's own fixed names and are never masked. A hidden value reads HIDDEN, and the bundle counts them.
 
+import { SECRET_ASSIGNMENT_PATTERN } from "./secretFieldNames.js";
+
 const PROBLEM_REPORT_SCHEMA = "vibe64.problem-report.v1";
 const PROBLEM_REPORT_MASKING_RULES = "v1";
 const HIDDEN = "[hidden]";
@@ -41,9 +43,10 @@ const PROBLEM_REPORT_LIMITS = Object.freeze({
 // The chats whose messages a report can include: the session's main chat.
 const PROBLEM_REPORT_CHAT_KINDS = Object.freeze(["main"]);
 
-// The same assignments and credentials Vibe64 removes from its logs (vibe64-core/server/logging.js), and the shapes
-// of the tokens people paste most: private keys, JSON Web Tokens and the prefixed tokens of common providers.
-const SECRET_ASSIGNMENT = /\b((?:DATABASE[_-]?URL|DSN)|(?:[A-Za-z_][A-Za-z0-9_-]*?)?(?:PASSWORD|PASS|PASSPHRASE|TOKEN|SECRET|CREDENTIAL|API[_-]?KEY|API[_-]?TOKEN|ACCESS[_-]?TOKEN|REFRESH[_-]?TOKEN|PRIVATE[_-]?KEY|DSN)[A-Za-z0-9_-]*)\b(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/giu;
+// The same assignments and credentials Vibe64 removes from its logs (vibe64-core/server/logging.js), the assignment
+// rule itself shared with them (secretFieldNames.js), and the shapes of the tokens people paste most: private keys,
+// JSON Web Tokens and the prefixed tokens of common providers.
+const SECRET_ASSIGNMENT = SECRET_ASSIGNMENT_PATTERN;
 const AUTHORIZATION_VALUE = /\b(authorization|proxy-authorization)\b(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|(?:Bearer|Basic)\s+[^\s,;]+|[^\s,;]+)/giu;
 const BEARER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gu;
 const COOKIE_LINE = /\b(set-cookie|cookie)\b(\s*:\s*)[^\r\n]+/giu;

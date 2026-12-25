@@ -135,10 +135,11 @@ function createHelperGroupRunner({ groups, runInSessionProject, requestTurn, ses
   /**
    * @param {string} sessionId
    * @param {unknown} fields the caller's fields, without the identity that admitted them
-   * @param {{ signal: AbortSignal, stdout: (chunk: string | Uint8Array) => void, stderr: (chunk: string | Uint8Array) => void }} caller
+   * @param {{ signal: AbortSignal, stdout: (chunk: string | Uint8Array) => void, stderr: (chunk: string | Uint8Array) => void,
+   *   projectSlug?: string }} caller projectSlug: the project the session's command server was prepared in
    */
-  async function run(sessionId, fields, { signal, stdout, stderr }) {
-    const tracked = sessionRuns.track(sessionId, signal);
+  async function run(sessionId, fields, { signal, stdout, stderr, projectSlug = "" }) {
+    const tracked = sessionRuns.track(sessionId, signal, projectSlug);
     try {
       return await runInSessionProject(sessionId, async ({ binding, store, sourceRoot }) => {
         const group = groups().find(({ name }) => name === fields?.group);
@@ -162,7 +163,7 @@ function createHelperGroupRunner({ groups, runInSessionProject, requestTurn, ses
         };
         const answer = await untilCancelled(() => group.run(request, Object.freeze({ stdout, stderr })), tracked.signal);
         return finalFrame(group.name, answer);
-      });
+      }, { projectSlug });
     } finally {
       tracked.end();
     }
@@ -187,7 +188,7 @@ function createHelperGroupRunner({ groups, runInSessionProject, requestTurn, ses
  * NDJSON frames ({ type: "stdout" | "stderr", data: base64 }, then one { type: "exit", exitCode, code?, error? }), with
  * no time limit of its own; the caller going away cancels the host's run.
  */
-async function streamHelperGroup({ commandService, fields, response, sessionId }) {
+async function streamHelperGroup({ commandService, fields, projectSlug, response, sessionId }) {
   const cancellation = new AbortController();
   response.once("close", () => {
     if (!response.writableEnded) cancellation.abort(new Error("The command's caller went away."));
@@ -205,7 +206,7 @@ async function streamHelperGroup({ commandService, fields, response, sessionId }
   let final;
   try {
     final = await commandService.runHelperGroup(sessionId, fields, {
-      signal: cancellation.signal, stdout: output("stdout"), stderr: output("stderr")
+      signal: cancellation.signal, stdout: output("stdout"), stderr: output("stderr"), projectSlug
     });
   } catch (error) {
     const payload = vibe64ErrorResponse(error, { fallbackCode: "vibe64_helper_group_failed", fallbackMessage: "The helper command failed." });

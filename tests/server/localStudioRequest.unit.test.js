@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import Fastify from "fastify";
 import {
   __testables,
   LOCALHOST_CHECK_BYPASS_ENV,
@@ -16,7 +17,9 @@ import {
   isLocalStudioRequest,
   isLoopbackAddress,
   isTrustedStudioWebSocketRequest,
-  originMatchesRequest
+  originMatchesRequest,
+  requestScheme,
+  trustedProxyTest
 } from "@local/vibe64-core/server/localStudioRequest";
 
 const { LOCALHOST_CHECK_BYPASS_FLAG } = __testables;
@@ -35,8 +38,11 @@ test("websocket origins match exact scheme, host and port through direct TLS and
     ip: "10.0.0.8", vibe64User: { username: "owner" }
   };
   assert.equal(isTrustedStudioWebSocketRequest(request, CHECKED), true);
-  assert.equal(originMatchesRequest({ ...request, protocol: "http",
-    headers: { ...request.headers, "x-forwarded-proto": "https" } }), true);
+  // A handshake without request.protocol takes the proxy's scheme from a proxy the server trusts; Fastify's own
+  // request.protocol, whose trustProxy has already decided, is never overridden by the header.
+  const proxied = { ...request, protocol: undefined, headers: { ...request.headers, "x-forwarded-proto": "https" } };
+  assert.equal(originMatchesRequest({ ...proxied, socket: { remoteAddress: "127.0.0.1" } }), true);
+  assert.equal(originMatchesRequest({ ...proxied, protocol: "http" }), false);
   assert.equal(originMatchesRequest({ ...request, protocol: undefined, socket: { encrypted: true } }), true);
   for (const origin of [undefined, "", "null", "https://other.example:8443", "https://workspace.example",
     "http://workspace.example:8443", "https://workspace.example:8443/path", "https://owner@workspace.example:8443",
@@ -46,6 +52,38 @@ test("websocket origins match exact scheme, host and port through direct TLS and
   }
   assert.equal(originMatchesRequest({ ...request, headers: { ...request.headers, host: "workspace.example:8443/path" } }), false);
   assert.equal(originMatchesRequest({ ...request, headers: { ...request.headers, host: ["workspace.example:8443"] } }), false);
+});
+
+// Security pass, 24 Dec 2026: the origin checks, a page's origin and a Preview's public routing took X-Forwarded-Proto
+// from any sender. requestScheme believes it only from a proxy the server trusts, as Fastify's trustProxy does.
+test("a request's scheme is a proxy's X-Forwarded-Proto only from a proxy the server trusts", async (t) => {
+  const trustedProxy = trustedProxyTest(["loopback", "10.64.3.1"]);
+  const sent = (remoteAddress, proto) => ({ headers: { "x-forwarded-proto": proto }, socket: { remoteAddress } });
+  assert.equal(requestScheme(sent("203.0.113.9", "https"), { trustedProxy }), "http", "a visitor's own header is not believed");
+  assert.equal(requestScheme(sent("10.64.3.1", "https"), { trustedProxy }), "https", "the edge is believed");
+  assert.equal(requestScheme(sent("::ffff:127.0.0.1", "https"), { trustedProxy }), "https", "loopback is believed");
+  assert.equal(requestScheme(sent("10.64.3.1", "https, http"), { trustedProxy }), "http", "the proxy's own, last value decides");
+  assert.equal(requestScheme(sent("10.64.3.1", "http, https"), { trustedProxy }), "https");
+  assert.equal(requestScheme({ headers: { "x-forwarded-proto": "https" } }, { trustedProxy }), "http", "no peer, no proxy");
+  assert.equal(requestScheme({ raw: { socket: { remoteAddress: "10.64.3.1" } }, headers: { "x-forwarded-proto": "https" } },
+    { trustedProxy }), "https", "a copy of a Fastify request is judged by its raw socket's peer");
+  assert.equal(requestScheme({ headers: {}, socket: { remoteAddress: "203.0.113.9", encrypted: true } }), "https");
+  // Unset, the proxies are the server's own (TRUSTED_PROXIES, loopback by default).
+  assert.equal(requestScheme(sent("127.0.0.1", "https")), "https");
+  assert.equal(requestScheme(sent("203.0.113.9", "https")), "http");
+
+  // The same rule as Fastify's trustProxy over the same list, which answers request.protocol.
+  const app = Fastify({ trustProxy: ["loopback", "10.64.3.1"] });
+  t.after(() => app.close());
+  app.get("/scheme", async (request) => ({
+    scheme: requestScheme(request),
+    origin: originMatchesRequest(request, { trustedProxy }),
+    handshake: requestScheme({ headers: request.headers, socket: { remoteAddress: request.socket.remoteAddress } }, { trustedProxy })
+  }));
+  const asked = async (remoteAddress) => (await app.inject({ url: "/scheme", remoteAddress,
+    headers: { host: "workspace.example", origin: "https://workspace.example", "x-forwarded-proto": "https" } })).json();
+  assert.deepEqual(await asked("203.0.113.9"), { scheme: "http", origin: false, handshake: "http" });
+  assert.deepEqual(await asked("10.64.3.1"), { scheme: "https", origin: true, handshake: "https" });
 });
 
 test("loopback command-line websocket clients may omit Origin but local foreign pages are refused", () => {

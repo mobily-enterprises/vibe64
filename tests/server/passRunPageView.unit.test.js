@@ -89,7 +89,7 @@ test("a Master pass's data: pass N of M by name, each pass's state with its done
       // Done in an earlier run only: this run hasn't started it.
       { id: "speed-pass", title: "Speed pass", state: "not-started", commit: null, doneAt: null }
     ],
-    running: { id: "security-pass", title: "Security pass", number: 2, of: 3, unit: "files", ticked: 2, total: 4,
+    running: { id: "security-pass", title: "Security pass", number: 2, of: 3, unit: "files", ticked: 2, total: 4, waiting: 0,
       findings: 5, fixes: 3, start: SECURITY_START, lastTickAt: at(SECURITY_START, 70) },
     generatedAt: GENERATED
   });
@@ -134,6 +134,20 @@ test("the time since the last tick is flagged with words, in an error chip, once
   assert.deepEqual(view(unread, 0).lastRead, { stalled: false, text: "No file read yet, 2 h 0 min since the pass started" });
   const all = dataOf(await ledgerOf(t, FIRST_RUN, FIRST_LINES.slice(0, 2), [tick("src/a.js", 1), tick("src/b.js", 2)]));
   assert.deepEqual(view(all, 600).lastRead, { stalled: false, text: "Every file read" });
+});
+
+// Security pass, 24 Dec 2026 (the owner's decision 34): a file the AI left out on its own waits for the person, whose
+// Leave out or Add is in the session chat's Passes; the page says how many and where, never which (it lists no file)
+// and never with a button of its own. What a declared rule left out waits for no one.
+test("files the AI left out wait for the person: the page counts them and sends the person to Passes", async (t) => {
+  const lines = [...FIRST_LINES, { path: "vendor/big.js", state: "left-out", info: "vendored (the AI)" },
+    { path: "notes.md", state: "left-out", info: "notes (the AI, at the person's word)" }];
+  const data = dataOf(await ledgerOf(t, FIRST_RUN, lines, [tick("src/a.js", 10)]));
+  assert.deepEqual([data.running.ticked, data.running.total, data.running.waiting], [1, 4, 2]);
+  assert.equal(view(data).waiting,
+    "2 files the AI left out wait for you: Leave out or Add each in the session's chat, under Passes. The pass completes once you decide.");
+  assert.doesNotMatch(JSON.stringify(data), /vendor|notes/u, "the page lists no file");
+  assert.equal(view(dataOf(await ledgerOf(t, FIRST_RUN, FIRST_LINES))).waiting, null, "a rule's leave-out waits for no one");
 });
 
 test("the data holds no round, catch-up, plan-check, request, transcript or agent text", async (t) => {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -181,6 +181,40 @@ test("a cell edit or row delete whose key matches several rows changes none of t
   assert.deepEqual(check.prepare("SELECT team, visits FROM people ORDER BY id").all().map((row) => [row.team, row.visits]),
     [["red", 5], ["red", 5], ["blue", 5]]);
   check.close();
+});
+
+// The session chooses the SQLite file, and the editor's own process opens it: a file outside the session's roots, by
+// an absolute path, "..", or a folder linked out of the session, is never opened, read or written.
+test("a SQLite file the session chose opens only inside the session's roots", async (t) => {
+  const base = await mkdtemp(path.join(os.tmpdir(), "vibe64-sqlite-roots-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const session = path.join(base, "session");
+  const elsewhere = path.join(base, "editor-private");
+  await mkdir(session);
+  await mkdir(elsewhere);
+  const inside = path.join(session, "development.sqlite");
+  const outside = path.join(elsewhere, "secrets.sqlite");
+  for (const filename of [inside, outside]) {
+    const setup = new DatabaseSync(filename);
+    setup.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes(body) VALUES ('kept');");
+    setup.close();
+  }
+  await symlink(elsewhere, path.join(session, "linked"));
+  const roots = [session];
+  for (const database of [outside, path.join(session, "..", "editor-private", "secrets.sqlite"), path.join(session, "linked", "secrets.sqlite")]) {
+    for (const readOnly of [true, false]) {
+      await assert.rejects(
+        withSessionKnex({ kind: "sqlite", database, readOnly, roots }, ({ knex }) => knex.raw("DELETE FROM notes")),
+        /inside the session/u,
+        `${database} (${readOnly ? "read" : "write"})`
+      );
+    }
+  }
+  const check = new DatabaseSync(outside, { readOnly: true });
+  assert.equal(check.prepare("SELECT count(*) AS count FROM notes").get().count, 1);
+  check.close();
+  const rows = await withSessionKnex({ kind: "sqlite", database: inside, readOnly: true, roots }, ({ knex }) => knex.raw("SELECT body FROM notes"));
+  assert.deepEqual(rows.rows.map((row) => row.body), ["kept"]);
 });
 
 test("SQLite schema reading asks the same few queries however many tables and indexes there are", async () => {

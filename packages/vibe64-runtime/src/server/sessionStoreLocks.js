@@ -7,7 +7,7 @@ import {
 } from "@jskit-ai/assistant-core/server/conversation";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
-import { writeJsonFile } from "./sessionFiles.js";
+import { writePrivateTextFile } from "./sessionFiles.js";
 import { acquireSessionLock, sessionLockPath } from "./sessionLocks.js";
 import { assertValidVibe64SessionId, SESSION_RENEWAL_STATE_FILE_PATTERN } from "./sessionRecordRules.js";
 import { readDirectoryEntries, readTextIfExists, sortedFileNames } from "./sessionStoreLayout.js";
@@ -87,7 +87,8 @@ function createSessionStoreLocks({ state, storePaths }) {
 
   async function writeSessionRenewalStateRecord(sessionId = "", value = {}) {
     const normalizedSessionId = assertValidVibe64SessionId(sessionId);
-    await writeJsonFile(storePaths.renewalStatePath(normalizedSessionId), value);
+    // The editor's alone (0600, its folders 0700), in the project's private folder (sessionStorePaths.js).
+    await writePrivateTextFile(storePaths.renewalStatePath(normalizedSessionId), `${JSON.stringify(value, null, 2)}\n`);
     return value;
   }
 

@@ -47,7 +47,14 @@ function madeFolderLines(...names) {
     `as %s (uid %s, HOME=%s).\n' "$${name}" "$(id -un 2>/dev/null || echo unknown)" "$(id -u)" "$HOME" >&2; exit 1; }`);
 }
 
+/**
+ * The mysql client's settings folder, with the database password in its my.cnf. The shared temporary folder's name is
+ * one anyone can guess, and another account may have made it first, or left a link there: a folder this account does
+ * not own, or a link, is never used there (a fresh mktemp folder is), and a configured or runtime folder that is one
+ * stops the command, so the password is never written, and no folder changed, where someone else chose.
+ */
 function studioMysqlClientConfigSetupLines() {
+  const notOwned = "[ -L \"$MYSQL_HOME\" ] || [ ! -O \"$MYSQL_HOME\" ]";
   return [
     "if [ -n \"${DB_HOST:-}\" ] || [ -n \"${DB_USER:-}\" ] || [ -n \"${DB_PASSWORD:-}\" ] || [ -n \"${DB_PORT:-}\" ]; then",
     `  if [ -n "\${${STUDIO_MYSQL_CLIENT_CONFIG_DIR_ENV}:-}" ]; then`,
@@ -55,10 +62,18 @@ function studioMysqlClientConfigSetupLines() {
     "  elif [ -n \"${XDG_RUNTIME_DIR:-}\" ]; then",
     "    export MYSQL_HOME=\"$XDG_RUNTIME_DIR/vibe64/mysql-client\"",
     "  else",
-    "    export MYSQL_HOME=\"${TMPDIR:-/tmp}/vibe64-mysql-client-$(id -u)\"",
+    "    MYSQL_HOME=\"${TMPDIR:-/tmp}/vibe64-mysql-client-$(id -u)\"",
+    `    if ! mkdir -m 700 -- "$MYSQL_HOME" 2>/dev/null && { ${notOwned}; }; then`,
+    "      MYSQL_HOME=\"$(mktemp -d \"${TMPDIR:-/tmp}/vibe64-mysql-client-XXXXXXXX\")\"",
+    "    fi",
+    "    export MYSQL_HOME",
     "  fi",
-    "  mkdir -p \"$MYSQL_HOME\"",
-    "  chmod 700 \"$MYSQL_HOME\"",
+    "  mkdir -p -- \"$MYSQL_HOME\"",
+    `  if ${notOwned}; then`,
+    "    printf 'Vibe64 will not write the database settings in %s: it is a link or another account'\"'\"'s folder.\\n' \"$MYSQL_HOME\" >&2",
+    "    exit 1",
+    "  fi",
+    "  chmod 700 -- \"$MYSQL_HOME\"",
     "  {",
     "    printf '%s\\n' '[client]'",
     "    [ -n \"${DB_HOST:-}\" ] && printf 'host=%s\\n' \"$DB_HOST\"",
@@ -97,7 +112,8 @@ function studioUserStartupScript(commandArgs = ["bash"], options = {}) {
     ...setupLines,
     `if [ "$(id -u)" = "0" ] && [ -n "\${${STUDIO_HOST_UID_ENV}:-}" ] && [ -n "\${${STUDIO_HOST_GID_ENV}:-}" ] && command -v setpriv >/dev/null 2>&1; then`,
     "  if [ -n \"${MYSQL_HOME:-}\" ]; then",
-    `    chown -R "$${STUDIO_HOST_UID_ENV}:$${STUDIO_HOST_GID_ENV}" "$MYSQL_HOME"`,
+    // Only the folder made above and its one file, never through a link (no -R: nothing else in it is this script's).
+    `    chown -h -- "$${STUDIO_HOST_UID_ENV}:$${STUDIO_HOST_GID_ENV}" "$MYSQL_HOME" "$MYSQL_HOME/my.cnf"`,
     "  fi",
     `  exec setpriv --reuid "$${STUDIO_HOST_UID_ENV}" --regid "$${STUDIO_HOST_GID_ENV}" --clear-groups ${startupCommand}`,
     "fi",

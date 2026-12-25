@@ -290,16 +290,21 @@ async function openBeneathByPath(root, relativePath, options, flags) {
 async function openFileBeneath(root, relativePath, options = {}) {
   const flags = options.append === true ? APPEND_FLAGS : FILE_FLAGS;
   if (!linuxOpening(options)) return openBeneathByPath(root, relativePath, options, flags);
-  const handle = await openLocated(root, relativePath, options, async (at) => {
+  let realPath = "";
+  const handle = await openLocated(root, relativePath, options, async (at, located) => {
     if (!at) throw systemError("EISDIR", "illegal operation on a directory", relativePath);
-    return open(at, flags);
+    const opened = await open(at, flags);
+    // Its place is its held folder's and its name: the file's own /proc link names a file renamed over since it was
+    // opened "(deleted)", which resolves nowhere.
+    try {
+      realPath = path.join(await realpath(fdPath(located.folder)), located.name);
+    } catch (error) {
+      await opened.close();
+      throw error;
+    }
+    return opened;
   });
-  try {
-    return { handle, realPath: await realpath(fdPath(handle)) };
-  } catch (error) {
-    await handle.close();
-    throw error;
-  }
+  return { handle, realPath };
 }
 
 /**
@@ -349,8 +354,35 @@ async function withFolderBeneath(root, relativePath, perform, options = {}) {
 }
 
 /**
+ * The open file's bytes, read to at most one byte past `maxBytes`: the session can write the file, and one grown after
+ * its size was taken is refused, never read whole (24 Dec 2026, security pass: a read to its end took whatever the
+ * file held by then). Its buffer starts at the size the file had and grows only as the file does, so a small file read
+ * under a large limit takes memory for what it holds, never for the limit.
+ * @param {import("node:fs/promises").FileHandle} handle
+ * @param {number} maxBytes
+ * @param {number} size the file's size when it was opened
+ * @param {string} relativePath
+ */
+async function readAtMost(handle, maxBytes, size, relativePath) {
+  const limit = maxBytes + 1;
+  let buffer = Buffer.allocUnsafe(Math.min(limit, size + 1));
+  let total = 0;
+  for (let read = 1; read; total += read) {
+    if (total === buffer.length) {
+      if (buffer.length === limit) break;
+      const grown = Buffer.allocUnsafe(Math.min(limit, buffer.length * 2));
+      buffer.copy(grown, 0, 0, total);
+      buffer = grown;
+    }
+    ({ bytesRead: read } = await handle.read(buffer, total, buffer.length - total, total));
+  }
+  if (total > maxBytes) throw Object.assign(systemError("EFBIG", "file too large", relativePath), { size: total });
+  return buffer.subarray(0, total);
+}
+
+/**
  * Reads the regular file at `relativePath` below `root`, by the rule above.
- * Refuses one larger than `maxBytes` (when given) without reading it.
+ * Refuses one larger than `maxBytes` (when given), reading no more than one byte past it.
  * @param {string} root
  * @param {string} relativePath
  * @param {BeneathOptions & { encoding?: BufferEncoding, maxBytes?: number }} [options]
@@ -360,8 +392,12 @@ async function readFileBeneath(root, relativePath, options = {}) {
   try {
     const entry = await handle.stat();
     if (!entry.isFile()) throw systemError("EISDIR", "not a regular file", relativePath);
-    if (Number.isFinite(options.maxBytes) && entry.size > options.maxBytes) {
-      throw Object.assign(systemError("EFBIG", "file too large", relativePath), { size: entry.size });
+    if (Number.isFinite(options.maxBytes)) {
+      if (entry.size > options.maxBytes) {
+        throw Object.assign(systemError("EFBIG", "file too large", relativePath), { size: entry.size });
+      }
+      const bytes = await readAtMost(handle, options.maxBytes, entry.size, relativePath);
+      return options.encoding ? bytes.toString(options.encoding) : bytes;
     }
     return options.encoding ? handle.readFile(options.encoding) : handle.readFile();
   } finally {

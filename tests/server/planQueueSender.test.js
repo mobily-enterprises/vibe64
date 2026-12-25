@@ -9,12 +9,13 @@ import { sessionClosingMetadata } from "@local/vibe64-runtime/server/sessionLife
 import { fixture, planCommands, publishPlanFixture } from "../fixtures/assistantRouting.js";
 import { completePlan, end, finish, planWith, request } from "../fixtures/assistantPlanFlow.js";
 import {
-  manageWorkPlan, queueAdd, queueList, readPlanState, readQueuedOrigin, readWorkPlan
+  manageWorkPlan, queueList, readPlanState, readQueuedOrigin, readWorkPlan
 } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { createService } from "../../packages/vibe64-terminals/src/server/service.js";
 import { terminalsServiceCollaborators } from "../fixtures/terminalsServiceCollaborators.js";
 import { sessionAgentManagerDefaults } from "../fixtures/sessionAgentManagerDefaults.js";
 import { noteQueuedPlanToSender } from "../../packages/vibe64-terminals/src/server/projectPlanQueue.js";
+import { queuePlanEntry } from "../../packages/vibe64-terminals/src/server/planQueueQueuers.js";
 
 // The session a plan was queued from gets a line of Vibe64's in its chat each time that plan starts, finishes
 // (completed and saved), pauses or is removed, naming the session it is in. A plan queued in its own session tells no
@@ -87,8 +88,8 @@ async function toReview(t, chat, { saved = () => "Saved automatically.", ...opti
   await f.source.commit("Required-name validation");
   await finish(f, "handoff");
   assert.equal(f.state().stage, "review");
-  const katias = (await queueAdd(f.context, { text: queuedText("Registers, part 2"), queuedBy: KATIA, from: FROM })).entry;
-  const owners = (await queueAdd(f.context, { text: queuedText("Registers, part 3"), queuedBy: OWNER })).entry;
+  const katias = (await queuePlanEntry(f.context, { text: queuedText("Registers, part 2"), queuedBy: KATIA, from: FROM })).entry;
+  const owners = (await queuePlanEntry(f.context, { text: queuedText("Registers, part 3"), queuedBy: OWNER })).entry;
   return { f, katias, owners };
 }
 
@@ -153,8 +154,8 @@ test("a plan from another session paused or stopped here writes why, in the send
 test("a plan from another session removed from the queue here writes who removed it, in the sender's chat", async (t) => {
   const chat = await senderChat(t);
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, noteQueuedPlanSender: chat.note });
-  const katias = (await queueAdd(f.context, { text: queuedText("Registers, part 2"), queuedBy: KATIA, from: FROM })).entry;
-  const owners = (await queueAdd(f.context, { text: queuedText("Registers, part 3"), queuedBy: OWNER })).entry;
+  const katias = (await queuePlanEntry(f.context, { text: queuedText("Registers, part 2"), queuedBy: KATIA, from: FROM })).entry;
+  const owners = (await queuePlanEntry(f.context, { text: queuedText("Registers, part 3"), queuedBy: OWNER })).entry;
   assert.equal((await queueList(f.context)).entries.length, 2);
   const removed = await f.service.removeQueued(HERE, katias.id, { ...f.context, vibe64User: ANA });
   assert.deepEqual(removed, { ok: true, removed: { id: katias.id, title: "Registers, part 2" } });
@@ -182,10 +183,11 @@ test("a plan from another session archived here by hand writes who archived it, 
     readCurrentProject: unused, readEnv: unused, saveEnvUserValues: unused },
   codexTerminalController: { codexAppServerProviderFactory() { assert.fail("Archiving a plan must not start AI."); } } }));
   const context = { runtime, session: await store.readSession(HERE) };
-  // Katia's plan from Planning, current here as its queued start makes it.
+  // Katia's plan from Planning, queued here through Vibe64 and current as its queued start makes it.
   const text = queuedText("Registers, part 2").replace("- [x] Required-name", "- [ ] Required-name");
+  const { entry } = await queuePlanEntry(context, { text, queuedBy: KATIA, from: FROM });
   const plan = await manageWorkPlan(context, { operation: "new", text }, "queue",
-    { queuedOrigin: { id: "00000000-0000-4000-8000-000000000001", title: "Registers, part 2", from: FROM } });
+    { queuedOrigin: { id: entry.id, title: "Registers, part 2", from: FROM } });
   const archived = await service.archiveSessionWorkPlan(HERE, { expectedRevision: plan.revision,
     expectedProgressRevision: plan.progressRevision || "", vibe64User: ANA });
   assert.equal(archived.ok, true, archived.error);

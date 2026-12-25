@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { access, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
-import { git } from "./connectedCopiesTestHelpers.js";
+import { commandRunner, git } from "./connectedCopiesTestHelpers.js";
 import { MANY_PACKS, addPacks, packCount } from "./gitPackTestHelpers.js";
 import { runVibe64AgentWriteExclusive } from "../../packages/vibe64-runtime/src/server/agentWriteLock.js";
 import { PERSON, bounded, twoSessions } from "./agentSessionSaveFixture.js";
@@ -10,9 +10,21 @@ import { PERSON, bounded, twoSessions } from "./agentSessionSaveFixture.js";
 // Git 2.54's automatic maintenance, started detached after a commit and ended with the command that started it, left
 // objects/pack/multi-pack-index.lock behind, and every later run wrote a whole pack it could not then delete: a
 // workspace's repository reached 216 packs. After each Save Vibe64 keeps the session's repositories up itself: the lock
-// no process holds goes, and maintenance runs in the foreground.
+// no process holds goes, and maintenance runs in the foreground. A Git command still running in the source keeps the
+// upkeep from clearing that lock, so it starts only once the Save's own last Git command there (retiring its prepared
+// ref, after the Save is recorded) has ended.
 test("a Save clears a dead maintenance run's lock in the session's source and packs what grew, losing nothing", async (t) => {
-  const p = await twoSessions(t);
+  const commands = [];
+  const recordingRunner = async (request) => {
+    const command = { args: request.args || [], started: performance.now() };
+    commands.push(command);
+    try {
+      return await commandRunner(request);
+    } finally {
+      command.ended = performance.now();
+    }
+  };
+  const p = await twoSessions(t, { sessionWorkSaveContext: async () => ({ commandOptions: {}, runCommand: recordingRunner }) });
   const { alpha } = p.sessions;
   const tip = await addPacks(alpha.sourcePath);
   await git(alpha.sourcePath, ["multi-pack-index", "write"]);
@@ -27,6 +39,10 @@ test("a Save clears a dead maintenance run's lock in the session's source and pa
   assert.equal(saved.ok, true, saved.error);
   // The Save answered first; its upkeep is the editor's own tracked work after it.
   await Promise.allSettled(p.state.shutdownWork);
+  const retired = commands.find(({ args }) => args.includes("update-ref") && args.includes("-d"));
+  const upkeepStarted = commands.find(({ args }) => args.includes("--git-common-dir"));
+  assert.ok(retired && upkeepStarted, "the Save retired its prepared ref and its upkeep ran");
+  assert.ok(upkeepStarted.started >= retired.ended, "the upkeep starts after the Save's last Git command ended");
   assert.equal(await p.canonicalFile("shared.txt"), "saved over many packs");
   await assert.rejects(access(lock), { code: "ENOENT" });
   assert.ok(await packCount(gitDir) <= 2, `packs left: ${await packCount(gitDir)}`);

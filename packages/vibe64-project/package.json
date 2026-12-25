@@ -8,6 +8,7 @@
     "./shared/contracts": "./src/shared/contracts.js",
     "./shared/onboardingRequest": "./src/shared/onboardingRequest.js",
     "./server/actions": "./src/server/projectActions.js",
+    "./server/assistantEnvSecrets": "./src/server/assistantEnvSecrets.js",
     "./server/managedProject": "./src/server/managedProject.js",
     "./server/resourceEnvironment": "./src/server/resourceEnvironment.js",
     "./server/savedEnvValues": "./src/server/savedEnvValues.js",
@@ -58,6 +59,10 @@
             "summary": "Exports project actions, identifiers, and the shared project-change publisher."
           },
           {
+            "subpath": "./server/assistantEnvSecrets",
+            "summary": "Refuses an Env write that carries a secret value and is not the person's own request, naming the secure request destination the person answers instead."
+          },
+          {
             "subpath": "./server/managedProject",
             "summary": "Builds one Vibe64-owned JSKIT foundation commit and publishes it through an explicit repository authority, or creates an empty canonical repository for a caller to fill."
           },
@@ -104,6 +109,6 @@
     "@local/vibe64-runtime": "0.1.0",
     "chokidar": "5.0.0",
     "json-rest-schema": "^1.0.17",
-    "semver": "7.8.5"
+    "semver": "7.8.6"
   }
 }

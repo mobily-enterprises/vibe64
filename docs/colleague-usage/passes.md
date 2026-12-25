@@ -172,11 +172,12 @@ generated or vendored (`linguist-generated` or `linguist-vendored` in its
 `src/catalogue/settled.js linguist-generated` or `third_party/** linguist-vendored`),
 and, for a Review, the project's declared test files, which the Test pass
 judges. The AI tells you at once how many files it reads and what it left out
-and why, and starts without waiting for you. To add a file, or to leave one
-out, just say so at any time: the AI puts it on the ledger, a file it left
-out too (`vibe64-helper pass add`) or takes it off with your reason
-(`vibe64-helper pass leave-out`), recorded as yours. Saying nothing adds
-nothing, and nothing waits for you.
+and why, and starts without waiting for you: what it leaves out by these
+rules needs nobody, so a pass never stalls waiting for you over them. To add
+a file, just say so at any time: the AI puts it on the ledger, a file it left
+out too (`vibe64-helper pass add`). A file you don't want read you leave out
+yourself, in **Passes** ([Leave a file out](#leave-a-file-out)); a file the AI
+leaves out on its own waits there for you.
 
 The AI gives the files to helper agents in batches by directory order, about
 6,500 lines a batch; a file longer than that, or one a reader couldn't finish,
@@ -197,7 +198,8 @@ ticked, the AI marks it proven by hand, its **Checked** line saying its files
 are ticked on the pass's ledger. Each finding becomes a fix item on the plan
 with its test, and the plan's **Review and Deslop** checks the fixes' changes
 once. The pass is done when
-`vibe64-helper pass status` shows nothing unread and every fix is proven.
+`vibe64-helper pass status` shows nothing unread, no file the AI left out is
+waiting for you, and every fix is proven.
 
 The same check is available to any AI in the session, outside a pass:
 `vibe64-helper coverage read <files>` says which files its agents read in
@@ -228,7 +230,11 @@ with its link. The page shows only where the run stands:
 - Summary tiles: passes done and, when the run records them, the running
   pass's **Findings found** and **Fixed**.
 - **Running now**: one bar of the running pass's files read of those to read,
-  **1,234 of 2,000 files read** (files left out don't count). A pass run again
+  **1,234 of 2,000 files read** (files left out don't count).
+  When files the AI left out wait for you, a red pill says how many and where
+  to decide them: **2 files the AI left out wait for you: Leave out or Add each
+  in the session's chat, under Passes**. The page itself has no buttons: it
+  lists no files, and anyone (an AI too) can change a page. A pass run again
   since its last completed run reads only the pieces of files that changed, so
   its bar counts those pieces instead: **12 of 30 changed ranges read** (a file
   new since then counts as one). Under the bar, when its last file was read:
@@ -265,27 +271,53 @@ and date. A pass run on its own, outside a Master pass, records no findings,
 so its page shows no findings tiles.
 
 To see where a pass stands, ask the AI: `vibe64-helper pass status` gives the
-ledger's counts (read, unread, left out) and the first unread files, and each
-plan read the AI makes carries the same counts. The pass's page shows how many
+ledger's counts (read, unread, left out, and left out by the AI and waiting for
+you) and the first unread and waiting files, and each plan read the AI makes
+carries the same counts. The pass's page shows how many
 files are read of those to read (above). The plan itself shows no file counts: since 24 Dec 2026 a plan has no
 parts, so its view has no **Deep run** panel, and Vibe64 never recounts a
 pass's reads when the plan is opened, read or changed. The pass's plan can't
 complete while its ledger has an unread file: the AI is told which (up to 20,
-with the count) and has them read, or leaves one out at your word.
+with the count) and has them read. Nor can it complete while a file the AI left
+out waits for you: the AI is told which, and tells you to decide them in
+**Passes**.
 
 ### Leave a file out
 
 A pass has no parts, so nothing is accepted "as it is": its files are on its
-ledger. A file you don't want read (a huge data file, say) is left out there
-at your word: tell the AI, in your own words and with your reason, and it runs
-`vibe64-helper pass leave-out --person --reason <why> <file>`, which records
-the reason as yours, and `vibe64-helper pass status` lists it; the pass's page
-no longer counts it.
-The AI asks no question for it, and Vibe64 reads nothing special into your
-message: it goes to the AI as you wrote it. A file the AI leaves out without
-your word is recorded as the AI's, with its reason, and a pass's plan can't
-complete by leaving files out unless you said so; a file the project marks
-generated or vendored is left out from the start.
+ledger. Only you settle a file left out of a pass, with **Leave out** in the
+chat's **Passes**; the files a pass leaves out by its rules when it starts
+(links, deleted files, lockfiles, Genesis's own files, binary and empty files,
+files the project marks generated or vendored, and a Review's declared test
+files) need nobody.
+
+To leave a file out (a huge data file, say), tell the AI, with your reason. It
+runs `vibe64-helper pass leave-out --reason <why> <file>`, recorded as **the
+AI, at the person's word** with `--person` when it says you asked, or as **the
+AI** when it leaves one out on its own.
+Either way the file then **waits for you**: Vibe64 has no way to tell that you
+asked for it, so the pass's plan can't complete until you decide it, and the
+AI is told to tell you. While files wait, the **Passes** button in the chat
+shows a red dot. Open **Passes**: above the passes, a block names the pass and
+how many files the AI left out wait for you (**Security pass: 2 files the AI
+left out wait for you**), each file with the AI's reason and two buttons:
+
+- **Leave out** keeps the file out of the pass, recorded as yours (**left out
+  (the person, on the pass's page)**). Once no file is unread or waiting, the
+  pass's plan completes.
+- **Add** puts the file back on the ledger, unread, recorded as **added by the
+  person, on the pass's page**, and the AI has it read.
+
+With more than one file waiting, **Leave out all** and **Add all** decide them
+at once (with over 200 waiting, **Passes** lists the first 200, and the buttons
+say **Leave out these 200**). Only your own click does this: no AI, Colleague,
+automation or other session can, and a click on a pass that has since ended is
+refused with **That pass is not running in this session any more**; open
+**Passes** again. A file you would like read that the AI left out, or one not
+on the ledger at all, you can also just name to the AI, which adds it. A
+ledger kept before 24 Dec 2026 keeps working: a file the AI left out then,
+even one recorded as **(the person)**, now waits for you with its reason, and
+is never dropped.
 
 ## When a pass is finished
 

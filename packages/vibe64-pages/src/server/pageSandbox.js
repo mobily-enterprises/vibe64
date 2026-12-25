@@ -7,6 +7,7 @@ import { lstat, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { relativePathInside } from "@local/vibe64-core/server/core";
+import { requestScheme } from "@local/vibe64-core/server/localStudioRequest";
 
 import { PAGE_STYLESHEET_PATH } from "../shared/pageLimits.js";
 import { pageFilePath } from "./pageFiles.js";
@@ -53,17 +54,16 @@ const CONTENT_TYPES = Object.freeze({
 });
 
 /**
- * The origin the browser used for this request: its Host, with the scheme a
- * proxy in front reports. A page cannot change either.
- * @param {{ headers?: Record<string, string | string[] | undefined>, protocol?: string }} request
+ * The origin the browser used for this request: its Host, with the scheme
+ * requestScheme gives it (a proxy's X-Forwarded-Proto believed only from the
+ * proxies the server trusts). A page cannot change either.
+ * @param {{ headers?: Record<string, string | string[] | undefined>, protocol?: string, socket?: { encrypted?: boolean, remoteAddress?: string } }} request
  */
 function requestOrigin(request) {
   const host = String(request.headers?.host || "").trim();
   if (!host || /[\s/\\@?#,;'"]/u.test(host)) return "";
-  const forwarded = String(request.headers?.["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
-  const protocol = ["http", "https"].includes(forwarded) ? forwarded : request.protocol === "https" ? "https" : "http";
   try {
-    return new URL(`${protocol}://${host}`).origin;
+    return new URL(`${requestScheme(request)}://${host}`).origin;
   } catch {
     return "";
   }

@@ -122,8 +122,9 @@ test("the person's summary at the turn's end gives the turn's final numbers, the
 
 test("a command shows only as a short excerpt, its secrets and token-looking strings masked", () => {
   const repeats = createAgentCommandRepeats();
-  // The GitHub-token-looking value is joined here, so that no line of this file is itself a token.
-  const secretCommand = "GITHUB_TOKEN=ghp_" + "0123456789abcdefghijklmnopqrstuvwxyz curl -H 'Authorization: Bearer abc.def.ghi' " +
+  // Joined at run time: a token-shaped literal in a changed file stops the check runner from taking any check.
+  const githubToken = ["ghp", "0123456789abcdefghijklmnopqrstuvwxyz"].join("_");
+  const secretCommand = `GITHUB_TOKEN=${githubToken} curl -H 'Authorization: Bearer abc.def.ghi' ` +
     "https://deploy:hunter2@example.test/x --with-token=sk0123456789abcdefghijklmnopqrstu9 tok_9f8e7d6c5b4a39281706f5e4d3c2b1a0 " +
     `&& npm test ${"-- tests/server/long.test.js ".repeat(20)}`;
   let notice = "";

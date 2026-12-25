@@ -67,7 +67,8 @@ import {
 } from "./managedWorkflows.js";
 import { editorPrivateStateUnitLines, ensureEditorPrivateState } from "./editorPrivateState.js";
 import { ensureManagedExecutionPayloadFolder, managedExecutionPayloadFolderLines } from "./helperPayload.js";
-import { ensureSessionSecretsFolders } from "./sessionSecrets.js";
+import { ensureOwnerCredentialsFolder, ensureSessionSecretsFolders, ownerCredentialLines } from "./sessionSecrets.js";
+import { checkedSessionView, sessionViewLines } from "./sessionView.js";
 import {
   assertManagedServiceFolder,
   ensureManagedServicesFolder,
@@ -75,6 +76,7 @@ import {
   managedServiceFolders,
   managedServicesLines,
   privateWorkspaceFolderLines,
+  projectServiceFolders,
   sessionServiceFolders,
   stagingAreaRoot,
   stagingWorkspaceAreaLines
@@ -292,10 +294,20 @@ function handleManagedExecutionOperation(payload = {}) {
   // The runner reads its command as the target user, with no privilege to lend.
   const runnerPayloadPath = path.join(receiptRoot, "command.json");
   // The session whose temporary folder is the command's TMPDIR, as helperChildEnv checked it: root makes its folder of
-  // given values where it is missing. Every execution sees every session's, as a workspace's sessions are one another's.
+  // given values where it is missing. A unit of a session sees only the values of its own person's sessions (sessionView.js).
   const sessionTemp = stagingAccount ? "" : sessionTempDirectory(env.TMPDIR, targetUser, owner.username);
+  // The sessions a unit of one person's session sees: that person's alone (sessionView.js). The editor names them; a
+  // staging account's sandbox sees no session at all.
+  if (stagingAccount && payload.sessionView !== undefined) {
+    throw new Error("A staging account's execution belongs to no session's view.");
+  }
+  const sessionView = stagingAccount ? null : checkedSessionView(payload.sessionView, owner, { settings });
+  // Of the folders sessions use, those holding one folder per project (a project's SQLite databases, its speech
+  // credentials), which a unit of a session sees only its own person's projects' folders of (sessionView.js).
+  const walled = sessionView ? projectServiceFolders(settings) : [];
   if (!stagingAccount) {
     ensureEditorPrivateState(owner, groupId);
+    ensureOwnerCredentialsFolder(owner, groupId);
     ensureManagedExecutionPayloadFolder(owner, groupId);
     ensureSessionSecretsFolders(owner, groupId, sessionTemp);
     ensureManagedServicesFolder(owner, groupId, sessionFolders);
@@ -322,13 +334,22 @@ function handleManagedExecutionOperation(payload = {}) {
     ...(stagingAccount ? [] : stagingWorkspaceAreaLines(owner, settings)).map((line) => `--property=${line}`),
     // Nor its services folder, but for the folders sessions use and the one the editor named for its own operation for
     // a managed service (managedServicesLines).
-    ...(stagingAccount ? [] : managedServicesLines(owner, { serviceFolder, sessionFolders })).map((line) => `--property=${line}`),
+    // A unit of a session gets none of the folders holding a folder per project back whole (walled), only its own
+    // person's projects' folders in them (sessionViewLines).
+    ...(stagingAccount ? [] : managedServicesLines(owner, { serviceFolder, sessionFolders, walled })).map((line) => `--property=${line}`),
     // Nor the workspace's private folders the host names, such as the records of which session ran which execution
     // (privateWorkspaceFolderLines).
     ...(stagingAccount ? [] : privateWorkspaceFolderLines(owner, settings)).map((line) => `--property=${line}`),
     // Nor any other execution's receipt, its command and environment, or a service's private folder there
     // (executionReceiptLines); a staging account's receipts are its own, in root's folder.
     ...(stagingAccount ? [] : executionReceiptLines(owner, receiptRoot)).map((line) => `--property=${line}`),
+    // Nor, for a unit of a session, any session another person made: their folders, controls, secrets and temporary
+    // folders (sessionViewLines).
+    ...sessionViewLines(owner, sessionView, { settings, sessionTemp }).map((line) => `--property=${line}`),
+    // A unit of a session the workspace owner started sees the owner's credentials, at owner-credentials in the
+    // sessions' secrets folder; any other sees nothing there (ownerCredentialLines).
+    ...(stagingAccount ? [] : ownerCredentialLines(owner, { ownerSession: sessionView?.ownerSession === true }))
+      .map((line) => `--property=${line}`),
     // A session's processes see its own temporary folder as /tmp.
     ...sessionTempUnitLines(sessionTemp).map((line) => `--property=${line}`),
     `--property=WorkingDirectory=${cwd}`,

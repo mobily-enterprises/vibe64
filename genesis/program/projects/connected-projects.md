@@ -31,7 +31,7 @@ file as ordinary source editing.
 - `packages/vibe64-project/src/server/connectedAdapters/maven.js`
 - `packages/vibe64-project/src/server/connectedAdapters/mavenPom.js`
 - `packages/vibe64-project/src/server/connectedAdapters/gradle.js`
-- `packages/vibe64-execution/src/server/env/connectedGradleEnv.js`
+- `packages/vibe64-execution/src/server/env/sessionGradleEnv.js`
 - `packages/vibe64-project/src/server/connectedAdapters/nuget.js`
 - `packages/vibe64-terminals/src/server/agentSessionStatus.js`
 - `packages/vibe64-project/src/server/projectEnvironmentFiles.js`
@@ -225,14 +225,27 @@ through `derivedFiles.js`, in their type's own Git exclude block, and run their
 toolchain through the managed command function. The gradle adapter writes its
 init script into the session's own Gradle user home (`.development/gradle-home`,
 excluded whole, its `init.d`), which links the default home's `gradle.properties`
-and init scripts; `connectedGradleEnv` gives every command whose tree holds that
+and init scripts on a person's own computer and nothing on a managed host
+(`hostIsManaged`), where every session of every person writes the default home,
+so a script one session put there would run in another's Gradle and in Save's;
+`sessionGradleEnv` gives every command whose tree holds that
 script the home as `GRADLE_USER_HOME`, so the session's ordinary Gradle commands
-take the connection with no flag, and the shared read-only cache
-(`GRADLE_RO_DEP_CACHE`): generations copied from the default home's
-`caches/modules-2` without its locks and `gc.properties`, published whole under
-`current` at most once a day and removed after a week; a command gets the
-generation `current` names when it starts. The published check and
-`--write-locks` run in the default home, whose `init.d` has no connection.
+take the connection with no flag. The session's Gradle downloads into that
+home and reads no copy of the machine's Gradle home, which every session of
+every project and person runs as the one account that can write it: Gradle's
+metadata there (`metadata-2.*`) says which cached file a module version
+resolves to and no checksum covers it, so a copy of it could carry a module
+one session planted to another project's or person's builds. The read-only
+caches an earlier Vibe64 published from that home (one shared by every
+project, then `project-<key>` for each) are no longer given to commands, and
+apply removes each generation a week after it was made, once no build can
+still read it. The published check and
+`--write-locks` run in Save's own Gradle home, `.development/gradle-home/vibe64-save`,
+named with `--gradle-user-home` (the `GRADLE_USER_HOME` every command of the
+session gets would name the session home, whose `init.d` holds the
+connection): it links the default home's settings and init scripts and holds
+only what this session's Saves downloaded, so a version planted in the
+default home's cache never makes Save call it published.
 
 The internal connected-input inspection compares the map with the session's
 recorded copies through the shared projection reader, which rejects missing,

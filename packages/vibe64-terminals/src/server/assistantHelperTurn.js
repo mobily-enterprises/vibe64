@@ -4,6 +4,13 @@ import path from "node:path";
 import { VIBE64_AGENT_HELPER_WORKLOAD_LIMITS, vibe64AgentExecutionProfileAuditSnapshot } from "@local/vibe64-runtime/shared";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
+import {
+  forgetHelperExecution,
+  helperCleanupRequest,
+  keepHelperExecution,
+  keepHelperOwner,
+  projectHelperExecutions
+} from "./helperExecutions.js";
 
 // One lifecycle for short tool-less assistant helpers (session naming, Save
 // commit subjects, prompt hints). Each feature supplies only its prompt and the
@@ -57,23 +64,30 @@ async function closeAssistantHelper({ agent, fail, prefix, record, stateRoot, vi
   ) {
     throw fail("The saved assistant helper has invalid cleanup paths.", undefined, "cleanup_paths_invalid");
   }
-  const deleted = await agent.deleteEphemeralConversation(helper.scope, {
-    conversationId: helper.conversationId,
-    cleanupExecutionId: helper.executionId,
-    ...(helper.executionProfile ? { executionProfile: helper.executionProfile } : {})
-  }, { assistantSelection: helper.selection, vibe64User });
-  if (deleted?.ok !== true) {
-    throw fail(
-      deleted?.error || "The assistant helper could not be closed. Cleanup will be retried when this session closes.",
-      deleted?.code,
-      "cleanup_failed",
-      deleted?.details
-    );
+  // The record is a session's to write (a background task's, an artifact's): its cleanup deletes the conversation, with
+  // the AI and profile, its turn reported, kept where no session writes, and stops only the execution its turn reported
+  // (helperExecutions.js). A helper whose owner was never kept there is the editor's to close by removing its folder
+  // alone: its record's conversation and AI are never used.
+  const cleanup = await helperCleanupRequest(projectHelperExecutions(stateRoot), id, helper.executionId);
+  if (cleanup) {
+    const deleted = await agent.deleteEphemeralConversation(helper.scope, cleanup.input, {
+      assistantSelection: cleanup.assistantSelection,
+      vibe64User
+    });
+    if (deleted?.ok !== true) {
+      throw fail(
+        deleted?.error || "The assistant helper could not be closed. Cleanup will be retried when this session closes.",
+        deleted?.code,
+        "cleanup_failed",
+        deleted?.details
+      );
+    }
   }
   // Retire ownership after native cleanup, before removing the workdir a
   // cleanup retry would need.
   await record.retire();
   await removeTree(root);
+  await forgetHelperExecution(projectHelperExecutions(stateRoot), id);
 }
 
 async function runAssistantHelperTurn({
@@ -119,6 +133,13 @@ async function runAssistantHelperTurn({
     runId: "",
     executionId: ""
   };
+  const kept = projectHelperExecutions(stateRoot);
+  // The helper's owner is kept before its record is written, and again with each fact its turn reports.
+  const keepOwner = () => keepHelperOwner(kept, id, {
+    conversationId: helper.conversationId,
+    selection,
+    executionProfile: helper.executionProfile ?? null
+  });
   const retain = () => record.write(helper);
   // The whole turn keeps to its workload's time limit, its process's start included: the limit is not one more wait
   // after a start and before a stop that take their own time.
@@ -130,10 +151,14 @@ async function runAssistantHelperTurn({
     signal: turnSignal,
     async onEvent(event = {}) {
       if (event.type === "thread" || event.type === "turn") {
-        if (normalizeText(event.threadId)) helper.conversationId = normalizeText(event.threadId);
+        if (normalizeText(event.threadId)) {
+          helper.conversationId = normalizeText(event.threadId);
+          await keepOwner();
+        }
         if (event.type === "turn") helper.runId = normalizeText(event.turnId);
       } else if (event.type === "helper-execution") {
         helper.executionId = normalizeText(event.executionId);
+        if (helper.executionId) await keepHelperExecution(kept, id, helper.executionId);
       } else {
         return;
       }
@@ -144,6 +169,7 @@ async function runAssistantHelperTurn({
   let resolvedProfile = null;
   let failure;
   try {
+    await keepOwner();
     await retain();
     await mkdir(helper.scope.workdir, { recursive: true });
     await mkdir(helper.scope.runtimeRoot, { recursive: true });
@@ -151,6 +177,7 @@ async function runAssistantHelperTurn({
     const executionProfile = await agent.resolveEphemeralExecutionProfile(helper.scope, profile, options);
     resolvedProfile = vibe64AgentExecutionProfileAuditSnapshot(executionProfile);
     helper.executionProfile = resolvedProfile;
+    await keepOwner();
     await retain();
     turnSignal.throwIfAborted();
     result = await agent.runEphemeralChatTurn(helper.scope, {

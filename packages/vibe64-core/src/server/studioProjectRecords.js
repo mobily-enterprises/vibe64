@@ -100,6 +100,41 @@ function assertCatalogueRepositoryMetadata(metadata = {}) {
   throw error;
 }
 
+// GitHub's own rules for an owner (letters, digits, inner hyphens) and a repository name (letters, digits, . _ -).
+const GITHUB_OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/u;
+const GITHUB_REPOSITORY_NAME_PATTERN = /^(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/u;
+const GITHUB_HTTPS_ADDRESS = /^https:\/\/github\.com\/([^/?#\s]+)\/([^/?#\s]+?)(?:\.git)?$/u;
+
+function githubRemoteInvalidError(message) {
+  return new AppError(400, message, { code: "vibe64_project_github_remote_invalid" });
+}
+
+/**
+ * A GitHub repository a person names when creating a project: Git later clones, fetches and pushes its cloneUrl, so
+ * both addresses must be https://github.com/<owner>/<repo>(.git) of the repository its fullName names. Repositories
+ * Vibe64 itself reads from GitHub (a host's GitHub connect, a local project's remotes) are not person input.
+ * @param {object} input the project creation input
+ */
+function assertPersonGithubRepository(input = {}) {
+  const github = input.repository?.github;
+  if (github === undefined || github === null) return input;
+  const fullName = String(github.fullName || "").trim() ||
+    (github.owner || github.name ? `${String(github.owner || "").trim()}/${String(github.name || "").trim()}` : "");
+  const [owner = "", name = "", ...rest] = fullName.split("/");
+  if (!fullName || rest.length || !GITHUB_OWNER_PATTERN.test(owner) || !GITHUB_REPOSITORY_NAME_PATTERN.test(name)) {
+    throw githubRemoteInvalidError("Name the GitHub repository as owner/name.");
+  }
+  for (const field of ["cloneUrl", "url"]) {
+    const address = String(github[field] || "").trim();
+    if (!address) continue;
+    const match = address.match(GITHUB_HTTPS_ADDRESS);
+    if (!match || `${match[1]}/${match[2]}`.toLowerCase() !== fullName.toLowerCase()) {
+      throw githubRemoteInvalidError(`The GitHub repository's ${field} must be https://github.com/${fullName}.`);
+    }
+  }
+  return input;
+}
+
 function projectSlugFromName(value = "") {
   return String(value || "")
     .trim()
@@ -708,6 +743,7 @@ export {
   assertCatalogueRepositoryMetadata,
   assertCatalogueSlugAllowed,
   assertDirectoryUsable,
+  assertPersonGithubRepository,
   DEFAULT_CATALOGUE_REPOSITORY_BRANCH,
   developmentDatabaseNameFromInput,
   localProjectKeyFromTargetRoot,

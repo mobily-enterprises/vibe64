@@ -166,8 +166,14 @@ Publishing the packages by your answer is in [Packages](packages.md).
 In a GitHub project's session, the AI's `git fetch`, `pull`, `push`,
 `ls-remote`, `clone` and `remote`, and its `gh` commands, reach GitHub with the
 session's GitHub sign-in: the sign-in of the person who last sent the session a
-message (the session's header shows their name beside the GitHub mark). When
-someone else sends the next message, the AI's next GitHub command uses theirs.
+message, including one that joins the AI's running turn, or pressed Enter in
+its AI terminal (the session's header shows their name beside the GitHub mark).
+When someone else sends the next message or types into the terminal and presses
+Enter, the AI's next GitHub command uses theirs. Only the terminal's opener and
+the workspace owner can type into it
+([Who can type into an AI terminal](session-terminal.md#who-can-type-into-an-ai-terminal)).
+The AI's own Save, Update and other session commands act for the person whose
+request it is working on, and for no one once that request has ended.
 Vibe64 keeps who that is where the AI cannot change it, so the AI cannot make
 its commands use another person's sign-in, nor make a request, a goal, a Save
 or an approval act as someone else. The token travels with the command, so such a command
@@ -192,6 +198,17 @@ filter, merge or diff program or turns off checking GitHub's certificate,
 Save and Update stop before reaching GitHub and name the setting, its file and
 the `git config ... --unset-all` command that removes it; remove it, or ask
 Colleague or the session's AI to, then try again.
+
+**Git LFS.** Vibe64's own Git never runs Git LFS, so Save, Update and Genesis
+(passes, the changes since a pass's last run, and the other Genesis operations)
+refuse a repository whose own Git config runs it: the `filter.lfs.*` settings
+that `git lfs install --local` writes, or a program Git LFS runs. They refuse
+rather than commit or read the project's LFS files without it. The refusal
+names the setting and says what to do: when the project does not use Git LFS,
+`git lfs uninstall --local` in the session removes it. When it needs Git LFS,
+move its files out of LFS first (`git lfs migrate export --everything
+--include="<patterns>"` on a computer of your own, which rewrites the
+project's history, then push), or work on it outside Vibe64.
 
 Every other Git command of the AI, such as `commit`, `log`, `merge` or
 `rebase`, runs as ordinary Git inside the session, without your sign-in, and

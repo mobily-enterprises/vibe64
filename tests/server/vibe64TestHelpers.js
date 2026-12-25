@@ -63,8 +63,14 @@ async function withTemporaryRoot(callback) {
   }
 }
 
+/**
+ * The folder of a project's sessions' sources, as the editor whose managed source root is `managed-source` beside the
+ * project names it (Core's projectPaths.js, externalProjectSessionSourceRootForTarget): a session the store reads has
+ * its source only below it (Core's sessionSourcePath.js).
+ * @param {string} targetRoot
+ */
 function managedSessionSourceRoot(targetRoot) {
-  return path.join(path.dirname(targetRoot), "managed-source", path.basename(targetRoot));
+  return path.join(path.dirname(targetRoot), "managed-source", localProjectKeyFromTargetRoot(targetRoot));
 }
 
 function sourcePath(targetRoot, sessionId = "session") {

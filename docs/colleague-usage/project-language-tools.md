@@ -24,6 +24,14 @@ command's temporary folder (for the AI's commands, the session's own; for a
 staging app, its service, its build commands and its staging logins, the app's
 own) rather than `/tmp`; a project's own
 `-Djava.io.tmpdir` still wins.
+Gradle in a session uses the session's own Gradle user home
+(`.git/vibe64-gradle-home` in its source, or `.development/gradle-home` with a
+Gradle connection), never the computer's `~/.gradle`, which every other
+session can write: each new session downloads its Gradle distribution and
+dependencies once, and settings in `~/.gradle/gradle.properties` do not apply
+there (put them in the project's `gradle.properties`, or its Development Env as
+`ORG_GRADLE_PROJECT_<name>`). A command that names its own `GRADLE_USER_HOME`
+keeps it.
 JSKIT, Vue, Laravel, Django, Rails, Spring Boot, Express and Next.js use the
 tools specified by their project commands rather than a separate framework
 runtime: Django uses `python`, Rails uses `ruby` with `cpp` for native gems (and

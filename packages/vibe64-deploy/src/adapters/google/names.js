@@ -11,9 +11,10 @@ import { LABEL } from "../../record.js";
 // every Vibe64 machine carries (the health checks' firewall rule opens its port).
 const NETWORK = "vibe64";
 const subnetOf = (region) => `vibe64-${region}`;
-// The subnet Cloud Run services' Direct VPC egress leaves from: apart from the machines', so a firewall rule can tell
-// them apart by range (Cloud Run's egress carries no network tag an ingress rule matches).
-const runSubnetOf = (region) => `vibe64-${region}-run`;
+// The subnet a deployment's Cloud Run services' Direct VPC egress leaves from in a region: one per deployment, apart from
+// the machines' and from every other deployment's, so a firewall rule can tell its services by range (Cloud Run's egress
+// carries no network tag an ingress rule matches) and lets no other deployment's Cloud Run service in.
+const runSubnetOf = (region, deploymentId) => `vibe64-${region}-run-${hashOf(deploymentId, 8)}`;
 const SERVICE_TAG = "vibe64-service";
 // The label the adapter adds to say a thing is Vibe64's own shared part (the build bucket), never a deployment's item.
 const SHARED_LABEL = "vibe64-shared";

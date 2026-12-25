@@ -1,4 +1,5 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime";
+import { actsAsWorkspaceOwner } from "@local/vibe64-core/server/actionContext";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { currentRequestIsPracticeProject } from "@local/vibe64-core/server/projectRequestContext";
 import { runVibe64AgentWriteExclusive } from "@local/vibe64-runtime/server/agentWriteLock";
@@ -17,8 +18,7 @@ import {
   assistantRoutingGoalFromMetadata,
   assistantRoutingPreferences,
   assistantRoutingRequestFromMetadata,
-  assistantRoutingStatusIsPending,
-  isAssistantRoutingOwner
+  assistantRoutingStatusIsPending
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { requestIsOpen } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { publicSession, sessionResult } from "./sessionResults.js";
@@ -86,7 +86,7 @@ function createSessionAssistant({
    */
   async function resolveSessionStart(input = {}, options = {}) {
     const { session = null, vibe64User = null, mode = "auto" } = options;
-    const direct = isAssistantRoutingOwner(vibe64User) || currentRequestIsPracticeProject();
+    const direct = actsAsWorkspaceOwner(vibe64User) || currentRequestIsPracticeProject();
     if (!direct && Object.keys(input.assistantSelection || {}).length) {
       throw new AppError(403, "Main chat runs on the workspace owner's AI. Team members can't choose its model.", {
         code: "vibe64_main_chat_model_owner_only"
@@ -170,7 +170,7 @@ function createSessionAssistant({
       const vibe64User = trustedAssistantUser(input);
       // Main chat's mode, settings and model are the owner's, with or without a
       // goal, except in a team member's own lesson.
-      if (!isAssistantRoutingOwner(vibe64User) && !currentRequestIsPracticeProject()) {
+      if (!actsAsWorkspaceOwner(vibe64User) && !currentRequestIsPracticeProject()) {
         throw new AppError(403, "Main chat runs on the workspace owner's AI. Only the owner can change its chat mode, Chat settings or model.", {
           code: "vibe64_main_chat_settings_owner_only"
         });

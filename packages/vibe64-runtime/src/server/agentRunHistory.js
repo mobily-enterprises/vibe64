@@ -12,8 +12,10 @@
 // never reached the disk (a crash between the two writes) is cut off before the next one, so each event is in the
 // history once and in the run or the history, never neither.
 
-import { open } from "node:fs/promises";
+import { constants } from "node:fs";
+import path from "node:path";
 import { runStateIsActive } from "./agentRunStates.js";
+import { openSessionFile } from "./sessionStoreLayout.js";
 
 const AGENT_RUN_HISTORY_SUFFIX = ".history.jsonl";
 
@@ -67,15 +69,17 @@ function splitAgentRunHistory(record, history) {
  * Moves the events of a run's turns before its last two to the end of its history, synced, and returns the run
  * without them, for the caller to publish; the run itself when it holds two turns or fewer. Callers hold the
  * session's mutation lease. The history's folder entry reaches the disk with the run published after it, which
- * syncs the same folder.
- * @param {string} historyPath
+ * syncs the same folder. The history is in the session's own folder, so it is opened as sessionStoreLayout.js's
+ * SESSION_FOLDER_FILES says: a link the session left in its place or its folder's is refused, never appended to.
+ * @param {string} historyPath `agent-runs/<run id>.history.jsonl` in the session's folder
  * @param {{ events: unknown[], eventHistoryBytes?: unknown }} record
+ * @param {string} [sessionRoot] the session's folder (the one that holds `agent-runs` when not given)
  */
-async function retireAgentRunEvents(historyPath, record) {
+async function retireAgentRunEvents(historyPath, record, sessionRoot = path.dirname(path.dirname(historyPath))) {
   const count = agentRunRetiredEventCount(record.events);
   if (!count) return record;
   const lines = Buffer.from(agentRunHistoryLines(record.events.slice(0, count)), "utf8");
-  const handle = await open(historyPath, "a");
+  const handle = await openSessionFile(sessionRoot, historyPath, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND);
   let start;
   try {
     const size = (await handle.stat()).size;

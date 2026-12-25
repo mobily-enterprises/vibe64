@@ -2,6 +2,7 @@ import path from "node:path";
 import { lstat, mkdir, readdir, realpath, unlink } from "node:fs/promises";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { tryAcquireExclusiveFileLock } from "@jskit-ai/kernel/server/support";
+import { isBeneathRefusal, withFolderBeneath } from "@local/vibe64-execution/server/filesBeneath";
 
 const BACKUP_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 
@@ -44,6 +45,9 @@ function withProjectDropZoneLock(stateRoot, operation) {
 /**
  * Files expire individually. Never follow links or recursively remove a folder:
  * an agent can write here directly, independently of a browser upload's lease.
+ * Each folder is held open while its entries are read, checked and removed
+ * (withFolderBeneath), so a folder an agent swaps for a link meanwhile cannot
+ * send a removal anywhere else.
  */
 async function maintainProjectBackups({ stateRoot, dryRun = false, now = Date.now(), signal } = {}) {
   const root = path.join(stateRoot, "backups");
@@ -62,13 +66,23 @@ async function maintainProjectBackups({ stateRoot, dryRun = false, now = Date.no
     let entries = 0;
     const cutoff = Number(now) - BACKUP_RETENTION_MS;
     if (!Number.isFinite(cutoff)) throw new Error("Invalid backup maintenance time.");
-    async function visit(directory) {
+    async function visit(relativeDirectory) {
       signal?.throwIfAborted();
-      if (await realpath(directory) !== directory) throw new Error("project_backups_path_changed");
-      for (const entry of await readdir(directory, { withFileTypes: true })) {
+      try {
+        await withFolderBeneath(root, relativeDirectory, ({ at, realPath }) => {
+          if (realPath !== path.join(root, relativeDirectory)) throw new Error("project_backups_path_changed");
+          return visitHeld(relativeDirectory, at);
+        }, { links: "none" });
+      } catch (error) {
+        if (isBeneathRefusal(error)) throw new Error("project_backups_path_changed");
+        throw error;
+      }
+    }
+    async function visitHeld(relativeDirectory, at) {
+      for (const entry of await readdir(at(), { withFileTypes: true })) {
         signal?.throwIfAborted();
         if (++entries > 100_000) throw new Error("project_backups_scan_limit");
-        const target = path.join(directory, entry.name);
+        const target = at(entry.name);
         let info;
         try {
           info = await lstat(target);
@@ -77,16 +91,15 @@ async function maintainProjectBackups({ stateRoot, dryRun = false, now = Date.no
           throw error;
         }
         if (info.isDirectory() && info.dev === rootInfo.dev) {
-          await visit(target);
+          await visit(path.join(relativeDirectory, entry.name));
         } else if (info.isFile() && info.dev === rootInfo.dev && info.nlink === 1) {
           const bytes = info.blocks * 512;
           if (Math.max(info.mtimeMs, info.ctimeMs) > cutoff) {
             result.retainedBytes += bytes;
             continue;
           }
-          // Recheck parents and identity after traversal, before unlinking. A
-          // newly copied old file gets a fresh ctime and a full retention window.
-          if (await realpath(directory) !== directory) throw new Error("project_backups_path_changed");
+          // Recheck identity in the held folder before unlinking. A newly
+          // copied old file gets a fresh ctime and a full retention window.
           const current = await lstat(target).catch(error => {
             if (error.code === "ENOENT") return null;
             throw error;
@@ -105,7 +118,7 @@ async function maintainProjectBackups({ stateRoot, dryRun = false, now = Date.no
         }
       }
     }
-    await visit(root);
+    await visit("");
     if (result.issues.length) result.status = "partial";
     return result;
   };

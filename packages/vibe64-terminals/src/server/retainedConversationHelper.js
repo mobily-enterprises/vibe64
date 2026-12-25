@@ -5,6 +5,12 @@ import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { authenticatedVibe64User } from "@local/vibe64-core/server/actionContext";
 import { VIBE64_AGENT_HELPER_WORKLOAD_LIMITS, vibe64AgentExecutionProfileAuditSnapshot } from "@local/vibe64-runtime/shared";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
+import {
+  forgetHelperExecution,
+  helperCleanupRequest,
+  keepHelperExecution,
+  keepHelperOwner
+} from "./helperExecutions.js";
 
 /** @typedef {import("./types.js").TerminalsService} TerminalsService */
 
@@ -19,14 +25,18 @@ const DEFAULT_HELPER_TIMEOUT_MS = 120000;
  * @param {string} dependencies.root the parent's private folder for its Helper
  * @param {object} dependencies.receipt the parent's durable record of its Helper, with read() and write()
  * @param {string} [dependencies.scopePrefix]
+ * @param {string} [dependencies.executionRoot] where the Helper's turns keep the execution each reported, which its
+ *   cleanup alone stops (helperExecutions.js): a folder no session writes, for a receipt a session can write; root when
+ *   none is named
  */
 function createRetainedConversationHelper({
   terminals,
   root,
   receipt,
-  scopePrefix = "summary"
+  scopePrefix = "summary",
+  executionRoot = root
 }) {
-  if (!path.isAbsolute(root || "") || !/^[a-z][a-z0-9]{0,31}$/u.test(scopePrefix)) {
+  if (!path.isAbsolute(root || "") || !path.isAbsolute(executionRoot || "") || !/^[a-z][a-z0-9]{0,31}$/u.test(scopePrefix)) {
     throw new TypeError("A retained Helper requires its original parent root and scope prefix.");
   }
   const scopePattern = new RegExp(`^${scopePrefix}_[a-f0-9-]+$`, "u");
@@ -55,11 +65,14 @@ function createRetainedConversationHelper({
         `its saved ${scopePrefix} receipt has invalid cleanup paths`
       );
     }
-    const result = await terminals.deleteEphemeralAgentConversation(helper.scope, {
-      conversationId: helper.conversationId,
-      cleanupExecutionId: helper.executionId,
-      ...(helper.executionProfile ? { executionProfile: helper.executionProfile } : {})
-    }, { assistantSelection: helper.selection, vibe64User: authenticatedVibe64User(context) });
+    // The receipt may be one a session can write (a learner's review): it deletes only the conversation, with the AI
+    // and profile, its turn reported, and stops only the execution it reported, each kept in executionRoot. One whose
+    // owner was never kept there makes no native call.
+    const cleanup = await helperCleanupRequest(executionRoot, helper.scope.id, helper.executionId);
+    const result = cleanup ? await terminals.deleteEphemeralAgentConversation(helper.scope, cleanup.input, {
+      assistantSelection: cleanup.assistantSelection,
+      vibe64User: authenticatedVibe64User(context)
+    }) : { ok: true };
     if (result?.ok !== true) {
       throw cleanupFailure(
         result?.error,
@@ -68,6 +81,7 @@ function createRetainedConversationHelper({
     }
     await receipt.write(null);
     await removeTree(helperRoot);
+    await forgetHelperExecution(executionRoot, helper.scope.id);
   }
 
   async function requireHelper(context, workloadId) {
@@ -105,7 +119,16 @@ function createRetainedConversationHelper({
         runId: "",
         executionId: ""
       };
-      await receipt.write(helper);
+      // Its owner is kept before its receipt is written, and again with each fact its turn reports.
+      const retain = async () => {
+        await keepHelperOwner(executionRoot, id, {
+          conversationId: helper.conversationId,
+          selection: helper.selection,
+          executionProfile: helper.executionProfile ?? null
+        });
+        await receipt.write(helper);
+      };
+      await retain();
       const options = {
         assistantSelection: helper.selection,
         vibe64User: user,
@@ -119,7 +142,10 @@ function createRetainedConversationHelper({
           else if (event.type === "turn") helper.runId = String(event.turnId || "");
           else if (event.type === "helper-execution") helper.executionId = String(event.executionId || "");
           else return;
-          await receipt.write(helper);
+          if (event.type === "helper-execution" && helper.executionId) {
+            await keepHelperExecution(executionRoot, id, helper.executionId);
+          }
+          await retain();
         }
       };
       await mkdir(helper.scope.workdir, { recursive: true, mode: 0o700 });
@@ -129,7 +155,7 @@ function createRetainedConversationHelper({
         workloadId
       }, options);
       helper.executionProfile = vibe64AgentExecutionProfileAuditSnapshot(executionProfile);
-      await receipt.write(helper);
+      await retain();
       const response = await terminals.runEphemeralAgentChatTurn(helper.scope, {
         executionProfile,
         outputSchema,

@@ -256,9 +256,15 @@ for (const valid of [true, false]) {
     // A different item's correct digest cannot replace the command's own result.
     emit("item/completed", { turnId: "probe-turn", item: { ...item, id: "other-item", exitCode: 0, aggregatedOutput: `${marker}${digest}` } });
     emit("turn/completed", { turn: { id: "probe-turn", status: "completed" } });
-    // The check ends within a few polls of its turn's completion; how many event-loop turns each takes depends on the
-    // machine, so this waits for the end (bounded, and failing with what it waited for) instead of counting four.
-    assert.equal(await polled(200), valid ? "resolved" : "rejected", "its own turn's completion finishes the check");
+    // The check's next poll finishes it. Its settling is awaited rather than counted in event-loop turns: before it
+    // resolves or rejects, the provider reads its runtime's log file, which takes as long as the disk does. The rejection
+    // must be the digest's own, never the check's real-time deadline, and a check the poll left running reads "pending"
+    // after 2 s.
+    t.mock.timers.tick(25);
+    const deadline = new Promise((resolve) => AbortSignal.timeout(2000).addEventListener("abort", () => resolve("pending")));
+    const outcome = await Promise.race([deadline, check.then(() => "resolved",
+      (error) => String(error.cause?.code).endsWith("_agent_control_binding_retained") ? "rejected" : `rejected: ${error.cause?.message}`)]);
+    assert.equal(outcome, valid ? "resolved" : "rejected", "its own turn's completion finishes the check");
     if (valid) {
       await check;
       assert.equal(h.provider.conversationRuntime.bindingCount, 1);

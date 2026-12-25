@@ -133,6 +133,8 @@ function createSaveKind({ sessions, terminals }) {
   return Object.freeze({
     id: "save",
     title: "Fix Save",
+    // Its check runs Save, an act only the person does: only their own press starts it (service.js's start).
+    personAct: "Save",
     noun: "fix",
     tray: "Fixing Save…",
     routing: "fix",

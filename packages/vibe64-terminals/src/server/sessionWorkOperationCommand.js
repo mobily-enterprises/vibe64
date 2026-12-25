@@ -1,26 +1,13 @@
 import { runCaptureCommand } from "@local/vibe64-execution/server/capture";
 import { configureVibe64Host } from "@local/vibe64-execution/server/hostProfile";
+import { createSessionWorkLocalCommand } from "./sessionWorkLocalCommand.js";
 import { performSessionWorkOperation, readSessionWorkOperationInput, sessionWorkOperationFailure } from "./sessionWorkOperations.js";
 
 // Each Git command runs in its own process group, which a stop of this process does not reach. A stage
 // Cancel can stop (`stoppable`) stops them itself when it is stopped, and then answers as they fail.
 const stopping = new AbortController();
 
-function runLocalCommand(request = {}) {
-  return runCaptureCommand(request.command, request.args, {
-    cwd: request.cwd,
-    env: {
-      ...process.env,
-      ...(request.env || {})
-    },
-    execution: request.execution,
-    input: request.input,
-    maxBuffer: request.maxBuffer,
-    outputEncoding: request.outputEncoding,
-    signal: stopping.signal,
-    timeout: request.timeout
-  });
-}
+const runLocalCommand = createSessionWorkLocalCommand({ runCapture: runCaptureCommand, env: process.env, signal: stopping.signal });
 
 try {
   const payload = await readSessionWorkOperationInput(process.stdin);

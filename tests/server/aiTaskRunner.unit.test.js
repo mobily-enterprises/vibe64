@@ -196,6 +196,9 @@ async function taskFixture(root, { updateFailure = conflictFailure, saveFailed =
   }
 
   const start = (aiTasks, by = OWNER, kind = "update", input = {}) => aiTasks.start(SESSION, { kind, input, vibe64User: by });
+  // The person's own press of Fix it with AI (the action's personTyped), which alone starts a kind that ends in Save.
+  const press = (aiTasks, by = OWNER, kind = "update", input = {}) =>
+    aiTasks.start(SESSION, { kind, input, vibe64User: by, byPerson: true });
   const quiet = aiTasks => aiTasks.resumeInterruptedTasks();
   const task = async id => (await store.readSessionConversation(SESSION, id))?.task;
 
@@ -207,7 +210,7 @@ async function taskFixture(root, { updateFailure = conflictFailure, saveFailed =
     await quiet(running.aiTasks);
   }
 
-  return { boot, finishTurn, native, published, quiet, root, runtime, saves, server, setups, signIns, start, store, task, updates };
+  return { boot, finishTurn, native, press, published, quiet, root, runtime, saves, server, setups, signIns, start, store, task, updates };
 }
 
 function withFixture(run, options) {
@@ -287,7 +290,7 @@ test("a completed repair runs Update on the server with no browser, and the task
 
 test("a completed Save repair runs Save on the server to the session's destination, and the task ends Done", () => withFixture(async (f) => {
   const running = f.boot();
-  const { task } = await f.start(running.aiTasks, OWNER, "save");
+  const { task } = await f.press(running.aiTasks, OWNER, "save");
   assert.equal(task.title, "Fix Save");
   assert.equal(task.problem.summary, "The pre-commit hook failed.");
   await f.quiet(running.aiTasks);
@@ -302,9 +305,27 @@ test("a completed Save repair runs Save on the server to the session's destinati
   assert.equal(f.updates.length, 0);
 }, { updateFailure: null, saveFailed: saveFailure }));
 
+test("Fix Save, whose check runs Save, starts only from the person's own press: Colleague's start is refused, nothing saved", () => withFixture(async (f) => {
+  const running = f.boot();
+  // Colleague's vibe64.ai-tasks.start { kind: "save" } (byPerson false: personTyped is never true for a tool call).
+  await assert.rejects(f.start(running.aiTasks, OWNER, "save"), (error) => {
+    assert.equal(error.code, "vibe64_ai_task_person_only");
+    assert.equal(error.status, 403);
+    assert.match(error.message, /^Only the person starts Fix Save, with its button: .*Nothing started\.$/u);
+    return true;
+  });
+  await f.quiet(running.aiTasks);
+  assert.deepEqual((await running.aiTasks.list(SESSION)).tasks, [], "no task opened");
+  assert.equal(f.native.turns.length, 0, "no AI turn");
+  assert.equal(f.saves.length, 0, "and Save never ran");
+  // The person's own press of the same problem starts it.
+  const { task } = await f.press(running.aiTasks, OWNER, "save");
+  assert.equal(task.title, "Fix Save");
+}, { updateFailure: null, saveFailed: saveFailure }));
+
 test("Fix Save waits while the main chat's AI works, names when it started, and saves when that turn ends", () => withFixture(async (f) => {
   const running = f.boot();
-  const { task } = await f.start(running.aiTasks, OWNER, "save");
+  const { task } = await f.press(running.aiTasks, OWNER, "save");
   await f.quiet(running.aiTasks);
   f.server.mainTurn = { active: true, startedAt: "2026-11-09T10:15:00.000Z" };
   await f.finishTurn(running);
@@ -328,7 +349,7 @@ test("Fix Save waits while the main chat's AI works, names when it started, and 
 
 test("Fix Save waits while the main chat's AI is between a workflow's turns, offering its choices, and saves once it is done", () => withFixture(async (f) => {
   const running = f.boot();
-  const { task } = await f.start(running.aiTasks, OWNER, "save");
+  const { task } = await f.press(running.aiTasks, OWNER, "save");
   await f.quiet(running.aiTasks);
   f.server.mainTurn = { active: false };
   f.server.assistantWorking = true;
@@ -348,7 +369,7 @@ test("Fix Save waits while the main chat's AI is between a workflow's turns, off
 
 test("Save now saves a waiting Fix Save at once while the main chat's AI keeps working", () => withFixture(async (f) => {
   const running = f.boot();
-  const { task } = await f.start(running.aiTasks, OWNER, "save");
+  const { task } = await f.press(running.aiTasks, OWNER, "save");
   await f.quiet(running.aiTasks);
   f.server.mainTurn = { active: true, startedAt: "2026-11-09T10:15:00.000Z" };
   await f.finishTurn(running);
@@ -391,7 +412,7 @@ test("Fix Update tries Update again when a commit was made in the session while 
 
 test("a Save only a person can settle stops for them without asking the AI again", () => withFixture(async (f) => {
   const running = f.boot();
-  const { task } = await f.start(running.aiTasks, OWNER, "save");
+  const { task } = await f.press(running.aiTasks, OWNER, "save");
   await f.quiet(running.aiTasks);
   f.server.save = async () => ({ ok: false, code: "vibe64_session_repository_review_changed", error: "The destination changed." });
   await f.finishTurn(running);
@@ -404,7 +425,7 @@ test("a Save only a person can settle stops for them without asking the AI again
 
 test("work a person saved meanwhile ends the Save fix Done without saving again", () => withFixture(async (f) => {
   const running = f.boot();
-  const { task } = await f.start(running.aiTasks, OWNER, "save");
+  const { task } = await f.press(running.aiTasks, OWNER, "save");
   await f.quiet(running.aiTasks);
   await f.store.writeBackgroundTaskEvent(SESSION, "save-work", { patch: { status: "ready", code: "", error: "" } });
   f.server.inspect = async () => ({ ok: true, unsaved: false, destination: { mode: "github", branch: "main" } });
@@ -1236,7 +1257,7 @@ test("crash right after the retry went out: it is not sent again", () => withFix
 
 test("Cancel answers at once during a check that cannot be stopped, and the check's failure ends it Not done", () => withFixture(async (f) => {
   const running = f.boot();
-  const { task } = await f.start(running.aiTasks, OWNER, "save");
+  const { task } = await f.press(running.aiTasks, OWNER, "save");
   await f.quiet(running.aiTasks);
   let release;
   f.server.save = () => new Promise((resolve) => { release = resolve; });

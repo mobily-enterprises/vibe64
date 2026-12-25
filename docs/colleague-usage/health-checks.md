@@ -66,7 +66,9 @@ message there with the Claude Code install command. It says nothing when one AI
 tool is installed.
 
 Health only reads, with one exception: **AI commands** writes its own small helper
-beside the sessions' helpers (in `codex-git-command/health-check/`) and starts it. It
+beside the sessions' helpers (in a new folder of its own, `codex-git-command/health-check-…/`),
+starts it and removes the folder again. It never runs or changes a file it did not just
+create there. It
 never installs software, signs in or repairs anything, and a pass is not proof that
 a particular project builds.
 

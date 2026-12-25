@@ -21,6 +21,7 @@ import {
 import { crashError, markerProcessAlive, recordUntracedStops, startCrashWatch } from "@local/vibe64-core/server/crashWatch";
 import { crashBugReport, crashMessage, crashTurnsText } from "@local/vibe64-core/shared/crashText";
 import { createCrashService } from "../../packages/studio-health/src/server/crashes.js";
+import { configureEditor } from "./editorOwnerContext.js";
 import { eventually } from "./eventually.js";
 
 // The crash records (crashRecords.js) and how a server's process records its own end (crashWatch.js): what a record
@@ -54,7 +55,7 @@ function fatalRecord(at, overrides = {}) {
 }
 
 const minute = (n) => new Date(Date.UTC(2026, 10, 24, 4, n, 5)).toISOString();
-const crashes = (root) => path.join(root, "crashes");
+const crashes = (root) => path.join(root, "editor-private", "crashes");
 
 test("a record is written whole, private, and read back newest first with the count nobody acknowledged", async (t) => {
   const root = await systemRoot(t);
@@ -146,7 +147,15 @@ test("the owner's banner has the error; a member's has only when and the AI work
   await assert.rejects(service.acknowledge({ vibe64User: member, through: record.id }), { statusCode: 403, code: "vibe64_owner_required" });
   assert.equal((await service.summary({ vibe64User: member })).unacknowledged, 1, "a member's refused acknowledgement changes nothing");
 
-  // The person at their own computer has no signed-in user: they own it, and their account name is recorded.
+  // On a host with people, a caller with no signed-in person is nobody: refused, as a member is.
+  configureEditor(root, { standalone: false });
+  await assert.rejects(service.list({}), { statusCode: 403, code: "vibe64_owner_required" });
+  await assert.rejects(service.acknowledge({ through: record.id }), { statusCode: 403, code: "vibe64_owner_required" });
+  assert.equal((await service.summary({})).canAcknowledge, false);
+  assert.equal((await service.summary({})).latest.error, undefined, "nobody's banner has no error");
+
+  // The person at their own standalone editor has no signed-in user: they own it, and their account name is recorded.
+  configureEditor(root, { standalone: true });
   assert.equal((await service.list({})).records.length, 1);
   assert.deepEqual(await service.acknowledge({ through: record.id }), { ok: true, acknowledged: 1 });
   const [acknowledged] = (await readVibe64CrashRecords({ systemRoot: root })).records;

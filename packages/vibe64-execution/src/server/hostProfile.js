@@ -112,6 +112,17 @@ function vibe64Host() {
   return globalThis[HOST_PROFILE_KEY] || LOCAL_HOST_PROFILE;
 }
 
+/**
+ * A host that provisions its own machines declares a privileged helper in its
+ * host profile. Such a host is managed: it never borrows the launching shell's
+ * PATH, and every real-user command goes through the helper.
+ * It lives here, beside the profile, so a module that must load no package (the checkpoint
+ * child) can ask it.
+ */
+function hostIsManaged() {
+  return Boolean(vibe64Host().execHelperPath);
+}
+
 function vibe64SharedModes() {
   return vibe64Host().sharedGroupAccess
     ? { inheritingDirectory: 0o2770, directory: 0o770, file: 0o660 }
@@ -124,6 +135,7 @@ function vibe64ProcessUmask() {
 
 export {
   configureVibe64Host,
+  hostIsManaged,
   vibe64Host,
   vibe64ProcessUmask,
   vibe64SharedModes

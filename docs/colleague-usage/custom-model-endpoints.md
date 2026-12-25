@@ -21,7 +21,10 @@ same server. Once connected, it shows with your other connections. Enter:
   `http://127.0.0.1:11434/v1` for Ollama. Claude Code needs the Anthropic
   Messages API at an address without `/v1`, such as `http://127.0.0.1:11434`.
   The address must be reachable from the computer Vibe64 runs on; when Vibe64
-  runs on a server, `127.0.0.1` is that server.
+  runs on a server, `127.0.0.1` is that server. An address on this computer or
+  its own network works; a link-local address (`169.254.x.x` or `fe80::`, or a
+  name that resolves to one), where cloud servers answer their metadata, is
+  refused.
 - **Model name**: exactly as the server names it, such as `qwen3.5:4b`. The
   model must support tool calling.
 - **Context length (tokens)**: 65,536 to start with, and at least 32,768. The
@@ -40,6 +43,10 @@ OpenCode) and waits up to 2 minutes, because the first request loads the model:
 **Checking your model server. Loading the model can take up to 2 minutes.** A
 refusal says what to fix:
 
+- **… is a link-local address, where clouds answer their metadata, which this
+  editor does not connect to. Enter your model server's own address.** (or
+  **… resolves to …, a link-local address, …** for a name): nothing is sent to
+  it. Enter the address your model server listens on.
 - **Nothing answers at …. Start your model server, then choose Check again.**
 - A wrong path says which base URL form the tool needs; Claude Code's has no
   `/v1`.
@@ -59,7 +66,9 @@ Codex reads the model's settings only when its Codex process next starts; a new
 session always has them. When the server stops, a Codex answer ends with **Your
 model server at … isn't answering. Start it, then send your message again.**;
 Claude Code and OpenCode show their own connection error. **Dashboard → Health**
-shows whether each saved endpoint answers (see [Health](health-checks.md)).
+shows whether each saved endpoint answers (see [Health](health-checks.md)); one
+saved earlier at a link-local address shows as not answering, and Health sends
+it nothing: change its address with **Check and save**.
 Small local models are slower and less careful than cloud AI.
 
 Connecting cloud AI accounts is explained in [AI accounts](ai-accounts.md).

@@ -152,6 +152,21 @@ test("a release is created on the pushed tag with every file, read back through 
   await assertOnlyStandIn(standIn);
 });
 
+// The proof's url becomes the card's "Open release" link: a release page the API names that is not an http or https
+// address (a hostile or compromised GitHub Enterprise API) is never kept.
+test("a release page the API names as other than an http or https address is not kept in the proof", async (t) => {
+  const { standIn, target, publish } = await setup(t);
+  const artifacts = await builtArtifacts(t);
+  const hostile = ["javascript:fetch('/api/vibe64/sessions')", "data:text/html,<script>alert(1)</script>", "https://user:secret@github.example/x"];
+  for (const [index, htmlUrl] of hostile.entries()) {
+    const repository = `ada/hostile-${index}`;
+    standIn.repository(repository, { tags: ["v0.1.0"] }).htmlUrl = htmlUrl;
+    const published = await publish(target({ repository }), artifacts);
+    assert.equal(published.status, "proven", htmlUrl);
+    assert.equal(published.proof.url, null, htmlUrl);
+  }
+});
+
 test("an interrupted release is resumed: found on a later page, its older asset hashed from its bytes, only the missing file attached", async (t) => {
   const { standIn, target, publish } = await setup(t);
   standIn.repository(REPOSITORY, { tags: ["v0.1.0"] });

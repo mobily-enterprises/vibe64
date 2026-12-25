@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fsPromises, { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
@@ -16,10 +17,12 @@ import { createSessionsService } from "./vibe64SessionsTestHelpers.js";
 import {
   createStudioProjectContext
 } from "../../packages/vibe64-core/src/server/studioProjectContext.js";
+import { configureEditor } from "./editorOwnerContext.js";
 import {
   runWithProjectRequestContext
 } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
 import {
+  managedSessionSourcePath,
   SESSION_SOURCE_PATH_AUTHORITY_MANAGED
 } from "../../packages/vibe64-core/src/server/sessionSourcePath.js";
 import {
@@ -39,6 +42,10 @@ import {
 const execFileAsync = promisify(execFile);
 // The machine's own Git configuration (signing, hooks, template folders) takes no part in these tests.
 const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+// Only named, never created: configuring the editor touches no disk. The process is the standalone editor, whose
+// caller with no signed-in person is its one person (actsAsWorkspaceOwner), unless a test says it is a host with people.
+const EDITOR_ROOTS = path.join(os.tmpdir(), "vibe64-project-service-editor");
+configureEditor(EDITOR_ROOTS, { standalone: true });
 
 function project(targetRoot, options = {}) {
   return createService({ ...projectServiceCollaborators(), logger: console,
@@ -94,6 +101,11 @@ function collaborationHarness() {
       return { status: "updated" };
     }
   };
+}
+
+/** Where Vibe64 makes a session's source for the project `service` has selected: below its folder of sessions' sources. */
+async function managedSourceOf(service, sessionId) {
+  return managedSessionSourcePath((await service.createRuntime()).projectSessionSourceRoot, sessionId);
 }
 
 /** Where a project's Development Env values are kept: below its own folder in the editor's private state. */
@@ -405,14 +417,7 @@ test("catalogue engineering settings follow the selected session source and save
     assert.deepEqual(inspections, []);
 
     const sessionId = "engineering-session";
-    const sessionSource = path.join(
-      temporaryRoot,
-      "managed-source",
-      "sessions",
-      "active",
-      sessionId,
-      "source"
-    );
+    const sessionSource = await managedSourceOf(service, sessionId);
     await mkdir(sessionSource, { recursive: true });
     const store = await service.createSessionStore();
     await store.createSession({
@@ -551,10 +556,11 @@ test("managed development database scope is project state: a shared database swi
     });
     await service.createProject({ name: "Shared catalogue" });
 
-    const initial = await service.readSettings({});
+    const initial = await service.readSettings({ vibe64User: { role: "owner" } });
     assert.deepEqual(initial.developmentDatabase, {
       allowSharedDatabaseSessions: false,
       canChange: true,
+      canEdit: true,
       managed: true,
       openSessionCount: 0,
       options: {
@@ -584,9 +590,10 @@ test("managed development database scope is project state: a shared database swi
       runtimeKind: "genesis",
       sessionId: "ghost-session"
     });
-    assert.deepEqual((await service.readSettings({})).developmentDatabase, {
+    assert.deepEqual((await service.readSettings({ vibe64User: { role: "owner" } })).developmentDatabase, {
       allowSharedDatabaseSessions: false,
       canChange: true,
+      canEdit: true,
       managed: true,
       openSessionCount: 0,
       options: {
@@ -596,7 +603,7 @@ test("managed development database scope is project state: a shared database swi
       scope: "project"
     });
 
-    const sessionSource = path.join(temporaryRoot, "managed-source", "sessions", "active", "open-session", "source");
+    const sessionSource = await managedSourceOf(service, "open-session");
     await mkdir(sessionSource, { recursive: true });
     await store.createSession({
       metadata: {
@@ -615,14 +622,7 @@ test("managed development database scope is project state: a shared database swi
     assert.equal(oneOpen.options.session.available, true);
     assert.equal(oneOpen.disabledReason, undefined);
 
-    const secondSessionSource = path.join(
-      temporaryRoot,
-      "managed-source",
-      "sessions",
-      "active",
-      "second-open-session",
-      "source"
-    );
+    const secondSessionSource = await managedSourceOf(service, "second-open-session");
     await mkdir(secondSessionSource, { recursive: true });
     await store.createSession({
       metadata: {
@@ -674,9 +674,10 @@ test("managed development database scope is project state: a shared database swi
     await store.publishSessionArchive("open-session");
     await store.writeStatus("second-open-session", "archived");
     await store.publishSessionArchive("second-open-session");
-    assert.deepEqual((await service.readSettings({})).developmentDatabase, {
+    assert.deepEqual((await service.readSettings({ vibe64User: { role: "owner" } })).developmentDatabase, {
       allowSharedDatabaseSessions: false,
       canChange: true,
+      canEdit: true,
       managed: true,
       openSessionCount: 0,
       options: {
@@ -908,6 +909,7 @@ test("project settings keep Genesis collaboration and Vibe64 prompt hints separa
     assert.equal(memberRead.collaboration.canEdit, false);
     assert.equal(memberRead.collaboration.requirements, "Keep it practical.");
     assert.deepEqual(memberRead.promptHints, { canEdit: false, enabled: false });
+    assert.equal(memberRead.developmentDatabase.canEdit, false, "a member reads the database choice but may not change it");
   });
 });
 
@@ -1013,7 +1015,7 @@ test("project settings still load when Genesis cannot read the session's collabo
       logger: { ...console, warn: (event) => warnings.push(event) }
     });
     await service.createProject({ name: "Genesis cannot read collaboration" });
-    const source = path.join(temporaryRoot, "managed-source", "sessions", "active", "broken-genesis", "source");
+    const source = await managedSourceOf(service, "broken-genesis");
     await mkdir(source, { recursive: true });
     await (await service.createSessionStore()).createSession({
       metadata: {
@@ -1053,22 +1055,8 @@ test("catalogue collaboration follows the selected session source while prompt h
     const service = createService({ ...projectServiceCollaborators(), logger: console, env: {}, projectContext, ...collaboration });
     await service.createProject({ name: "Source-owned collaboration" });
     const store = await service.createSessionStore();
-    const firstSource = path.join(
-      temporaryRoot,
-      "managed-source",
-      "sessions",
-      "active",
-      "first-session",
-      "source"
-    );
-    const secondSource = path.join(
-      temporaryRoot,
-      "managed-source",
-      "sessions",
-      "active",
-      "second-session",
-      "source"
-    );
+    const firstSource = await managedSourceOf(service, "first-session");
+    const secondSource = await managedSourceOf(service, "second-session");
     await Promise.all([
       mkdir(firstSource, { recursive: true }),
       mkdir(secondSource, { recursive: true })
@@ -1426,16 +1414,10 @@ test("the project service exposes the selected session source without leaking it
     );
     await store.writeMetadataValue("selected-session", "source_kind", "session_clone");
     await store.writeMetadataValue("selected-session", "source_path_authority", "managed_session_source");
-    await store.writeMetadataValue(
-      "selected-session",
-      "source_path",
-      path.join(targetRoot, "sessions", "active", "selected-session", "source")
-    );
+    const sourceRoot = await managedSourceOf(service, "selected-session");
+    await store.writeMetadataValue("selected-session", "source_path", sourceRoot);
 
-    assert.deepEqual(await service.readSelectedSessionSource(), {
-      sessionId: "selected-session",
-      sourceRoot: path.join(targetRoot, "sessions", "active", "selected-session", "source")
-    });
+    assert.deepEqual(await service.readSelectedSessionSource(), { sessionId: "selected-session", sourceRoot });
   });
 });
 
@@ -1470,7 +1452,8 @@ test("Env is user-owned and reaches Genesis sessions without an adapter", async 
     assert.equal(saved.env.records.find((record) => record.key === "BOOKS_API_KEY").value, "********");
     assert.deepEqual(await service.revealEnvSecret({
       environment: "dev",
-      key: "BOOKS_API_KEY"
+      key: "BOOKS_API_KEY",
+      vibe64User: { role: "owner" }
     }), {
       key: "BOOKS_API_KEY",
       ok: true,
@@ -1481,9 +1464,17 @@ test("Env is user-owned and reaches Genesis sessions without an adapter", async 
     assert.equal(memberReveal.ok, false);
     assert.equal(memberReveal.code, "vibe64_owner_required");
     assert.equal(JSON.stringify(memberReveal).includes("secret-value"), false);
+    // On a host with people, a caller with no signed-in person is nobody: refused as a member is.
+    configureEditor(EDITOR_ROOTS, { standalone: false });
+    const nobodyReveal = await service.revealEnvSecret({ environment: "dev", key: "BOOKS_API_KEY" }).finally(() => {
+      configureEditor(EDITOR_ROOTS, { standalone: true });
+    });
+    assert.equal(nobodyReveal.code, "vibe64_owner_required");
+    assert.equal(JSON.stringify(nobodyReveal).includes("secret-value"), false);
     const publicValueReveal = await service.revealEnvSecret({
       environment: "dev",
-      key: "BOOKS_ORIGIN"
+      key: "BOOKS_ORIGIN",
+      vibe64User: { role: "owner" }
     });
     assert.equal(publicValueReveal.code, "vibe64_env_variable_not_secret");
     assert.equal(publicValueReveal.ok, false);
@@ -1502,7 +1493,8 @@ test("Env is user-owned and reaches Genesis sessions without an adapter", async 
     await mkdir(path.join(projectRuntimeRoot, "env"), { recursive: true });
     await writeFile(path.join(projectRuntimeRoot, "env", "user-values.json"), JSON.stringify({ version: 1,
       environments: { dev: { BOOKS_API_KEY: { secret: true, value: "planted-by-a-session" } } } }));
-    assert.equal((await service.revealEnvSecret({ environment: "dev", key: "BOOKS_API_KEY" })).value, "secret-value");
+    assert.equal((await service.revealEnvSecret({ environment: "dev", key: "BOOKS_API_KEY", vibe64User: { role: "owner" } })).value,
+      "secret-value");
     assert.deepEqual(await service.projectExecutionEnvironment({
       scope: "dev"
     }), {
@@ -2346,7 +2338,8 @@ test("a host maps semantic database values onto exact Laravel-style Stack bindin
     assert.equal(JSON.stringify(sessionRead).includes("managed-secret"), false);
     assert.deepEqual(await service.revealEnvSecret({
       key: "DB_PASSWORD",
-      sessionId
+      sessionId,
+      vibe64User: { role: "owner" }
     }), {
       key: "DB_PASSWORD",
       ok: true,
@@ -2557,14 +2550,7 @@ test("managed app identities use the exact selected session source", async () =>
   await withTemporaryRoot(async (targetRoot) => {
     const service = project(targetRoot);
     const store = await service.createSessionStore();
-    const sessionSource = path.join(
-      path.dirname(targetRoot),
-      "managed-source",
-      "sessions",
-      "active",
-      "identity-session",
-      "source"
-    );
+    const sessionSource = await managedSourceOf(service, "identity-session");
     await mkdir(sessionSource, {
       recursive: true
     });

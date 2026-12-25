@@ -323,12 +323,14 @@ function createSessionCommandServers({
   }
 
   // On a managed host every session can read every session's tokens, so a route also needs its caller to be the
-  // editor or a process in one of the entry's session's units (sessionPeer.js); health reveals nothing and is the
+  // editor or a process in one of the entry's session's units, of the entry's project (sessionPeer.js); health reveals nothing and is the
   // editor's own check, so it needs only the token.
   async function admitCaller(entry, socket) {
     let caller;
     try {
-      caller = await admitSessionControlCaller(socket, entry.sessionId, { ...callerOptions, env: process.env });
+      caller = await admitSessionControlCaller(socket, entry.sessionId, {
+        ...callerOptions, env: process.env, projectSlug: entry.projectSlug
+      });
     } catch (cause) {
       throw new AppError(503, `Vibe64 could not tell which work sent this ${label} request, so it refused it: ${cause.message}`, {
         code: "vibe64_agent_control_peer_unverified"

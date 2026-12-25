@@ -85,6 +85,11 @@ root**. A file's **⋮** menu in Repo also has **Ask the AI assistant about this
 file**: it adds a request about that file below anything already typed in the
 chat box and brings the chat forward (on a phone, the chat shows in place of
 Files); review it and send it as usual.
+Repo opens a Markdown file formatted (switch to **Markdown** for its source).
+The formatted view shows no pictures, since a file can name any web address: a
+picture of one of the project's files shows as a link that opens it (named by
+its description, or by the file's path when it has none), and any other picture
+as its description.
 Repo changes are session changes like any edit; publish them with **Save work**.
 Repo's editor saves as you type. **Undo** (Ctrl+Z, ⌘Z on a Mac, or **Undo** in
 the editor's bar) undoes only your own edits to the open file: opening another

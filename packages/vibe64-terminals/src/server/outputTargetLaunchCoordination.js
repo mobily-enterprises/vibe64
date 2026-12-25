@@ -13,6 +13,7 @@ import {
 } from "./launchPreviewReadiness.js";
 import { resolveLaunchPreviewStatus } from "./launchPreviewStatus.js";
 import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
+import { projectSessionKey } from "@local/vibe64-core/server/projectRequestContext";
 
 // How often a restart waiting for a run's Prepare steps looks whether they ended.
 const PREPARE_POLL_MS = 200;
@@ -48,6 +49,10 @@ function createOutputTargetLaunchCoordination({
   setWorkflowPhase,
   sessionAdmissionFailure
 }) {
+  // Every map below is kept by project and session (projectSessionKey): a session's id is unique only within its
+  // project, so a Stop or close in one project never interrupts, and a start never queues behind, another project's
+  // session of the same id.
+  const sessionKey = (sessionId) => projectSessionKey(String(sessionId || "global"));
   const launchStarts = createKeyedQueue();
   // Each session's Stops and closes, counted, so a start that waited for the workspace preparation outside the
   // launch lock knows whether one came meanwhile.
@@ -221,12 +226,12 @@ function createOutputTargetLaunchCoordination({
   }
 
   function withLaunchStartLock(sessionId, operation) {
-    return launchStarts.run(String(sessionId || "global"), operation);
+    return launchStarts.run(sessionKey(sessionId), operation);
   }
 
   /** Runs a start under the session's launch lock, counted while it is queued for or holds the lock. */
   async function withStartLock(sessionId, operation) {
-    const key = String(sessionId || "global");
+    const key = sessionKey(sessionId);
     startsInLock.set(key, (startsInLock.get(key) || 0) + 1);
     try {
       return await launchStarts.run(key, operation);
@@ -239,7 +244,7 @@ function createOutputTargetLaunchCoordination({
 
   /** Whether a start is queued for or holds the session's launch lock. */
   function launchStartBusy(sessionId) {
-    return startsInLock.has(String(sessionId || "global"));
+    return startsInLock.has(sessionKey(sessionId));
   }
 
   /**
@@ -248,13 +253,13 @@ function createOutputTargetLaunchCoordination({
    * @param {"stopped" | "closed"} reason
    */
   function interruptLaunches(sessionId, reason) {
-    const key = String(sessionId || "global");
+    const key = sessionKey(sessionId);
     interruptions.set(key, { count: (interruptions.get(key)?.count || 0) + 1, reason });
   }
 
   /** How many Stops and closes the session has had, for `launchInterruptedSince`. */
   function launchInterruptions(sessionId) {
-    return interruptions.get(String(sessionId || "global"))?.count || 0;
+    return interruptions.get(sessionKey(sessionId))?.count || 0;
   }
 
   /**
@@ -264,7 +269,7 @@ function createOutputTargetLaunchCoordination({
    * @param {"workspace-preparation" | "prepare-step"} [waitingFor] what the start waited for
    */
   function launchInterruptedSince(sessionId, count, waitingFor = "workspace-preparation") {
-    const latest = interruptions.get(String(sessionId || "global"));
+    const latest = interruptions.get(sessionKey(sessionId));
     if (!latest || latest.count === count) return null;
     const meanwhile = waitingFor === "prepare-step"
       ? "the restart waited for the database step to finish"
@@ -292,7 +297,7 @@ function createOutputTargetLaunchCoordination({
    * @param {number} count `launchInterruptions` when the start began
    */
   async function waitForLaunchPrepare(sessionId, terminalSessionId, limitMs, count) {
-    const key = String(sessionId || "global");
+    const key = sessionKey(sessionId);
     const namespace = outputTargetTerminalNamespace(sessionId);
     const deadline = Date.now() + limitMs;
     prepareWaits.set(key, (prepareWaits.get(key) || 0) + 1);
@@ -316,7 +321,7 @@ function createOutputTargetLaunchCoordination({
 
   /** Whether a restart of the session's Preview waits for its run's Prepare steps to end. */
   function launchWaitsForPrepare(sessionId) {
-    return prepareWaits.has(String(sessionId || "global"));
+    return prepareWaits.has(sessionKey(sessionId));
   }
 
   function launchAdmissionFailure(sessionId = "", session = null) {

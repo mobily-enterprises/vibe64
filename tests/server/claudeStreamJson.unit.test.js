@@ -2950,6 +2950,9 @@ test("main Claude canonical goal acknowledgement leaves Stop available and canno
 for (const busyGoal of [false, true]) test(`main Claude terminal service uses actual owners for an ${busyGoal ? "active" : "idle"} goal`, { timeout: 60_000 }, async t => {
   let removeFixture;
   const f = await fixture({ after(callback) { removeFixture = callback; } });
+  // Its goal facade's preparation carries no person, which only the standalone editor takes for its owner
+  // (actsAsWorkspaceOwner): this test is that editor while it runs.
+  configureStudioProjectContext({ env: process.env, runtimeProfile: { projectCatalogEnabled: false } });
   // The service's Claude credential home is the process's HOME (serviceAssistant.js, appCredentialContext), where its
   // account check runs: on a test machine that is a system location the path guard refuses ("test ran a command inside
   // a system location"), so this test's HOME is its own folder while it runs.
@@ -2960,6 +2963,7 @@ for (const busyGoal of [false, true]) test(`main Claude terminal service uses ac
     try { await service?.close(); }
     finally {
       process.env.HOME = home;
+      configureStudioProjectContext({ env: process.env });
       await removeFixture();
     }
   });

@@ -17,6 +17,10 @@ import {
 } from "../../packages/vibe64-genesis/src/server/index.js";
 import { resolveCommandEnv } from "../../packages/vibe64-execution/src/server/env/resolveCommandEnv.js";
 import {
+  installVibe64SessionViewResolver,
+  vibe64SessionView
+} from "../../packages/vibe64-execution/src/server/managedExecution.js";
+import {
   currentProjectRequestContext,
   runWithProjectRequestContext
 } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
@@ -205,9 +209,22 @@ test("agent shell commands run as session-owned managed executions and drain on 
     const tempRoot = sessionTempPath(sourceRoot);
     assert.equal(path.dirname(tempRoot), editorTemp);
     assert.deepEqual(request.allowedRoots, [sourceRoot, tempRoot]);
-    // It names no view: a workspace is one trust domain, so the command sees what every session sees, other sessions'
-    // folders and its own session's control sockets in the editor's TMPDIR among them.
+    // It names its execution's project and session, and so gets the view the host's resolver answers for them: the
+    // sessions its session's person made, never another person's (Execution's host sessionView.js).
     assert.equal(Object.hasOwn(request, "view"), false);
+    const ownFolder = path.dirname(sourceRoot);
+    const othersFolder = path.join(temporaryRoot, "sessions", "active", "session-2");
+    const releaseResolver = installVibe64SessionViewResolver(async (session) => (
+      session.projectSlug === projectSlug && session.sessionId === sessionId
+        ? { person: "ann", ownerSession: false, sessions: [{ folder: ownFolder }] }
+        : { person: "ben", ownerSession: false, sessions: [{ folder: othersFolder }] }
+    ));
+    try {
+      assert.deepEqual(await vibe64SessionView(request.execution), { ownerSession: false, sessions: [{ folder: ownFolder }] },
+        "its unit sees its own person's sessions alone, not every session of the workspace");
+    } finally {
+      releaseResolver();
+    }
     assert.equal(request.tempDirectory, tempRoot);
     assert.equal((await stat(tempRoot)).mode & 0o777, 0o770 & ~process.umask());
     assert.equal(resolveCommandEnv({ baseEnv: { ...request.baseEnv, TMPDIR: "/tmp" }, request }).TMPDIR, tempRoot);
@@ -358,9 +375,9 @@ test("agent shell commands run as session-owned managed executions and drain on 
     const closed = await service.closeAllForSession(sessionId);
     assert.equal(closed.ok, true);
     assert.deepEqual(stopOwnedCalls, [[
-      { ownerId: sessionId, sessionId },
+      { ownerId: sessionId, projectSlug, sessionId },
       { reason: "session-close" }
-    ]]);
+    ]], "a close stops its own project's services, never another project's session of the same id");
   } finally {
     await rm(temporaryRoot, { force: true, recursive: true });
   }

@@ -4,7 +4,7 @@ import path from "node:path";
 import process from "node:process";
 import { isPlainObject, vibe64Error } from "@local/vibe64-core/server/core";
 import { assertRenewalId } from "./sessionRenewalIds.js";
-import { writeJsonFile, writePrivateTextFile, writeTextFile } from "./sessionFiles.js";
+import { writePrivateTextFile } from "./sessionFiles.js";
 import {
   assertSafeMetadataName,
   assertValidVibe64SessionId,
@@ -21,7 +21,8 @@ import {
   removeStaleSessionCreationStages,
   sessionCreatingRoot,
   sessionRecordExists,
-  toDate
+  toDate,
+  writeSessionFile
 } from "./sessionStoreLayout.js";
 import { enqueueSessionMutation, SESSION_MUTATION_LOCK_WAIT_MS } from "./sessionStoreLocks.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
@@ -146,13 +147,17 @@ function createSessionCreation({
             sessionId: resolvedSessionId,
             updatedAt: createdAt
           };
-          // Every write ends before a failure is thrown, so none lands after the cleanup below.
+          // Every write ends before a failure is thrown, so none lands after the cleanup below. Each file of the stage
+          // is written through its folders held open (sessionStoreLayout.js's writeSessionFile), never through a link
+          // left in a folder's place; the trusted records go to the editor's private state, as its alone.
           const writes = await Promise.allSettled([
-            writeJsonFile(stagedPaths.manifestPath, manifest),
-            writeTextFile(stagedPaths.statusPath, `${normalizedStatus}\n`),
-            ...Object.entries(normalizedMetadata).map(([name, value]) => {
-              return (metadataIsPrivate(stagedPaths, name) ? writePrivateTextFile : writeTextFile)(metadataFilePath(stagedPaths, name), `${value}\n`);
-            })
+            writeSessionFile(stagedSessionRoot, stagedPaths.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`),
+            writeSessionFile(stagedSessionRoot, stagedPaths.statusPath, `${normalizedStatus}\n`),
+            ...Object.entries(normalizedMetadata).map(([name, value]) => (
+              metadataIsPrivate(stagedPaths, name)
+                ? writePrivateTextFile(metadataFilePath(stagedPaths, name), `${value}\n`)
+                : writeSessionFile(stagedSessionRoot, metadataFilePath(stagedPaths, name), `${value}\n`)
+            ))
           ]);
           const failedWrite = writes.find((write) => write.status === "rejected");
           if (failedWrite) throw failedWrite.reason;

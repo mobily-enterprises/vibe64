@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import fs, { copyFile, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import fs, { copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -11,6 +11,7 @@ import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionSt
 import { upgradeSessionConversations, inspectConversationUndoRetirement } from "@local/vibe64-runtime/server/conversationStorageUpgrade";
 import { verifyConversationStorageContract } from "@jskit-ai/assistant-core/testing/conversation-storage";
 import { markHistoricalConversationRewound, upgradeChatTranscripts } from "./vibe64TestHelpers.js";
+import { heldFolderPath } from "./heldFolderPath.js";
 
 const at = "2026-10-02T09:00:00.000Z";
 const exec = promisify(execFile);
@@ -83,10 +84,12 @@ test("failed record publication preserves both history and native binding", asyn
     await tx.writeMetadata({ runtime: { binding: { id: "uncommitted-native" } } });
     await tx.appendMessage(await tx.nextTurnId(), { role: "user", text: "Uncommitted", at });
   });
-  // A chat's first record is published whole: a failed publication leaves no chat.
+  // A chat's first record is published whole: a failed publication leaves no chat. It is renamed into place through
+  // its folder held open (/proc/self/fd/N/transcript.jsonl on Linux), which N names.
   const realRename = fs.rename;
+  const published = await realpath(path.dirname(path.dirname(file))).then(folder => path.join(folder, "conversation-log", "transcript.jsonl"));
   fs.rename = async (from, to) => {
-    if (to === file) throw new Error("publication failed");
+    if (heldFolderPath(to) === published) throw new Error("publication failed");
     return realRename(from, to);
   };
   syncBuiltinESMExports();

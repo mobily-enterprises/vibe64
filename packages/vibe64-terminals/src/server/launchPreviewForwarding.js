@@ -45,6 +45,7 @@ import {
   writePreviewIdentityJson
 } from "./launchPreviewIdentity.js";
 import { enterPreviewWindow, issuePreviewWindowTicket } from "./launchPreviewWindow.js";
+import { applyHostRequestHeaders } from "./previewLaunchHost.js";
 import {
   PREVIEW_WAKING_HEADER,
   PREVIEW_WAKING_STAGE,
@@ -204,6 +205,7 @@ async function proxyPreviewRequest(request, response, {
   editorOrigins = [],
   executePreviewIdentityCommand = null,
   frameLoads,
+  hostHeaders = {},
   locatorSource = "",
   noteActivity = () => {},
   previewAuth = null,
@@ -327,7 +329,8 @@ async function proxyPreviewRequest(request, response, {
     }
     const targetResponse = await requestPreviewTarget(targetUrl, {
       body: request,
-      headers: proxyRequestHeaders(request.headers, targetUrl, {
+      // The host's headers last, after the access check above, over any the browser sent under their names.
+      headers: applyHostRequestHeaders(proxyRequestHeaders(request.headers, targetUrl, {
         clientAddress: request.socket?.remoteAddress || "",
         freshDocument: requestIsBrowserDocumentNavigation(request),
         heldCookies,
@@ -335,7 +338,7 @@ async function proxyPreviewRequest(request, response, {
         proxyOrigin,
         targetHost,
         usageRequestId: recordedRequest?.requestId || ""
-      }),
+      }), hostHeaders),
       method,
       restartWaitMs: targetState.answered && requestCanBeSentAgain(request) ? targetRestartWaitMs : 0,
       signal: browserGone.signal,
@@ -551,6 +554,7 @@ function pipePreviewResponseBody(stream, response) {
 function proxyPreviewUpgrade(request, socket, head, {
   access,
   connectOrigin = "",
+  hostHeaders = {},
   proxyOrigin = "",
   reportWidenedCookieDomain,
   tracker,
@@ -593,12 +597,12 @@ function proxyPreviewUpgrade(request, socket, head, {
   let settled = false;
   const requestFactory = targetUrl.protocol === "https:" ? httpsRequest : httpRequest;
   const upstreamRequest = requestFactory(targetUrl, {
-    headers: proxyUpgradeHeaders(request.headers, targetUrl, {
+    headers: applyHostRequestHeaders(proxyUpgradeHeaders(request.headers, targetUrl, {
       clientAddress: request.socket?.remoteAddress || "",
       heldCookies,
       proxyOrigin,
       targetHost
-    }),
+    }), hostHeaders),
     method: request.method || "GET"
   });
   tracker.trackSocket(socket, "browser-upgrade");

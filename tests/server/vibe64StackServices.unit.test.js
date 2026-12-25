@@ -56,7 +56,8 @@ test("a JSKIT session offers each kind through the catalogue's piece, with the E
       reading.stop();
     }
     assert.equal(answer.ok, true, JSON.stringify(answer));
-    // The session's source is its clone's own root: Genesis reads its Stack there without asking Git where it is.
+    // The session's source is its clone's own root: Genesis reads its Stack there without asking Git where it is, and
+    // its operations, which start no git, start nothing to check one either (genesisProcessStarter.js).
     assert.deepEqual(reading.starts, []);
     assert.deepEqual(answer.choices.map(({ kind }) => kind), [...STACK_SERVICE_KINDS, "service"]);
     assert.equal(answer.managed, false, "a local editor supplies no development values");

@@ -2129,6 +2129,28 @@ test("a summary receipt kept by a failed cleanup does not refuse Start fresh, an
   assert.equal(JSON.parse(await readFile(file, "utf8")).summaryHelper, null);
 });
 
+// The summary Helper's receipt is in the editor's private state, and so is the owner its turn kept (the conversation,
+// AI and profile its close uses): an owner a session writes in the thread's own folder below colleague/, where its
+// engines run, is never read.
+test("a summary Helper's close uses only the owner its turn kept in the private state, never one written in its working folder", async (t) => {
+  const f = await fixture(t, [], { watching: true });
+  f.observations.log = largeLog();
+  f.observations.cleanupFails = true;
+  const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
+  await watchAction(f, "conversation-summary.read", summarizeInput);
+  const { id } = JSON.parse(await readFile(file, "utf8")).summaryHelper.scope;
+  const kept = path.join(f.root, "editor-private", "colleague", "NDI", "conversation-summaries", id, "owner.json");
+  assert.equal(JSON.parse(await readFile(kept, "utf8")).conversationId, "summary-thread");
+  assert.equal((await fs.lstat(kept)).mode & 0o777, 0o600);
+  const planted = path.join(f.root, "colleague", "NDI", "summaries", id, "owner.json");
+  await mkdir(path.dirname(planted), { recursive: true });
+  await writeFile(planted, JSON.stringify({ conversationId: "thread-of-another-session", selection: { engineId: "claude" } }));
+  f.observations.cleanupFails = false;
+  assert.equal((await watchAction(f, "conversation-summary.read", summarizeInput)).mode, "summary");
+  const closes = f.observations.helperCalls.filter((call) => call.cleanup).map((call) => call.cleanup.conversationId);
+  assert.ok(closes.length >= 2 && closes.every((conversationId) => conversationId === "summary-thread"), JSON.stringify(closes));
+});
+
 test("a second summary and a fresh start are refused while a summary runs, and Stop ends the running one", async (t) => {
   const f = await fixture(t, [], { watching: true });
   f.observations.log = largeLog();
@@ -4245,6 +4267,11 @@ for (const ending of ["finishes", "is stopped"]) {
         const stopped = await f.service.stop({}, f.context);
         held = null;
         assert.equal(stopped.status, "interrupted");
+        // Stop returns once Codex's run has settled. Its saved run, named here, tells a Stop that returned early from a
+        // run something set going again later.
+        const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
+        const run = saved.conversationMetadata.runtime.binding.codexAppServerRun;
+        assert.ok(!["starting", "active", "finalizing"].includes(run?.state), `Stop returned with Codex's run unsettled: ${JSON.stringify(run)}`);
       }
       const selected = await selectModel(f, claudeSelection);
       assert.equal(selected.assistantSelection.engineId, "claude");

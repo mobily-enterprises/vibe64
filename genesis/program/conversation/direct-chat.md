@@ -805,7 +805,12 @@ preserves archive artifacts and supplies the idle/exclusive-writer proof.
 Native Claude command construction and JSON handshake now use JSKIT's
 `/server/claude-process`. Public Vibe64 supplies its managed execution facility,
 account/model selection and managed command hooks. Its stdio bridge belongs to
-the execution gateway and only transports bytes inside that owned scope.
+the execution gateway and only transports bytes inside that owned scope. Every
+session's work runs as the same account and can see the bridge's socket, so the
+editor makes a fresh token for each stream, passes it in the bridge's private
+environment (never argv; the bridge removes it before starting the engine) and
+sends it, then a newline, first on its connection; the bridge serves only the
+connection whose token matches and closes every other one.
 JSKIT also owns stopping a retained Claude process or recovering its saved
 execution identity. Vibe64 records the stop result and publishes run/checkpoint
 state only after native cleanup is confirmed; failed cleanup retains the identity
@@ -3054,7 +3059,12 @@ complete, with own-change versions, outside-commit walks and connected-copy
 handling, so plan commands took 80 s and more and sent read files back to be
 read again). The plan holds only the work, the readers' batches, the findings
 and their fixes: no `Files:` lines, no parts and no `Deep run:` line. The ledger
-is the plan folder's `passes/<pass>/` (`passLedger.js`): `pass.json` the run
+is `passes/<pass>/` in the session's trusted records in the editor's private
+state (`plans/` there, a routed conversation's in its folder beside its record;
+`assistantWorkPlan.js` `passLedgerDirectory`), which the session's AI, commands
+and Preview have hidden, so only the editor writes it and a line appended
+beside the plan, where it was until 25 Dec 2026, is never read
+(`20261225-pass-ledgers-private` moved it; `passLedger.js`): `pass.json` the run
 (`{ pass, request, run: "first"|"since", base, since, start }`, written last,
 so a folder with it holds a whole ledger), `ledger.tsv` one line a file
 (`path\tstate\tinfo`, state `unread` or `left-out`, info a reason or a next
@@ -3124,19 +3134,56 @@ with `vibe64-helper pass` (`passLedgerCommands.js`, the session control's
 sweep, 300 to a query, and appends one tick line per file newly read whole,
 with that read's time, agent and transcript, never checking the whole plan; a
 tick is never undone during the pass;
-`status` gives the counts and up to 50 unread files from the ledger alone;
+`status` gives the counts and up to 50 unread files, and up to 50 the AI left
+out that wait for the person, from the ledger alone;
 `add <file>...` appends an unread line for each file of the source not listed
 yet, or listed left out that the person wants read after all, each a regular
 file with something to read reached through no link (the person asks; nothing
 waits for them); `leave-out --reason <why>
 <file>...` appends a left-out line for each listed unread file, its info the
-reason and who gave it (`--person`, else the AI). The pass is the one named,
-or the one started last (`currentPass`).
+reason and who it is recorded as. A change through the command is always the
+AI's: "the AI", or with `--person` "the AI, at the person's word" (an added
+line's info is `added by` the same), since nothing person-authenticated sends
+it, and no command records "the person". Since 24 Dec 2026 (the security
+pass, the owner's decision 34) a left-out line counts as left out only when it
+is settled (`leftOutSettledBy` in `passLedger.js`): its info is a key of
+`LEFT_OUT_RULES`, the rules a pass's start leaves files out by (deleted, link,
+not-a-file, lockfile, genesis, pass, generated, empty, binary), which need no
+one so a pass never stalls overnight on them; or it ends with
+` (the person, on the pass's page)`, which only the person's own action writes
+(below) and no command can, since the command's lines always end with who the
+AI was. Any other left-out line, the AI's leave-out with `--person` or without
+and one stored before (an earlier `--person` wrote "(the person)"), is
+`waiting`: the ledger's counts are `read`, `unread`, `leftOut` (settled) and
+`waiting`, with `unreadPaths` and `waitingPaths`, and a waiting file holds the
+pass open until the person decides it. The ledger's format is unchanged: no
+line is rewritten, and a stored line is read as waiting with its reason. The
+pass is the one named, or the one started last (`currentPass`).
+
+The person decides in the chat's Passes (`passLedgerPerson.js`): the Passes
+read (`readSessionPasses`, `projectPasses.js`) carries `ledger`, the open
+pass's id, counts and up to 200 waiting files with the AI's reasons (null with
+no open pass, or a ledger it can't read), and the Passes menu shows them above
+the passes, with a red dot on its button, each with **Leave out** and **Add**
+(and **Leave out all**/**Add all**). Each sends
+`POST sessions/:sessionId/passes/ledger` `{ pass, decision, files }`, the
+action `vibe64.terminals.pass-files.decide`, a person's act (`PERSON_ACT`, not
+a tool): the action policy runs it only for the person's own request, never
+for Colleague, an orchestrator, an automation or Vibe64's own work. Leave out
+writes `left out (the person, on the pass's page)` for files waiting or unread
+(`leavePassLedgerFilesOut` with `settling`); Add puts a left-out file (or one
+not listed yet) back unread, `added by the person, on the pass's page`
+(`addToPass`). A pass other than the open one is refused
+(`vibe64_pass_files_pass_changed`), as are paths outside the source and more
+than 200 files; a decision that wrote a line refreshes the pass pages
+(`refreshSoon`). The published pass page shows only the running pass's
+`waiting` count and sends the person to Passes: it runs sandboxed with its own
+files and an AI may change it, so it has no button.
 
 No plan command counts, gates or rechecks a pass's reads. A current plan's
 first page carries `pass`, the open pass's counts from its ledger alone
 (`openPassCounts` in `passLedgerDone.js`, `readPlanFirstPage` in
-`assistantWorkPlan.js`: `{ id, read, unread, leftOut }`, or null with no open
+`assistantWorkPlan.js`: `{ id, read, unread, leftOut, waiting }`, or null with no open
 pass; no read coverage is asked, so a read costs one stat a ledger file however
 many helpers read), and `plan write` and `complete` take no gate. Each agent
 plan command logs `vibe64.agent_session_command.plan` with its operation,
@@ -3144,14 +3191,17 @@ duration and outcome, never its text; one over 2 s logs it at warn with its
 `stages` (`planCommandStages.js`: the session, the wait for the plan's lock
 apart from the work under it, the source state, the publish, and `other`),
 which never overlap and add up to its time.
-A pass is done when its ledger has no unread line (`passLedgerDone.js`): the
+A pass is done when its ledger has no unread or waiting line (`passLedgerDone.js`): the
 open pass is the one started last that no completed plan has ended, and its
 plan is the first plan made current (new or reopened) after it started, kept by
 title in `plan.json` and followed through a write that renames it
 (`followPassPlan`; until a plan is made current, whatever plan is current is
 the pass's). Its plan's `complete` is refused as `vibe64_work_plan_pass_unread` while a line is
 unread, naming up to 20 and the count and saying to tick each once read or
-leave one out at the person's word. Archiving the completed plan ends the
+leave one out, which then waits for the person; with none unread, as
+`vibe64_work_plan_pass_waiting` while a line waits for the person, naming up
+to 20 and the count and saying the person decides each in Passes (or the AI
+adds one back to read it). Archiving the completed plan ends the
 ledger (`ended.json`, the archive's identity, so a retry names the same pass)
 and carries its pass as `archivedPlan.pass`; `finishPlanPass` then has Genesis
 record it by id, `passes done <pass> --commit`, through the same record commit
@@ -3181,7 +3231,9 @@ it was, with a warning.
 A pass has no parts, so nothing accepts one as it is (the accept act, its
 question and the answer read for it went on 24 Dec 2026): its files are on its
 ledger, and a file the person wants out is left out there at their word
-(`pass leave-out --person`), which the AI does for them with no question. The
+(`pass leave-out --person`, recorded as "the AI, at the person's word"), which
+the AI does for them with no question, and which then waits for the person's
+own Leave out in Passes (above). The
 pass guidance (`PASS_LEDGER_INSTRUCTIONS` in passLedgerGuidance.js) and the
 Main chat's acts instruction (`PERSON_ACTS_INSTRUCTION` in promptContext.js)
 both tell the AI so; the person's message reaches it as they wrote it. The
@@ -3202,8 +3254,8 @@ rounds, plan count, steps, run log, changes, file lists, requests or ids.
   `{ run, title, empty: true, generatedAt }` for a Master pass with no run
   logged. Each pass is `{ id, title, state, commit, doneAt }`, its state
   `done`, `running` or `not-started`. `running` is null, or the running pass's
-  `{ id, title, number, of, unit, ticked, total, findings, fixes, start,
-  lastTickAt }`.
+  `{ id, title, number, of, unit, ticked, total, waiting, findings, fixes,
+  start, lastTickAt }`.
 - **Sources, one each:** a Master pass's passes, in order and with their
   titles, come from Genesis's run status (`inspect run`,
   `inspectGenesisPassRun`, schema `genesis.pass-run.v1`). A pass is `done` when
@@ -3214,7 +3266,8 @@ rounds, plan count, steps, run log, changes, file lists, requests or ids.
   (`startedPasses`), when this run started its ledger and Genesis has not
   recorded it done; none while a Master pass is finished or stopped. Its
   ledger (`readPassLedger`) gives `ticked` of `total`, left-out lines not
-  counted, and its latest tick's `at`. A run since a commit counts changed
+  counted, `waiting`, how many its AI left out wait for the person (a count:
+  the page lists no file), and its latest tick's `at`. A run since a commit counts changed
   ranges (`ledgerLineRanges`: a ranged line's ranges tick with it, a file new
   since the commit is one, a damaged line one) and says `ranges` while any line
   has some; otherwise `files`. `findings` and `fixes` are the running pass's
@@ -3238,7 +3291,9 @@ rounds, plan count, steps, run log, changes, file lists, requests or ids.
   hours with no file read while files are unread show an error pill in words,
   **No file read for 3 h 12 min**, counted from the pass's start before its
   first tick, on the reader's own clock: the page reads its data again and
-  redraws each minute, so the time moves on without a new send. Colours come
+  redraws each minute, so the time moves on without a new send. While files
+  the AI left out wait for the person, an error pill says how many and that
+  they Leave out or Add each in the session chat's Passes. Colours come
   only from the stylesheet's variables; the tiles, bar and line have fixed
   heights so a refresh moves nothing.
 - **Session metadata:** each run's page is kept in `pass_run_pages` as
@@ -3501,6 +3556,19 @@ groups the reads of the asked files only (at a commit, the blobs of files a
 read reached). It sees only the session's recorded transcripts: reads in other
 sessions or transcripts an engine no longer keeps are not there, and an engine
 without a reader and no hook read recorded is named in `unmeasured`.
+Read coverage runs in the editor, which reaches what a session cannot, while
+every name it judges comes from the session, so each is held to the session's
+source and its listed connected copies (`readCoverage/coveragePlaces.js`, since
+the security pass of 24 Dec 2026): a query's path or glob is refused with
+`vibe64_read_coverage_path_outside` ("… is outside this session's source: name
+files from the source's root, a connected copy's as ../connected/<name>/... .")
+when it is absolute or climbs with `..` (a glob's brace choice included) below
+the source or `../connected/<listed>/`, before anything is looked up; a hook
+event's file or folder, a transcript's read, glob or `cd` counts only when its
+real path is inside one of those places (a transcript may also read its own
+conversation's `tool-results/`), opened with no link followed and never
+waiting on a FIFO; and a file is read only up to 16 MiB (`FILE_MAX_BYTES`), one
+byte past it making it unreadable. A hook event with no source records nothing.
 `sessionReadCoverage.js` binds a session (its native conversation bindings,
 state folder and timeline). Agents ask with `vibe64-helper coverage read
 [--at <commit>] [--since-marker|--since-time|--since-turn] [--json]
@@ -6823,6 +6891,13 @@ these account-setup operations do not create a conversation runner.
 - OpenCode's turn monitor detects a successful provider result with no text,
   queues one tool-free request for the missing final response, and records an
   explicit failure if that bounded recovery also returns no text.
+- OpenCode's session environment plugin gives a shell its session's
+  environment by the conversation OpenCode names (`shell.env`'s `sessionID`, a
+  helper's through its registered parent), and only when the shell's directory
+  belongs to that same registered session; a shell started in another
+  session's directory gets neither session's environment. Without a
+  `sessionID` it keeps the lookup by directory, and a directory outside every
+  registered workdir gets nothing (security pass, 24 Dec 2026).
 - `prepareAgentSessionCommand()` publishes the authenticated session command
   broker. OpenCode's session environment plugin routes commands through that
   boundary before execution, and Codex's `PreToolUse` hook routes Bash commands
@@ -7091,7 +7166,8 @@ The acts only the person does ([personActs.js](../../../packages/vibe64-terminal
 Automatically save is on), publish to Staging, publish the packages, deploy to
 Production. Accepting a deep run's part as it is was one until 24 Dec 2026;
 a pass's file the person wants out is now left out at their word, with no
-question (Pass ledgers above). No assistant tool does any of them. The AI asks with the act's numbered question, word for word (the Main
+question, and settled only by their own Leave out in Passes, a person's act
+with no question either (Pass ledgers above). No assistant tool does any of them. The AI asks with the act's numbered question, word for word (the Main
 chat's instructions list them: `PERSON_ACTS_INSTRUCTION` in the Genesis prompt
 context), and the person's own typed yes does it before the message goes on:
 the Main chat's send (sessionMessages.js `sendMainChatMessage`) passes the

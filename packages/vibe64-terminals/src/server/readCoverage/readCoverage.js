@@ -17,10 +17,15 @@
 // query costs what was written since the last one and the files it asks about, never the session's whole history again
 // (23 Dec 2026: parsing and rewriting a whole 70 MB index at every plan command of a Master pass queued them for
 // minutes). A session's queries share one index, one at a time.
-import { appendFile, glob, lstat, mkdir, readFile, stat } from "node:fs/promises";
+//
+// The names a query takes are the session's: each must name a place in its source or in one of its connected copies
+// (`../connected/<name>/...`), and is refused otherwise before any file is looked at; what a glob or a link reaches
+// outside them is not there (coveragePlaces.js).
+import { appendFile, glob, mkdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { usageError } from "../commandUsageError.js";
+import { CLIMBS, coveragePlaces, savedOutputsFolder } from "./coveragePlaces.js";
 import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
 import { COMMIT_ID } from "@local/vibe64-core/server/savedVersions";
 import { ENGINE_NAMES, scanHookLog } from "./readCoverageHooks.js";
@@ -151,25 +156,26 @@ const nameOf = (sourceRoot, file) => path.relative(sourceRoot, file).split(path.
 
 /**
  * What a query judges against: the working tree, or the files of a commit of the session's source. Each gives the
- * files a glob matches and a file's lines there (null when it has none there), after `load` read many at once.
+ * files a glob matches and a file's lines there (null when it has none there), after `load` read many at once. In the
+ * working tree a file is one inside `places`, itself no link: `readText` answers null for any other (places.text).
  */
-async function queryTarget(sourceRoot, at, git, readSourceFile) {
+async function queryTarget(sourceRoot, at, git, readText, places) {
   if (at === undefined || at === null || at === "") {
     return {
       at: { tree: "working" },
       async matching(pattern) {
         const matches = [];
         for await (const match of glob(pattern, { cwd: sourceRoot })) {
-          if ((await lstat(path.join(sourceRoot, match)).catch(() => null))?.isFile()) matches.push(match.split(path.sep).join("/"));
+          if (await places.isFile(path.join(sourceRoot, match))) matches.push(match.split(path.sep).join("/"));
         }
         return matches;
       },
-      isFile: async (name) => Boolean((await lstat(path.join(sourceRoot, name)).catch(() => null))?.isFile()),
+      isFile: (name) => places.isFile(path.join(sourceRoot, name)),
       // A working tree's files are read as they are asked for.
       load: async () => {},
       async lines(name) {
-        const full = path.join(sourceRoot, name);
-        return (await lstat(full).catch(() => null))?.isFile() ? fileLines(await readSourceFile(full)) : null;
+        const text = await readText(path.join(sourceRoot, name));
+        return text === null ? null : fileLines(text);
       }
     };
   }
@@ -238,14 +244,35 @@ async function commitBlobs(git, sourceRoot, commit, names) {
 }
 
 /**
- * The files a query names: each path as given, each glob's matching files, in order, once each. A name that is a file
- * is that file, a glob's characters in it or not, as `src/pages/[slug].vue` is.
+ * A name a query gives, from the source's root: one inside the source, or inside a connected copy (`prefixes`, as
+ * `../connected/<name>/`), else refused.
+ * @param {string} entry
+ * @param {string[]} prefixes
  */
-async function queryFiles(target, files) {
+function queryName(entry, prefixes) {
+  const name = path.posix.normalize(entry);
+  const prefix = prefixes.find((place) => name.startsWith(place)) ?? "";
+  // Below its place a name never climbs again, not even as a choice of a glob's braces (`{..,src}`).
+  if (path.posix.isAbsolute(name) || CLIMBS.test(name.slice(prefix.length))) {
+    throw coverageError(
+      `${entry} is outside this session's source: name files from the source's root, a connected copy's as ../connected/<name>/... .`,
+      "vibe64_read_coverage_path_outside"
+    );
+  }
+  return name;
+}
+
+/**
+ * The files a query names: each path as given, each glob's matching files, in order, once each. A name that is a file
+ * is that file, a glob's characters in it or not, as `src/pages/[slug].vue` is. Every name is checked before any is
+ * looked at.
+ * @param {string[]} prefixes the connected copies' places from the source's root (queryName)
+ */
+async function queryFiles(target, files, prefixes) {
+  const named = files.map((entry) => [entry, queryName(entry, prefixes)]);
   const names = [];
-  for (const entry of files) {
-    const name = path.posix.normalize(entry);
-    if (/[*?[{]/u.test(entry) && !await target.isFile(name)) for (const match of (await target.matching(entry)).sort()) names.push(match);
+  for (const [entry, name] of named) {
+    if (/[*?[{]/u.test(entry) && !await target.isFile(name)) for (const match of (await target.matching(name)).sort()) names.push(match);
     else names.push(name);
   }
   return [...new Set(names)];
@@ -320,16 +347,24 @@ const countedIn = (index, inWindow) => (read) => Boolean(index.transcripts[read.
  * Read coverage over a session's agents.
  * @param {object} options
  * @param {string} options.sourceRoot the session's source, which names the files
+ * @param {string[]} options.connectedRoots the session's connected copies, named from the source's root
  * @param {() => Promise<{ main: string[], helpers: string[], unmeasured?: string[] }>} options.transcripts the
  *   conversation's own transcripts, its helper agents', and the engines in use Vibe64 cannot measure
  * @param {string} options.stateDirectory where the index is kept
  * @param {(turn: string) => Promise<string | null>} options.resolveTurn a turn's start time, or null when unknown
  * @param {(root: string, args: string[]) => Promise<string>} [options.git] Git in the session's source
- * @param {(file: string) => Promise<string>} [options.readSourceFile] a working-tree file's text
+ * @param {(file: string) => Promise<string | null>} [options.readSourceFile] a working-tree file's text, of a file
+ *   already found inside the session's places (tests count them)
  */
 function createReadCoverage({
-  sourceRoot, transcripts, stateDirectory, resolveTurn, git = sourceGit, readSourceFile = (file) => readFile(file, "utf8")
+  sourceRoot, connectedRoots, transcripts, stateDirectory, resolveTurn, git = sourceGit, readSourceFile
 }) {
+  // Where files are looked at: the source and its connected copies, found once.
+  let placesFound = null;
+  const sessionPlaces = () => placesFound ||= coveragePlaces(sourceRoot, connectedRoots);
+  const prefixes = connectedRoots.map((root) => `${path.relative(sourceRoot, root).split(path.sep).join("/")}/`)
+    .filter((prefix) => prefix.startsWith("../") && !prefix.slice(3).split("/").includes(".."));
+
   /** Reads the transcripts' new lines into the index, and returns it with the listing it read. */
   async function refresh() {
     const listing = await transcripts();
@@ -340,7 +375,9 @@ function createReadCoverage({
       for (const [file, kind] of kinds) {
         const state = index.transcripts[file] ||= { offset: 0, ino: null };
         state.kind = kind;
-        await scanTranscript(file, state, (read) => addRead(index, { transcript: file, ...read }));
+        // A transcript's reads are of the session's files, or of its conversation's saved outputs (readCoverageReads.js).
+        const places = await (await sessionPlaces()).also([savedOutputsFolder(file)]);
+        await scanTranscript(file, state, (read) => addRead(index, { transcript: file, ...read }), places);
       }
       await scanHooks(index);
       if (index.reads.length > INDEX_READS_TRIMMED_AT) {
@@ -437,9 +474,13 @@ function createReadCoverage({
     if (!Array.isArray(files) || !files.length || files.some((file) => typeof file !== "string" || !file.trim())) {
       throw coverageError("Name the files to check: paths or globs from the source's root.", "vibe64_read_coverage_files_required");
     }
-    const target = await queryTarget(sourceRoot, at, git, readSourceFile);
+    const places = await sessionPlaces();
+    // places.text holds a file to the places itself; a test's reader gets only a file places.isFile found there. Checking
+    // first for places.text too looked each file up twice (24 Dec 2026: a helper's tick of 50 files grew by a sixth).
+    const readText = readSourceFile ? async (file) => await places.isFile(file) ? readSourceFile(file) : null : places.text;
+    const target = await queryTarget(sourceRoot, at, git, readText, places);
     const { window, test } = await windowTest(since);
-    const names = await queryFiles(target, files);
+    const names = await queryFiles(target, files, prefixes);
     // The index is held only while its new reads are read in and the asked files' reads are taken from it; the files
     // are read and judged after (23 Dec 2026, after hot patch 8d78ebf: a tick's query read thousands of source files
     // holding it, and every plan view that only needed its new reads waited, past its caller's 15 s).

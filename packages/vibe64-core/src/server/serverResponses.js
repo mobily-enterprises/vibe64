@@ -1,10 +1,18 @@
+/**
+ * A failure as a refusal's answer, in its own words; a failure in the server's own words (failureWordsAreServers) keeps
+ * its code but is answered in the editor's (`fallbackMessage`), its own logged here.
+ * @param {unknown} error
+ * @param {{ fallbackCode?: string, fallbackMessage?: string }} [options]
+ */
 function vibe64ErrorResponse(error, options = {}) {
   const {
     fallbackCode = "vibe64_request_failed",
     fallbackMessage = "Vibe64 request failed."
   } = options;
   const code = String(error?.code || fallbackCode);
-  const message = String(error?.message || error || fallbackMessage);
+  const serverWords = failureWordsAreServers(error);
+  if (serverWords) console.warn(`Vibe64 request failed in the server: ${String(error?.message || error)}`);
+  const message = serverWords ? fallbackMessage : String(error?.message || error || fallbackMessage);
   const details = vibe64ErrorDetails(error, code);
   return {
     code,
@@ -57,6 +65,41 @@ function vibe64ErrorDetails(error, code = "") {
   return Object.keys(details).length > 0 ? details : null;
 }
 
+/**
+ * Whether a failure is the file system's (Node's own error for a read, write or listing the disk refused): its words
+ * name the host path it failed on, which the browser never sees.
+ * @param {unknown} error
+ */
+function isFileSystemFailure(error) {
+  const failure = /** @type {{ code?: unknown, syscall?: unknown, path?: unknown } | null | undefined} */ (error);
+  return typeof failure?.syscall === "string" && typeof failure?.path === "string" &&
+    typeof failure?.code === "string" && /^E[A-Z0-9]+$/u.test(failure.code);
+}
+
+// The errors JavaScript itself throws for a fault in the code (reading a property of undefined, a bad argument): never a
+// refusal, which is an Error with a code, or a plain Error in the person's words.
+const ENGINE_ERRORS = [TypeError, RangeError, ReferenceError, SyntaxError, EvalError, URIError];
+
+/**
+ * Whether a failure's own words are the server's, not a refusal's: a file system failure (they name the host path it
+ * failed on), Node's own (ERR_…, which quote the values and paths it was given) or a fault JavaScript threw with no
+ * code. A failure with a status of its own is a refusal.
+ * @param {unknown} error
+ */
+function failureWordsAreServers(error) {
+  const failure = /** @type {{ statusCode?: unknown, code?: unknown } | null | undefined} */ (error);
+  if (Number.isInteger(failure?.statusCode)) return false;
+  if (isFileSystemFailure(error)) return true;
+  const code = typeof failure?.code === "string" ? failure.code : "";
+  return code.startsWith("ERR_") || (!code && ENGINE_ERRORS.some((kind) => error instanceof kind));
+}
+
+/**
+ * A service operation's answer: its result, or its failure as vibe64ErrorResponse answers it.
+ * @template T
+ * @param {() => T | Promise<T>} operation
+ * @param {{ fallbackCode?: string, fallbackMessage?: string }} [options]
+ */
 async function vibe64Result(operation, options = {}) {
   try {
     return await operation();

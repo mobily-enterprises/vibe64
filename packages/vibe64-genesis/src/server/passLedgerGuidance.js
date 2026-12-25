@@ -1,4 +1,4 @@
-// How a pass's AI works with the ledger Vibe64 keeps beside its plan (vibe64-terminals' passLedger.js): one line a
+// How a pass's AI works with the ledger Vibe64 keeps for each pass (vibe64-terminals' passLedger.js): one line a
 // file, ticked only by reads the editor saw, so the plan holds only the work (the owner's design, 24 Dec 2026). Genesis
 // 1.10.66's DEEP RUN (prompts/pass-deep.txt) still asks for a checklist whose first line is `Deep run:`, parts with
 // `Files:` lines, that line in every helper's brief, a host refusing a part's tick, the person accepting a part as it is
@@ -35,7 +35,8 @@ const BATCH_PROOF = "A readers' batch item has no test: once `vibe64-helper pass
 const FIXES = "Each finding becomes a fix item on the plan with its test. A fix never sends a file back to be read.";
 const PLAN_HOLDS_WORK = "The plan holds only the work (the readers' batches, the findings and their fixes): no `Files:` " +
   "lines, no parts and no `Deep run:` line.";
-const DONE = "The pass is done when `vibe64-helper pass status` shows nothing unread and every fix is proven.";
+const DONE = "The pass is done when `vibe64-helper pass status` shows nothing unread, nothing waiting for the person, " +
+  "and every fix is proven.";
 
 /**
  * What the AI does first: start the ledger and tell the person at once what it lists and leaves out.
@@ -44,13 +45,16 @@ const DONE = "The pass is done when `vibe64-helper pass status` shows nothing un
  */
 const startSentences = (pass, request) => `Before anything else, run \`${startCommand(pass, request)}\`. Tell the ` +
   "person at once, in one short paragraph, what it printed: the files to read, and which it leaves out and why. Never " +
-  "wait for an answer: a file the person names goes on with `vibe64-helper pass add --person <file>`, and one they want " +
-  "out comes off with `vibe64-helper pass leave-out --person --reason '<why>' <file>`. When the pass already has its " +
-  "ledger (a run resumed), `vibe64-helper pass status` says where it stands.";
+  "wait for an answer: what it leaves out by its rules needs no one. A file the person names goes on with " +
+  "`vibe64-helper pass add --person <file>`, and one they want out comes off with " +
+  "`vibe64-helper pass leave-out --person --reason '<why>' <file>`, recorded as yours. A file you leave out, at their " +
+  "word or on your own, still holds the pass open: it waits for the person's own Leave out or Add in the chat's Passes, " +
+  "which only they can do, so tell them which files wait and why, and go on with the rest. When the pass already has " +
+  "its ledger (a run resumed), `vibe64-helper pass status` says where it stands.";
 
 // What the session guidance says, for every pass: a pass prompt Vibe64 composes says it again for its own pass, and a
 // prompt or skill Genesis gives the AI directly still describes the checklist the ledger replaces.
-const PASS_LEDGER_INSTRUCTIONS = "Pass ledgers: Vibe64 keeps a Genesis pass's files in a ledger beside its plan, one " +
+const PASS_LEDGER_INSTRUCTIONS = "Pass ledgers: Vibe64 keeps a Genesis pass's files in its own ledger, one " +
   `line a file (\`vibe64-helper pass --help\`). ${PLAN_HOLDS_WORK} ${startSentences()} ${BATCHES} ${BRIEFS} ${TICKS} ` +
   `${BATCH_PROOF} ${FIXES} ${DONE} This replaces what Genesis's DEEP RUN or a pass's skill says about the checklist's ` +
   "`Deep run:` first line, parts and their `Files:` lines, the run line in every helper's brief, a host refusing a part's tick, " +
@@ -128,7 +132,7 @@ function withPassLedger(prompt, { pass }) {
       return [{
         heading: "The ledger",
         text: bullets([
-          "Vibe64 keeps this run's files in the pass's ledger beside the plan, one line a file, and the plan is the " +
+          "Vibe64 keeps this run's files in the pass's own ledger, one line a file, and the plan is the " +
             `run's checklist. ${PLAN_HOLDS_WORK} Where this pass's skill speaks of those, its items are plain items of ` +
             "the plan. A plan already there for this run that is not finished is continued from its first unticked item " +
             "rather than started again; any other is replaced.",

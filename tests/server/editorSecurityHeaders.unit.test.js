@@ -26,6 +26,9 @@ const COMPOSED = Object.freeze({
   singleTargetRoot: ""
 });
 const SELF_ONLY = /(?:^|;)\s*frame-ancestors 'self'\s*(?:;|$)/u;
+// The editor's own policy: no plugin content, no <base> pointing elsewhere, and only the editor as a frame ancestor.
+// It restricts no scripts yet: the training visual player's blob: module frame must move first.
+const EDITOR_POLICY = "object-src 'none'; base-uri 'self'; frame-ancestors 'self'";
 const SECURITY_HEADERS = Object.freeze([
   "x-content-type-options",
   "referrer-policy",
@@ -126,6 +129,8 @@ async function assertEditorRefusesOtherFrames(app, runtime) {
     const response = await app.inject({ method: "GET", url });
     const { policy, frameOptions } = framingOf(response);
     assert.match(String(policy), SELF_ONLY, `${url} must refuse other sites' frames on ${runtime}`);
+    assert.equal(policy, EDITOR_POLICY, `${url} must refuse plugins and another site's <base> on ${runtime}`);
+    assert.doesNotMatch(String(policy), /(?:^|;)\s*(?:default|script)-src/u, `${url} restricts no scripts yet on ${runtime}`);
     assert.equal(frameOptions, "SAMEORIGIN", `${url} must carry X-Frame-Options on ${runtime}`);
   }
   const page = await app.inject({ method: "GET", url: "/app" });
@@ -169,7 +174,7 @@ test("in production every editor answer refuses other sites' frames, on the runt
     assert.equal(expected[url].headers["strict-transport-security"], "max-age=31536000", url);
     assert.equal(expected[url].headers["content-security-policy-report-only"], undefined, url);
   }
-  assert.equal(expected["/app"].headers["content-security-policy"], "frame-ancestors 'self'");
+  assert.equal(expected["/app"].headers["content-security-policy"], EDITOR_POLICY);
   assert.equal(expected["/app"].headers["referrer-policy"], "strict-origin-when-cross-origin");
   // Asked about on each use, by a hash of the page as sent, the environment JSKIT writes into it included.
   assert.equal(expected["/app"].headers["cache-control"], "no-cache");
@@ -230,6 +235,7 @@ test("Staging refuses other sites' frames too", async (t) => {
     for (const url of ["/app", "/api/health"]) {
       const { policy, frameOptions } = framingOf(await app.inject({ method: "GET", url }));
       assert.match(String(policy), SELF_ONLY);
+      assert.equal(policy, EDITOR_POLICY);
       assert.equal(frameOptions, "SAMEORIGIN");
     }
   } finally {

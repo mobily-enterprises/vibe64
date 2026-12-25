@@ -273,10 +273,16 @@ The default working copy, isolated state and session source live in ignored
 example working-copy path, `--state-dir` selects its runtime directory, and
 `--host`/`--port` select the loopback frontend listener. The backend gets its own
 OS-assigned port. Vite proxies API and realtime traffic to that backend.
-The proxy keeps Origin and protocol local for backend authorization, and passes
-on no X-Forwarded-For, so the backend, which believes a loopback proxy's, has the
-proxy as its client. Its forwarded host retains the configured Studio hostname
-for proxied output routing.
+The proxy passes the browser's own Host and Origin through unchanged, so the
+backend's loopback check sees who is asking and another site's page is no
+owner. Vite answers only loopback names and the workspace's own Studio host,
+refusing a name rebound to the computer. The backend's own port requires this
+start's local access key (`server/lib/localAccess.js`), which only the proxy
+adds. The proxy drops any client-sent forwarded headers and passes on no
+X-Forwarded-For, so the backend, which believes a loopback proxy's, has the
+proxy as its client. It takes X-Forwarded-Proto from the page's Origin, and its
+forwarded host retains the configured Studio hostname for proxied output
+routing.
 Proxied Preview routing and socket placement are retained from the host, with a
 per-example routing namespace. The execution gateway preserves the trusted absolute `XDG_RUNTIME_DIR` for
 children retaining the same OS identity, or the editor's own account in another

@@ -44,6 +44,11 @@ afterwards **Unlock** it for 15 minutes when you add accounts or publish, and
   Colleague only ever see the account's name and address. A second account
   of the same kind needs its own **Name**: one its kind already has is
   refused, so an existing account's token is never overwritten by adding.
+  A registry on this computer or your own network works (a local Verdaccio,
+  say); Vibe64 never connects to the link-local address where a cloud answers
+  its machine's metadata, whether the address names it or a redirect leads
+  there, and it reads at most 64 MB of a registry's answer. A redirect to
+  another host gets the request without the account's token.
 - **Replace token** (the key icon on an account) replaces that account's
   token and keeps its name and address, so targets using it keep working with
   the new token.
@@ -61,7 +66,9 @@ account. **What it needs** marks what this project and your keys already have.
 npm also takes an optional tag such as `next`; empty means `latest`. When the
 dialog asks for an account, **Add account** opens Accounts & keys and, when you
 press Done, comes back to the same target. A card's **⋮** menu switches the
-target to another account of the same kind or removes it. Targets are kept by
+target to another account of the same kind or removes it. A target's registry
+and upload addresses are always its account's: a request that names another
+address, a command or a sign-in user for a target is refused. Targets are kept by
 Vibe64 for this project on this computer, not in the project's files, where no
 session can change them.
 
@@ -115,7 +122,10 @@ While a release runs each of its target cards shows **Publishing 1.4.3…**;
 afterwards a card shows the version people get, **Live · published …** and a
 **Verified** checksum read back from the destination: npm's integrity value,
 or for PyPI and GitHub Releases each file's own sha256 (the value pip and the
-release page show). The Packages page's
+release page show). A card's **View 1.4.3** (and a GitHub Releases card's
+**Open release**) opens the page the destination names for that version only
+when it is an `http` or `https` address; any other address gets no button, and a
+GitHub release page named otherwise is not kept with the release. The Packages page's
 **Checks** line runs the checks on the saved commit at any time and, when they
 fail, shows which check failed with **Show output**.
 

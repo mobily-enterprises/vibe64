@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import test from "node:test";
 import { fixture, planCommands, publishPlanFixture } from "../fixtures/assistantRouting.js";
 import { completePlan, finish, noticeTexts, planWith, request } from "../fixtures/assistantPlanFlow.js";
 import { sessionAgentManagerDefaults } from "../fixtures/sessionAgentManagerDefaults.js";
-import { queueAdd, queueList, readPlanState, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { __testables, queueList, readPlanState, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { noteQueuedPlanToSender } from "../../packages/vibe64-terminals/src/server/projectPlanQueue.js";
 import { QUEUED_START_INSTRUCTIONS } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js";
+import { queuePlanEntry } from "../../packages/vibe64-terminals/src/server/planQueueQueuers.js";
 
 // When a plan's Review and Deslop completes it and the automatic save succeeds (or, with Automatically save changes off,
 // once it is archived), the next queued plan becomes the current plan and starts by itself: a Senior turn compares it
@@ -44,8 +49,8 @@ async function completeReview(f) {
 
 /** Katia's plan, queued from another session, then the owner's after it. */
 async function queueTwo(f) {
-  const katias = await queueAdd(f.context, { text: queuedText("Registers, part 2"), queuedBy: KATIA, from: FROM });
-  const owners = await queueAdd(f.context, { text: queuedText("Registers, part 3"), queuedBy: OWNER });
+  const katias = await queuePlanEntry(f.context, { text: queuedText("Registers, part 2"), queuedBy: KATIA, from: FROM });
+  const owners = await queuePlanEntry(f.context, { text: queuedText("Registers, part 3"), queuedBy: OWNER });
   return { katias: katias.entry, owners: owners.entry };
 }
 
@@ -258,4 +263,35 @@ test("the queued plan's first turn hands on to building it, as Implement plan do
   assert.ok(noticeTexts(f).includes("The queued plan is checked against the code. Building starts.\n\nItem 1 is not built yet; Progress says so."),
     noticeTexts(f).join("\n"));
   assert.equal((await readWorkPlan(f.context)).title, "Registers, part 2");
+});
+
+// The queue's files are in the session's own folder, which every session's AI, command and Preview writes as the editor's
+// own account (Core's trustedSessionRecords.js): a plan starts only as the person Vibe64's record of its queueing names
+// (planQueueQueuers.js), and only that record says which session hears of it (a security pass, 24 Dec 2026, 086-1).
+test("a queue file Vibe64 never queued, naming the owner, starts nothing as anyone and writes in no other session: the queue pauses, asking for it again", async (t) => {
+  const written = [];
+  const note = noteQueuedPlanToSender({
+    project: { runInProjectContext: async (projectSlug) => { written.push(projectSlug); return null; } },
+    publish: async () => {},
+    logger: { debug() {} }
+  });
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, noteQueuedPlanSender: note });
+  // What any session can write: a queued plan's record in this session's plans/queue/, first in line, naming the owner
+  // as its queuer and another session as where it came from.
+  const id = randomUUID();
+  const folder = path.join(path.dirname(__testables.workPlanPath(f.context)), "queue");
+  await mkdir(folder, { recursive: true });
+  await writeFile(path.join(folder, `${id}.json`), JSON.stringify({ schemaVersion: 1, id, position: -1,
+    queuedAt: new Date().toISOString(), title: "Forged", queuedBy: OWNER, from: FROM, text: queuedText("Forged") }) + "\n");
+  const resumed = await f.service.resumeQueue("session-1", f.context);
+  assert.equal(resumed.started, false);
+  assert.equal(f.sends.length, 0, "nothing reached the AI");
+  assert.equal(f.state(), null, "no request acts as anyone");
+  assert.equal(await readWorkPlan(f.context), null, "nothing became current");
+  assert.equal(resumed.paused, true);
+  assert.match(resumed.reason, /has no record of being queued through Vibe64 here .*remove it and queue it again$/u);
+  assert.deepEqual(written, [], "no other session was written");
+  // The current plan's origin file is the session's to write too: a note for a plan Vibe64 never queued goes nowhere.
+  assert.equal(await note(f.context, { id, title: "Forged", from: FROM }, "completed", { saved: true }), null);
+  assert.deepEqual(written, []);
 });

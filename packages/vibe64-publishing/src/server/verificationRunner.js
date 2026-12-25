@@ -83,7 +83,7 @@ function createVerificationRunner({
       const onEvent = (event) => {
         if (event?.code === "VERIFICATION_STARTED") current = String(event.details?.label || "");
       };
-      const outcome = await repository.withCheckout(repositoryRoot, commit, (root) => verify({
+      const outcome = await repository.withProjectCheckout(repositoryRoot, commit, (root) => verify({
         projectRoot: root,
         environment: checkEnvironment(home, baseEnvironment),
         onEvent,

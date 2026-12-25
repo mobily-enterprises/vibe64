@@ -70,7 +70,7 @@ test("a real server's uncaught error and SIGKILL are both recorded, shown, and a
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-crash-server-"));
   t.after(() => rm(root, { force: true, recursive: true }));
   const systemRoot = path.join(root, "state");
-  const running = () => readdir(path.join(systemRoot, "crashes", "running"));
+  const running = () => readdir(path.join(systemRoot, "editor-private", "crashes", "running"));
   const servers = crashTestServers(t, root, await portBelowEphemeralRange());
 
   const first = await servers.start();

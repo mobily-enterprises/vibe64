@@ -164,6 +164,104 @@ test("linux: a FIFO below the root is opened without waiting and is not read as 
   });
 });
 
+// 24 Dec 2026, security pass: readFileBeneath took a file's size, then read it to its end, so a file the session grew
+// in between was read whole, however large. Here the size taken says the file is small, as it was a moment before.
+test("a file grown after its size was taken is refused past maxBytes, read no further than one byte past it", async () => {
+  await withRoot(async ({ root }) => {
+    const maxBytes = 1024;
+    await writeFile(path.join(root, "src", "grown.json"), "x".repeat(64 * maxBytes));
+    await writeFile(path.join(root, "src", "small.json"), "x".repeat(maxBytes));
+    const probe = await fs.promises.open(path.join(root, "src", "grown.json"));
+    const FileHandle = Object.getPrototypeOf(probe);
+    await probe.close();
+    const { stat, read, readFile: readWhole } = FileHandle;
+    let bytesRead = 0;
+    FileHandle.stat = async function smallStat(...args) {
+      return Object.assign(await stat.apply(this, args), { size: 16 });
+    };
+    FileHandle.read = async function countedRead(...args) {
+      const result = await read.apply(this, args);
+      bytesRead += result.bytesRead;
+      return result;
+    };
+    FileHandle.readFile = async function countedReadFile(...args) {
+      const result = await readWhole.apply(this, args);
+      bytesRead += Buffer.byteLength(result);
+      return result;
+    };
+    try {
+      await assert.rejects(readFileBeneath(root, "src/grown.json", { maxBytes }), { code: "EFBIG" });
+      assert.ok(bytesRead <= maxBytes + 1, `read ${bytesRead} bytes`);
+      // A file of exactly the limit still reads whole, as text or as bytes.
+      assert.equal(await readFileBeneath(root, "src/small.json", { maxBytes, encoding: "utf8" }), "x".repeat(maxBytes));
+      assert.equal((await readFileBeneath(root, "src/small.json", { maxBytes })).length, maxBytes);
+    } finally {
+      Object.assign(FileHandle, { stat, read, readFile: readWhole });
+    }
+  });
+});
+
+// Review of the security pass, 24 Dec 2026: the read to at most its limit and one byte allocated the whole limit and
+// one byte for every file, whatever its size (a page's 5 MiB data limit, a Stack's 1 MiB, each zero-filled per read).
+test("a small file read under a large maxBytes takes memory for what it holds, never for the limit", async () => {
+  await withRoot(async ({ root }) => {
+    const maxBytes = 64 * 1024 * 1024;
+    await writeFile(path.join(root, "src", "small.json"), "{}\n");
+    const { alloc, allocUnsafe } = Buffer;
+    let largest = 0;
+    Buffer.alloc = (size, ...rest) => {
+      largest = Math.max(largest, size);
+      return alloc.call(Buffer, size, ...rest);
+    };
+    Buffer.allocUnsafe = (size) => {
+      largest = Math.max(largest, size);
+      return allocUnsafe.call(Buffer, size);
+    };
+    try {
+      assert.equal(await readFileBeneath(root, "src/small.json", { maxBytes, encoding: "utf8" }), "{}\n");
+    } finally {
+      Object.assign(Buffer, { alloc, allocUnsafe });
+    }
+    assert.ok(largest < 1024 * 1024, `allocated ${largest} bytes to read 3`);
+  });
+});
+
+// 24 Dec 2026, security pass: session.json, read through this module since the session's own folder refuses links, was
+// renamed over while it was being read (every revision bump does), and the opened file's /proc link then named it
+// "(deleted)": its real path did not resolve, the read failed ENOENT, and its reader took the session as having no
+// manifest ("Invalid vibe64 session manifest"). The file opened is read, and its place is where it was opened.
+test("linux: a file renamed over after it was opened is read as opened, at the place it was opened", async (t) => {
+  await withRoot(async ({ root }) => {
+    const file = path.join(root, "src", "app.js");
+    const original = fs.promises.open;
+    let replaced = 0;
+    fs.promises.open = async function openThenReplace(at, ...rest) {
+      const handle = await Reflect.apply(original, this, [at, ...rest]);
+      if (path.basename(String(at)) === "app.js") {
+        fs.writeFileSync(path.join(root, "src", "app.js.next"), "replaced");
+        fs.renameSync(path.join(root, "src", "app.js.next"), file);
+        replaced += 1;
+      }
+      return handle;
+    };
+    syncBuiltinESMExports();
+    t.after(() => {
+      fs.promises.open = original;
+      syncBuiltinESMExports();
+    });
+    const options = { platform: "linux", links: "none", area: "the session's folder" };
+    assert.equal(await readFileBeneath(root, "src/app.js", { ...options, encoding: "utf8" }), "inside");
+    const { handle, realPath } = await openFileBeneath(root, "src/app.js", options);
+    try {
+      assert.equal(realPath, file);
+      assert.equal(await handle.readFile("utf8"), "replaced");
+    } finally {
+      await handle.close();
+    }
+    assert.equal(replaced, 2);
+  });
+});
+
 test("linux: the root itself can be held open and listed", async () => {
   await withRoot(async ({ root }) => {
     const names = await withFolderBeneath(root, "", async ({ at, realPath }) => {

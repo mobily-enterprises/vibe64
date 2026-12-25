@@ -190,7 +190,7 @@ function createPublishingService({
     now
   });
   const lanShare = createLanShare({ logger });
-  const repository = createProjectRepository({ readProject: () => project.readCurrentProject() });
+  const repository = createProjectRepository({ readProject: () => project.readCurrentProject(), tempFolder });
   const writer = createSessionReleaseWriter({ project, sourceEditor });
   const projects = new Map();
 
@@ -248,6 +248,31 @@ function createPublishingService({
       return { repository: baseline.remote.githubRepository };
     }
     return {};
+  }
+
+  /**
+   * What a person may choose for a target beyond its account and channel: npm's access and PyPI's instance, each one of
+   * the destination's own values. A target's addresses come from its account (defaultSettings) and its tools from the
+   * destination, never from the request: a registry, API address or command a request named was run, or sent the
+   * account's token, by whoever publishes it.
+   * @param {string} destination
+   * @param {Record<string, unknown>} [settings]
+   */
+  function chosenSettings(destination, settings = {}) {
+    const choices = {
+      npm: { access: ["public", "restricted"] },
+      pypi: { instance: Object.keys(vibe64Destination("pypi").instances || {}) }
+    }[destination] || {};
+    for (const [name, value] of Object.entries(settings)) {
+      if (!Object.hasOwn(choices, name) || !choices[name].includes(value)) {
+        throw publishingError(
+          `Target setting ${name} is not one you can choose: a target's addresses come from its account.`,
+          "vibe64_publishing_target_setting_refused",
+          { params: { name } }
+        );
+      }
+    }
+    return { ...settings };
   }
 
   function requireAccountKind(destination, account, accounts) {
@@ -338,7 +363,8 @@ function createPublishingService({
       }
       const accounts = await broker.accounts();
       requireAccountKind(destination.id, input.account, accounts);
-      const settings = { ...await defaultSettings({ destination: destination.id, account: input.account }), ...(input.settings || {}) };
+      const chosen = chosenSettings(destination.id, input.settings || {});
+      const settings = { ...await defaultSettings({ destination: destination.id, account: input.account }), ...chosen };
       const target = await targets.add({
         destination: destination.id,
         package: entry.id,

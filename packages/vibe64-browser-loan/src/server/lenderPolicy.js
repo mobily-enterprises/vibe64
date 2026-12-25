@@ -12,13 +12,20 @@ const BROWSER_LOAN_LENDER_POLICY_TOKEN = "vibe64.browser-loan.lender-policy";
 const LONGEST_LOAN_MINUTES = Math.floor((2 ** 31 - 1) / 60_000);
 
 /**
+ * The lender admit answers. For a lend, a host that signs people in also gives `whileSignedIn(end)`: it calls `end`
+ * when the sign-in that lent ends (sign-out, a new sign-in in that browser, the person disabled), and answers the
+ * release the loan calls when it ends first.
+ * @typedef {{ username: string, displayName: string, whileSignedIn?: (end: () => void) => () => void }} BrowserLender
+ */
+
+/**
  * The host's rule for who lends. admit answers the lender, or throws an AppError that says why not; the loan, its Stop,
  * its status and the site lists each call it, naming the operation, so a host can ask more of one (a recent sign-in to
  * lend) than of the others.
  * @typedef {object} BrowserLenderPolicy
  * @property {(request: { operation: "lend" | "stop" | "status" | "site-lists", request: object | null,
  *   vibe64User: { username?: string, displayName?: string, role?: string } | null,
- *   context: { colleague?: unknown, channel?: string } }) => Promise<{ username: string, displayName: string }>} admit
+ *   context: { colleague?: unknown, channel?: string } }) => Promise<BrowserLender>} admit
  * @property {ReadonlyArray<number | "until-stopped">} durations the loan lengths offered, in minutes
  */
 

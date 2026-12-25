@@ -10,7 +10,9 @@ import { runSourceCommand } from "@local/vibe64-runtime/server/sourceCommand";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import { FULL_TEST_SUITE_ID, passRunsOnlyWhenNamed } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { vibe64Result } from "./terminalShared.js";
+import { passLedgerDirectory } from "./assistantWorkPlan.js";
 import { readFullTestSuitePass } from "./fullTestSuiteRecord.js";
+import { decidePassFiles as decideLedgerFiles, openPassFiles } from "./passLedgerPerson.js";
 import { listSessionPasses } from "./planPasses.js";
 
 /** @typedef {Awaited<ReturnType<typeof listGenesisPasses>>["passes"][number]} GenesisPass */
@@ -150,14 +152,17 @@ async function countChangedFiles(sourceRoot, commit = "") {
  * runs Genesis offers for each, the files changed since (filesSince), the order several passes run in, why the
  * Genesis serving the project runs none (when it cannot), when the project's full test suite last passed
  * (fullTestSuiteRecord.js) with the commits since, and the one suggestion the rule picks, which may be the full test
- * suite; and the suggestion's Later and Dismiss. Nothing here records a pass: a pass's last completed run moves only when
- * the pass itself runs, never for a plan's Review and Deslop. Each answers as a route does: a refusal is a failure
- * result, not a thrown error.
+ * suite; the session's running pass with the files its AI left out that wait for the person (passLedgerPerson.js); and
+ * the suggestion's Later and Dismiss, and the person's Leave out and Add of a running pass's files. Nothing here records
+ * a pass: a pass's last completed run moves only when the pass itself runs, never for a plan's Review and Deslop. Each
+ * answers as a route does: a refusal is a failure result, not a thrown error.
  * @param {object} dependencies
  * @param {(sessionId: string) => Promise<{ runtime: { stateRoot: string }, session: object }>} dependencies.sessionContext
  * @param {typeof countSessionCommits} [dependencies.countCommits]
  * @param {typeof countChangedFiles} [dependencies.countFiles]
  * @param {typeof listGenesisPasses} [dependencies.listPasses]
+ * @param {(change: { sessionId: string, sourceRoot: string }) => unknown} dependencies.ledgerChanged told after the
+ *   person's decision changed a pass's ledger, never waited on: the session's pass pages follow it (passRunPage.js)
  * @param {() => number} [dependencies.now]
  */
 function createProjectPasses({
@@ -165,8 +170,12 @@ function createProjectPasses({
   countCommits = countSessionCommits,
   countFiles = countChangedFiles,
   listPasses = listGenesisPasses,
+  ledgerChanged,
   now = Date.now
 }) {
+  /** The session's plan context, where its passes' ledgers are. */
+  const planContext = (runtime, session, sessionId) => ({ runtime, session: { ...session, sessionId } });
+
   /** @param {string} sessionId */
   function readSessionPasses(sessionId) {
     return vibe64Result(() => readPasses(sessionId));
@@ -175,10 +184,12 @@ function createProjectPasses({
   async function readPasses(sessionId) {
     const { runtime, session } = await sessionContext(sessionId);
     const sourceRoot = sessionSourcePath(session);
-    const [{ unavailable, passes: genesisPasses, master }, records, suitePass] = await Promise.all([
+    const [{ unavailable, passes: genesisPasses, master }, records, suitePass, ledger] = await Promise.all([
       listSessionPasses(listPasses, session),
       readProjectPassRecords(runtime.stateRoot),
-      readFullTestSuitePass(runtime.stateRoot)
+      readFullTestSuitePass(runtime.stateRoot),
+      // A ledger that can't be read leaves Passes without the running pass, never unlisted.
+      (async () => openPassFiles(passLedgerDirectory(planContext(runtime, session, sessionId))))().catch(() => null)
     ]);
     // A pass's files changed since the commit its last completed run started from: Genesis's since-last run carries
     // it, while it is in HEAD's history. A pass that never completed counts every file in HEAD. One whose record names
@@ -223,7 +234,8 @@ function createProjectPasses({
       passes,
       master: { ...master, passes: master?.passes || [] },
       fullTestSuite,
-      recommendation: recommended ? recommended.id : ""
+      recommendation: recommended ? recommended.id : "",
+      ledger
     };
   }
 
@@ -254,9 +266,26 @@ function createProjectPasses({
     return readPasses(sessionId);
   }
 
+  /**
+   * The person's Leave out or Add of files of the session's running pass, from Passes (a person's act: terminalActions.js),
+   * recorded as theirs; answers the pass's files as Passes shows them.
+   * @param {string} sessionId
+   * @param {{ pass: string, decision: "leave-out" | "add", files: string[] }} input
+   */
+  function decidePassFiles(sessionId, input) {
+    return vibe64Result(async () => {
+      const { runtime, session } = await sessionContext(sessionId);
+      const sourceRoot = sessionSourcePath(session);
+      const decided = await decideLedgerFiles(planContext(runtime, session, sessionId), { ...input, sourceRoot });
+      if (decided.changed.length) void ledgerChanged({ sessionId, sourceRoot });
+      return { ok: true, sessionId, ...decided };
+    });
+  }
+
   return Object.freeze({
     readSessionPasses,
-    changePassRecommendation
+    changePassRecommendation,
+    decidePassFiles
   });
 }
 

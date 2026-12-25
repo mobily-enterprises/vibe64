@@ -263,11 +263,17 @@ X-Forwarded-Host only routes output, such as a Preview's public address.
 Only the editor may frame the editor. Outside development and test (an unset
 or unknown `APP_ENV` included), every answer the server sends, pages, files,
 API answers and errors alike, carries `Content-Security-Policy:
-frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`
+object-src 'none'; base-uri 'self'; frame-ancestors 'self'` and
+`X-Frame-Options: SAMEORIGIN`
 (`packages/vibe64-core/src/server/editorFraming.js`, which `server.js` registers
 before anything else): a host's Previews can be same-site with its editors, and
 a signed-in editor's `SameSite=Lax` cookie reaches a same-site frame, so a
-Preview could otherwise frame the editor and trick clicks. The server's hook is
+Preview could otherwise frame the editor and trick clicks; no page of the
+editor's loads plugin content or takes a `<base>` that sends its relative
+addresses elsewhere. The policy restricts no scripts yet: the training visual
+player imports its diagram's controller as a `blob:` module inside its frame,
+which would inherit an editor's `script-src`, so that frame moves to an origin
+or route of its own first. The server's hook is
 the one writer of these two headers (`config/server.js` sets JSKIT's
 `frameAncestors: false`): a route's own policy gains the directive in its one
 header; a route that names its frame ancestors keeps them and gets no
@@ -719,7 +725,14 @@ for this provider alone, OpenCode each save their own `{ baseUrl, model,
 contextWindow, apiKey }` under `ai-connections/<engine>/custom`. The server
 accepts only an `http(s)` base URL without credentials, query or fragment, a model
 name and a context of at least 32,768 tokens; the key is optional and an empty
-field keeps a saved one. Before saving, JSKIT's `checkCustomEndpoint` sends one
+field keeps a saved one. Before the check, the save resolves the address's name
+and refuses (`vibe64_custom_endpoint_url_refused`) one where clouds answer their
+metadata (169.254.0.0/16, fe80::/10, `fd00:ec2::254`, NAT64's form of the IPv4
+range, and IPv4-mapped forms); loopback and private addresses stay allowed, for
+Ollama on this computer or its network. The check, Ollama's context read and
+Health's probe all go through `createOutboundFetch`'s `notMetadata` policy
+(`vibe64-core/src/server/outboundFetch.js`), which connects only to the address it
+checked and follows no redirect. JSKIT's `checkCustomEndpoint` then sends one
 request on that engine's own API (Responses, Messages or Chat Completions) for up
 to 2 minutes and, when the server is Ollama, refuses a loaded context below the
 entered one; each refusal keeps the check's own fix-it wording. Lists return the
@@ -729,7 +742,8 @@ Vibe64: Codex reaches it through the history adapter's `custom~<base64url>`
 route, Claude Code through its provider environment with a placeholder token,
 and OpenCode through an inline `@ai-sdk/openai-compatible` provider. Studio
 Health adds an optional **Custom endpoint · <engine>** row per saved endpoint
-from one model-list read (`probeCustomEndpoint`); a stopped server warns and
+from one model-list read (`probeCustomEndpoint`), never sent to a saved address
+the save would now refuse (it reads as not answering); a stopped server warns and
 never blocks, even with runtime packs. Saved endpoints Health cannot read (a
 damaged or unreadable file) warn in one optional **Custom endpoints** row, and
 every other row still shows.
@@ -877,8 +891,12 @@ The needed **AI commands** row is the one that writes: every command an AI
 session runs starts through a helper Vibe64 writes for the session below the
 attachment root (`VIBE64_CODEX_ATTACHMENTS_ROOT`; the PreToolUse hook makes
 each command `"$VIBE64_WRAPPER"` and the command), so the row writes its own
-helper there (`codex-git-command/health-check/vibe64-command-check`) and starts
-it as the app, through the same command path as the other rows, as a session's
+helper there and starts
+it as the app (sessions may write in that root, so each check makes a fresh
+0700 folder, `codex-git-command/health-check-XXXXXX/`, creates
+`vibe64-command-check` in it exclusively and never through a link, sets its
+mode on the open file and removes the folder after; it never writes, changes
+or starts a name a session could have chosen), through the same command path as the other rows, as a session's
 shell starts its helper. A failure shows the exit and the shell's last line and,
 when `/proc/self/mountinfo` puts the root on a `noexec` mount, names that mount:
 on a host whose homes are mounted noexec, a root below the daemon's home failed

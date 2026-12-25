@@ -100,7 +100,24 @@ or the standalone editor's loopback browser), approves or declines through brows
 Colleague turn can run. Codes live a minute, access tokens an hour, refresh tokens thirty days. Clients, grants and
 personal access tokens are kept in `editor-private/connected-agents/access.json` (0600 in a 0700 folder), every token
 only as its SHA-256; each person lists and revokes only their own, and a revocation closes the grant's connections
-at once. Each change is written as it is made; a use is written at once, or within the minute for later uses, and the
+at once. A personal access token expires once it goes 90 days unused (`TOKEN_IDLE_MS`): each use moves its end in
+memory at once and is written at most once a day per grant or token, and one made before the rule counts from when the
+rule first ran on this editor, a time written once beside the store (`connected-agents/token-expiry-started.json`,
+`@local/vibe64-core/server/ruleStart`, created only when absent so two first runs agree), so no stored token is
+rewritten and none expires on the day the rule ships; one created with `neverExpires` never expires. An
+expired token is refused like a revoked one and stays listed (`expired`, `expiresAt`) until revoked. A host with
+members gives `watchPeopleRemoved` on `vibe64.colleague.mcp.host` (`mcpHost.js`): for each person no longer a member,
+at start and as the membership changes, `forgetPerson` drops their grants and tokens and closes their connections, so
+adding the same login again restores none. A refresh token presented again after it was spent ends its grant (each grant keeps its last eight spent
+refresh hashes, `spentRefreshHashes`): the answer is `invalid_grant`, the grant's newest tokens stop too, and its
+connections close, so neither a thief nor the client keeps access. The unauthenticated paths count each client
+address (Fastify's `request.ip`, behind the host's trusted proxies) apart: 20 registrations and 60 authorizations in
+ten minutes, 60 token and 60 revoke requests a minute (`OAUTH_RATE_LIMITS` in `mcpOAuth.js`), then 429 with
+`Retry-After` (a plain-text line on authorize, `too_many_requests` JSON elsewhere). Nothing a flood sends pushes out a
+person's sign-in: a full client table (200) drops only a client nobody approved, no request waits for and older than
+ten minutes, and otherwise refuses the registration (`invalid_client_metadata`); one client keeps at most five waiting
+requests, its own oldest going first, and a full request table (200) sends the new authorization back with
+`temporarily_unavailable` instead of ending another. Each change is written as it is made; a use is written at once, or within the minute for later uses, and the
 editor's stop writes the file only when such a use still waits (`close` in `mcpAccessStore.js`), never rewriting it
 unchanged inside the stop's deadline. A host lets `MCP_PUBLIC_PATHS` through its sign-in gate: those paths carry their own authority.
 The standalone editor's local access gate (`server/lib/localAccess.js`) lets the same paths through without its

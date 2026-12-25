@@ -24,14 +24,18 @@ import { parseLongTextReviewBlocks } from "@jskit-ai/assistant-core/shared/conve
 
 const props = defineProps({
   html: { type: String, default: "" },
+  // Whether the body may show images: GitHub's bodies do (their signed attachments); text whose images are never
+  // remote addresses (lessons and teacher notes) passes false, so an <img> in its raw HTML loads nothing.
+  images: { type: Boolean, default: true },
   text: { type: String, default: "" }
 });
+const TEXT_TAGS = ["a", "b", "blockquote", "br", "code", "del", "details", "div", "em",
+  "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li", "ol", "p", "pre", "s",
+  "span", "strong", "sub", "summary", "sup", "table", "tbody", "td", "th", "thead", "tr", "ul"];
 // GitHub's authenticated rendering includes signed URLs for private attachments.
 // Keep the original Markdown for editing and for comments still awaiting GitHub.
 const sanitizedHtml = computed(() => purify.sanitize(props.html, {
-  ALLOWED_TAGS: ["a", "b", "blockquote", "br", "code", "del", "details", "div", "em",
-    "h1", "h2", "h3", "h4", "h5", "h6", "hr", "img", "li", "ol", "p", "pre", "s",
-    "span", "strong", "sub", "summary", "sup", "table", "tbody", "td", "th", "thead", "tr", "ul"],
+  ALLOWED_TAGS: props.images ? [...TEXT_TAGS, "img"] : TEXT_TAGS,
   ALLOWED_ATTR: ["href", "src", "alt", "title", "width", "height", "colspan", "rowspan", "start"],
   ALLOW_DATA_ATTR: false,
   ALLOW_ARIA_ATTR: false

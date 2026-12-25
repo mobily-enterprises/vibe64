@@ -30,7 +30,7 @@ which provides `java` and `gradle`, and in `git`. `prove.sh` drives it through
 **The session's own Gradle user home.** Gradle runs every script in its user home's `init.d` by
 itself. So the session gets its own home, `.development/gradle-home`, and Vibe64 gives every
 command of the session that home as `GRADLE_USER_HOME`: Preview, tests, the AI's commands and
-workspace steps (`packages/vibe64-execution/src/server/env/connectedGradleEnv.js`, used by the
+workspace steps (`packages/vibe64-execution/src/server/env/sessionGradleEnv.js`, used by the
 command environment for any command whose folder is in a tree holding Vibe64's script). A
 command that names its own `GRADLE_USER_HOME` keeps it. Staging and Production build elsewhere,
 with their own Gradle home, so they always build the published module.
@@ -53,16 +53,16 @@ settingsEvaluated {
 
 - The person's own settings still apply: the session home links the default home's
   `gradle.properties` and each of its `init.d` scripts. The default home is what
-  `GRADLE_USER_HOME` (else `~/.gradle`) names for a command outside the session.
-- The shared read-only dependency cache (`GRADLE_RO_DEP_CACHE`): when none is published, or the
-  published one is a day old, apply copies the default home's `caches/modules-2` into a new
-  generation, without its `*.lock` and `gc.properties` files, as Gradle requires. Only a complete
-  generation is published: `current` then names it. It is never written again. A command gets the
-  generation `current` names when it starts and keeps it for its whole run, and a generation goes
-  after a week, so no build is still reading it. Its root is the host's shared cache
-  (`gradle-ro-dep-cache`), else the server login's `~/.cache/vibe64/gradle-ro-dep-cache`. A
-  dependency it holds is never downloaded again by a session; one it lacks goes into the
-  session's own home.
+  `GRADLE_USER_HOME` (else `~/.gradle`) names for a command outside the session. On a managed
+  host (one with a privileged helper) it links nothing: every session of every person writes the
+  default home there, so a script one session put in it would run in another's Gradle.
+- None of the default home's downloaded dependencies: the session's Gradle downloads what it
+  needs into the session's own home. The default home is one every session of every project and
+  person can write, and Gradle's metadata in it says which cached file a module version resolves
+  to with no checksum over it, so a copy of it would carry what one session planted to another's
+  builds. The read-only caches an earlier Vibe64 published from it (`GRADLE_RO_DEP_CACHE`, under
+  the host's shared cache's `gradle-ro-dep-cache`, else `~/.cache/vibe64/gradle-ro-dep-cache`)
+  are no longer given to commands; apply removes each generation a week after it was made.
 - Apply also writes the scripts that the proof and the published check use, beside the home in
   `.development/`. The home and the scripts are kept out of Git in the session's
   `connected gradle packages` exclude block, so nothing Gradle writes in the home reaches a commit.
@@ -93,8 +93,11 @@ the session's commands no longer get that home.
   one. A version catalog reads as unknown.
 - `bump` moves each string notation to the checkout's version only when Gradle resolves that
   module from the build's own repositories.
-  - The check runs a detached configuration through a separate init script in the default
-    Gradle home, whose `init.d` has no connection, never the composite.
+  - The check runs a detached configuration through a separate init script in Save's own Gradle
+    home, `.development/gradle-home/vibe64-save`, named with `--gradle-user-home` (which wins over
+    the `GRADLE_USER_HOME` every session command gets). It links the default home's settings and
+    init scripts, has no connection in its `init.d`, never the composite, and holds only what this
+    session's Saves downloaded, never the default home's caches, which every session can write.
   - It then rewrites every project's `gradle.lockfile` in that home when the build locks: the same
     script registers a `connectedLock` task in every project that resolves its configurations, run
     with `--write-locks` (Gradle's `dependencies` task would lock only the root project). If that
@@ -138,10 +141,10 @@ PROOF_CACHE_DIR=<scratch>/cache/gradle ./prove.sh   # or one you keep between ru
 ```
 
 The proof uses an isolated default `GRADLE_USER_HOME` (no daemon; `mavenLocal()` inside the cache)
-and its own cache folder for the shared cache, and runs the session's Gradle `--offline`. It runs
-the app as a session command does: with only the environment Vibe64 gives it. A module served by a
-localhost Maven repository, downloaded once by the default home, is then read by a session command
-offline from the shared read-only cache, and the session's home has no copy of it.
+and its own cache folder, and runs the session's Gradle `--offline`. It runs the app as a session
+command does: with only the environment Vibe64 gives it. A module served by a localhost Maven
+repository, downloaded once by the default home, is then not found by a session command offline:
+nothing the default home downloaded reaches the session's Gradle.
 
 The Save step publishes a released 1.1.0 to that `mavenLocal()` and shows three things:
 
@@ -157,7 +160,8 @@ The Save step publishes a released 1.1.0 to that `mavenLocal()` and shows three 
 Run `cad-gh-r3` on a test machine (in a container, 2026-11-23) passed in 175 s, with Gradle
 8.14.8, OpenJDK 21.0.13 (both from nixpkgs through `nix build`) and Node v26.5.0. The session's
 commands ran the app with no flag, and read the localhost module offline from the shared
-read-only cache. Its Save lines:
+read-only cache, which Vibe64 no longer fills (the proof now checks the session does not find it;
+that step has not been run with real Gradle yet). Its Save lines:
 
 ```
 [Connected] Library: Staging and Production now use the published com.example:library 1.1.0.

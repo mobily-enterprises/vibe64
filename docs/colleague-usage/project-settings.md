@@ -30,8 +30,9 @@ that source edit. See **Configure connected repositories** for access and recove
 
 Repository settings can also specify whether GitHub Save permits direct
 commits/pushes or requires pull requests. GitHub still enforces your repository
-permissions and branch rules. Only the owner changes that requirement; any
-project member can change the development database, as the owner can.
+permissions and branch rules. Only the owner changes that requirement, and only
+the owner changes the development database, which every session of the project
+uses; a member sees the choice but can't change it.
 Switching to **One database shared by this project** needs every session closed.
 Switching from it to **A separate database for each session** works while
 sessions are open: the settings say **Each open session gets its own database at

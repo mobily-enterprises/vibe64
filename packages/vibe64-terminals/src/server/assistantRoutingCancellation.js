@@ -1,4 +1,6 @@
 import { moveRequest, requestInFlight } from "@local/vibe64-runtime/shared/assistantRequestState";
+import { AppError } from "@jskit-ai/kernel/server/runtime";
+import { actsAsWorkspaceOwner } from "@local/vibe64-core/server/actionContext";
 import { vibe64AgentRunStateIsActive } from "@local/vibe64-runtime/server/sessionStore";
 import { sameVibe64AssistantSelection, vibe64AssistantSelectionFromMetadata } from "@local/vibe64-runtime/shared";
 import { assistantGoalIsActive, assistantWorkflowMessageIds } from "@local/vibe64-runtime/shared/assistantRouting";
@@ -62,6 +64,33 @@ function markStopped(state, stoppedBy) {
 }
 
 /**
+ * Whether `person` sent the saved request: its submittedBy, by id, else by username; a request sent with nobody signed
+ * in (no submittedBy) was sent by a caller with nobody signed in.
+ * @param {{ submittedBy?: object | null }} state
+ * @param {object | null | undefined} person
+ */
+function sentRequest(state, person) {
+  const sender = state.submittedBy;
+  if (!sender) return !person;
+  if (sender.id !== undefined) return sender.id === person?.id;
+  return Boolean(sender.username) && sender.username === person?.username;
+}
+
+/**
+ * Refuses Continue and Check delivery of a request to anyone but the person who sent it or the workspace owner
+ * (actsAsWorkspaceOwner): its next step is delivered as its sender, on their AI and past their main-chat approval, so
+ * another person's press would move it on as them (a security pass, 24 Dec 2026, 079-1). Both of them reach it:
+ * admission's Continue (reviewAction retry, and a retry of the same message) and inspectDelivery's Check delivery.
+ * @param {{ submittedBy?: object | null }} state
+ * @param {object | null | undefined} person who pressed
+ */
+function refuseContinuingForOthers(state, person) {
+  if (sentRequest(state, person) || actsAsWorkspaceOwner(person)) return;
+  throw new AppError(403, "Only the person who sent this request, or the workspace owner, can continue it or check its " +
+    "delivery: it goes on as them. Nothing changed.", { code: "vibe64_assistant_continue_sender_only" });
+}
+
+/**
  * Stop and Cancel: the inspection of an uncertain delivery, stopping a request's routing, cancelling
  * one message without the agent-write lock, and the cleanup that settles afterwards.
  * @param {object} dependencies
@@ -110,9 +139,7 @@ function createAssistantRoutingCancellation({
         // Failed is the original coordinator's persisted pre-dispatch or
         // definite-rejection conclusion. Missing request metadata is not proof.
         if (await context.runtime.store.conversationMessageIdExists(sessionId, messageId)) return null;
-        const actor = state.submittedBy;
-        if (actor ? (actor.id !== undefined ? actor.id !== context.vibe64User?.id
-          : !actor.username || actor.username !== context.vibe64User?.username) : context.vibe64User) return null;
+        if (!sentRequest(state, context.vibe64User)) return null;
         // A message sent without a signed-in actor has none to compare. The original decision
         // still rechecks access below; the configured actor resolver must reject an unavailable actor.
         const selection = vibe64AssistantSelectionFromMetadata(context.session.metadata);
@@ -133,6 +160,7 @@ function createAssistantRoutingCancellation({
       }
       if (!state || activeMessage(state).messageId !== messageId && state.messageId !== messageId ||
           !["sending", "uncertain"].includes(state.delivery)) return null;
+      refuseContinuingForOthers(state, context.vibe64User);
       return delivery.deliver(sessionId, context, state, Boolean(state.followup), true);
     });
   }
@@ -401,5 +429,6 @@ function createAssistantRoutingCancellation({
 export {
   STOPPED_CHECK,
   STOPPED_TURN,
-  createAssistantRoutingCancellation
+  createAssistantRoutingCancellation,
+  refuseContinuingForOthers
 };

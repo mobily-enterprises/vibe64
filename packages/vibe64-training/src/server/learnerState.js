@@ -5,6 +5,7 @@ import path from "node:path";
 import { tryAcquireExclusiveFileLock } from "@jskit-ai/kernel/server/support";
 import { practiceSlug } from "@local/vibe64-core/server/learningSpace";
 import { writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
+import { privateStatePath } from "@local/vibe64-core/server/privateStores";
 
 import { LEARNER_NOTES_MAX_CHARS as MAX_NOTES_CHARS, TRAINING_LESSON_IN_PROGRESS_CODE } from "../shared/learnerContract.js";
 import { canonicalJson } from "./content.js";
@@ -62,6 +63,15 @@ function noLessonWhenUnusable(error) {
   throw error;
 }
 
+// Each learner's records (progress, the active lesson's summary, step results, learning mode, the reader's place, code
+// ledgers, the review Helper's receipt and the teacher's notes, which only the learner and Colleague acting for them may
+// read) are in this store's folder in the editor's private state, which every session, agent and Preview has hidden:
+// <private root>/learners/<learner key>/. Until 24 Dec 2026 they were below the state root, in
+// training/users/<learner key>/, where any session could read another learner's notes or rewrite their results;
+// 20261224-learner-records-private moved each one, and a record left or planted in the old place is never read. Only
+// the review Helper's own folder stays there (review-helpers/), since the Helper's execution must reach it.
+const LEARNERS_FOLDER = "learners";
+
 /**
  * Callers derive actor from fresh authentication and admit a new start against
  * the course lock. This internal store neither authenticates objects nor owns
@@ -71,6 +81,9 @@ function noLessonWhenUnusable(error) {
  * @param {string} [dependencies.contentSystemRoot] where the installed content is read; an offline restore reads
  * staged state against the live installation
  * @param {InstalledTrainingContent} [dependencies.content] an isolated author-preview store's own exact reader
+ * @param {string} [dependencies.privateRoot] this store's folder in the editor's private state, which no session writes
+ * (training/ there unless given): each learner's records are kept there (LEARNERS_FOLDER), and a review Helper keeps
+ * there the execution its turn reported, the only one its cleanup stops
  * @param {RuntimeLogger} dependencies.logger
  * @param {number} [dependencies.preparationBusyWaitMs] how long a preparation waits for another to finish before it
  * refuses (five seconds unless given)
@@ -79,6 +92,7 @@ function createTrainingLearnerState({
   systemRoot,
   contentSystemRoot = systemRoot,
   content,
+  privateRoot = privateStatePath(systemRoot, "training"),
   logger,
   preparationBusyWaitMs
 }) {
@@ -123,12 +137,11 @@ function createTrainingLearnerState({
 
   function userPaths(actor) {
     const learner = learnerIdentity(actor);
-    const trainingRoot = path.join(systemRoot, "training");
-    const usersRoot = path.join(trainingRoot, "users");
-    const userRoot = path.join(usersRoot, learner.key);
+    const learnersRoot = path.join(privateRoot, LEARNERS_FOLDER);
+    const userRoot = path.join(learnersRoot, learner.key);
     return {
       learner,
-      directories: [trainingRoot, usersRoot, userRoot],
+      directories: [privateRoot, learnersRoot, userRoot],
       userRoot,
       progress: path.join(userRoot, "progress.json"),
       active: path.join(userRoot, "active-lesson.json"),
@@ -144,7 +157,8 @@ function createTrainingLearnerState({
       notes: path.join(userRoot, "teacher-notes.json"),
       notesLock: path.join(userRoot, "teacher-notes.lock"),
       reviewHelper: path.join(userRoot, "review-helper.json"),
-      reviewHelpers: path.join(userRoot, "review-helpers"),
+      reviewHelpers: path.join(systemRoot, "training", "users", learner.key, "review-helpers"),
+      reviewExecutions: path.join(privateRoot, "users", learner.key, "review-helpers"),
       reviewLock: path.join(userRoot, "review.lock")
     };
   }
@@ -259,6 +273,7 @@ function createTrainingLearnerState({
     if (!await inspectDirectoryChain(systemRoot)) {
       throw new Error("Prepare the server-owned system root before reserving a lesson.");
     }
+    await mkdir(path.dirname(privateRoot), { recursive: true, mode: 0o700 });
     for (const directory of paths.directories) {
       try {
         await mkdir(directory, { mode: 0o700 });

@@ -34,6 +34,10 @@ function createConversationSummary({
     return createRetainedConversationHelper({
       terminals,
       root: path.join(state.root, "summaries"),
+      // The receipt is in the thread's record, in the editor's private state; the owner and execution each turn
+      // reports, which its close uses, are kept beside it, never in the working folder below colleague/ (root), which
+      // a session can write.
+      executionRoot: path.join(path.dirname(state.file), `${path.basename(state.file, ".json")}-summaries`),
       receipt: {
         read: () => state.record.summaryHelper,
         async write(helper) {

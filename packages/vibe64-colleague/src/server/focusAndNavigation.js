@@ -5,7 +5,7 @@ import {
   trainingGuideCommand,
   trainingGuideRequest
 } from "@local/vibe64-training/shared/learning-vocabulary";
-import { authenticatedVibe64User } from "@local/vibe64-core/server/actionContext";
+import { actsAsWorkspaceOwner, authenticatedVibe64User } from "@local/vibe64-core/server/actionContext";
 import { VIBE64_COLLEAGUE_SESSION_PANES } from "../shared/navigationPanes.js";
 import { failure } from "./colleagueFailure.js";
 import { answerPendingNavigation } from "./colleaguePresentation.js";
@@ -129,8 +129,7 @@ function createColleagueFocusAndNavigation({ threads }) {
       return { ok: false, error: error.message };
     }
     const place = learningVocabulary.place(guided.target);
-    const user = authenticatedVibe64User(context);
-    if (!learningPlaceOpenTo(place, { owner: !user || user.role === "owner" })) {
+    if (!learningPlaceOpenTo(place, { owner: actsAsWorkspaceOwner(authenticatedVibe64User(context)) })) {
       return { ok: false, error: `${place.label} is only for the workspace owner, so it cannot be shown to this person.` };
     }
     const connection = state.connections.get(context.colleague?.clientId);

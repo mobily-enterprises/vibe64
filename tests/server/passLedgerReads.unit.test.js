@@ -61,7 +61,7 @@ async function fixture(t) {
   const helpers = [path.join(subagents, "agent-one.jsonl"), path.join(subagents, "agent-two.jsonl")];
   for (const file of [main, ...helpers]) await writeFile(file, "");
   const coverage = createReadCoverage({
-    sourceRoot: source, transcripts: async () => ({ main: [main], helpers, unmeasured: [] }),
+    sourceRoot: source, connectedRoots: [], transcripts: async () => ({ main: [main], helpers, unmeasured: [] }),
     stateDirectory: path.join(root, "state"), resolveTurn: async () => null
   });
   let calls = 0;

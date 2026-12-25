@@ -16,11 +16,13 @@ import { registerSentryClient } from "@jskit-ai/connectors-catalog/server/sentry
 import { registerAmplitudeClient } from "@jskit-ai/connectors-catalog/server/amplitude";
 import { runtimeConfigKeyIsVibe64Reserved } from "@local/vibe64-core/server/runtimeConfig";
 import { googleCalendarDefinition } from "@jskit-ai/connector-google-calendar/shared";
-import { inspectVibe64IntegrationSetup } from "@local/vibe64-genesis/server";
+import { GENESIS_STACK_PATH, inspectVibe64IntegrationSetup } from "@local/vibe64-genesis/server";
 import { vibe64RuntimePacks } from "@local/vibe64-terminals/server/vibe64OutputTargets";
 import { buildIntegrationSetupRequest, runIntegrationSetupCommand } from "./integrationSetupCommand.js";
+import { actsAsWorkspaceOwner } from "@local/vibe64-core/server/actionContext";
 import { isMissingPathError } from "@local/vibe64-core/server/core";
 import { runVibe64Command } from "@local/vibe64-execution/server";
+import { readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { sourceEditorFilePolicy } from "./filePolicy.js";
 import { isRecord } from "@jskit-ai/kernel/shared/support/normalize";
 import {
@@ -168,6 +170,11 @@ async function inspectApplicationIntegrationSetup(context, input) {
     }
     paymentAccountId = payment.providerAccountId;
   }
+  // Genesis reads the Stack through any link, and the source (a session's, or a release's copy in a folder its sessions
+  // write) can hold one: the setup command is the Stack's own, never one a link out of the source leads to.
+  await readFileBeneath(context.sourceRoot, GENESIS_STACK_PATH, { area: "the project" }).catch((error) => {
+    if (!isMissingPathError(error)) throw error;
+  });
   const setup = await inspectVibe64IntegrationSetup({
     projectRoot: context.sourceRoot,
     rootMode: context.stagingEnvironmentFile ? "directory" : "repository"
@@ -319,8 +326,7 @@ function createIntegrationOperations({
     return runSourceEditorOperation(async () => {
       buildIntegrationSetupRequest(input);
       if ((input.operation.startsWith("payments-") || input.operation.startsWith("ads-")) &&
-          input.vibe64User &&
-          input.vibe64User.role !== "owner") {
+          !actsAsWorkspaceOwner(input.vibe64User)) {
         throw sourceEditorError("Only the workspace owner can manage project payments or advertising.", "vibe64_owner_required", {}, 403, {
           messageCode: "vibe64_integration_commerce_owner_required"
         });
@@ -381,7 +387,7 @@ function createIntegrationOperations({
 
   async function registerOAuthIntegration(input) {
     return runSourceEditorOperation(async () => {
-      if (input.vibe64User && input.vibe64User.role !== "owner") {
+      if (!actsAsWorkspaceOwner(input.vibe64User)) {
         throw sourceEditorError("Only the workspace owner can register a project OAuth client.", "vibe64_owner_required", {}, 403, {
           messageCode: "vibe64_integration_oauth_owner_required"
         });

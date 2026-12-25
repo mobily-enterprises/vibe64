@@ -49,7 +49,8 @@
 // the one rename, so an apply stopped at any point leaves the store whole in one place, which the next apply finishes.
 //
 // The trusted records (trustedSessionRecords.js): 20261203-trusted-records takes in every one an earlier release left
-// below the state root, as it is, by rename (moveTrustedRecords).
+// below the state root, as it is, by rename (moveTrustedRecords); each record that joined them later is taken in by an
+// upgrade of its own, the same way, and nothing else (moveLaterTrustedRecords).
 //
 // The browser loan's site lists (vibe64-browser-loan's browserSiteLists.js): browser-loan/site-lists.json, the lender's
 // allow and block lists, written there from the start, so no upgrade moves them.
@@ -61,7 +62,19 @@ import { chmod, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmd
 import path from "node:path";
 import { EDITOR_PRIVATE_STATE_FOLDER } from "@local/vibe64-execution/server/editorPrivateState";
 import { syncDirectory, writeJsonFileAtomic } from "./atomicFile.js";
-import { entryAt, fileProblem, folderTree, kindProblem, sameTree } from "./privateStoreEntries.js";
+import {
+  entryAt,
+  fileProblem,
+  fingerprint,
+  folderEntries,
+  folderTree,
+  kindProblem,
+  planningContext,
+  plainFolder,
+  sameTree,
+  storeFile,
+  subfolders
+} from "./privateStoreEntries.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 const MOVE_RECORD_FILE = "converted-stores.json";
@@ -159,74 +172,6 @@ async function elsewhereThanPrivate(systemRoot, privateInfo) {
   };
   const privateMount = mountOf(EDITOR_PRIVATE_STATE_FOLDER);
   return (relative, dev) => dev !== privateInfo.dev || mountOf(relative) !== privateMount;
-}
-
-/** An entry's identity and last change, which a reused plan compares. */
-function fingerprint(info) {
-  return `${info.dev}:${info.ino}:${info.mtimeMs}`;
-}
-
-/**
- * What planning a move has found: skipped (links where a folder would be, left where they are and named), refused
- * (paths that stop the move, each with why) and seen (each folder read and file to move, with its fingerprint, and the
- * backups' folder found missing, with null).
- */
-function planningContext(systemRoot) {
-  return { systemRoot, skipped: [], refused: [], seen: [] };
-}
-
-/**
- * The folders and plain files directly in folder, or [] when it is missing. A link or another kind of file is skipped
- * and named (relative to the state root).
- */
-async function folderEntries(ctx, folder) {
-  let entries;
-  try {
-    entries = await readdir(folder, { withFileTypes: true });
-  } catch (error) {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") return [];
-    throw error;
-  }
-  const kept = [];
-  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-    if (entry.isDirectory() || entry.isFile()) kept.push(entry);
-    else ctx.skipped.push(path.relative(ctx.systemRoot, path.join(folder, entry.name)));
-  }
-  return kept;
-}
-
-/** Whether the folder at relative (below the state root) is a plain folder: a link or another kind is skipped. */
-async function plainFolder(ctx, relative) {
-  const file = path.join(ctx.systemRoot, relative);
-  const info = await entryAt(file);
-  if (!info) return false;
-  if (info.isDirectory()) {
-    ctx.seen.push([file, fingerprint(info)]);
-    return true;
-  }
-  ctx.skipped.push(relative);
-  return false;
-}
-
-/** relative, as a file to move, when it is a plain file with one name; anything else there is refused. */
-async function storeFile(ctx, relative) {
-  const file = path.join(ctx.systemRoot, relative);
-  const info = await entryAt(file);
-  if (!info) return [];
-  const problem = fileProblem(info);
-  if (problem) {
-    ctx.refused.push(`${relative}: ${problem}`);
-    return [];
-  }
-  ctx.seen.push([file, fingerprint(info)]);
-  return [{ relative, dev: info.dev, ino: info.ino }];
-}
-
-/** The plain folders directly in the folder at relative. */
-async function subfolders(ctx, relative) {
-  if (!await plainFolder(ctx, relative)) return [];
-  return (await folderEntries(ctx, path.join(ctx.systemRoot, relative)))
-    .filter(entry => entry.isDirectory()).map(entry => path.join(relative, entry.name));
 }
 
 async function aiConnectionFiles(ctx) {
@@ -997,17 +942,14 @@ async function movePublishingStore(systemRoot, { apply = true, report = () => {}
 }
 
 /**
- * The trusted records below the state root the editor takes in, each with its place in its private state: the given
- * session metadata values and each temporary chat's and AI task's record (conversations/<id>/conversation.json, as
- * conversations/<id>.json) of each open or closing session, each project's publishing/ folder and each page's refresh
- * record and refresh/ folder, and ai-connections/routing.json. An item that is, or holds anywhere, an entry that is not
- * a plain file of one name stays where it is, unread: skipped holds it, with why, and the rest moves.
+ * A collector of trusted records to move: take(relative, to) a plain file of one name, takeFolder(relative, to) a folder
+ * whose every entry is one, each with its place in the private state (to). An item that is, or holds anywhere, an entry
+ * that is not a plain file of one name stays where it is, unread: skipped holds it, with why, and the rest moves.
  */
-async function trustedRecordFiles(ctx, names) {
+function recordCollector(ctx) {
   const files = [];
   const folders = [];
   const skipped = [];
-  const wanted = new Set(names);
   const take = async (relative, to) => {
     const info = await entryAt(path.join(ctx.systemRoot, relative));
     if (!info) return;
@@ -1026,6 +968,44 @@ async function trustedRecordFiles(ctx, names) {
     if (walked.problems.length) skipped.push(...walked.problems);
     else folders.push({ relative, to, dev: info.dev, ino: info.ino, tree: walked });
   };
+  return { take, takeFolder, collected: { files, folders, skipped } };
+}
+
+/**
+ * Each open or closing session's folder below the state root, with the place of its trusted records in the private
+ * state (relative paths both).
+ */
+async function sessionRecordPlaces(ctx, project) {
+  const key = path.basename(project);
+  const sessionsFolder = path.join(project, "sessions");
+  if (!await plainFolder(ctx, sessionsFolder)) return [];
+  const places = [];
+  for (const group of ["active", "closing"]) {
+    for (const session of await subfolders(ctx, path.join(sessionsFolder, group))) {
+      places.push({ session, to: path.join(PROJECTS_FOLDER, key, "sessions", path.basename(session)) });
+    }
+  }
+  return places;
+}
+
+/** Takes the session metadata values named in wanted from a session's metadata folder. */
+async function takeSessionValues(ctx, take, { session, to }, wanted) {
+  const metadata = path.join(session, "metadata");
+  if (!wanted.size || !await plainFolder(ctx, metadata)) return;
+  const present = (await readdir(path.join(ctx.systemRoot, metadata))).filter(name => wanted.has(name)).sort();
+  for (const name of present) await take(path.join(metadata, name), path.join(to, name));
+}
+
+/**
+ * The trusted records below the state root the editor takes in, each with its place in its private state: the given
+ * session metadata values and each temporary chat's and AI task's record (conversations/<id>/conversation.json, as
+ * conversations/<id>.json) of each open or closing session, each project's publishing/ folder and each page's refresh
+ * record and refresh/ folder, and ai-connections/routing.json. An item that is, or holds anywhere, an entry that is not
+ * a plain file of one name stays where it is, unread: skipped holds it, with why, and the rest moves.
+ */
+async function trustedRecordFiles(ctx, names) {
+  const { take, takeFolder, collected } = recordCollector(ctx);
+  const wanted = new Set(names);
   // ai-connections/routing.json, which engine and model each role of the owner's and the team's setups takes.
   await take(path.join("ai-connections", "routing.json"), path.join("ai-connections", "routing.json"));
   for (const project of await subfolders(ctx, PROJECTS_FOLDER)) {
@@ -1038,41 +1018,45 @@ async function trustedRecordFiles(ctx, names) {
       await take(path.join(page, "refresh.json"), path.join(to, "refresh.json"));
       await takeFolder(path.join(page, "refresh"), path.join(to, "refresh"));
     }
-    const sessionsFolder = path.join(project, "sessions");
-    if (!await plainFolder(ctx, sessionsFolder)) continue;
-    for (const group of ["active", "closing"]) {
-      for (const session of await subfolders(ctx, path.join(sessionsFolder, group))) {
-        const to = path.join(PROJECTS_FOLDER, key, "sessions", path.basename(session));
-        const metadata = path.join(session, "metadata");
-        if (await plainFolder(ctx, metadata)) {
-          const present = (await readdir(path.join(ctx.systemRoot, metadata))).filter(name => wanted.has(name)).sort();
-          for (const name of present) await take(path.join(metadata, name), path.join(to, name));
-        }
-        for (const conversation of await subfolders(ctx, path.join(session, "conversations"))) {
-          const id = path.basename(conversation);
-          if (/^[a-zA-Z0-9_-]{1,128}$/u.test(id)) {
-            await take(path.join(conversation, "conversation.json"), path.join(to, "conversations", `${id}.json`));
-          }
+    for (const place of await sessionRecordPlaces(ctx, project)) {
+      await takeSessionValues(ctx, take, place, wanted);
+      for (const conversation of await subfolders(ctx, path.join(place.session, "conversations"))) {
+        const id = path.basename(conversation);
+        if (/^[a-zA-Z0-9_-]{1,128}$/u.test(id)) {
+          await take(path.join(conversation, "conversation.json"), path.join(place.to, "conversations", `${id}.json`));
         }
       }
     }
   }
-  return { files, folders, skipped };
+  return collected;
 }
 
 /**
- * Moves what trustedRecordFiles names into the editor's private state, each item by one rename (a check, apply false,
- * moves nothing). Another filesystem or mount, or a taken place, refuses the move, naming each, before anything moves.
- * Each item is checked again right before its rename (a folder walked again), and a file's link count after it; an item
- * that changed is refused, loudly, and left or put back where it was, unread, while the rest moves.
- * @param {string} systemRoot
- * @param {{ names: readonly string[], apply?: boolean, report?: (level: string, message: string) => void }} options
- * @returns {Promise<{ moved: number, refused: string[] }>}
+ * The records one later move takes in (trustedSessionRecords.js's LATER_RECORD_MOVES), each with its place in the
+ * private state: each project's folders named in projectFolders, whole, and each open or closing session's metadata
+ * values named in sessionNames. Nothing else is looked at: what the first move took in is not looked for again.
  */
-async function moveTrustedRecords(systemRoot, { names, apply = true, report = () => {} }) {
-  systemRoot = requireSystemRoot(systemRoot);
-  const ctx = planningContext(systemRoot);
-  const { files, folders, skipped } = await trustedRecordFiles(ctx, names);
+async function laterRecordFiles(ctx, { projectFolders = [], sessionNames = [] }) {
+  const { take, takeFolder, collected } = recordCollector(ctx);
+  const wanted = new Set(sessionNames);
+  for (const project of await subfolders(ctx, PROJECTS_FOLDER)) {
+    const key = path.basename(project);
+    for (const folder of projectFolders) {
+      await takeFolder(path.join(project, folder), path.join(PROJECTS_FOLDER, key, folder));
+    }
+    if (!wanted.size) continue;
+    for (const place of await sessionRecordPlaces(ctx, project)) await takeSessionValues(ctx, take, place, wanted);
+  }
+  return collected;
+}
+
+/**
+ * Moves the collected items into the editor's private state, each by one rename (a check, apply false, moves nothing).
+ * Another filesystem or mount, or a taken place, refuses the move, naming each, before anything moves. Each item is
+ * checked again right before its rename (a folder walked again), and a file's link count after it; an item that changed
+ * is refused, loudly, and left or put back where it was, unread, while the rest moves.
+ */
+async function moveCollectedRecords(systemRoot, ctx, { files, folders, skipped }, { apply, report }) {
   for (const relative of ctx.skipped) {
     report("warning", `${relative} is a link or another kind of file where a project's or a session's folder should be; ` +
       "it is left where it is, never followed. Inspect it: no session should change it.");
@@ -1153,10 +1137,58 @@ async function moveTrustedRecords(systemRoot, { names, apply = true, report = ()
   return { moved, refused };
 }
 
+/**
+ * Moves what trustedRecordFiles names into the editor's private state (moveCollectedRecords).
+ * @param {string} systemRoot
+ * @param {{ names: readonly string[], apply?: boolean, report?: (level: string, message: string) => void }} options
+ * @returns {Promise<{ moved: number, refused: string[] }>}
+ */
+async function moveTrustedRecords(systemRoot, { names, apply = true, report = () => {} }) {
+  systemRoot = requireSystemRoot(systemRoot);
+  const ctx = planningContext(systemRoot);
+  return moveCollectedRecords(systemRoot, ctx, await trustedRecordFiles(ctx, names), { apply, report });
+}
+
+/**
+ * Moves what one later move takes in (laterRecordFiles) into the editor's private state (moveCollectedRecords), with
+ * the same checks and reports as the first move.
+ * @param {string} systemRoot
+ * @param {{ projectFolders?: readonly string[], sessionNames?: readonly string[], apply?: boolean,
+ *   report?: (level: string, message: string) => void }} options
+ * @returns {Promise<{ moved: number, refused: string[] }>}
+ */
+async function moveLaterTrustedRecords(systemRoot, { projectFolders = [], sessionNames = [], apply = true, report = () => {} }) {
+  systemRoot = requireSystemRoot(systemRoot);
+  const ctx = planningContext(systemRoot);
+  return moveCollectedRecords(systemRoot, ctx, await laterRecordFiles(ctx, { projectFolders, sessionNames }), { apply, report });
+}
+
+/**
+ * Moves the records collect names into the editor's private state (moveCollectedRecords), with the same checks and
+ * reports as the trusted records' move: collect gets take(relative, to), a plain file of one name, takeFolder(relative,
+ * to), a folder whose every entry is one, each with its place in the private state (to, relative to it), and
+ * subfolders(relative), the plain folders directly in a folder below the state root (each relative to the state root),
+ * so an upgrade that moves a store which is not a session's or a project's folder names exactly its own records.
+ * @param {string} systemRoot
+ * @param {{ collect: (collector: { take: (relative: string, to: string) => Promise<void>,
+ *   takeFolder: (relative: string, to: string) => Promise<void>, subfolders: (relative: string) => Promise<string[]> })
+ *   => Promise<void>, apply?: boolean, report?: (level: string, message: string) => void }} options
+ * @returns {Promise<{ moved: number, refused: string[] }>}
+ */
+async function moveRecordsIntoPrivateState(systemRoot, { collect, apply = true, report = () => {} }) {
+  systemRoot = requireSystemRoot(systemRoot);
+  const ctx = planningContext(systemRoot);
+  const { take, takeFolder, collected } = recordCollector(ctx);
+  await collect({ take, takeFolder, subfolders: (relative) => subfolders(ctx, relative) });
+  return moveCollectedRecords(systemRoot, ctx, collected, { apply, report });
+}
+
 export {
   ARCHIVES_BUILDING_FOLDER,
   moveArchivedLearnTranscripts,
   moveFormerStores,
+  moveLaterTrustedRecords,
+  moveRecordsIntoPrivateState,
   movePublishingStore,
   moveTrustedRecords,
   privateProjectRoot,

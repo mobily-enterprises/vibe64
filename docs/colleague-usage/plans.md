@@ -134,7 +134,9 @@ off), when you select **Resume queue**, or at once when nothing is current and
 it is the only queued plan. It
 starts only when no plan is current, or the current plan is completed and
 nothing about it still waits. It runs as the person who queued it, after Vibe64
-checks they still have access. Its first turn is Senior's (also in a Junior
+checks they still have access: the person, and the session it came from, that
+Vibe64 recorded when it queued the plan, never the names a queued plan's file
+shows, which any session's AI could write. Its first turn is Senior's (also in a Junior
 chat): it compares each item with the code as it is now and notes in Progress
 what is already built, without changing the agreed items or the application's
 files, and it
@@ -153,6 +155,11 @@ While plans wait in it, the queue **pauses**, and nothing queued starts, when:
 - the next plan can't start: the person who queued it no longer has access, or
   it was refused for another reason (**<title> couldn't start: …**), its first
   turn included;
+- the next plan has no record of being queued through Vibe64 in this session (a
+  plan queued before the update that added that record, or a queue file
+  written outside Vibe64): **<title> has no record of being queued through
+  Vibe64 here … remove it and queue it again**. Remove it in **Queued** and
+  queue it again from your own request; nothing about it ran;
 - the queue's state can't be read.
 
 Its reason shows in the **Queued** tab. **Pause** pauses the queue, and the

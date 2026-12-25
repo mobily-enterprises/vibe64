@@ -17,10 +17,12 @@ import { sourceMetadata, sourcePath, withTemporaryRoot, projectServiceCollaborat
 import { eventually } from "./eventually.js";
 import { prepareAgentHelperCommand } from "../../packages/vibe64-terminals/src/server/agentHelperCommand.js";
 import {
+  agentControlFilePath,
   agentPreviewBrowserWorkerSource,
   agentPreviewWrapperSource,
   computerPlaywrightModulePath,
-  configureVibe64Host
+  configureVibe64Host,
+  installVibe64ManagedExecutionProvider
 } from "../../packages/vibe64-execution/src/server/index.js";
 import {
   APPLICATION_COMMAND_PREVIEW_AUTH_KIND,
@@ -3207,6 +3209,101 @@ test("a Preview control prepared in no project keeps its credentials when its pr
     await assert.rejects(health(first), { code: "ENOENT" });
   } finally {
     await inProject("shop", () => commandService.closeAllForSession(sessionId));
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+// Security pass, 24 Dec 2026: the browser worker's token was sha256 of the session, generation and control token, all
+// three in the session's Preview control file, which every session's work can read; so another session could drive this
+// session's signed-in Preview browser (eval, storage-state, screenshot). The editor now keys it with a secret of its own.
+test("another session that reads a Preview control file cannot work out its browser worker's token, which stays the same for the generation", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-preview-worker-token-"));
+  const service = createReadyPreviewCommandService({ previewUrl: "https://preview.example.test/" });
+  const registered = [];
+  const commandService = { ...service, registerBrowserWorker(sessionId, descriptor) {
+    registered.push(descriptor);
+    return service.registerBrowserWorker(sessionId, descriptor);
+  } };
+  const sessionId = "worker-token-session";
+  const options = { commandService, env: process.env, sessionId, wrapperHostDir: root };
+  try {
+    const first = await prepareAgentPreviewCommand(options);
+    const again = await prepareAgentPreviewCommand(options);
+    assert.equal(again.controlGenerationId, first.controlGenerationId);
+    assert.equal(registered.length, 2);
+    assert.equal(registered[1].token, registered[0].token, "a running worker of the generation keeps its token");
+    const workerToken = registered[0].token;
+    assert.match(workerToken, /^[a-f0-9]{64}$/u);
+
+    const controlText = await readFile(agentControlFilePath(root, "preview"), "utf8");
+    const control = JSON.parse(controlText);
+    assert.equal(control.sessionId, sessionId);
+    const derived = crypto.createHash("sha256")
+      .update(["vibe64-preview-browser", control.sessionId, control.generationId, control.token].join("\n"))
+      .digest("hex");
+    assert.notEqual(derived, workerToken, "the control file's fields give the worker's token");
+    assert.equal(controlText.includes(workerToken), false);
+    assert.equal(readFileSync(first.hostWrapperPath, "utf8").includes(workerToken), false);
+  } finally {
+    await service.closeAllForSession(sessionId);
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+const BROWSER_TOKEN_CLIENT = `
+const http = require("node:http");
+const [socketPath, body] = process.argv.slice(1);
+const request = http.request({ socketPath, path: "/agent-preview-command/browser-token", method: "POST" }, (response) => {
+  let text = "";
+  response.on("data", (chunk) => { text += chunk; });
+  response.on("end", () => process.stdout.write(JSON.stringify({ status: response.statusCode, text })));
+});
+request.on("error", (error) => process.stdout.write(JSON.stringify({ error: error.message })));
+request.end(body);
+`;
+
+test("on a managed host, a Preview browser worker's token goes only to the editor and its own session's work", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-preview-browser-token-"));
+  const service = createReadyPreviewCommandService({ previewUrl: "https://preview.example.test/" });
+  let descriptor = null;
+  const commandService = { ...service, registerBrowserWorker(sessionId, registered) {
+    descriptor = registered;
+    return service.registerBrowserWorker(sessionId, registered);
+  } };
+  const sessionId = "browser-token-session";
+  let uninstall = () => {};
+  try {
+    const prepared = await prepareAgentPreviewCommand({ commandService, env: process.env, sessionId, wrapperHostDir: root });
+    const credentials = {
+      browserSocketPath: prepared.hostBrowserSocketPath,
+      generationId: prepared.controlGenerationId,
+      sessionId,
+      token: prepared.env[VIBE64_AGENT_PREVIEW_COMMAND_TOKEN_ENV]
+    };
+    uninstall = installVibe64ManagedExecutionProvider({ runCommand: async () => ({ ok: false }), stopExecution: async () => ({ ok: true }) });
+
+    // Work outside the session's units, holding every credential its control file gives, gets no token.
+    const { stdout } = await execFileAsync(process.execPath, ["-e", BROWSER_TOKEN_CLIENT, prepared.hostSocketPath,
+      JSON.stringify(credentials)], { timeout: 30_000 });
+    const stranger = JSON.parse(stdout);
+    assert.equal(stranger.status, 403, stdout);
+    assert.equal(JSON.parse(stranger.text).code, "vibe64_agent_control_peer_refused");
+    assert.equal(stranger.text.includes(descriptor.token), false);
+
+    // The editor (and so its session's units, which the peer check admits) gets the registered worker's token.
+    const own = await requestUnixJsonCommand({ path: "/agent-preview-command/browser-token", socketPath: prepared.hostSocketPath,
+      body: credentials });
+    assert.equal(own.statusCode, 200, JSON.stringify(own.payload));
+    assert.deepEqual(own.payload, { ok: true, token: descriptor.token });
+
+    const unknown = await requestUnixJsonCommand({ path: "/agent-preview-command/browser-token", socketPath: prepared.hostSocketPath,
+      body: { ...credentials, browserSocketPath: path.join(root, "other.sock") } });
+    assert.equal(unknown.payload.ok, false);
+    assert.equal(unknown.payload.code, "vibe64_managed_browser_not_registered");
+    assert.equal(JSON.stringify(unknown.payload).includes(descriptor.token), false);
+  } finally {
+    uninstall();
+    await service.closeAllForSession(sessionId);
     await rm(root, { force: true, recursive: true });
   }
 });

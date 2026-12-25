@@ -75,7 +75,13 @@ open the Vite address once with that `?vibe64-access=…` added, for example
 `VIBE64_LOCAL_ACCESS_TOKEN` (at least 32 letters, digits, `-` or `_`), which
 Vite's proxy then sends for you. Without either, the page shows **Open Vibe64
 from the address it printed when it started.** `npm run dev:example` starts its
-own server and needs neither.
+own server and needs neither: that server, on the port printed after **Vibe64
+development backend**, takes only requests carrying its own access key, which
+only the example's Vite proxy sends. The proxy passes on the browser's own Host
+and Origin, so a page on another site is refused (403), and Vite answers only
+`localhost`, IP addresses and the workspace's own Studio host, so a name pointed
+at your computer is refused too. Open the example at the Vite address it prints,
+or through **Start preview**.
 
 `npm run dev` with `--bypass-localhost-check` (or
 `VIBE64_BYPASS_LOCALHOST_CHECK=1`) lets this computer's own browser reach the

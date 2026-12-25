@@ -1,7 +1,9 @@
 // `vibe64-helper passes page`: a page everyone on the project can open, showing a pass or Master pass while it runs,
 // simply (the owner's request, 24 Dec 2026): which pass runs (pass N of M, by name), each pass's state (done with its
 // done commit and date, running, not started), and for the running pass one bar of files ticked of total (changed
-// ranges for a run since a commit), its findings found and fixed, and when its last file was read. Everything else the
+// ranges for a run since a commit), its findings found and fixed, when its last file was read, and how many files its AI
+// left out wait for the person, who decides each in the session chat's Passes (passLedgerPerson.js): a published page
+// runs sandboxed with its own files only and an AI may change it, so it never has a button. Everything else the
 // page showed before (catch-up rounds, the plan's count, the Master pass ledger's step in words and its steps, the run
 // log's fixes, changes, file lists) is gone: each is read from one source here.
 // - The passes of a Master pass, and the running pass's finding and fix counts, from Genesis's run status (`inspect
@@ -24,8 +26,9 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { vibe64Error } from "@local/vibe64-core/server/core";
+import { projectSessionKey } from "@local/vibe64-core/server/projectRequestContext";
 
-import { planDirectory } from "./assistantWorkPlan.js";
+import { passLedgerDirectory } from "./assistantWorkPlan.js";
 import { MASTER_PASS_TASK } from "./masterPassRecord.js";
 import { readPassLedger, startedPasses } from "./passLedger.js";
 import { ledgerLineRanges } from "./passLedgerReads.js";
@@ -88,7 +91,8 @@ function doneRecords(listing) {
 }
 
 /**
- * The running pass's ledger counts: its lines ticked of total, left-out lines not counted. A run since a commit counts
+ * The running pass's ledger counts: its lines ticked of total, left-out lines not counted, and how many left out by its
+ * AI wait for the person (a count only: the page lists no file). A run since a commit counts
  * its changed ranges (passLedgerReads.js ledgerLineRanges: a ranged line's ranges tick with it, a file new since the
  * commit is one), as ranges while any line has some; otherwise, a first run's or one that fell back to the whole app,
  * files. With the latest tick's time.
@@ -107,7 +111,13 @@ function ledgerCounts(ledger) {
     const at = Date.parse(file.tick.at);
     if (at > lastTick) lastTick = at;
   }
-  return { unit: ranged ? "ranges" : "files", ticked, total, lastTickAt: Number.isFinite(lastTick) ? new Date(lastTick).toISOString() : null };
+  return {
+    unit: ranged ? "ranges" : "files",
+    ticked,
+    total,
+    waiting: ledger.waiting,
+    lastTickAt: Number.isFinite(lastTick) ? new Date(lastTick).toISOString() : null
+  };
 }
 
 /**
@@ -190,7 +200,7 @@ async function passRecordState(sourceRoot) {
  * single pass's, its own; null with none. @param {object} context the plan's context (planDirectory) @param {string} run
  */
 async function runLedger(context, run) {
-  const planFolder = planDirectory(context);
+  const planFolder = passLedgerDirectory(context);
   const started = await startedPasses(planFolder);
   const record = run === MASTER_PASS ? started[0] : started.find((entry) => entry.pass === run);
   return record ? readPassLedger(planFolder, record.pass) : null;
@@ -232,6 +242,8 @@ function createPassRunPages({
   now = Date.now,
   schedule = laterUnref
 }) {
+  // Both are kept by project and session (projectSessionKey): a session's id is unique only within its project, so
+  // another project's session of the same id never waits for this one's update window.
   const lastRefresh = new Map();
   const waiting = new Set();
   // Each source's last pass listing, by the pass record's state it was made at (passRecordState).
@@ -309,7 +321,7 @@ function createPassRunPages({
   async function publish({ sessionId, sourceRoot, run = MASTER_PASS }) {
     if (!RUN_NAME.test(run)) throw vibe64Error(`--run takes master-pass or a pass id, not ${JSON.stringify(run)}.`, "vibe64_passes_run_invalid");
     const store = await storeFor(sessionId);
-    lastRefresh.set(sessionId, now());
+    lastRefresh.set(projectSessionKey(sessionId), now());
     return sendPage({ sessionId, sourceRoot, run, store, pageIds: await readPageIds(store, sessionId) });
   }
 
@@ -320,12 +332,13 @@ function createPassRunPages({
    * fails its caller; a failure is logged.
    */
   async function refreshSoon({ sessionId, sourceRoot }) {
-    const wait = REFRESH_MIN_INTERVAL_MS - (now() - (lastRefresh.get(sessionId) ?? -Infinity));
+    const key = projectSessionKey(sessionId);
+    const wait = REFRESH_MIN_INTERVAL_MS - (now() - (lastRefresh.get(key) ?? -Infinity));
     if (wait > 0) {
-      if (!waiting.has(sessionId)) {
-        waiting.add(sessionId);
+      if (!waiting.has(key)) {
+        waiting.add(key);
         schedule(() => {
-          waiting.delete(sessionId);
+          waiting.delete(key);
           return refreshSoon({ sessionId, sourceRoot });
         }, wait);
       }
@@ -335,7 +348,7 @@ function createPassRunPages({
       const store = await storeFor(sessionId);
       const pageIds = await readPageIds(store, sessionId);
       if (!Object.keys(pageIds).length) return false;
-      lastRefresh.set(sessionId, now());
+      lastRefresh.set(key, now());
       for (const run of Object.keys(pageIds)) await sendPage({ sessionId, sourceRoot, run, store, pageIds });
       return true;
     } catch (error) {

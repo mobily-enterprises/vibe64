@@ -207,6 +207,8 @@ function createSessionAttachments({ project, env, logger = null }) {
       sessionId,
       input,
       env,
+      // Who uploads it, which the upload action gave (serviceAgentConversations), for the person's storage limit.
+      person: String(input?.attachmentPerson ?? ""),
       beforeCreate: async () => {
         const session = await runtime.getSessionWithoutSource(sessionId);
         if (sessionIsClosing(session) || !vibe64SessionStatusIsOpen(session.status)) {

@@ -4,7 +4,6 @@ import {
   ASSISTANT_SETUP_ROLES,
   assistantRoutingSetupValues,
   assistantSetupRoleValue,
-  isAssistantRoutingOwner,
   needsMainChatApproval
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import {
@@ -23,6 +22,7 @@ import {
   defineVibe64AssistantCapabilities,
   resolveVibe64AssistantSelection
 } from "@local/vibe64-runtime/shared";
+import { actsAsWorkspaceOwner } from "@local/vibe64-core/server/actionContext";
 import { currentRequestIsPracticeProject } from "@local/vibe64-core/server/projectRequestContext";
 import { isPracticeProjectRuntime } from "../practiceAgentGuidance.js";
 import { assistantUser } from "./sessionAgentRules.js";
@@ -123,10 +123,12 @@ function createSessionAgentRouting({
     const { purpose, override, requirements, reviewEnabled, temporaryChat = false } = input;
     // A lesson is private to its learner; the server decides, never the input.
     const practice = isPracticeProjectRuntime(routingOptions.runtime) || currentRequestIsPracticeProject();
-    const values = assistantRoutingSetupValues(configuration, purpose, actor, { temporaryChat, practice });
+    // No person is the owner only on the standalone editor; on a host with people it is nobody.
+    const owner = actsAsWorkspaceOwner(actor);
+    const values = assistantRoutingSetupValues(configuration, purpose, actor, { owner, temporaryChat, practice });
     const role = ASSISTANT_PURPOSE_ROLES[purpose];
     // Team members never reach main chat's models; the resolver says why.
-    const roles = needsMainChatApproval(purpose, actor, { temporaryChat, practice }) ? []
+    const roles = needsMainChatApproval(purpose, actor, { owner, temporaryChat, practice }) ? []
       : purpose === "auto" ? ["senior", "junior", "router"]
         : ["senior", "junior"].includes(role) ? ["senior", "junior"] : role ? [role] : [];
     const selections = roles.map((key) => override?.role === key && purpose !== "auto"
@@ -145,9 +147,11 @@ function createSessionAgentRouting({
     const accessible = [];
     for (const selection of selections) {
       const fact = await readSelectionAccess(selection);
-      if (canUseVibe64Assistant(fact, actor)) accessible.push(selection);
+      if (canUseVibe64Assistant(fact, actor, { owner })) accessible.push(selection);
     }
-    const resolution = { purpose, actor, configuration, connectionAccess, override, requirements, reviewEnabled, temporaryChat, practice };
+    const resolution = {
+      purpose, actor, owner, configuration, connectionAccess, override, requirements, reviewEnabled, temporaryChat, practice
+    };
     // Access and missing roles need no native discovery.
     // An eligible destination still requires the current catalogue before dispatch.
     const preflight = resolveAssistantPurpose({ ...resolution, validateModels: false });
@@ -267,7 +271,9 @@ function createSessionAgentRouting({
      * a provider execution context. Preview uses the same policy as admission.
      */
     const decide = (purposes, actor, previewConfiguration) => Object.fromEntries(purposes.map((purpose) => {
-      const decision = resolveAssistantPurpose({ purpose, actor, configuration: previewConfiguration, catalogs, connectionAccess });
+      const decision = resolveAssistantPurpose({
+        purpose, actor, owner: actsAsWorkspaceOwner(actor), configuration: previewConfiguration, catalogs, connectionAccess
+      });
       return [purpose, JSON.parse(JSON.stringify(decision, (key, value) =>
         ["connectionIdentity", "routerConnectionIdentity"].includes(key) ? undefined : value))];
     }));
@@ -375,7 +381,7 @@ function createSessionAgentRouting({
       engines: Object.freeze(await Promise.all(providersToInspect.map(async (provider) => {
         const catalog = input.allConnectedModels === "true" ? await connectedProviderCatalog(provider, options)
           : await providerCapabilities(provider, input, options);
-        if (isAssistantRoutingOwner(actor)) return catalog;
+        if (actsAsWorkspaceOwner(actor)) return catalog;
         // Team members never see a personal plan's models as choices.
         const personal = await Promise.all(catalog.modelProviders.map(async ({ id, connected }) => connected &&
           (await routingSelectionAccess({

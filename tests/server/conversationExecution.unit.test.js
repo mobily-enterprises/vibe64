@@ -97,6 +97,10 @@ test("conversation execution preserves output and exit status after input EOF", 
 // that order every time.
 const bridgePath = fileURLToPath(new URL("../../packages/vibe64-execution/src/server/engines/stdioBridge.js", import.meta.url));
 
+// The token the editor gives a stream bridge in its environment and sends first on its connection.
+const BRIDGE_TOKEN = "a".repeat(64);
+const bridgeEnv = (env = process.env) => ({ ...env, VIBE64_STDIO_BRIDGE_TOKEN: BRIDGE_TOKEN });
+
 /** What a spawned stream bridge has written to stderr, and how it ended: `exited` settles, `ended()` is null while it runs. */
 function watchBridge(bridge) {
   let stderr = "";
@@ -110,10 +114,11 @@ function watchBridge(bridge) {
 }
 
 /**
- * A connection to a stream bridge's socket, made as the product makes it: as soon as the socket exists. A bridge that
- * ends first, or a socket that never appears, fails the test naming what the bridge said.
+ * A connection to a stream bridge's socket, made as the product makes it: as soon as the socket exists, sending
+ * `hello` first (the editor's token, unless a test sends something else). A bridge that ends first, or a socket that
+ * never appears, fails the test naming what the bridge said.
  */
-async function connectToBridge(socketPath, watched) {
+async function connectToBridge(socketPath, watched, hello = `${BRIDGE_TOKEN}\n`) {
   const deadline = Date.now() + 10_000;
   for (;;) {
     const socket = await new Promise((resolve, reject) => {
@@ -124,12 +129,70 @@ async function connectToBridge(socketPath, watched) {
       if (!["ENOENT", "ECONNREFUSED"].includes(error.code)) throw error;
       return null;
     });
-    if (socket) return socket;
+    if (socket) {
+      if (hello) socket.write(hello);
+      return socket;
+    }
     if (watched.ended()) assert.fail(`the stream bridge ended before its socket could be reached: ${JSON.stringify(watched.ended())} ${watched.stderr()}`);
     if (Date.now() > deadline) assert.fail(`the stream bridge's socket did not appear in 10 s: ${watched.stderr()}`);
     await new Promise(resolve => setTimeout(resolve, 25));
   }
 }
+
+/** Everything a connection reads until it closes. */
+async function readUntilClosed(socket) {
+  const chunks = [];
+  socket.on("data", chunk => chunks.push(chunk));
+  await new Promise(resolve => socket.once("close", resolve));
+  return Buffer.concat(chunks).toString();
+}
+
+// Every session runs as one account and reaches the editor's temporary folder, where a bridge's socket is: a process
+// of another session that connects first, without the editor's token, must not drive that session's engine.
+test("a stream bridge refuses a connection without the editor's token, and still serves the editor's", { timeout: 15_000 }, async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "v64-stdio-bridge-test-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const socketPath = path.join(root, "stream.sock");
+  const native = "process.stdout.write(JSON.stringify({ token: process.env.VIBE64_STDIO_BRIDGE_TOKEN ?? null }) + '\\n'); process.stdin.pipe(process.stdout)";
+  const bridge = spawn(process.execPath, [bridgePath, socketPath, "", process.execPath, "-e", native], {
+    detached: true, env: bridgeEnv(), stdio: ["ignore", "ignore", "pipe"]
+  });
+  t.after(() => { try { process.kill(-bridge.pid, "SIGKILL"); } catch { /* The bridge's group has ended. */ } });
+  const watched = watchBridge(bridge);
+
+  const wrong = await connectToBridge(socketPath, watched, `${"b".repeat(64)}\nping\n`);
+  wrong.on("error", () => {});
+  wrong.end();
+  assert.equal(await readUntilClosed(wrong), "", "a wrong token reaches no engine");
+  const bare = await connectToBridge(socketPath, watched, "ping\n".repeat(20));
+  bare.on("error", () => {});
+  bare.end();
+  assert.equal(await readUntilClosed(bare), "", "no token reaches no engine");
+  // One that sends nothing and holds on keeps nobody else waiting.
+  const silent = await connectToBridge(socketPath, watched, "");
+  silent.on("error", () => {});
+  t.after(() => silent.destroy());
+
+  const editor = await connectToBridge(socketPath, watched, `${BRIDGE_TOKEN}\nping\n`);
+  editor.end();
+  const chunks = [];
+  for await (const chunk of editor) chunks.push(chunk);
+  assert.equal(Buffer.concat(chunks).toString(), '{"token":null}\nping\n', watched.stderr());
+  assert.deepEqual(await watched.exited, { code: 0, signal: null }, watched.stderr());
+});
+
+test("a stream bridge started without a token refuses to start", { timeout: 15_000 }, async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "v64-stdio-bridge-test-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bridge = spawn(process.execPath, [bridgePath, path.join(root, "stream.sock"), "", process.execPath, "-e", ""], {
+    env: { ...process.env, VIBE64_STDIO_BRIDGE_TOKEN: "" }, stdio: ["ignore", "ignore", "pipe"]
+  });
+  let stderr = "";
+  bridge.stderr.on("data", chunk => { stderr += chunk; });
+  const code = await new Promise(resolve => bridge.once("exit", resolve));
+  assert.notEqual(code, 0);
+  assert.match(stderr, /requires VIBE64_STDIO_BRIDGE_TOKEN/u);
+});
 
 test("the stream bridge keeps its client while its thread pool is busy", { timeout: 15_000 }, async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-stdio-bridge-test-"));
@@ -138,7 +201,7 @@ test("the stream bridge keeps its client while its thread pool is busy", { timeo
   const busyThreadPool = "data:text/javascript,import { pbkdf2 } from 'node:crypto'; pbkdf2('a', 'b', 1e6, 64, 'sha512', () => {});";
   const bridge = spawn(process.execPath, ["--import", busyThreadPool, bridgePath, socketPath, "",
     process.execPath, "-e", "process.stdin.pipe(process.stdout)"], {
-    detached: true, env: { ...process.env, UV_THREADPOOL_SIZE: "1" }, stdio: ["ignore", "ignore", "pipe"]
+    detached: true, env: bridgeEnv({ ...process.env, UV_THREADPOOL_SIZE: "1" }), stdio: ["ignore", "ignore", "pipe"]
   });
   t.after(() => { try { process.kill(-bridge.pid, "SIGKILL"); } catch { /* The bridge's group has ended. */ } });
   const watched = watchBridge(bridge);
@@ -159,7 +222,7 @@ test("a stopped stream bridge ends after its child, leaving nothing of its group
   const socketPath = path.join(root, "stream.sock");
   const native = "process.on('SIGTERM', () => setTimeout(() => process.exit(0), 300)); process.stdin.resume(); process.stdout.write('ready\\n');";
   const bridge = spawn(process.execPath, [bridgePath, socketPath, "", process.execPath, "-e", native], {
-    detached: true, stdio: ["ignore", "ignore", "pipe"]
+    detached: true, env: bridgeEnv(), stdio: ["ignore", "ignore", "pipe"]
   });
   t.after(() => { try { process.kill(-bridge.pid, "SIGKILL"); } catch { /* The bridge's group has ended. */ } });
   const watched = watchBridge(bridge);
@@ -183,7 +246,7 @@ test("a stream bridge signalled alone ends its child's input, so the child it ou
   // As Claude's stream does, the native process reads its input until it ends; no signal reaches it.
   const native = "process.stdin.on('end', () => process.exit(0)); process.stdin.resume(); process.stdout.write('ready\\n');";
   const bridge = spawn(process.execPath, [bridgePath, socketPath, "", process.execPath, "-e", native], {
-    detached: true, stdio: ["ignore", "ignore", "pipe"]
+    detached: true, env: bridgeEnv(), stdio: ["ignore", "ignore", "pipe"]
   });
   t.after(() => { try { process.kill(-bridge.pid, "SIGKILL"); } catch { /* The bridge's group has ended. */ } });
   const watched = watchBridge(bridge);

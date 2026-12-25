@@ -39,6 +39,13 @@ one; a SQLite result stops reading after 500 rows, so its title says **More than
 500 rows** instead. To see other rows, narrow the query with `WHERE`, `ORDER BY`
 or `LIMIT ... OFFSET`.
 
+A SQLite database the project's Env names opens only when it is a file inside
+the session's source: an absolute path elsewhere, a path through `..` or through
+a folder linked out of the source is refused with "SQLite database must be a
+file inside the session.", and so is a file that is itself a link ("SQLite
+database must be an existing regular file."). Keep the database file in the
+project's source.
+
 In **Data**, **Run** (or **Ctrl+Enter**, **Cmd+Enter** on macOS) runs a statement
 that only reads (`SELECT`, `SHOW`, `DESCRIBE`, `EXPLAIN`, `PRAGMA`) at once and
 read-only. Any other statement, such as `INSERT`, `UPDATE`, `DELETE`, `DROP`, a
@@ -81,7 +88,8 @@ asked, and refresh schema afterward; a retry acknowledgement is not completion.
 Open **Copilot** to ask about the database or the currently selected table. It uses
 your **Explain & check** model from **Models** (the **Team members** setup unless
 you are the owner), looks up bounded parts of the refreshed
-schema and can run read-only queries. If a lookup or query fails, that question
+schema and can run read-only queries: a statement that may write is refused
+before it reaches the database. If a lookup or query fails, that question
 stops and shows the error; narrow or correct the request before trying again.
 A step-limit error also asks you to narrow the question. If cleanup of the
 temporary Helper conversation fails, Copilot shows that error instead of reporting

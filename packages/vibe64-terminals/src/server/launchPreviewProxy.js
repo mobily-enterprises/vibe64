@@ -46,6 +46,7 @@ import {
   rejectSleepingPreviewUpgrade
 } from "./launchPreviewForwarding.js";
 import { createPreviewFrameLoadRecorder } from "./launchPreviewFrameLoads.js";
+import { NO_PREVIEW_LAUNCH_HOST, hostRequestHeaders } from "./previewLaunchHost.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 
@@ -78,7 +79,8 @@ function normalizePreviewProxySocketIdleTimeoutMs(value, env) {
  * token, so after a server restart the sleeping proxy given it
  * (`formerTokenHash`) admits the browsers that held that token, until a Stop.
  * A proxy started with `onActivity` calls it when someone looks at the Preview
- * (launchPreviewActivity below), at most once a minute.
+ * (launchPreviewActivity below), at most once a minute. Each proxy sets the host's headers for its session
+ * (previewLaunchHost.js), read as it starts, on every request it forwards once the request passed its access.
  * @param {object} options
  * @param {RuntimeEnv} options.env the configured Preview env
  * @param {number} [options.socketIdleTimeoutMs]
@@ -86,10 +88,13 @@ function normalizePreviewProxySocketIdleTimeoutMs(value, env) {
  * @param {() => number} [options.nowMs] the clock that spaces each proxy's activity calls
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} [options.logger] where a sleeping Preview's failed
  *   wake is logged
+ * @param {import("./previewLaunchHost.js").PreviewLaunchHost} [options.previewLaunchHost] the host whose headers each
+ *   proxy sets on what it forwards
  */
 function createLaunchPreviewProxyRegistry({
   env,
   logger = silentLogger,
+  previewLaunchHost = NO_PREVIEW_LAUNCH_HOST,
   socketIdleTimeoutMs = undefined,
   targetRestartWaitMs = DEFAULT_PREVIEW_TARGET_RESTART_WAIT_MS,
   nowMs = Date.now
@@ -248,6 +253,10 @@ function createLaunchPreviewProxyRegistry({
       if (existing) {
         await existing.close();
       }
+      const hostHeaders = hostRequestHeaders(await previewLaunchHost.requestHeaders({
+        projectSlug: projectSlugOfScope(scope.projectScope),
+        sessionId: scope.sessionId
+      }));
       const proxy = await startLaunchPreviewProxy({
         connectUrl,
         targetUrl
@@ -258,6 +267,7 @@ function createLaunchPreviewProxyRegistry({
         access,
         env,
         executePreviewIdentityCommand: input.executePreviewIdentityCommand,
+        hostHeaders,
         nowMs,
         onActivity: input.onActivity,
         previewAuth,
@@ -530,6 +540,12 @@ function previewProxyScope(input = {}, options = {}) {
   };
 }
 
+/** The project slug of a proxy's project scope (projectRequestContext's currentProjectScopeKey), or "". */
+function projectSlugOfScope(projectScope = "") {
+  const scope = String(projectScope || "");
+  return scope.startsWith("project:") ? scope.slice("project:".length) : "";
+}
+
 function previewProxyKey(scope = {}) {
   return [
     scope.projectScope,
@@ -580,6 +596,7 @@ async function startLaunchPreviewProxy({
     access,
     env,
     executePreviewIdentityCommand = null,
+    hostHeaders = Object.freeze({}),
     nowMs = Date.now,
     onActivity = null,
     previewAuth = null,
@@ -624,6 +641,7 @@ async function startLaunchPreviewProxy({
       editorOrigins: [...editorOrigins],
       executePreviewIdentityCommand,
       frameLoads,
+      hostHeaders,
       locatorSource,
       noteActivity,
       previewAuth,
@@ -642,6 +660,7 @@ async function startLaunchPreviewProxy({
     proxyPreviewUpgrade(request, socket, head, {
       access,
       connectOrigin,
+      hostHeaders,
       proxyOrigin: requestPreviewOrigin(request, proxyOrigin),
       reportWidenedCookieDomain,
       tracker,

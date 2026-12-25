@@ -16,7 +16,9 @@ function withoutCredentials(value = "") {
 /**
  * Runs `git <args>` in `root` and returns its trimmed output. An optional
  * command that fails returns null; any other failure throws `code` with Git's
- * own message. `env` adds Git variables such as GIT_INDEX_FILE.
+ * own message. `env` adds Git variables such as GIT_INDEX_FILE. With
+ * `outputEncoding: "base64"` the output is its bytes in base64, for objects
+ * that are not text.
  */
 async function releaseGit(root, args, {
   code = "VIBE64_PUBLISH_GIT_FAILED",
@@ -25,6 +27,7 @@ async function releaseGit(root, args, {
   env,
   timeout = 60_000,
   maxBuffer = 8 * 1024 * 1024,
+  outputEncoding = "utf8",
   runCommand = runVibe64Command
 } = {}) {
   const result = await runCommand({
@@ -41,6 +44,7 @@ async function releaseGit(root, args, {
     runtimes: ["git"],
     timeout,
     maxBuffer,
+    outputEncoding,
     ...(env ? { env } : {}),
     ...(stdin === undefined ? {} : { input: stdin })
   });

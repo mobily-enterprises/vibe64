@@ -7,11 +7,22 @@ import { promisify } from "node:util";
 import { createService } from "../../packages/vibe64-project/src/server/service.js";
 import { createStudioProjectContext } from "../../packages/vibe64-core/src/server/studioProjectContext.js";
 import { addGenesisStack, applyGenesisTemplate, initializeGenesisProject, inspectGenesisEnvironment, listGenesisTemplates, setGenesisCollaboration, setGenesisEngineeringProfile } from "../../packages/vibe64-genesis/src/server/index.js";
+import { GIT_REPOSITORY_LAYOUT_ARGS } from "../../packages/vibe64-execution/src/server/env/gitRepositoryLayout.js";
 import { recordChildProcessStarts } from "./childProcessStarts.js";
 import { sourceMetadata, sourcePath, withTemporaryRoot, projectServiceCollaborators } from "./vibe64TestHelpers.js";
 
 const exec = promisify(execFile);
 const sessionId = "2026-09-06_10-00-00";
+
+// Before each Git command the editor's own Git starts on a session's source, Git's own layout read checks that the
+// repository is that folder's own (gitRepositoryLayout.js, security pass): its --show-toplevel asks for no project root.
+// It is the command's own -c options followed by GIT_REPOSITORY_LAYOUT_ARGS, nothing else.
+function isRepositoryLayoutCheck({ command, args }) {
+  const options = args.slice(0, args.length - GIT_REPOSITORY_LAYOUT_ARGS.length);
+  return command === "git" &&
+    args.slice(options.length).join("\0") === GIT_REPOSITORY_LAYOUT_ARGS.join("\0") &&
+    options.every((arg, index) => (index % 2 === 0 ? arg === "-c" : !arg.startsWith("-")));
+}
 
 async function fixture(targetRoot, options = {}) {
   const templateRoot = path.join(path.dirname(targetRoot), "template");
@@ -178,10 +189,12 @@ test("a ready session's setup reads its Env declaration from the session's own s
     }
     assert.equal(opening.inspection.state, "ready", JSON.stringify(opening));
     assert.deepEqual(opening.environmentSetup, { missingKeys: [], warning: "" });
-    assert.deepEqual(reading.starts.filter(({ args }) => args.includes("--show-toplevel")), []);
+    const rootLookups = reading.starts.filter((start) => start.args.includes("--show-toplevel") && !isRepositoryLayoutCheck(start));
+    assert.deepEqual(rootLookups, []);
     assert.equal(inspections.length, 1);
     // The session's source is its clone's own root: Genesis reads its Stack there, as Git would have found it.
     assert.deepEqual(inspections[0].declaration.components, ["nodejs"]);
+    // Its one operation starts no git, so nothing to check one either (genesisProcessStarter.js).
     assert.deepEqual(inspections[0].starts, []);
   });
 });

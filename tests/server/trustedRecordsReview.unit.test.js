@@ -224,10 +224,16 @@ test("an item that changed after the move planned it, or while it moved, stays w
   });
 });
 
-test("a page's author is the person behind the request, else the session's last speaker; with a team and neither, it is refused", async (t) => {
+test("a page's author is the person behind the open request, else the session's last speaker; with a team and neither, it is refused", async (t) => {
   const store = (values) => ({ readMetadataValue: async (_id, name) => values[name] || "" });
-  assert.deepEqual(await pageAuthor(store({ assistant_routing_request: JSON.stringify({ submittedBy: { username: "alice" } }) }), "s"),
+  assert.deepEqual(await pageAuthor(store({ assistant_routing_request: JSON.stringify({ status: "working", submittedBy: { username: "alice" } }) }), "s"),
     { id: "alice", name: "alice" });
+  // An ended request's submitter is no longer whom the AI works for: the page is by whoever last spoke or typed in the
+  // session, never the owner whose finished request is still on record.
+  assert.deepEqual(await pageAuthor(store({
+    assistant_routing_request: JSON.stringify({ status: "complete", submittedBy: { username: "alice" } }),
+    session_git_command_actor_scope: "user", session_git_command_actor_user_key: "bob"
+  }), "s"), { id: "bob", name: "bob" });
   assert.deepEqual(await pageAuthor(store({ session_git_command_actor_scope: "user", session_git_command_actor_user_key: "bob" }), "s"),
     { id: "bob", name: "bob" });
   const release = registerWorkspaceTeamReader(async () => ({ available: true, ownerName: "Owner", memberCount: 2 }));

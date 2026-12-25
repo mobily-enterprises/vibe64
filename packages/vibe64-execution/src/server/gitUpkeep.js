@@ -9,8 +9,14 @@
 // does neither, so Vibe64 does it too: a killed repack's partial packs and ref snapshots, and unreachable loose objects
 // past gc's two weeks of grace (`git prune`). A workspace's session source had kept 871 ref snapshots (93 MiB) and a
 // 7 MiB partial pack.
-import { lstat, readdir, readFile, readlink, realpath, rm } from "node:fs/promises";
+// A session can write its own repository's .git, and the editor does this upkeep: so the upkeep refuses a repository
+// whose Git folder is not its own (a .git file, a commondir or a link naming another folder), and lists and removes its
+// files only through filesBeneath with no link followed (`objects` or `objects/pack` made a link is refused), never in
+// the folder a link would lead to.
+import { readdir, readFile, readlink, realpath } from "node:fs/promises";
 import path from "node:path";
+
+import { lstatBeneath, readdirBeneath, rmBeneath } from "./filesBeneath.js";
 
 const GIT_AUTO_MAINTENANCE_KEY = "maintenance.auto";
 // `git clone`'s option that writes the setting into the new repository's own config.
@@ -86,32 +92,54 @@ async function lockHolder({ gitDir, worktree }, { procRoot = "/proc" } = {}) {
   return holders.find(Boolean) || null;
 }
 
+// Every file operation in a Git folder a session can write: below it, following no link at all.
+const NO_LINKS = Object.freeze({ links: "none" });
+
+/**
+ * The names in a folder below the Git folder; none when it is not there. A link on the way is refused, never followed.
+ * @param {string} gitDir @param {string} folder relative to it
+ */
+async function gitFolderNames(gitDir, folder) {
+  try {
+    return await readdirBeneath(gitDir, folder, NO_LINKS);
+  } catch (error) {
+    // Kept: a repository with no such folder yet has nothing in it.
+    if (error?.code === "ENOENT") return [];
+    throw error;
+  }
+}
+
 async function lockFiles(gitDir) {
-  const packRoot = path.join(gitDir, "objects", "pack");
-  // Kept: a repository with no pack folder yet has no pack locks.
-  const packLocks = (await readdir(packRoot).catch(() => []))
+  const packRoot = path.join("objects", "pack");
+  const packLocks = (await gitFolderNames(gitDir, packRoot))
     .filter(name => name.endsWith(".lock"))
     .map(name => path.join(packRoot, name));
-  const gcPid = path.join(gitDir, "gc.pid");
   // Kept: no gc.pid is the usual case.
-  const gcPidPresent = await lstat(gcPid).then(() => true, () => false);
-  return [...packLocks, ...(gcPidPresent ? [gcPid] : [])];
+  const gcPidPresent = await lstatBeneath(gitDir, "gc.pid", NO_LINKS).then(() => true, () => false);
+  return [...packLocks, ...(gcPidPresent ? ["gc.pid"] : [])];
+}
+
+/** Removes `file` (relative to the Git folder) itself, through no link. */
+function removeGitFile(gitDir, file) {
+  return rmBeneath(gitDir, file, { ...NO_LINKS, force: true });
 }
 
 /**
  * Removes the pack locks (`objects/pack/*.lock`) and `gc.pid` a dead Git run left in a repository, only while no
  * process may hold them (lockHolder): a lock a live process may hold is never removed. Answers
- * `{ removed, left, holder }`: what it removed, what is still there, and the process that kept them.
+ * `{ removed, left, holder }`: what it removed, what is still there, and the process that kept them. `gitDir` is the
+ * repository's own Git folder, itself not a link; nothing is listed or removed through a link below it.
  * @param {{ gitDir: string, worktree?: string, procRoot?: string }} repository
  */
 async function clearStaleGitLocks({ gitDir, worktree = "", procRoot = "/proc" }) {
   const locks = await lockFiles(gitDir);
+  const shown = locks.map(lock => path.join(gitDir, lock));
   if (!locks.length) return { holder: null, left: [], removed: [] };
   const resolve = root => root ? realpath(root).catch(() => path.resolve(root)) : "";
   const holder = await lockHolder({ gitDir: await resolve(gitDir), worktree: await resolve(worktree) }, { procRoot });
-  if (holder) return { holder, left: locks, removed: [] };
-  await Promise.all(locks.map(lock => rm(lock, { force: true })));
-  return { holder: null, left: [], removed: locks };
+  if (holder) return { holder, left: shown, removed: [] };
+  await Promise.all(locks.map(lock => removeGitFile(gitDir, lock)));
+  return { holder: null, left: [], removed: shown };
 }
 
 /**
@@ -122,15 +150,14 @@ async function clearStaleGitLocks({ gitDir, worktree = "", procRoot = "/proc" })
  */
 async function gitLeftovers(gitDir, now) {
   const found = await Promise.all(GIT_LEFTOVER_PLACES.map(async ({ folder, name }) => {
-    const root = path.join(gitDir, ...folder);
-    // Kept: a repository without the folder has nothing left in it.
-    const names = (await readdir(root).catch(() => [])).filter(entry => name.test(entry));
+    const root = path.join(...folder);
+    const names = (await gitFolderNames(gitDir, root)).filter(entry => name.test(entry));
     const files = await Promise.all(names.map(async (entry) => {
       const file = path.join(root, entry);
       // Kept: a file another run renamed or removed meanwhile is not a leftover.
-      const stat = await lstat(file).catch(() => null);
+      const stat = await lstatBeneath(gitDir, file, NO_LINKS).catch(() => null);
       if (!stat?.isFile() || now - stat.mtimeMs < GIT_LEFTOVER_AGE_MS) return null;
-      return { bytes: stat.size, path: file };
+      return { bytes: stat.size, file, path: path.join(gitDir, file) };
     }));
     return files.filter(Boolean);
   }));
@@ -141,6 +168,25 @@ function looseObjects(result) {
   const fields = Object.fromEntries(String(result?.stdout || result?.output || "").split(/\r?\n/u)
     .map(line => line.split(/:\s*/u)).filter(pair => pair.length === 2).map(([key, value]) => [key, Number(value) || 0]));
   return { bytes: (fields.size || 0) * 1024, count: fields.count || 0 };
+}
+
+/**
+ * The repository's own Git folder: `<repositoryPath>/.git`, a real folder (not a link, not a .git file naming another
+ * one), or the bare repository itself; refused when Git names any other (a commondir, a gitfile, a link), since the
+ * upkeep would then write config, run maintenance and remove files in a folder the session chose.
+ * @param {string} repositoryPath @param {string} described Git's absolute common dir @param {boolean} bare
+ */
+async function ownGitFolder(repositoryPath, described, bare) {
+  const gitDir = bare ? repositoryPath : path.join(repositoryPath, ".git");
+  const refused = () => Object.assign(new Error(`Git upkeep did not run in ${repositoryPath}: its Git folder is ` +
+    `${described || "unnamed"}, not the repository's own ${gitDir}.`), { code: "vibe64_git_upkeep_foreign_git_folder" });
+  if (!bare) {
+    const entry = await lstatBeneath(repositoryPath, ".git", NO_LINKS).catch(() => null);
+    if (!entry?.isDirectory()) throw refused();
+  }
+  const [real, named] = await Promise.all([realpath(gitDir).catch(() => ""), realpath(described).catch(() => "")]);
+  if (!real || real !== named) throw refused();
+  return gitDir;
 }
 
 function upkeepError(result, step) {
@@ -168,7 +214,8 @@ async function upkeepGitRepository({ procRoot = "/proc", repositoryPath, runGit 
   const cwd = repositoryPath;
   const described = await runGit(["rev-parse", "--path-format=absolute", "--git-common-dir", "--is-bare-repository"], { cwd });
   if (described?.ok !== true) throw upkeepError(described, "read the repository");
-  const [gitDir, bare] = String(described.stdout || described.output || "").trim().split(/\r?\n/u);
+  const [commonDir, bare] = String(described.stdout || described.output || "").trim().split(/\r?\n/u);
+  const gitDir = await ownGitFolder(repositoryPath, commonDir, bare === "true");
   const configured = await runGit([...GIT_MAINTENANCE_OFF_CONFIG_ARGS], { cwd });
   if (configured?.ok !== true) throw upkeepError(configured, "turn automatic maintenance off");
   const worktree = bare === "true" ? "" : repositoryPath;
@@ -178,8 +225,9 @@ async function upkeepGitRepository({ procRoot = "/proc", repositoryPath, runGit 
     gitDir: await realpath(gitDir).catch(() => path.resolve(gitDir)),
     worktree: worktree && await realpath(worktree).catch(() => path.resolve(worktree))
   }, { procRoot });
-  const leftovers = holder ? [] : await gitLeftovers(gitDir, Date.now());
-  await Promise.all(leftovers.map(leftover => rm(leftover.path, { force: true })));
+  const found = holder ? [] : await gitLeftovers(gitDir, Date.now());
+  await Promise.all(found.map(leftover => removeGitFile(gitDir, leftover.file)));
+  const leftovers = found.map(({ bytes, path: file }) => ({ bytes, path: file }));
   const maintained = await runGit([...GIT_UPKEEP_ARGS], { cwd });
   if (maintained?.ok !== true) throw upkeepError(maintained, "run maintenance");
   const cleanup = { holder, leftovers, pruned: { bytes: 0, count: 0 } };

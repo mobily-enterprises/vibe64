@@ -17,6 +17,13 @@ The AI is told the problem's reference, and a link when there is one, and tells
 you both in its reply. It is never told of replies, so it doesn't wait for one,
 and each raise is a new problem.
 
+So that an AI can't flood the host in your name, a session's AI raises at most
+5 problems in an hour, and all the AIs working for one person 10 between them;
+past that, nothing is sent and the AI tells you what is wrong and what it needs
+instead. The same title and details raised again within the hour are refused as
+already raised, with the first one's reference. A shared server's restart or
+stop (below) is a raise too, and counts the same.
+
 ## Where it goes
 
 On your own computer nothing hosts the editor, so nothing is sent: the AI says

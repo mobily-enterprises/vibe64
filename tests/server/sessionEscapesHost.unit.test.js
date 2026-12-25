@@ -470,6 +470,68 @@ test("a session reads another session's given private value, as one workspace's 
   }, `${file}\n${before.stderr}\n${later.stderr}\n${own.stderr}`);
 });
 
+// One person's sessions are one another's, another person's are not (security pass, item 19): a unit whose request
+// names its session's person's sessions (sessionView) reads none of another person's session folders, controls or given
+// values, and a unit of that person's other session still reads the first one.
+test("a unit of person B's session reads none of person A's sessions, and a unit of A's other session still does", { skip }, (t) => {
+  const workspace = owner.slice(owner.indexOf("_") + 1);
+  const project = path.join(MANAGED_ROOT, workspace, "projects", `proof-${randomUUID()}`);
+  const session = (id) => path.join(project, "sessions", "active", id);
+  for (const id of ["a1", "a2", "b1"]) {
+    mkdirSync(path.join(session(id), "controls"), { recursive: true, mode: 0o770 });
+    writeFileSync(path.join(session(id), "controls", "git.json"), `{"token":"${id}-token"}\n`, { mode: 0o600 });
+  }
+  t.after(() => rmSync(project, { force: true, recursive: true }));
+  const read = (own, sessions) => helper({ input: `${JSON.stringify({
+    ...sessionRequest(`cat ${quoted(path.join(session("a1"), "controls", "git.json"))}; echo; ` +
+      `cat ${quoted(path.join(session(own), "controls", "git.json"))}`),
+    sessionView: { ownerSession: false, sessions: sessions.map((id) => ({ folder: session(id) })) }
+  })}\n` });
+  const ofB = read("b1", ["b1"]);
+  const ofA = read("a2", ["a2", "a1"]);
+  assert.deepEqual({
+    personBReadsA: ofB.stdout.includes("a1-token"),
+    personBReadsOwn: ofB.stdout.includes("b1-token"),
+    personAReadsOwnFirst: ofA.stdout.includes("a1-token"),
+    personAReadsOwn: ofA.stdout.includes("a2-token")
+  }, { personBReadsA: false, personBReadsOwn: true, personAReadsOwnFirst: true, personAReadsOwn: true },
+  `${ofB.stdout}\n${ofB.stderr}\n${ofA.stdout}\n${ofA.stderr}`);
+});
+
+// The folders above a project's open sessions are the daemon's, so a unit of person B's session could rename one; its
+// next unit then emptied a path where nothing was, and read person A's sessions where the rename had put them.
+test("a unit of person B's session cannot move a folder above person A's sessions to read them from its next unit", { skip }, (t) => {
+  const workspace = owner.slice(owner.indexOf("_") + 1);
+  const project = path.join(MANAGED_ROOT, workspace, "projects", `proof-${randomUUID()}`);
+  const session = (id) => path.join(project, "sessions", "active", id);
+  for (const id of ["a1", "b1"]) {
+    mkdirSync(path.join(session(id), "controls"), { recursive: true, mode: 0o770 });
+    writeFileSync(path.join(session(id), "controls", "git.json"), `{"token":"${id}-token"}\n`, { mode: 0o600 });
+  }
+  t.after(() => rmSync(project, { force: true, recursive: true }));
+  const asB = (script) => helper({ input: `${JSON.stringify({
+    ...sessionRequest(script),
+    sessionView: { ownerSession: false, sessions: [{ folder: session("b1") }] }
+  })}\n` });
+  const reached = [];
+  for (const folder of [path.join(project, "sessions"), project]) {
+    const moved = `${folder}-moved`;
+    const move = asB(`mv ${quoted(folder)} ${quoted(moved)} && echo moved`);
+    if (move.stdout.includes("moved")) {
+      try {
+        const read = asB(`cat ${quoted(path.join(moved, path.relative(folder, path.join(session("a1"), "controls", "git.json"))))}`);
+        reached.push(`moved ${folder}; the next unit read ${JSON.stringify(read.stdout.trim())}`);
+      } finally {
+        // The editor's own account, outside every unit, puts it back.
+        if (existsSync(moved)) renameSync(moved, folder);
+      }
+    } else {
+      assert.match(move.stderr, /busy/iu, `${folder}: ${move.stderr}`);
+    }
+  }
+  assert.deepEqual(reached, []);
+});
+
 // Root hands each execution its command, with its whole environment, in a receipt in the daemon's runtime folder; the
 // runner reads it and removes it as it starts, and a service keeps its private folder in its receipt while it runs.
 // The receipts' folder is root's, but the shared group's to list, and each receipt the daemon's: every session listed

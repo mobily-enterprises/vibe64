@@ -150,7 +150,7 @@ test("training queries share API/tool catalogue contracts and fresh member autho
   }
   assert.deepEqual(await inventory(f.systemRoot), before);
   const reserved = await f.reserve();
-  await rm(path.join(f.systemRoot, "training/users/NDI/active-lesson.json"));
+  await rm(path.join(f.systemRoot, "editor-private/training/learners/NDI/active-lesson.json"));
   before = await inventory(f.systemRoot);
   const input = { attemptId: reserved.attempt.attemptId };
   const current = await c.execute("learning.read");

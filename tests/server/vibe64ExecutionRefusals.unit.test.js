@@ -165,7 +165,7 @@ test("an isolated process keeps only the base environment names, owns HOME, PATH
   };
   const env = isolatedProcessEnv({
     DATABASE_URL: "mysql://secret", GITHUB_TOKEN: "ghp_secret", HOME: "/real/home", LANG: "C.UTF-8", PATH: "/usr/bin:/bin",
-    SSL_CERT_FILE: "/etc/ssl/cert.pem", TZ: "UTC", XDG_CONFIG_HOME: "/real/config"
+    SSL_CERT_FILE: "/real/certs/cert.pem", TZ: "UTC", XDG_CONFIG_HOME: "/real/config"
   }, {
     ...roots,
     extraEnv: { HOME: "/evil", OPENCODE_FLAG: "1", PATH: "/evil", XDG_CACHE_HOME: "/evil", XDG_CONFIG_HOME: "/evil", XDG_DATA_HOME: "/evil", XDG_STATE_HOME: "/evil" },
@@ -176,7 +176,7 @@ test("an isolated process keeps only the base environment names, owns HOME, PATH
     LANG: "C.UTF-8",
     OPENCODE_FLAG: "1",
     PATH: ["/iso/bin", "/usr/bin:/bin"].join(path.delimiter),
-    SSL_CERT_FILE: "/etc/ssl/cert.pem",
+    SSL_CERT_FILE: "/real/certs/cert.pem",
     TZ: "UTC",
     XDG_CACHE_HOME: "/iso/cache",
     XDG_CONFIG_HOME: "/iso/config",
@@ -204,10 +204,18 @@ function gitConfigOf(env) {
 // Save, Update and a checkpoint run in a repository an AI in the session writes the .git of, with Save's push
 // credential in their environment: none of the repository's hooks and no fsmonitor may run there.
 test("the editor's own Git switches off the repository's hooks and fsmonitor, an AI's own does not, and each transport carries its own credential rule", () => {
-  const off = [["core.hooksPath", "/dev/null"], ["core.fsmonitor", "false"]];
+  // Hooks and fsmonitor first, then askpass, the editor and pager, signing, the ext:: transport and submodule recursion.
+  const off = [
+    ["core.hooksPath", "/dev/null"], ["core.fsmonitor", "false"], ["core.askPass", ""], ["core.editor", ":"],
+    ["core.pager", "cat"], ["sequence.editor", ":"], ["commit.gpgSign", "false"], ["tag.gpgSign", "false"],
+    ["push.gpgSign", "false"], ["merge.verifySignatures", "false"], ["log.showSignature", "false"],
+    ["gpg.program", "gpg"], ["gpg.openpgp.program", "gpg"], ["gpg.x509.program", "gpgsm"], ["gpg.ssh.program", "ssh-keygen"],
+    ["protocol.ext.allow", "never"], ["fetch.recurseSubmodules", "false"], ["push.recurseSubmodules", "no"],
+    ["submodule.recurse", "false"]
+  ];
   for (const purpose of ["source", "github"]) {
     const config = gitConfigOf(gitEnv({ request: { gitTransport: "anonymous", purpose } }));
-    assert.deepEqual(config.slice(-2), off, purpose);
+    assert.deepEqual(config.slice(-off.length), off, purpose);
     assert.deepEqual(config[0], ["credential.helper", ""], "the anonymous transport clears every credential helper first");
   }
   for (const purpose of ["codex", "terminal"]) {
@@ -217,9 +225,11 @@ test("the editor's own Git switches off the repository's hooks and fsmonitor, an
 
   // The editor's hooks-off entries come after the transport's, and a safe directory after both.
   const github = gitConfigOf(gitEnv({ request: { gitSafeDirectories: ["/srv/repo", "relative"], gitTransport: "github-https", purpose: "github" } }));
-  assert.deepEqual(github.slice(0, 3).map(([key]) => key),
-    ["url.https://github.com/.insteadOf", "url.https://github.com/.insteadOf", "credential.https://github.com.helper"]);
-  assert.deepEqual(github.slice(3), [...off, ["safe.directory", "/srv/repo"]]);
+  // The gh transport too clears every credential helper Git's own config files name before its own.
+  assert.deepEqual(github.slice(0, 4).map(([key]) => key),
+    ["url.https://github.com/.insteadOf", "url.https://github.com/.insteadOf", "credential.helper", "credential.https://github.com.helper"]);
+  assert.deepEqual(github[2], ["credential.helper", ""]);
+  assert.deepEqual(github.slice(4), [...off, ["safe.directory", "/srv/repo"]]);
 
   const token = gitEnv({ request: { gitAuthToken: "t0ken", gitTransport: "github-token", purpose: "github" } });
   assert.equal(token.VIBE64_GIT_AUTH_TOKEN, "t0ken");
@@ -228,7 +238,7 @@ test("the editor's own Git switches off the repository's hooks and fsmonitor, an
   assert.deepEqual(tokenConfig.find(([key]) => key === "credential.helper"), ["credential.helper", ""]);
   assert.equal(tokenConfig.findIndex(([key]) => key === "credential.helper") < tokenConfig.findIndex(([key]) => key === "credential.https://github.com.helper"), true,
     "every helper the repository's config names is cleared before the token's one");
-  assert.deepEqual(tokenConfig.slice(-2), off);
+  assert.deepEqual(tokenConfig.slice(-off.length), off);
   assert.throws(() => gitEnv({ request: { gitTransport: "github-token", purpose: "github" } }),
     { code: "vibe64_command_git_auth_token_required", message: "Token-backed GitHub transport requires a gitAuthToken." });
 });

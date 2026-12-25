@@ -74,6 +74,13 @@ again.**, the handover stays for review and the old session stays in use. Resolv
 the reason, often an AI account to reconnect, then confirm again. **Retry** of a
 failed renewal does the same.
 
+A renewal that resumes after a restart, or that someone else retries, continues
+as the person who confirmed it, and only while that person may still open the
+project. On a host with team members, one who has left the workspace or lost
+access to the project's repository is not taken as its actor: the renewal pauses
+with "The Vibe64 user … is no longer available to continue this session renewal.
+An authorized collaborator can retry it."
+
 The fresh session starts with the handover only: the old session's temporary
 chats and AI tasks stay in its archive with their saved history, and their AI
 conversations are cleaned up with its main chat's, as for any archived session

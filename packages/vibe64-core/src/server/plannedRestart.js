@@ -2,8 +2,9 @@
 // One reader follows the host's notice file: while a valid notice is in force, every crucial operation is refused
 // with a plain sentence naming the restart time, and what already runs is left alone. For the chats the notice is
 // information only: it holds back none of their steps and starts none. The reader keeps its own
-// durable record of each notice, keyed by its id, in the editor's state: the chats told about it, the crucial
-// operations and session commands running when it came and when the editor stopped, and how it ended.
+// durable record of each notice, keyed by its id, in the editor's private state (the terminals service gives it
+// editor-private/planned-restarts): the chats told about it, the crucial operations and session commands running when it
+// came and when the editor stopped, and how it ended. A session, which never writes there, can't plant one.
 //
 // How a notice ends:
 // - The editor stops while it is in force and starts again at or after a minute before its restart time, finding no
@@ -40,6 +41,8 @@ import {
 
 const RECORD_SCHEMA = "vibe64.planned-restart-record.v1";
 const RECORD_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json$/u;
+// A machine's boot id, as its notice gave it: a saved record still in force names the boot its notice was written in.
+const BOOT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 // How often the notice file is read; a notice names its restart's time, minutes ahead.
 const POLL_MS = 5_000;
 // An editor that started at or after this long before the restart time, with no notice file, is the restarted one.
@@ -148,7 +151,7 @@ function createPlannedRestart({
   function save(saved) {
     if (!recordsRoot) return Promise.resolve();
     latest.set(saved.id, saved);
-    const write = () => writeFileAtomic(recordFile(saved.id), `${JSON.stringify(latest.get(saved.id))}\n`, { directoryMode: 0o770, fileMode: 0o660 });
+    const write = () => writeFileAtomic(recordFile(saved.id), `${JSON.stringify(latest.get(saved.id))}\n`, { directoryMode: 0o700, fileMode: 0o600 });
     return track(serializeByKey(writes, saved.id, write)
       .catch(error => warn("record_failed", { noticeId: saved.id, error: error?.message }, "The planned restart's record could not be written.")));
   }
@@ -315,7 +318,9 @@ function createPlannedRestart({
   async function decide() {
     const savedRecords = await readRecords();
     const seen = noticeFile ? await readNotice() : { next: null, text: null };
-    for (const saved of savedRecords.filter(entry => entry.state === "in-force")) {
+    // Only a record this editor wrote reaches here: the records are in its private state, which no session writes. Of
+    // those, only one that names the boot its notice was written in is still in force (every notice names one).
+    for (const saved of savedRecords.filter(entry => entry.state === "in-force" && BOOT_ID.test(String(entry.bootId || "")))) {
       if (seen.next?.id === saved.id) continue;
       const startedLate = startedAtMs >= Date.parse(saved.restartAt) - RESTART_START_SLACK_MS;
       if (startedLate && !fileSeen) {
@@ -455,7 +460,7 @@ function createPlannedRestart({
     record = { ...record, stoppedAt: new Date(now()).toISOString(), atRestart: snapshot() };
     latest.set(record.id, record);
     try {
-      writeFileAtomicSync(recordFile(record.id), `${JSON.stringify(record)}\n`, { directoryMode: 0o770, fileMode: 0o660 });
+      writeFileAtomicSync(recordFile(record.id), `${JSON.stringify(record)}\n`, { directoryMode: 0o700, fileMode: 0o600 });
     } catch (error) {
       warn("stop_record_failed", { noticeId: record.id, error: error?.message }, "The planned restart's stop could not be recorded.");
     }

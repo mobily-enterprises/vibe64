@@ -89,6 +89,9 @@ async function createRenewalSession(runtime, {
     confirmedAt,
     metadata: {
       ...metadata,
+      // The successor is the same person's session as its predecessor (its trusted created_by), whose sessions alone
+      // its units see (Terminals' sessionViewResolver.js).
+      ...(predecessor.metadata?.created_by ? { created_by: predecessor.metadata.created_by } : {}),
       ...(predecessor.metadata?.repository_branch
         ? { repository_branch: predecessor.metadata.repository_branch } : {}),
       ...(predecessor.metadata?.github_pull_request
@@ -188,8 +191,10 @@ async function discardRenewalSession(runtime, sessionId, options) {
     runtime.projectSessionSourceRoot,
     session.sessionId
   );
-  const sourceRoot = sessionSourcePath(session);
-  if (sourceRoot && sourceRoot !== expectedSourcePath) {
+  // The recorded path, as creation checks it: Core's sessionSourcePath already ignores one elsewhere, and a successor
+  // whose record names another place is left as it is for its owner to see, never discarded around it.
+  const recordedSourcePath = toText(session.metadata?.source_path);
+  if (recordedSourcePath && path.resolve(recordedSourcePath) !== expectedSourcePath) {
     throw vibe64Error(
       "Renewal session source does not match its managed source path.",
       "vibe64_session_renewal_source_path_mismatch"

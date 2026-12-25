@@ -12,7 +12,9 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { EventEmitter } from "node:events";
+import http, { createServer } from "node:http";
+import https from "node:https";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -142,7 +144,8 @@ async function startGithubStandIn(t, root) {
     prerelease: release.prerelease,
     immutable: false,
     url: `${origin}repos/${release.repository.name}/releases/${release.id}`,
-    html_url: `${origin}${release.repository.name}/releases/tag/${release.tag}`,
+    // A repository's htmlUrl stands for a hostile API's own answer.
+    html_url: release.repository.htmlUrl ?? `${origin}${release.repository.name}/releases/tag/${release.tag}`,
     assets: release.assets.map(assetJson)
   });
 
@@ -306,21 +309,37 @@ async function startGithubStandIn(t, root) {
 }
 
 /**
- * The test process's fetch reaches only `allowed` until the test ends; any other address is recorded and
- * refused as an unreachable network.
+ * The test process's fetch, and the requests Node's http and https modules make (the registry requests' outbound fetch
+ * connects through them), reach only `allowed` until the test ends; any other address is recorded and refused as an
+ * unreachable network.
  */
 function refuseOtherFetches(t, allowed) {
   const original = globalThis.fetch;
   const refused = [];
+  const refusal = (url) => {
+    refused.push(url.href);
+    return Object.assign(new Error(`${url.host} is not the stand-in`), { code: "REFUSED_BY_TEST" });
+  };
   globalThis.fetch = (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input);
     if (url.origin === allowed) return original(input, init);
-    refused.push(url.href);
-    const cause = Object.assign(new Error(`${url.host} is not the stand-in`), { code: "REFUSED_BY_TEST" });
-    return Promise.reject(new TypeError("fetch failed", { cause }));
+    return Promise.reject(new TypeError("fetch failed", { cause: refusal(url) }));
   };
+  const requests = [http, https].map((transport) => [transport, transport.request]);
+  for (const [transport, request] of requests) {
+    transport.request = (input, ...rest) => {
+      const url = input instanceof URL ? input : new URL(String(input));
+      if (url.origin === allowed) return request.call(transport, input, ...rest);
+      const refusedRequest = new EventEmitter();
+      const error = refusal(url);
+      refusedRequest.end = () => process.nextTick(() => refusedRequest.emit("error", error));
+      refusedRequest.destroy = () => refusedRequest;
+      return refusedRequest;
+    };
+  }
   t.after(() => {
     globalThis.fetch = original;
+    for (const [transport, request] of requests) transport.request = request;
   });
   return refused;
 }

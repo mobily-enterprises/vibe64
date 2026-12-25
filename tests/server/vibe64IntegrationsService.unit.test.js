@@ -4,13 +4,19 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { execFile } from "node:child_process";
+import net from "node:net";
 import { promisify } from "node:util";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { initializeGenesisProject } from "@local/vibe64-genesis/server";
 import { runVibe64Command } from "@local/vibe64-execution/server";
 import { createService, runApplicationIntegrationSetup } from "../../packages/vibe64-source-editor/src/server/service.js";
 import { SESSION_SOURCE_PATH_AUTHORITY_MANAGED } from "@local/vibe64-core/server/sessionSourcePath";
-import { projectServiceCollaborators } from "./vibe64TestHelpers.js";
+import { managedSessionSourceRoot, projectServiceCollaborators } from "./vibe64TestHelpers.js";
+import { configureEditor } from "./editorOwnerContext.js";
+
+// Only named, never created: configuring the editor touches no disk. A host with people, whose caller with no signed-in
+// person is nobody (actsAsWorkspaceOwner).
+configureEditor(path.join(tmpdir(), "vibe64-integrations-service-editor"), { standalone: false });
 
 const configuration = () => ({
   schemaVersion: 1,
@@ -689,6 +695,22 @@ test("n8n OAuth discovery reads only public metadata and leaves project source a
 });
 
 
+test("n8n OAuth discovery never connects to a loopback or private address a member types", async (t) => {
+  // The editor's own fetch, not a stand-in: a server on loopback counts every connection it is offered.
+  let connections = 0;
+  const server = net.createServer((socket) => { connections += 1; socket.destroy(); });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const { port } = server.address();
+  const { service } = await fixture(t);
+  for (const serverUrl of [`https://127.0.0.1:${port}/mcp-server/http`, `https://localhost:${port}/mcp-server/http`,
+    `https://[::ffff:127.0.0.1]:${port}/mcp-server/http`]) {
+    const result = await service.discoverN8nIntegration({ sessionId: "one", serverUrl });
+    assert.equal(result.ok, false, serverUrl);
+  }
+  assert.equal(connections, 0);
+});
+
 // The paths Find in files reports for `query` once its index has caught up with every write it was told of.
 // It gives up after 8 s, inside the test's own 10 s, and says what the index was doing.
 async function searchedPaths(service, query) {
@@ -752,6 +774,9 @@ test("n8n client registration saves private Env before public source and rejects
   assert.equal(posts.length, 1);
   const denied = await service.registerOAuthIntegration({ ...input, vibe64User: { role: "member" } });
   assert.equal(denied.code, "vibe64_owner_required"); assert.equal(posts.length, 1);
+  const { vibe64User: _owner, ...withoutPerson } = input;
+  const nobody = await service.registerOAuthIntegration(withoutPerson);
+  assert.equal(nobody.code, "vibe64_owner_required", "no signed-in person is nobody"); assert.equal(posts.length, 1);
   const existing = await fixture(t, { integrationDiscoveryFetch: fetchImpl, envRecords: [{ key: "N8N_CLIENT_SECRET", valuePresent: true }] });
   assert.equal((await existing.service.registerOAuthIntegration(input)).code, "vibe64_integration_registration_exists");
   assert.equal(posts.length, 1);
@@ -770,7 +795,8 @@ test("n8n registration uses real project Env and nested session locking", async 
   const root = await mkdtemp(path.join(tmpdir(), "n8n-real-env-"));
   t.after(async () => { await service?.close(); await rm(root, { recursive: true, force: true }); });
   const target = path.join(root, "project");
-  const source = path.join(root, "managed-source", "project", "sessions", "active", "one", "source");
+  // The session's source where Vibe64 makes it for this project, below its folder of sessions' sources.
+  const source = path.join(managedSessionSourceRoot(target), "sessions", "active", "one", "source");
   await mkdir(target, { recursive: true }); await mkdir(source, { recursive: true });
   await promisify(execFile)("git", ["init", "--quiet"], { cwd: source, env: { ...GIT_ENV, HOME: root } });
   const project = createProjectService({ ...projectServiceCollaborators(), env: {},
@@ -803,7 +829,7 @@ test("n8n registration uses real project Env and nested session locking", async 
   const discovered = await service.discoverN8nIntegration({ sessionId: "one", serverUrl: resource });
   assert.equal(discovered.ok, true, JSON.stringify(discovered));
   const result = await service.registerOAuthIntegration({ sessionId: "one", integrationId: "n8n", baseHash: null,
-    callbackUrl: "https://app.example/integrations/n8n/callback", configuration: {
+    vibe64User: { role: "owner" }, callbackUrl: "https://app.example/integrations/n8n/callback", configuration: {
       schemaVersion: 1, registrations: { n8n: { source: "own", clientId: "", clientSecretRef: "env:N8N_CLIENT_SECRET", callbackUrlRef: "env:N8N_CALLBACK_URL" } },
       integrations: { n8n: { provider: "n8n", accountMode: "assistant", scopes: ["workflow:read"],
         authentication: { method: "oauth2", registrationRef: "n8n" }, settings: { serverUrl: resource, oauthDiscovery: discovered.discovery } } }
@@ -814,7 +840,7 @@ test("n8n registration uses real project Env and nested session locking", async 
   assert.equal(env.ok, true);
   assert.equal(env.env.records.find((record) => record.key === "N8N_CLIENT_SECRET").value, "********");
   assert.equal(JSON.stringify(env).includes("private-real-env-secret"), false);
-  const secret = await project.revealEnvSecret({ sessionId: "one", environment: "dev", key: "N8N_CLIENT_SECRET" });
+  const secret = await project.revealEnvSecret({ sessionId: "one", environment: "dev", key: "N8N_CLIENT_SECRET", vibe64User: { role: "owner" } });
   assert.equal(secret.value, "private-real-env-secret");
   assert.match(await readFile(path.join(source, ".env"), "utf8"), /N8N_CLIENT_SECRET=private-real-env-secret/);
   assert.equal((await readFile(path.join(source, "integrations.json"), "utf8")).includes("private-real-env-secret"), false);
@@ -842,6 +868,10 @@ test("payment management binds saved merchant configuration and refuses non-owne
     const denied = await service.runIntegrationSetup({ ...input, ...selection, vibe64User: { role: "member" } });
     assert.equal(denied.statusCode, 403);
     assert.equal(denied.code, "vibe64_owner_required");
+    const { vibe64User: _owner, ...withoutPerson } = { ...input, ...selection };
+    const nobody = await service.runIntegrationSetup(withoutPerson);
+    assert.equal(nobody.statusCode, 403, "no signed-in person is nobody");
+    assert.equal(nobody.code, "vibe64_owner_required");
   }
   assert.equal(environmentCalls.length, 0);
   assert.equal(calls.length, 0);

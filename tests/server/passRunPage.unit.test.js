@@ -374,7 +374,7 @@ test("a page's data is each pass's state and the running pass's ledger counts, r
       { id: "review", title: "Review", state: "done", commit: "aaaaaaa", doneAt: "2026-12-18T09:00:00Z" },
       { id: "security-pass", title: "Security pass", state: "running", commit: null, doneAt: null }
     ],
-    running: { id: "security-pass", title: "Security pass", number: 2, of: 2, unit: "files", ticked: 1, total: 2, findings: 4, fixes: 1,
+    running: { id: "security-pass", title: "Security pass", number: 2, of: 2, unit: "files", ticked: 1, total: 2, waiting: 0, findings: 4, fixes: 1,
       start: SECURITY_FIRST.start, lastTickAt: "2026-12-18T09:45:00.000Z" },
     generatedAt: "2026-12-18T10:00:00.000Z"
   });
@@ -433,19 +433,20 @@ test("a listing Genesis can't give, or ledgers that can't be read, leave the pag
   assert.deepEqual([lastData(bare).passes[0].state, lastData(bare).running, bare.warnings], ["done", null, []]);
 });
 
-test("after a tick or a file left out, the next send shows the running pass's new counts", async (t) => {
+test("after a tick or a file left out, the next send shows the running pass's new counts, and what waits for the person", async (t) => {
   const w = await sessionWithLedgers(t, [{ run: SECURITY_FIRST, lines: [{ path: "src/a.js" }, { path: "src/b.js" }] }]);
   const counts = async () => {
     await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
-    const { ticked, total, lastTickAt } = lastData(w).running;
-    return { ticked, total, lastTickAt };
+    const { ticked, total, waiting, lastTickAt } = lastData(w).running;
+    return { ticked, total, waiting, lastTickAt };
   };
-  assert.deepEqual(await counts(), { ticked: 0, total: 2, lastTickAt: null });
+  assert.deepEqual(await counts(), { ticked: 0, total: 2, waiting: 0, lastTickAt: null });
   await appendPassTicks(planFolderOf(w), "security-pass", [{ path: "src/a.js", at: "2026-12-18T09:50:00.000Z", agent: "helper" }]);
-  assert.deepEqual(await counts(), { ticked: 1, total: 2, lastTickAt: "2026-12-18T09:50:00.000Z" });
+  assert.deepEqual(await counts(), { ticked: 1, total: 2, waiting: 0, lastTickAt: "2026-12-18T09:50:00.000Z" });
   const context = { runtime: { store: w.store }, session: { sessionId: "s1" } };
-  await leaveOutOfPass(context, { files: ["src/b.js"], reason: "generated", by: "the person" });
-  assert.deepEqual(await counts(), { ticked: 1, total: 1, lastTickAt: "2026-12-18T09:50:00.000Z" });
+  // The AI's leave-out, at the person's word or not, waits for the person's own decision in Passes.
+  await leaveOutOfPass(context, { files: ["src/b.js"], reason: "generated", by: "the AI, at the person's word" });
+  assert.deepEqual(await counts(), { ticked: 1, total: 1, waiting: 1, lastTickAt: "2026-12-18T09:50:00.000Z" });
 });
 
 // Live: a tick, add or leave-out that appends to a ledger updates the session's pass pages as a plan change does

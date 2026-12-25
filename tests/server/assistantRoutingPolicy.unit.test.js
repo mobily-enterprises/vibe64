@@ -66,6 +66,11 @@ import { sessionAgentManagerDefaults } from "../fixtures/sessionAgentManagerDefa
 import { workPlanInstructions } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js";
 import { __testables as workPlanTestables } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { fixture as routingServiceFixture } from "../fixtures/assistantRouting.js";
+import { configureEditor } from "./editorOwnerContext.js";
+
+// Only named, never created. A caller with no person here is the standalone editor's one person (actsAsWorkspaceOwner),
+// as these tests mean it.
+configureEditor(path.join(os.tmpdir(), "vibe64-assistant-routing-policy-editor"), { standalone: true });
 
 const { MAIN_CHAT_PURPOSES } = __testables;
 const { routingModelScore } = routingAssignmentsTestables;
@@ -710,7 +715,9 @@ test("main chat always uses the owner setup; everyone else's helpers use their o
     for (const actor of [null, { role: "owner" }, { role: "member" }]) assert.equal(assistantRoutingSetupFor(purpose, actor), "owner", purpose);
   }
   for (const purpose of Object.keys(ASSISTANT_PURPOSE_ROLES).filter((purpose) => !MAIN_CHAT_PURPOSES.includes(purpose))) {
-    assert.equal(assistantRoutingSetupFor(purpose, null), "owner", purpose);
+    assert.equal(assistantRoutingSetupFor(purpose, null), "nonOwner", `${purpose}: no person is the owner only by the server's rule`);
+    assert.equal(assistantRoutingSetupFor(purpose, null, { owner: true }), "owner", `${purpose}: the standalone editor's one person`);
+    assert.equal(assistantRoutingSetupFor(purpose, { role: "owner" }, { owner: false }), "nonOwner", purpose);
     assert.equal(assistantRoutingSetupFor(purpose, { role: "owner" }), "owner", purpose);
     assert.equal(assistantRoutingSetupFor(purpose, { role: "member" }), "nonOwner", purpose);
   }
@@ -1013,11 +1020,14 @@ test("capability requirements are checked on effective models without changing d
   assert.equal(result.effectiveSelection.modelId, "zen-model");
 });
 
-test("the pure resolver requires a trusted actor input; standalone null is the owner", () => {
+test("the pure resolver requires a trusted actor input; no person is the owner only by the server's decision", () => {
   const f = routingFixture();
   assert.equal(f.resolve("senior", { actor: undefined }).available, false);
-  assert.equal(f.resolve("senior", { actor: null }).effectiveSelection.modelId, "gpt-6-astra");
-  assert.equal(f.resolve("colleague", { actor: null }).setup, "owner");
+  assert.equal(f.resolve("senior", { actor: null }).approvalRequired, true);
+  assert.equal(f.resolve("colleague", { actor: null }).setup, "nonOwner");
+  // The standalone editor's one person, as actsAsWorkspaceOwner decides it.
+  assert.equal(f.resolve("senior", { actor: null, owner: true }).effectiveSelection.modelId, "gpt-6-astra");
+  assert.equal(f.resolve("colleague", { actor: null, owner: true }).setup, "owner");
   assert.equal(f.resolve("unknown", { actor: null }).available, false);
 });
 

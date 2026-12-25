@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -43,13 +43,15 @@ function ollama({ context = 65536 } = {}) {
   return { fetchImpl, requests };
 }
 
-async function fixture(t, server = ollama()) {
+async function fixture(t, server = ollama(), { lookup } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-custom-endpoint-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const stops = [];
   const store = createCodexProviderConnectionStore({
     systemRoot: root,
     fetchImpl: server.fetchImpl,
+    customEndpointFetch: server.fetchImpl,
+    lookup,
     async invalidateRuntimes(input) {
       stops.push(input);
       // The session agent runs Claude's own steps; OpenCode's runtime publishes.
@@ -153,6 +155,31 @@ test("the connection refuses what would fail later, naming the fix", async (t) =
   // Only a custom endpoint connects OpenCode here.
   await assert.rejects(f.store.change("deepseek", { engineId: "opencode", apiKey: "fixture-secret" }),
     /supported Codex or Claude Code provider/u);
+});
+
+test("an endpoint where clouds answer their metadata is refused once its name resolves; this computer's and its network's are not", async (t) => {
+  const names = { "metadata.example.test": "169.254.169.254", "ec2.example.test": "fd00:ec2::254", "gpu.example.test": "192.168.1.20" };
+  const lookup = (name, options, callback) => names[name]
+    ? callback(null, [{ address: names[name], family: names[name].includes(":") ? 6 : 4 }])
+    : callback(Object.assign(new Error("ENOTFOUND"), { code: "ENOTFOUND" }));
+  const f = await fixture(t, ollama(), { lookup });
+  for (const baseUrl of ["http://169.254.169.254/latest", "http://[fd00:ec2::254]/v1", "http://[::ffff:169.254.169.254]/v1",
+    "http://metadata.example.test/v1", "https://ec2.example.test/v1"]) {
+    await assert.rejects(f.store.change("custom", { engineId: "codex", ...ENDPOINTS.codex, baseUrl }),
+      { code: "vibe64_custom_endpoint_url_refused", message: /where clouds answer their metadata/u }, baseUrl);
+  }
+  assert.equal(f.server.requests.length, 0);
+  // An endpoint saved before this check is never asked by Health.
+  const saved = codexProviderPaths(f.root, "custom", "claude").connectionPath;
+  await mkdir(path.dirname(saved), { recursive: true });
+  await writeFile(saved, JSON.stringify({ ...ENDPOINTS.claude, baseUrl: "http://metadata.example.test", apiKey: "" }));
+  assert.deepEqual(await f.store.customEndpointReachability(),
+    [{ engineId: "claude", baseUrl: "http://metadata.example.test", model: MODEL, answers: false }]);
+  assert.equal(f.server.requests.length, 0);
+  await f.store.change("custom", { engineId: "codex", ...ENDPOINTS.codex });
+  await f.store.change("custom", { engineId: "opencode", ...ENDPOINTS.opencode, baseUrl: "http://gpu.example.test:11434/v1" });
+  assert.deepEqual((await f.store.list()).find(({ id }) => id === "custom").configuredEngines.filter((id) => id !== "claude"),
+    ["codex", "opencode"]);
 });
 
 test("Health's read asks each saved endpoint for its model list and loads no model", async (t) => {

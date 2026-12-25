@@ -76,7 +76,7 @@ async function managedAclFixture() {
   ]);
   return {
     projectContextRoot: path.join(root, "projects", "acl-proof"),
-    projectRuntimeRoot: path.join(root, "state", "acl-proof"),
+    projectRuntimeRoot: path.join(root, "state", "projects", "acl-proof"),
     root,
     sharedGroup
   };
@@ -161,7 +161,9 @@ test("renewal state round trips durably with exact draft integrity", async () =>
   assert.equal(publicSessionRenewalState(restored).successor, null);
 });
 
-test("renewal draft atomic replacement retains the managed group and inherited ACL contract", async (t) => {
+// The renewal record names the person the renewal resumes as, so it is the editor's alone, in the project's private
+// folder (Core's trustedSessionRecords.js): no group or other bits, under the managed host's shared state root.
+test("renewal draft atomic replacement keeps the record the editor's alone in its private state, under the managed group and inherited ACL contract", async (t) => {
   // Off Linux there is nothing to prove; on Linux a missing getfacl or setfacl fails here, naming it.
   if (!await linuxAclToolsPresent()) {
     t.skip("Managed ACL verification requires Linux ACL semantics.");
@@ -198,32 +200,14 @@ test("renewal draft atomic replacement retains the managed group and inherited A
     };
 
     await writeSessionRenewalState(runtime, sessionId, initial);
-    const renewalRoot = path.join(fixture.projectRuntimeRoot, "session-renewals");
+    const renewalRoot = path.join(fixture.root, "state", "editor-private", "projects", "acl-proof", "session-renewals");
     const renewalPath = path.join(renewalRoot, `${sessionId}.json`);
-    const groupId = (await stat(fixture.root)).gid;
-
-    for (const directory of [
-      path.join(fixture.root, "state"),
-      fixture.projectRuntimeRoot,
-      renewalRoot
-    ]) {
-      const details = await stat(directory);
-      assert.equal(details.mode & 0o7777, 0o2770, directory);
-      assert.equal(details.gid, groupId, directory);
-      const acl = await fileAcl(directory);
-      assert.equal(aclHasEntry(acl, `group:${fixture.sharedGroup}:rwx`), true, directory);
-      assert.equal(aclHasEntry(acl, `default:group:${fixture.sharedGroup}:rwx`), true, directory);
-      assert.equal(aclHasEntry(acl, "other::---"), true, directory);
-      assert.equal(aclHasEntry(acl, "default:other::---"), true, directory);
-    }
-
+    assert.equal((await stat(renewalRoot)).mode & 0o077, 0, renewalRoot);
     const firstDetails = await stat(renewalPath);
-    assert.equal(firstDetails.mode & 0o777, 0o660);
-    assert.equal(firstDetails.gid, groupId);
+    assert.equal(firstDetails.mode & 0o777, 0o600);
     const firstAcl = await fileAcl(renewalPath);
-    assert.equal(aclHasEntry(firstAcl, `group:${fixture.sharedGroup}:rwx`), true);
-    assert.equal(aclHasEntry(firstAcl, "mask::rw-"), true);
     assert.equal(aclHasEntry(firstAcl, "other::---"), true);
+    assert.equal(await stat(path.join(fixture.projectRuntimeRoot, "session-renewals")).then(() => true, () => false), false);
 
     originalHandle = await open(renewalPath, "r");
     process.umask(0o007);
@@ -254,11 +238,8 @@ test("renewal draft atomic replacement retains the managed group and inherited A
       await readFile(renewalPath, "utf8"),
       /Replaced atomically without permission repair\./u
     );
-    assert.equal(replacementDetails.mode & 0o777, 0o660);
-    assert.equal(replacementDetails.gid, groupId);
+    assert.equal(replacementDetails.mode & 0o777, 0o600);
     const replacementAcl = await fileAcl(renewalPath);
-    assert.equal(aclHasEntry(replacementAcl, `group:${fixture.sharedGroup}:rwx`), true);
-    assert.equal(aclHasEntry(replacementAcl, "mask::rw-"), true);
     assert.equal(aclHasEntry(replacementAcl, "other::---"), true);
     assert.equal((await stat(unrelatedSentinel)).mode & 0o777, 0o600);
   } finally {

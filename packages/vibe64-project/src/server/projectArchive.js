@@ -253,6 +253,9 @@ function createProjectArchiveService({
         recursive: true
       });
     }
+    // The project's record, kept in its private folder since 24 Dec 2026 (Core's projectState.js), goes with its
+    // runtime state, as it did while it was kept inside it: a replay that finds it gone finishes the remains below.
+    await removePath(projectContext.projectRecordPathForSlug(slug), { force: true });
     if (await pathExists(projectRuntimeRoot)) {
       const error = new Error("Project runtime and session state still exists after deletion.");
       error.code = "vibe64_project_state_delete_failed";

@@ -3,7 +3,7 @@
 // baseline then reads as pushed. A diverged remote is never overwritten.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -57,4 +57,35 @@ test("a remote that moved on is never overwritten", async (t) => {
   await assert.rejects(repository.pushSaved(await repository.baseline()), { code: "vibe64_publishing_git_failed" });
   assert.equal(git(remote, "rev-parse", "main"), theirs);
   assert.equal((await repository.baseline()).pushed, false);
+});
+
+// 24 Dec 2026: the editor read the saved commit's Packaging and versions from a Git checkout in the workspace's
+// temporary folder, which every session on a managed host reads and writes: a session could change what the editor
+// read, or plant a link there for it to follow. The editor's own reads now come from the commit's files written into
+// its private temporary folder; only Run checks, the project's own commands, get a Git checkout where they run.
+test("the editor reads the saved commit in its private folder; the project's checks get a Git checkout of it", async (t) => {
+  const { base, root } = await fixture(t);
+  const commit = git(root, "rev-parse", "HEAD");
+  const privateRoot = path.join(base, "editor-private", "publishing-tmp");
+  const repository = createProjectRepository({
+    readProject: async () => ({ repositoryMode: "local_source", sourceRoot: root, repository: { defaultBranch: "main" } }),
+    tempFolder: async () => {
+      await mkdir(privateRoot, { recursive: true, mode: 0o700 });
+      return privateRoot;
+    }
+  });
+  let editorRoot = "";
+  const read = await repository.withCheckout(root, commit, async (checkout) => {
+    editorRoot = checkout;
+    return readFile(path.join(checkout, "README.md"), "utf8");
+  });
+  assert.equal(read, "one\n");
+  assert.ok(editorRoot.startsWith(`${privateRoot}${path.sep}`), `${editorRoot} is in the editor's private folder`);
+  await assert.rejects(access(editorRoot), "removed once read");
+
+  const head = await repository.withProjectCheckout(root, commit, async (checkout) => {
+    assert.ok(!checkout.startsWith(privateRoot), "the project's commands never get the private folder");
+    return git(checkout, "rev-parse", "HEAD");
+  });
+  assert.equal(head, commit);
 });

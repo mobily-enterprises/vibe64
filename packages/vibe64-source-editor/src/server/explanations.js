@@ -41,8 +41,11 @@ import {
 } from "./explanationText.js";
 import {
   deleteSourceEditorExplanationAgentThread,
+  forgetSourceEditorExplanationOwners,
+  ownedSourceEditorExplanationTurns,
   readSourceEditorExplanationCleanupRecord,
   removeSourceEditorExplanationCleanupRecord,
+  requireSourceEditorExplanationOwner,
   sourceEditorExplanationMemoryKey,
   upsertSourceEditorExplanationCleanupRecord,
   writeSourceEditorExplanation
@@ -75,6 +78,7 @@ import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
 /** @typedef {import("@local/vibe64-terminals/server/types").TerminalsService} TerminalsService */
 /** @typedef {import("./explanationRecords.js").SourceEditorExplanationChats} SourceEditorExplanationChats */
+/** @typedef {import("./explanationRecords.js").SourceEditorExplanationOwners} SourceEditorExplanationOwners */
 /** @typedef {import("./types.js").SourceEditorExplanationStream} SourceEditorExplanationStream */
 
 const SOURCE_EDITOR_ARCHITECTURE_MAX_BYTES = 128 * 1024 * 1024;
@@ -105,6 +109,8 @@ function createExplanationOperations({
 }) {
   /** @type {SourceEditorExplanationChats} */
   const explanationChats = new Map();
+  /** @type {SourceEditorExplanationOwners} */
+  const explanationOwners = new Map();
   const explanationTurns = new Map();
   const explanationCache = createSourceEditorExplanationCache({
     now: explanationCacheNow
@@ -121,6 +127,7 @@ function createExplanationOperations({
       throw sourceEditorError("This explanation is already answering a question.", "vibe64_source_explanation_busy", {}, 409);
     }
     const task = {
+      actorIdentity: sourceEditorVibe64UserIdentity(input.vibe64User),
       sessionId,
       projectScope: currentProjectScopeKey(),
       id: explanationId,
@@ -135,6 +142,12 @@ function createExplanationOperations({
       context.explanationId = explanationId;
       context.signal = task.controller.signal;
       context.signal.throwIfAborted();
+      await requireSourceEditorExplanationOwner(context, context.explanationId, {
+        claim: true,
+        explanationChats,
+        explanationOwners,
+        explanationTurns
+      });
       const retained = await readSourceEditorExplanationCleanupRecord(context, context.explanationId);
       if (retained?.helper && input.message) {
         const helper = retained.helper;
@@ -303,6 +316,11 @@ function createExplanationOperations({
       const context = await sourceEditorContext(input.sessionId, {
         vibe64User: input.vibe64User
       });
+      await requireSourceEditorExplanationOwner(context, input.explanationId, {
+        explanationChats,
+        explanationOwners,
+        explanationTurns
+      });
       return {
         explanation: await stopSourceEditorExplanation(context, input.explanationId, {
           explanationChats,
@@ -319,12 +337,19 @@ function createExplanationOperations({
       const context = await sourceEditorContext(input.sessionId, {
         vibe64User: input.vibe64User
       });
+      await requireSourceEditorExplanationOwner(context, input.explanationId, {
+        explanationChats,
+        explanationOwners,
+        explanationTurns
+      });
+      const deleted = await deleteSourceEditorExplanation(context, input.explanationId, {
+        explanationChats,
+        explanationTurns,
+        terminals
+      });
+      forgetSourceEditorExplanationOwners(context, { explanationChats, explanationOwners, explanationTurns });
       return {
-        ...await deleteSourceEditorExplanation(context, input.explanationId, {
-          explanationChats,
-          explanationTurns,
-          terminals
-        }),
+        ...deleted,
         ok: true
       };
     });
@@ -335,12 +360,14 @@ function createExplanationOperations({
       const context = await sourceEditorContext(input.sessionId, {
         vibe64User: input.vibe64User
       });
+      const cleaned = await cleanupSourceEditorExplanations(context, input, {
+        explanationChats,
+        explanationTurns: ownedSourceEditorExplanationTurns(context, explanationTurns, explanationOwners),
+        terminals
+      });
+      forgetSourceEditorExplanationOwners(context, { explanationChats, explanationOwners, explanationTurns });
       return {
-        ...await cleanupSourceEditorExplanations(context, input, {
-          explanationChats,
-          explanationTurns,
-          terminals
-        }),
+        ...cleaned,
         ok: true
       };
     });
@@ -352,11 +379,14 @@ function createExplanationOperations({
    */
   async function closeExplanationsForSession(sessionId) {
     const runtime = await project.createRuntime({ sessionId });
-    const result = await cleanupSourceEditorExplanations({
+    const context = {
+      allExplanations: true,
       runtime,
       sessionId,
       sourceEditorTempRoot: sourceEditorTempRoot(temporaryRoot, sessionId)
-    }, {}, { all: true, explanationChats, explanationTurns, terminals });
+    };
+    const result = await cleanupSourceEditorExplanations(context, {}, { all: true, explanationChats, explanationTurns, terminals });
+    forgetSourceEditorExplanationOwners(context, { explanationChats, explanationOwners, explanationTurns });
     for (const failure of result.failures) {
       logOperationalEvent(logger, "warn", {
         component: "vibe64-source-editor",

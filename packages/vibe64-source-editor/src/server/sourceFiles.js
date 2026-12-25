@@ -4,7 +4,7 @@ import path from "node:path";
 import { commandFailureMessage } from "@local/vibe64-core/server/commandFailureDetail";
 import { isMissingPathError } from "@local/vibe64-core/server/core";
 import { vibe64SessionDebugError, vibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
-import { mkdirBeneath, openFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
+import { mkdirBeneath, openFileBeneath, readFileBeneath, statBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { vibe64ErrorResponse, vibe64ServerFault } from "@local/vibe64-core/server/serverResponses";
 import { runVibe64Command } from "@local/vibe64-execution/server";
 import { writeSourceFileAtomic } from "@local/vibe64-project/server/projectEnvironmentFiles";
@@ -609,31 +609,40 @@ async function sourceEditorExistingFile(context = {}, relativePathValue = "", op
   };
 }
 
+function sourceEditorFileTooLarge(context, relativePath, size) {
+  return sourceEditorError("The selected file is too large for the source editor.", "vibe64_source_editor_file_too_large", {
+    maxFileBytes: context.policy.maxFileBytes,
+    path: relativePath,
+    size
+  }, 413, {
+    messageCode: "vibe64_source_editor_selected_file_too_large"
+  });
+}
+
 /**
  * The bytes of a checked source file, read through its folders held open and
  * never through a link (SOURCE_EDITOR_FILES), with what it is as it was read.
+ * The session can write the file: one grown past the editor's limit after its
+ * size was taken is refused, read no further than one byte past the limit
+ * (24 Dec 2026, security pass: the read went to the file's end).
  */
 async function readSourceEditorBytes(context = {}, relativePath = "") {
-  const { handle } = await openFileBeneath(context.sourceRoot, relativePath, SOURCE_EDITOR_FILES);
+  const notFile = () => sourceEditorError("Choose a source file, not a directory.", "vibe64_invalid_source_editor_not_file", {
+    path: relativePath
+  });
+  const stats = await statBeneath(context.sourceRoot, relativePath, SOURCE_EDITOR_FILES);
+  if (!stats.isFile()) throw notFile();
+  if (stats.size > context.policy.maxFileBytes) throw sourceEditorFileTooLarge(context, relativePath, stats.size);
   try {
-    const stats = await handle.stat();
-    if (!stats.isFile()) {
-      throw sourceEditorError("Choose a source file, not a directory.", "vibe64_invalid_source_editor_not_file", {
-        path: relativePath
-      });
-    }
-    if (stats.size > context.policy.maxFileBytes) {
-      throw sourceEditorError("The selected file is too large for the source editor.", "vibe64_source_editor_file_too_large", {
-        maxFileBytes: context.policy.maxFileBytes,
-        path: relativePath,
-        size: stats.size
-      }, 413, {
-        messageCode: "vibe64_source_editor_selected_file_too_large"
-      });
-    }
-    return { buffer: await handle.readFile(), stats };
-  } finally {
-    await handle.close();
+    const buffer = await readFileBeneath(context.sourceRoot, relativePath, {
+      ...SOURCE_EDITOR_FILES,
+      maxBytes: context.policy.maxFileBytes
+    });
+    return { buffer, stats };
+  } catch (error) {
+    if (error?.code === "EFBIG") throw sourceEditorFileTooLarge(context, relativePath, error.size);
+    if (error?.code === "EISDIR") throw notFile();
+    throw error;
   }
 }
 

@@ -9,6 +9,7 @@ import retiredProjectBootstrap from "../../packages/vibe64-core/src/server/state
 import retiredTourPreference from "../../packages/vibe64-core/src/server/stateUpgrades/20261023-retired-tour-preference.js";
 import { upgradePlanReviewOnly as realPlanReviewOnly } from "../../packages/vibe64-terminals/src/server/planReviewOnlyUpgrade.js";
 import { upgradeRequestsNeverWait as realRequestsNeverWait } from "../../packages/vibe64-terminals/src/server/requestsNeverWaitUpgrade.js";
+import { inTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
 import { IO_COUNTED, processIo, rssGrowthDuring } from "./processIo.js";
 
 // An upgrade's cost follows what it changes, never what is stored (docs/state-upgrades.md, the size rule). The stores'
@@ -32,9 +33,27 @@ const REVIEW_ONLY_ID = "20261205-plan-review-only";
 const NEVER_WAIT_ID = "20261211-requests-never-wait";
 const PLAN_ON_FLAG_ID = "20261215-plan-on-flag";
 const PASS_LEDGERS_ID = "20261224-pass-ledgers";
+const SESSION_RENEWAL_RECORDS_ID = "20261224-session-renewal-records";
+const SESSION_REPOSITORY_RECORDS_ID = "20261224-session-repository-records";
+const HELPER_OWNERS_ID = "20261224-helper-owners";
+const SESSION_REPOSITORY_AUTHORITY_ID = "20261224-session-repository-authority";
+const REPOSITORY_WORKFLOW_PRIVATE_ID = "20261224-repository-workflow-private";
+const PLANNED_RESTARTS_PRIVATE_ID = "20261224-planned-restarts-private";
+const LEARNER_RECORDS_PRIVATE_ID = "20261224-learner-records-private";
+const ASSISTANT_SETTINGS_PRIVATE_ID = "20261224-assistant-settings-private";
+const SESSION_CREATORS_ID = "20261224-session-creators";
+const PROJECT_RECORDS_PRIVATE_ID = "20261224-project-records-private";
+const CRASH_RECORDS_PRIVATE_ID = "20261224-crash-records-private";
+const PERSONAL_PROFILE_PRIVATE_ID = "20261224-personal-profile-private";
+const PROMPT_HINTS_PRIVATE_ID = "20261224-prompt-hints-private";
+const HELPER_OWNERS_OTHER_KINDS_ID = "20261225-helper-owners-other-kinds";
+const PASS_LEDGERS_PRIVATE_ID = "20261225-pass-ledgers-private";
 // The numbered upgrades from the stores' move on, in order: the one list of them here, so a later upgrade is added to it
 // and nowhere else (privateSecretStores.unit.test.js asserts the same list is the ledger's tail).
-const FROM_MOVE = [MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID, PUBLISHING_ID, RECORDS_ID, REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID];
+const FROM_MOVE = [MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID, PUBLISHING_ID, RECORDS_ID, REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID,
+  SESSION_RENEWAL_RECORDS_ID, SESSION_REPOSITORY_RECORDS_ID, HELPER_OWNERS_ID, SESSION_REPOSITORY_AUTHORITY_ID, REPOSITORY_WORKFLOW_PRIVATE_ID,
+  PLANNED_RESTARTS_PRIVATE_ID, LEARNER_RECORDS_PRIVATE_ID, ASSISTANT_SETTINGS_PRIVATE_ID, SESSION_CREATORS_ID, PROJECT_RECORDS_PRIVATE_ID,
+  CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID];
 /** The upgrades from `id` to the last one: what is still pending when the ledger stops before `id`. */
 const pendingFrom = id => FROM_MOVE.slice(FROM_MOVE.indexOf(id));
 const moveSessionSecretValues = async () => {};
@@ -359,7 +378,9 @@ test("the routing upgrades of 5 and 11 Dec read, hold and take what their sessio
 // The two retired-field upgrades (20261023-retired-tour-preference, 20261025-retired-project-bootstrap) decide on one
 // small record each (a person's Colleague preferences, a project's record), so their reads follow those records and
 // never what sits beside them: GBs of archives, thousands of session files. A record without the retired field is
-// read, never rewritten. They run here as their own scripts, on a state whose ledger is not involved.
+// read, never rewritten. They run here as their own scripts, on a state whose ledger is not involved, in their time as the
+// upgrade command runs them (inTrustedRecordsFormerPlace: both are ordered before every move of trusted records, so a
+// project's record is still in its project's own folder, where 20261224-project-records-private later finds it).
 const RECORD_REREADS = 3;
 
 /** Writes the files of one state at once, a few hundred at a time. */
@@ -379,7 +400,7 @@ async function retiredFieldRuns(t, { make, upgrade, retiredGone }) {
     t.after(() => rm(root, { recursive: true, force: true }));
     const state = await make(root, large);
     const before = await Promise.all(state.unchanged.map(async file => ({ file, ...pick(await stat(file)), text: await readFile(file, "utf8") })));
-    const run = apply => upgrade.run({ systemRoot: root, apply, backupRoot: path.join(root, "upgrades/backups", upgrade.id), report() {} });
+    const run = apply => inTrustedRecordsFormerPlace(() => upgrade.run({ systemRoot: root, apply, backupRoot: path.join(root, "upgrades/backups", upgrade.id), report() {} }));
     const check = await measured(() => run(false));
     const apply = await measured(() => run(true));
     await Promise.all(before.map(async entry => {

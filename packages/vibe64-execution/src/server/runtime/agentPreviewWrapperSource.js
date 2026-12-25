@@ -83,9 +83,6 @@ ${agentControlEnvironmentIdentitySource({ controlFilePath, envPrefix: "VIBE64_AG
 } = controlIdentity;
 const usage = ${JSON.stringify(AGENT_PREVIEW_USAGE)};
 const browserEvalUsage = "Usage: vibe64-helper preview browser eval < playwright-code.js\\nNavigate through Preview: await page.goto(new URL('/your-path', preview.url).href);\\npreview.url is the managed proxy; direct application ports bypass Preview identity.";
-const workerToken = crypto.createHash("sha256")
-  .update(["vibe64-preview-browser", sessionId, controlGeneration, controlToken].join("\\n"))
-  .digest("hex");
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -368,11 +365,31 @@ async function previewSession() {
   };
 }
 
+// The browser worker's token comes from the editor through this session's control, whose caller check admits only this
+// session's work: the control file every session can read does not give it. Asked once per command.
+let workerTokenRequest = null;
+
+function workerToken() {
+  workerTokenRequest ||= controlRequest("/agent-preview-command/browser-token", { browserSocketPath }).then((payload) => {
+    if (payload.ok === false || typeof payload.token !== "string" || !payload.token) {
+      const error = new Error(payload.error || "Managed browser token is unavailable. Reconnect the assistant.");
+      error.code = payload.code || "vibe64_managed_browser_token_unavailable";
+      throw error;
+    }
+    return payload.token;
+  }).catch((error) => {
+    workerTokenRequest = null;
+    throw error;
+  });
+  return workerTokenRequest;
+}
+
 async function workerRequest(input = {}, { timeoutMs = 0 } = {}) {
+  const token = await workerToken();
   const response = await requestSocket({
     body: {
       ...input,
-      token: workerToken
+      token
     },
     requestPath: "/command",
     socketPath: browserSocketPath,

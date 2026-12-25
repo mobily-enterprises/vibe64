@@ -23,18 +23,23 @@ function defineVibe64AssistantAccess(value = {}) {
   });
 }
 
-function canUseVibe64Assistant(accessValue = {}, vibe64User = null) {
+/**
+ * Whether the caller may use the connection: a personal (owner-only) one only for the workspace owner, as the server
+ * decided it (`options.owner`, from actsAsWorkspaceOwner, the one rule that may make a caller with no person the owner,
+ * on the standalone editor alone); without that decision only a signed-in owner, never no person.
+ * @param {object} [accessValue]
+ * @param {{ role?: string } | null} [vibe64User]
+ * @param {{ owner?: boolean }} [options]
+ */
+function canUseVibe64Assistant(accessValue = {}, vibe64User = null, options = {}) {
   const access = defineVibe64AssistantAccess(accessValue);
-  return access.available && (
-    !access.ownerOnly ||
-    !vibe64User ||
-    vibe64User.role === "owner"
-  );
+  const owner = typeof options.owner === "boolean" ? options.owner : vibe64User?.role === "owner";
+  return access.available && (!access.ownerOnly || owner);
 }
 
-function assertCanUseVibe64Assistant(accessValue = {}, vibe64User = null) {
+function assertCanUseVibe64Assistant(accessValue = {}, vibe64User = null, options = {}) {
   const access = defineVibe64AssistantAccess(accessValue);
-  if (canUseVibe64Assistant(access, vibe64User)) {
+  if (canUseVibe64Assistant(access, vibe64User, options)) {
     return access;
   }
   if (access.available !== false) {

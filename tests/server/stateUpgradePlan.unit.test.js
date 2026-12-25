@@ -61,7 +61,10 @@ async function upgradeIdsFrom(id) {
 
 // The upgrades this file's workspace is known to run after `chatUpgradeId`, in order; an upgrade added after them is
 // read from the registry.
-const KNOWN_PENDING = [chatUpgradeId, "20261125-agent-run-history", "20261129-chat-history-segments", "20261130-chat-history-revisions", "20261201-private-secret-stores", "20261202-former-secret-stores-removed", "20261203-archived-learn-transcripts", "20261203-session-secret-values", "20261203-publishing-private-store", "20261203-trusted-records", "20261205-plan-review-only", "20261211-requests-never-wait", "20261215-plan-on-flag", "20261224-pass-ledgers"];
+const KNOWN_PENDING = [chatUpgradeId, "20261125-agent-run-history", "20261129-chat-history-segments", "20261130-chat-history-revisions", "20261201-private-secret-stores", "20261202-former-secret-stores-removed", "20261203-archived-learn-transcripts", "20261203-session-secret-values", "20261203-publishing-private-store", "20261203-trusted-records", "20261205-plan-review-only", "20261211-requests-never-wait", "20261215-plan-on-flag", "20261224-pass-ledgers",
+  "20261224-session-renewal-records", "20261224-session-repository-records", "20261224-helper-owners", "20261224-session-repository-authority", "20261224-repository-workflow-private",
+  "20261224-planned-restarts-private", "20261224-learner-records-private", "20261224-assistant-settings-private", "20261224-session-creators", "20261224-project-records-private",
+  "20261224-crash-records-private", "20261224-personal-profile-private", "20261224-prompt-hints-private", "20261225-helper-owners-other-kinds", "20261225-pass-ledgers-private"];
 
 /**
  * A workspace's state with `active` live sessions and `archived` archived ones in each of two projects, every chat
@@ -109,7 +112,7 @@ async function workspace(t, { active, archived, turns = 40 }) {
   };
 }
 
-// os.tmpdir() for the length of a test: where the upgrade stages what it prepares, which must be empty after it.
+// os.tmpdir() for the length of a test: where the upgrades staged until 24 Dec 2026, which must hold nothing of theirs after.
 async function ownTemporaryFolder(t) {
   const folder = await mkdtemp(path.join(os.tmpdir(), "vibe64-upgrade-plan-tmp-"));
   const previous = process.env.TMPDIR;
@@ -122,9 +125,17 @@ async function ownTemporaryFolder(t) {
   return folder;
 }
 
-// What the upgrade staged in a temporary folder and left there.
-async function staged(folder) {
-  return (await readdir(folder)).filter((name) => name.startsWith("vibe64-state-upgrade-"));
+// What the upgrades staged and left: below the state's private state, where they stage (stateUpgradeFiles.js), or in
+// the temporary folder, where they staged until 24 Dec 2026.
+async function staged(temporary, systemRoot) {
+  const names = async (folder) => (await readdir(folder).catch((error) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }));
+  return [
+    ...(await names(temporary)).filter((name) => name.startsWith("vibe64-state-upgrade-")),
+    ...(await names(path.join(systemRoot, "editor-private"))).filter((name) => name.startsWith("state-upgrade-staging-"))
+  ];
 }
 
 test("an apply reads every chat once, at either size, and a start after it reads the same at both", IO_COUNTED, async t => {
@@ -151,7 +162,7 @@ test("an apply reads every chat once, at either size, and a start after it reads
       }
       assert.equal(await readFile(path.join(store.paths("2026-10-01_10-00-00_0000").conversationLogRoot, "transcript.json"), "utf8"), movedNote);
     }
-    assert.deepEqual(await staged(temporary), [], "nothing the check kept for the apply outlives it");
+    assert.deepEqual(await staged(temporary, f.systemRoot), [], "nothing the check kept for the apply outlives it");
     // Each chat upgrade's apply marked its backups' folder with its begun time, where a rerun would resume.
     for (const id of [chatUpgradeId, "20261129-chat-history-segments", "20261130-chat-history-revisions"]) {
       const mark = await readFile(path.join(f.systemRoot, "editor-private/upgrades/backups", id, "begun-at"), "utf8");
@@ -245,7 +256,7 @@ test("an apply prepares again what changed since its check, and never publishes 
     async prepareUpdates(_temporaryRoot, { stage }) { preparations += 1; stages.push(stage); return []; } });
   assert.equal(preparations, 2);
   assert.deepEqual(stages, [false, false]);
-  assert.deepEqual(await staged(temporary), []);
+  assert.deepEqual(await staged(temporary, systemRoot), []);
   // An update left unstaged is counted by a check and refused by anything that publishes.
   const unstaged = async () => [{ filePath: path.join(input, "one.txt"), unstaged: true }];
   const before = await readFile(path.join(input, "one.txt"), "utf8");

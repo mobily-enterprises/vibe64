@@ -1,4 +1,5 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime";
+import { actsAsWorkspaceOwner } from "@local/vibe64-core/server/actionContext";
 import { requireCompletedConversationRewind, requireCompletedNativeConversationReplacement } from "../assistantChangeover.js";
 import {
   defineVibe64AgentExecutionProfileRequest,
@@ -51,6 +52,17 @@ const AI_METHODS = new Set([
   "startTerminal",
   "writeTerminal"
 ]);
+
+/**
+ * Whether a person may type into an AI terminal: the person who opened it, or the workspace owner. Anyone the project
+ * admits may still watch it; typing gives its AI instructions as the typist, on the opener's connection.
+ * @param {{ openedBy?: string }} binding
+ * @param {{ username?: string } | null | undefined} person
+ */
+function mayTypeIntoTerminal(binding, person) {
+  const typist = toText(person?.username);
+  return Boolean(typist && typist === binding.openedBy) || actsAsWorkspaceOwner(person);
+}
 
 function looksLikeExecutionProfileResolution(value = null) {
   return Boolean(
@@ -209,6 +221,10 @@ function createSessionAgentProviderCalls({
     const authorization = AI_METHODS.has(method)
       ? await accessChecks.requireAccessContext(provider, sessionId, operationOptions)
       : null;
+    if (method === "writeTerminal" && !mayTypeIntoTerminal(terminalBinding, authorization.vibe64User)) {
+      throw new AppError(403, "Only the person who opened this AI terminal, or the workspace owner, can type into it. " +
+        "You can still watch it.", { code: "vibe64_assistant_terminal_opener_required" });
+    }
     const context = {
       agentSettings: operationOptions.agentSettings,
       assistantAccess: authorization?.access || null,
@@ -320,7 +336,9 @@ function createSessionAgentProviderCalls({
             sessionId: context.sessionId,
             providerId: provider.id,
             selection: context.assistantSelection,
-            connectionIdentity: context.assistantAccess.connectionIdentity
+            connectionIdentity: context.assistantAccess.connectionIdentity,
+            // Who may type into it besides the workspace owner (mayTypeIntoTerminal); a reused PTY keeps its opener.
+            openedBy: toText(context.vibe64User?.username)
           });
         }
       }

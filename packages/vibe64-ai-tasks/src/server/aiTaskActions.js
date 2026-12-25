@@ -87,6 +87,7 @@ const TOOLS = Object.freeze({
       "kind session-archive resolves what stopped the session's archive, which it reads itself; Vibe64 then checks nothing still refuses it, " +
       "and archiving the session again (the person's Retry archive) finishes it. For a session the archive keeps closed, start it in " +
       "another open session of the project with input.sessionId naming the closed one. " +
+      "Never start kind save: Fix Save ends in Save, which only the person's own press of Fix it with AI starts (vibe64_ai_task_person_only). " +
       "Supply a stable taskId so a retry returns the same task. " + SESSION_RUNS_ONE +
       " Another open task refuses this with vibe64_ai_task_open: tell the user and offer to wait. Send follow-ups with the temporary-conversation turn " +
       "tool and the task id as conversationId. A colleague task ends only when it is finished."

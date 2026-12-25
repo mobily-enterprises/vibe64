@@ -1,8 +1,8 @@
 // Main chat's plan queue for the person and for tools: a tool reads it; only the person who may start work in Main chat
 // moves, removes or resumes it (the plan view's Queued tab), as a queued plan starts work as the person who queued it.
 import { AppError } from "@jskit-ai/kernel/server/runtime";
+import { actsAsWorkspaceOwner } from "@local/vibe64-core/server/actionContext";
 import { currentProjectRequestContext, currentRequestIsPracticeProject } from "@local/vibe64-core/server/projectRequestContext";
-import { isAssistantRoutingOwner } from "@local/vibe64-runtime/shared/assistantRouting";
 import { workPlanTitleInText } from "../shared/assistantWorkPlan.js";
 import { trimSentenceEnd } from "../shared/turnInterruptionText.js";
 import { queueList, queueMove, readWorkPlanPage } from "./assistantWorkPlan.js";
@@ -15,12 +15,14 @@ import { queueView } from "./workPlanQueue.js";
 /**
  * Who changes Main chat's plan queue (Move up, Move down, Remove, Resume queue): the person who may start work in that
  * chat, the workspace owner, or a learner in their own practice project. A member's main-chat messages wait for the
- * owner's approval, and a queued plan starts work without one, so a member reads the queue but never changes it.
+ * owner's approval, and a queued plan starts work without one, so a member reads the queue but never changes it. A
+ * request with no person is the owner's only on the standalone editor (actsAsWorkspaceOwner); on a host with people it
+ * is nobody's, and refused.
  * @returns {{ vibe64User?: object }} the routing lock's options for them: the person, who a removal names
  */
 function queueChanger() {
   const person = currentProjectRequestContext()?.vibe64User || null;
-  if (!isAssistantRoutingOwner(person) && !currentRequestIsPracticeProject()) {
+  if (!actsAsWorkspaceOwner(person) && !currentRequestIsPracticeProject()) {
     throw new AppError(403, "Only the workspace owner changes this chat's plan queue: nothing changed.", {
       code: "vibe64_work_plan_queue_owner_only"
     });

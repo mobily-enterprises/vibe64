@@ -33,9 +33,12 @@ const LONGEST_WAIT_MS = 6 * 60 * 60_000;
 const DATA_SHOWN_TO_AI = 16 * 1024;
 // Where command refreshes' throwaway checkouts live, inside the project's pages folder.
 const SCRATCH_DIR = ".refresh-runs";
+// Refresh now, like a schedule (pageRefreshSchedule.js), starts a page's refresh at most every 15 minutes: any member
+// may press it, and it runs as the person who pressed it, on their AI account and with their access.
+const REFRESH_NOW_MIN_MS = 15 * 60_000;
 const INTERPRETERS = Object.freeze({ ".mjs": "node", ".js": "node", ".cjs": "node", ".py": "python3", ".sh": "bash" });
 
-// What a host that decides nothing allows: the person who set a refresh may always run it, an AI
+// What a host that decides nothing allows: the person who set or pressed a refresh may always run it, an AI
 // refresh's task starts with no person, as a task the local person starts from the browser does,
 // and refresh scripts run.
 const LOCAL_HOST = Object.freeze({ runAs: async () => ({ user: null, blocked: "" }), scriptRefusal: "" });
@@ -45,6 +48,20 @@ const failure = (message, log = "") => ({ outcome: "failed", message, log });
 
 function runRefusal(message, code) {
   return vibe64Error(message, code, { status: 409 });
+}
+
+/**
+ * Why Refresh now must wait, or "": a run started (not skipped) less than 15 minutes ago, since the refresh was last
+ * set or resumed, which makes it the setter's or resumer's afresh.
+ * @param {{ scheduledAt: string, runs: { startedAt: string, outcome: string }[] }} record
+ * @param {number} at
+ */
+function refreshNowWait(record, at) {
+  const last = record.runs.findLast((run) => run.outcome !== "skipped");
+  const startedAt = last ? Date.parse(last.startedAt) : Number.NaN;
+  if (!(startedAt >= Date.parse(record.scheduledAt)) || at - startedAt >= REFRESH_NOW_MIN_MS) return "";
+  const minutes = Math.ceil((startedAt + REFRESH_NOW_MIN_MS - at) / 60_000);
+  return `This page's refresh ran less than 15 minutes ago, and a page refreshes at most every 15 minutes. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`;
 }
 
 /**
@@ -176,7 +193,7 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
     return record;
   }
 
-  async function runCommandRefresh({ slug, pagesRoot, folder, page, record, signal }) {
+  async function runCommandRefresh({ slug, pagesRoot, folder, page, record, by, signal }) {
     const saved = await readSavedSource(project);
     const script = await records.readScript(folder, record.script);
     return withSavedCheckout(saved, path.join(pagesRoot, SCRATCH_DIR), async (temporary) => {
@@ -215,7 +232,7 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
       }
       const problem = dataProblem(data);
       if (problem) return failure(problem, log);
-      const updated = await writeData(pagesRoot, page.id, data, record.scheduledBy, "");
+      const updated = await writeData(pagesRoot, page.id, data, by, "");
       return { outcome: "refreshed", message: `Refreshed: version ${updated.version}.`, version: updated.version, log };
     });
   }
@@ -260,21 +277,31 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
 
   /**
    * Whether this refresh may run now, and as whom: a host that doesn't run refresh scripts, or a
-   * person who can no longer run what they set, pauses the schedule with why.
+   * person who can no longer run what they set, pauses the schedule with why. A Refresh now runs as its presser, whom
+   * `begin` already checked.
+   * @param {string} slug
+   * @param {object} record
+   * @param {{ by: object, user: object | null } | null} presser
    * @returns {Promise<{ user: object | null, refusal: string }>}
    */
-  async function access(slug, record) {
+  async function access(slug, record, presser) {
     if (record.kind === "command" && host.scriptRefusal) {
       return { user: null, refusal: `${host.scriptRefusal} Ask the AI to refresh this page with AI instead.` };
     }
+    if (presser) return { user: presser.user, refusal: "" };
     const { user, blocked } = await host.runAs(record.scheduledBy, slug);
     return { user, refusal: blocked };
   }
 
   /**
    * Runs one refresh that `begin` recorded as running, and records how it ended.
+   * @param {string} slug
+   * @param {string} pageId
+   * @param {object} record
+   * @param {object} run
+   * @param {{ by: object, user: object | null } | null} presser who pressed Refresh now, null for a scheduled turn
    */
-  async function perform(slug, pageId, record, run) {
+  async function perform(slug, pageId, record, run, presser) {
     const key = keyOf(slug, pageId);
     const stop = new AbortController();
     stops.set(key, stop);
@@ -284,9 +311,10 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
     try {
       const page = await readPage(pagesRoot, pageId);
       if (!page) return;
-      const { user, refusal } = await access(slug, record);
+      const { user, refusal } = await access(slug, record, presser);
+      const by = presser?.by || record.scheduledBy;
       if (refusal) result = { ...failure(refusal), pause: refusal };
-      else if (record.kind === "command") result = await runCommandRefresh({ slug, pagesRoot, folder, page, record, signal: stop.signal });
+      else if (record.kind === "command") result = await runCommandRefresh({ slug, pagesRoot, folder, page, record, by, signal: stop.signal });
       else result = await startPromptRefresh({ slug, folder, pagesRoot, page, record, run, user, signal: stop.signal });
     } catch (error) {
       result = stop.signal.aborted ? { outcome: "cancelled", message: "The refresh was cancelled." } : failure(error?.message || "The refresh failed.");
@@ -298,15 +326,25 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
 
   /**
    * Starts a refresh now, unless one is running, the page is archived or its schedule is paused. A
-   * scheduled turn that can't start is skipped; a person's Refresh now is refused with why.
+   * scheduled turn that can't start is skipped, and runs as the person who set or last resumed it. A person's Refresh
+   * now runs as them (the host checks them first, as it checks a setter), never as whoever set the refresh, and is
+   * refused with why, also within 15 minutes of the last run's start.
    * @param {string} slug
    * @param {string} pageId
-   * @param {{ scheduled: boolean }} options
+   * @param {{ scheduled: true } | { scheduled: false, by: { id: string, name: string } }} options
    */
-  async function begin(slug, pageId, { scheduled }) {
+  async function begin(slug, pageId, options) {
+    const { scheduled } = options;
     const { pagesRoot } = currentProjectPages();
     const folder = pageFolder(pagesRoot, pageId);
     const page = await readPage(pagesRoot, pageId);
+    let presser = null;
+    if (!scheduled) {
+      if (!options.by?.id) throw vibe64Error("Refresh now needs the person who pressed it.", "vibe64_pages_refresh_person_required", { status: 403 });
+      const { user, blocked } = await host.runAs(options.by, slug, { pressed: true });
+      if (blocked) throw vibe64Error(blocked, "vibe64_pages_refresh_person_refused", { status: 403 });
+      presser = { by: options.by, user };
+    }
     let run = null;
     const record = await records.change(folder, (current) => {
       if (!current) return null;
@@ -314,6 +352,8 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
       if (!scheduled) {
         if (current.running) throw runRefusal("A refresh of this page is running. Wait for it, or cancel it.", "vibe64_pages_refresh_running");
         if (!page || page.archived) throw runRefusal("Restore this page before refreshing it.", "vibe64_pages_archived");
+        const wait = refreshNowWait(current, clock());
+        if (wait) throw vibe64Error(wait, "vibe64_pages_refresh_too_soon", { status: 429 });
       } else if (current.running || current.paused || !page || page.archived) {
         return { ...current, nextAt };
       }
@@ -322,7 +362,7 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
     });
     track(slug, pageId, record, page);
     if (run) {
-      const performed = perform(slug, pageId, record, run).catch((error) => warn("run_failed", error, { pageId }));
+      const performed = perform(slug, pageId, record, run, presser).catch((error) => warn("run_failed", error, { pageId }));
       performing.add(performed);
       void performed.then(() => performing.delete(performed));
     }
@@ -442,6 +482,38 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
   }
 
   /**
+   * A page's files changed, by `by` from session `sessionId` ("" for a member's own action in the Pages list). An AI
+   * refresh runs as the person who set or last resumed it and reads the page's data, so a change by anyone else pauses
+   * it until someone resumes it, which runs it as them: nobody's AI account and access acts on what another member (or
+   * their AI) wrote there. The refresh's own run writes from its session while it runs, and never pauses it. A command
+   * refresh reads only the saved project and the script it was set with, so a change of the page's files leaves it be.
+   * @param {string} slug
+   * @param {string} pageId
+   * @param {{ id: string, name?: string }} by
+   * @param {string} [sessionId]
+   */
+  async function noteChange(slug, pageId, by, sessionId = "") {
+    const { pagesRoot } = currentProjectPages();
+    const folder = pageFolder(pagesRoot, pageId);
+    let paused = false;
+    const record = await records.change(folder, (current) => {
+      if (!current || current.kind !== "prompt" || current.paused) return null;
+      if (String(by?.id || "") === String(current.scheduledBy?.id || "")) return null;
+      if (current.running && sessionId && sessionId === current.sessionId) return null;
+      paused = true;
+      const changer = String(by?.name || by?.id || "Someone");
+      const runner = String(current.scheduledBy?.name || current.scheduledBy?.id || "the person who set it");
+      return {
+        ...current,
+        paused: true,
+        pausedReason: `${changer} changed this page, and its AI refresh runs as ${runner}. Resume it to run it as you.`,
+        pausedAt: iso(clock())
+      };
+    });
+    if (paused) track(slug, pageId, record, await readPage(pagesRoot, pageId));
+  }
+
+  /**
    * Picks up every project's refreshes when the server starts: each due time is kept, a time that
    * passed while Vibe64 was stopped becomes one catch-up now, a prompt refresh still running is
    * followed again, and a script that was running when Vibe64 stopped has ended, its checkout with it. A pickup
@@ -513,6 +585,16 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
     host = value || LOCAL_HOST;
   }
 
+  /**
+   * Why this person may no longer act in the project, as the host decides whom a refresh runs as, or "". Viewing
+   * links ask it too (pageViewLinks.js); a host that cannot tell throws.
+   * @param {{ id: string, name: string }} person
+   * @param {string} slug
+   */
+  async function personRefusal(person, slug) {
+    return (await host.runAs(person, slug)).blocked;
+  }
+
   /** Why refresh scripts don't run on this host, or "". */
   function scriptRefusal() {
     return host.scriptRefusal;
@@ -522,6 +604,8 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
     begin,
     cancel,
     close,
+    noteChange,
+    personRefusal,
     resume,
     running,
     scriptRefusal,

@@ -29,6 +29,10 @@ const resultOutput = {
       type: "boolean",
       required: false
     },
+    canInstall: {
+      type: "boolean",
+      required: false
+    },
     course: {
       ...opaque,
       required: false

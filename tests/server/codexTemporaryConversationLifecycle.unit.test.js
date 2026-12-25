@@ -106,8 +106,9 @@ import { linuxProcessStat, processEnded } from "../../packages/vibe64-execution/
 import { assistantNextStep } from "../../packages/vibe64-terminals/src/shared/assistantNextStep.js";
 import { steerReplyLine, withSteerReplyRequest } from "../../packages/vibe64-terminals/src/server/steerReplies.js";
 
-// The server configures the Studio project context before any feature reads it.
-configureStudioProjectContext({ env: process.env });
+// The server configures the Studio project context before any feature reads it. These tests' work carries no person,
+// which only the standalone editor takes for its owner (actsAsWorkspaceOwner): this file is that editor.
+configureStudioProjectContext({ env: process.env, runtimeProfile: { projectCatalogEnabled: false } });
 
 // Each test of this file, and each of its subtests, runs with its own signal, which node:test aborts once that test
 // ends, by its timeout or otherwise: the waits below read it, so they stop with their test instead of reading on.
@@ -701,7 +702,7 @@ async function sourceExplanationHarness({
   const store = createVibe64SessionStore({
     projectContextRoot,
     projectRuntimeRoot,
-    projectSessionSourceRoot: path.join(temporaryRoot, "managed", "sessions")
+    projectSessionSourceRoot: path.join(temporaryRoot, "managed")
   });
   await store.createSession({
     metadata: session.metadata,
@@ -1590,9 +1591,10 @@ async function managedSessionFixture(temporaryRoot) {
 async function managedProjectScopedSessionFixture(temporaryRoot, slug, sessionId) {
   const projectContextRoot = path.join(temporaryRoot, slug, "authority");
   const projectRuntimeRoot = path.join(temporaryRoot, slug, "runtime");
-  const projectSessionSourceRoot = path.join(temporaryRoot, slug, "managed", "sessions");
+  const projectSessionSourceRoot = path.join(temporaryRoot, slug, "managed");
   const sourcePath = path.join(
     projectSessionSourceRoot,
+    "sessions",
     "active",
     sessionId,
     "source"
@@ -2139,7 +2141,7 @@ async function withAgentMessageController(operation, {
   let store = { ...createVibe64SessionStore({
     projectContextRoot,
     projectRuntimeRoot,
-    projectSessionSourceRoot: path.join(temporaryRoot, "managed", "sessions")
+    projectSessionSourceRoot: path.join(temporaryRoot, "managed")
   }) };
   await store.createSession({
     metadata: session.metadata,
@@ -5931,7 +5933,7 @@ test("an active chat keeps one composed session context while authored turns sta
   const store = createVibe64SessionStore({
     projectContextRoot,
     projectRuntimeRoot,
-    projectSessionSourceRoot: path.join(temporaryRoot, "managed", "sessions")
+    projectSessionSourceRoot: path.join(temporaryRoot, "managed")
   });
   await store.createSession({
     metadata: {
@@ -10885,7 +10887,7 @@ for (const [outcome, deleteFailures] of [
       const auditStore = createVibe64SessionStore({
         projectContextRoot: runtime.projectContextRoot,
         projectRuntimeRoot,
-        projectSessionSourceRoot: path.resolve((await runtime.getSession()).metadata.source_path, "../../..")
+        projectSessionSourceRoot: path.resolve((await runtime.getSession()).metadata.source_path, "../../../..")
       });
       await auditStore.createSession({
         sessionId: "session-1", runtimeKind: "genesis", metadata: (await runtime.getSession()).metadata
@@ -10976,7 +10978,7 @@ for (const failureIndex of [0, 1]) {
       const runtime = project.createRuntime();
       const auditStore = createVibe64SessionStore({
         projectContextRoot: runtime.projectContextRoot, projectRuntimeRoot,
-        projectSessionSourceRoot: path.resolve((await runtime.getSession()).metadata.source_path, "../../..")
+        projectSessionSourceRoot: path.resolve((await runtime.getSession()).metadata.source_path, "../../../..")
       });
       await auditStore.createSession({
         sessionId: "session-1", runtimeKind: "genesis", metadata: (await runtime.getSession()).metadata
@@ -13593,7 +13595,7 @@ test("Codex real provider cold resume composes retained Public hook preparation 
     const appStore = createVibe64SessionStore({
       projectContextRoot,
       projectRuntimeRoot,
-      projectSessionSourceRoot: path.join(temporaryRoot, "managed", "sessions")
+      projectSessionSourceRoot: path.join(temporaryRoot, "managed")
     });
     await appStore.createSession({
       metadata: session.metadata,
@@ -13720,7 +13722,7 @@ test("Codex real provider refreshes Public commands and current instructions wit
     const store = createVibe64SessionStore({
       projectContextRoot,
       projectRuntimeRoot,
-      projectSessionSourceRoot: path.join(temporaryRoot, "managed", "sessions")
+      projectSessionSourceRoot: path.join(temporaryRoot, "managed")
     });
     await store.createSession({
       metadata: session.metadata,

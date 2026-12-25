@@ -257,6 +257,40 @@ test("a failed identity command's error never carries cookies, credentials or it
   });
 });
 
+// The development Env's values reached the message only when their names looked secret: SMTP_PASS, STRIPE_SK or a
+// PRIVATE_KEY the person marked secret was printed in full.
+test("a failed identity command's error hides every development Env value marked secret, whatever its name", async () => {
+  const runtimeConfigEnv = {
+    APP_URL: "http://127.0.0.1:4100/home-page",
+    SMTP_PASS: "smtp-pass-value",
+    STRIPE_SK: "stripe-secret-key-value",
+    SIGNING_PEM: "signing-pem-value",
+    DB_PASSWORD: "named-secret-value"
+  };
+  const stderr = Object.values(runtimeConfigEnv).map((value) => `printed ${value}`).join("\n");
+  const failing = (envSecretKeys) => createPreviewIdentityCommandRunner({
+    capability: capability(),
+    envSecretKeys,
+    project: { runtimeConfigEnv },
+    runCommand: async () => ({ exitCode: 1, ok: false, stderr, stdout: "", timedOut: false }),
+    sourceRoot: "/workspace/app",
+    targetHref: "http://127.0.0.1:4100/home"
+  });
+  await assert.rejects(failing(async () => ["STRIPE_SK", "SIGNING_PEM"])(LOGIN), (error) => {
+    assert.equal(error.code, "vibe64_preview_identity_command_failed");
+    for (const secret of ["stripe-secret-key-value", "signing-pem-value", "named-secret-value", "smtp-pass-value"]) {
+      assert.ok(!error.message.includes(secret), `${secret} in ${error.message}`);
+    }
+    assert.match(error.message, /printed http:\/\/127\.0\.0\.1:4100\/home-page/u, "an ordinary value still says why");
+    return true;
+  });
+  // When the marks can't be read, every Env value is hidden rather than one marked secret shown.
+  await assert.rejects(failing(async () => { throw new Error("Env unreadable"); })(LOGIN), (error) => {
+    for (const value of Object.values(runtimeConfigEnv)) assert.ok(!error.message.includes(value), `${value} in ${error.message}`);
+    return true;
+  });
+});
+
 test("a timed-out identity command keeps its own message", async () => {
   const runner = failingRunner({ exitCode: 1, stderr: "slow", stdout: "", timedOut: true });
   await assert.rejects(runner(LOGIN), {

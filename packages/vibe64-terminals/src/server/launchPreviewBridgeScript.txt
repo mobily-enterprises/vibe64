@@ -238,7 +238,58 @@
       networkDroppedEntryCount += 1;
     }
   }
-  function appendNetworkEntry(values = {}) {
+  // The network log goes into the diagnostics a person attaches to a chat, so it keeps no secret the app sends or
+  // gets: a header or body field whose name looks like one (the shared secret-name rule, isSecretFieldName in
+  // vibe64-core's shared/secretFieldNames.js, inlined here, cookies included) keeps its name and loses its value. Every entry
+  // passes here, so no way of recording skips it.
+  const networkSecretNamePattern = /(?:authorization|password|passphrase|passwd|token|secret|credential|private[_-]?key|api[_-]?key|api[_-]?token|access[_-]?token|refresh[_-]?token|database[_-]?url|dsn|cookie|(?:^|[_-])(?:pass|pwd)$)/iu;
+  const networkRedactedValue = "[redacted]";
+  // A JSON member: its name (no escapes), and a string value (closed or cut off) or a bare one.
+  const networkJsonMemberPattern = /"([^"\\]*)"(\s*:\s*)("(?:[^"\\]|\\.)*"?|[^,{}[\]\s"]*)/gu;
+  const networkFormFieldPattern = /(^|&)([^=&]*)=([^&]*)/gu;
+  function networkFieldNameIsSecret(name) {
+    let text = String(name);
+    try {
+      text = decodeURIComponent(text.replace(/\+/gu, " "));
+    } catch {
+      // A malformed escape is judged as written.
+    }
+    return networkSecretNamePattern.test(text);
+  }
+  function redactedNetworkHeaders(headers) {
+    const result = {};
+    for (const [name, value] of Object.entries(headers || {})) {
+      result[name] = networkFieldNameIsSecret(name) ? networkRedactedValue : value;
+    }
+    return result;
+  }
+  function redactedNetworkBody(text) {
+    const body = String(text);
+    if (/^\s*[[{]/u.test(body)) {
+      return body.replace(networkJsonMemberPattern, (member, name, separator, value) => (
+        networkFieldNameIsSecret(name) && value ? "\"" + name + "\"" + separator + "\"" + networkRedactedValue + "\"" : member
+      ));
+    }
+    return body.replace(networkFormFieldPattern, (field, start, name) => (
+      networkFieldNameIsSecret(name) ? start + name + "=" + networkRedactedValue : field
+    ));
+  }
+  function redactedNetworkValues(values) {
+    const result = { ...values };
+    for (const key of ["requestHeaders", "responseHeaders"]) {
+      if (values[key] && typeof values[key] === "object") {
+        result[key] = redactedNetworkHeaders(values[key]);
+      }
+    }
+    for (const key of ["requestBody", "responseBody"]) {
+      if (typeof values[key] === "string") {
+        result[key] = redactedNetworkBody(values[key]);
+      }
+    }
+    return result;
+  }
+  function appendNetworkEntry(recorded = {}) {
+    const values = redactedNetworkValues(recorded);
     const entry = {
       durationMs: 0,
       error: "",
@@ -268,7 +319,7 @@
       return;
     }
     const previousCharacters = Number(networkEntryCharacterCounts.get(entry) || 0);
-    Object.assign(entry, values);
+    Object.assign(entry, redactedNetworkValues(values));
     const nextCharacters = networkEntryCharacters(entry);
     networkEntryCharacterCounts.set(entry, nextCharacters);
     networkCharacterCount += nextCharacters - previousCharacters;

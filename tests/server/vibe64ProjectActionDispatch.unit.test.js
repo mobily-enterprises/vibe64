@@ -80,7 +80,7 @@ test("all project HTTP operations share canonical actions and current authority 
       .filter((operation) => actions.getDefinition(`vibe64.project.${operation}`).extensions.vibe64.ownerRequired);
     assert.deepEqual(ownerOnly, [
       "repository.workflow.save", "projects.create", "env.secret.reveal", "env.download",
-      "connections.save", "collaboration.save", "prompt-hints.save"
+      "connections.save", "collaboration.save", "prompt-hints.save", "development-database.scope.save"
     ]);
     for (const [method, suffix, operation, serviceMethod, data] of cases) {
       const actionId = `vibe64.project.${operation}`;

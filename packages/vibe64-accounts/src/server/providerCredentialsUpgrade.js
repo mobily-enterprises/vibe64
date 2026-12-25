@@ -78,7 +78,9 @@ export async function upgradeIndependentProviderCredentials({
     `Managed native credential inventory includes external runtime locations: ${runtimeBases.join(", ")}. Stop every service and native terminal writing these paths before apply.`
   );
   await publishStateUpgradeFiles({
+    // Its files are anywhere below the filesystem's root; what it stages stays in its own state's private folder.
     systemRoot: publicationRoot,
+    stateRoot: systemRoot,
     apply,
     backupRoot,
     report,

@@ -295,10 +295,8 @@ function vibe64AgentRunStateIsTerminal(state) {
 function normalizeBackgroundTaskStatus(status) {
   const normalizedStatus = toText(status) || BACKGROUND_TASK_STATUS.RUNNING;
   if (!BACKGROUND_TASK_STATUSES.has(normalizedStatus)) {
-    throw vibe64Error(
-      `Invalid vibe64 background task status: ${normalizedStatus}`,
-      "vibe64_invalid_background_task_status"
-    );
+    // The status is read from a file the session can write: the refusal names the field, never what the file holds.
+    throw vibe64Error("Invalid vibe64 background task status.", "vibe64_invalid_background_task_status");
   }
   return normalizedStatus;
 }
@@ -306,7 +304,9 @@ function normalizeBackgroundTaskStatus(status) {
 function assertVibe64SessionStatus(status) {
   const normalizedStatus = toText(status) || VIBE64_SESSION_STATUS.ACTIVE;
   if (!VIBE64_SESSION_STATUSES.has(normalizedStatus)) {
-    throw vibe64Error(`Invalid vibe64 session status: ${normalizedStatus}`, "vibe64_invalid_session_status");
+    // The status is read from the session's status file, which the session can write: the refusal names the field,
+    // never what the file holds.
+    throw vibe64Error("Invalid vibe64 session status.", "vibe64_invalid_session_status");
   }
   return normalizedStatus;
 }

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
 import path from "node:path";
+import process from "node:process";
 
 import { backoffPauses, deployError, retryable } from "./failures.js";
 import { reporterOf } from "./report.js";
@@ -41,6 +42,13 @@ const FINGERPRINT = /^[0-9a-f]{64}$/u;
 const SIGNATURE = /^[A-Za-z0-9+/]{86}==$/u;
 const MANIFEST_FILE = "manifest.json";
 const OUTPUT_FILE = "output.tar";
+// The most of a manifest.json that is read: a provider's manifest is a few hundred bytes of JSON, so a larger file is
+// not one, and is refused unread.
+const MANIFEST_MAX_BYTES = 64 * 1024;
+// The release's folder and its two files are opened as what they are named, never through a link (the folder is in the
+// project's own, which the project's commands, sessions and agents write), and a file is never waited on as a FIFO.
+const FOLDER_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+const FILE_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 // A setting's name, as the provider's declarations take one, and how many one release sends at most (a declaration
 // holds at most 100).
 const SETTING_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/u;
@@ -67,30 +75,65 @@ const REQUEST_ENDED = Object.freeze({
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-/** A file's SHA-256, read as a stream. @param {string} file */
-async function sha256Of(file) {
+/**
+ * Opens `name` in the release's folder as the regular file it is named, never through a link, a FIFO or a device:
+ * `{ handle, size, path }`, `path` naming the file opened (on Linux through its open handle, so whatever is at its name
+ * later is never read in its place), or `{ problem: "missing" | "not_file" }`. The caller closes the handle.
+ * @param {string} releaseDir @param {string} name
+ * @returns {Promise<{ handle: import("node:fs/promises").FileHandle, size: number, path: string } | { problem: string, handle?: undefined }>}
+ */
+async function openReleaseFile(releaseDir, name) {
+  const linux = process.platform === "linux";
+  let folder = null;
+  let handle = null;
+  try {
+    folder = await open(releaseDir, FOLDER_FLAGS);
+    handle = await open(linux ? `/proc/self/fd/${folder.fd}/${name}` : path.join(releaseDir, name), FILE_FLAGS);
+    const found = await handle.stat();
+    if (!found.isFile()) throw Object.assign(new Error(`${name} is not a file`), { code: "EFTYPE" });
+    return { handle, size: found.size, path: linux ? `/proc/self/fd/${handle.fd}` : path.join(releaseDir, name) };
+  } catch (error) {
+    await handle?.close();
+    return { problem: error?.code === "ENOENT" ? "missing" : "not_file" };
+  } finally {
+    await folder?.close();
+  }
+}
+
+/** Runs `perform` with `name` opened as openReleaseFile opens it, closing it after. @template T */
+async function withReleaseFile(releaseDir, name, /** @type {(opened: any) => Promise<T> | T} */ perform) {
+  const opened = await openReleaseFile(releaseDir, name);
+  try {
+    return await perform(opened);
+  } finally {
+    await opened.handle?.close();
+  }
+}
+
+/** An opened manifest's bytes, or its problem: one larger than MANIFEST_MAX_BYTES is refused unread. @param {any} opened */
+async function manifestBytesOf(opened) {
+  if (!opened.handle) return { problem: opened.problem };
+  if (opened.size > MANIFEST_MAX_BYTES) return { problem: "too_large" };
+  const buffer = Buffer.alloc(MANIFEST_MAX_BYTES + 1);
+  let total = 0;
+  for (let read = 1; read && total < buffer.length; total += read) {
+    ({ bytesRead: read } = await opened.handle.read(buffer, total, buffer.length - total, total));
+  }
+  return total > MANIFEST_MAX_BYTES ? { problem: "too_large" } : { bytes: buffer.subarray(0, total) };
+}
+
+/** An opened file's SHA-256, read as a stream from its start. @param {import("node:fs/promises").FileHandle} handle */
+async function sha256Of(handle) {
   const hash = createHash("sha256");
-  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  for await (const chunk of handle.createReadStream({ start: 0, autoClose: false })) hash.update(chunk);
   return hash.digest("hex");
 }
 
-/** A file's size when it is a file, or null. @param {string} file */
-async function fileSize(file) {
-  try {
-    const found = await stat(file);
-    return found.isFile() ? found.size : null;
-  } catch {
-    return null;
-  }
-}
-
-/** A file's bytes, or null when it is gone. @param {string} file */
-async function bytesOrNull(file) {
-  try {
-    return await readFile(file);
-  } catch {
-    return null;
-  }
+/** What the release's command left wrong at `name`, in words. @param {string} name @param {string} problem */
+function leftProblem(name, problem) {
+  if (problem === "missing") return `The release's command left no ${name} in V64_RELEASE_DIR.`;
+  if (problem === "too_large") return `The release's command left a ${name} larger than ${MANIFEST_MAX_BYTES} bytes in V64_RELEASE_DIR: it is no release's manifest.`;
+  return `The release's command left ${name} in V64_RELEASE_DIR as a link or something other than a file, which is never followed.`;
 }
 
 /**
@@ -111,12 +154,20 @@ function sentSettings(given) {
  * @param {any} adapter @param {string} releaseDir @param {string} key the release key the person chose
  * @param {{ vps: string, app: string, settings: Record<string, string> }} sends what it sends, and to which app
  */
-async function releaseFiles(adapter, releaseDir, key, { vps, app, settings }) {
-  const manifestBytes = await bytesOrNull(path.join(releaseDir, MANIFEST_FILE));
-  if (!manifestBytes) return { problem: `The release's command left no ${MANIFEST_FILE} in V64_RELEASE_DIR.` };
-  const outputFile = path.join(releaseDir, OUTPUT_FILE);
-  const bytes = await fileSize(outputFile);
-  if (bytes === null) return { problem: `The release's command left no ${OUTPUT_FILE} in V64_RELEASE_DIR.` };
+async function releaseFiles(adapter, releaseDir, key, sends) {
+  const manifest = await withReleaseFile(releaseDir, MANIFEST_FILE, manifestBytesOf);
+  if (!manifest.bytes) return { problem: leftProblem(MANIFEST_FILE, manifest.problem) };
+  return withReleaseFile(releaseDir, OUTPUT_FILE, (outputFile) => (outputFile.handle
+    ? checkedReleaseFiles(adapter, manifest.bytes, outputFile, key, sends)
+    : { problem: leftProblem(OUTPUT_FILE, outputFile.problem) }));
+}
+
+/**
+ * The manifest's bytes and the opened output, checked against each other, the key and the settings sent.
+ * @param {any} adapter @param {Buffer} manifestBytes @param {{ handle: import("node:fs/promises").FileHandle, size: number, path: string }} outputFile
+ * @param {string} key @param {{ vps: string, app: string, settings: Record<string, string> }} sends
+ */
+async function checkedReleaseFiles(adapter, manifestBytes, outputFile, key, { vps, app, settings }) {
   let named;
   try {
     named = adapter.readReleaseManifest(manifestBytes);
@@ -124,14 +175,14 @@ async function releaseFiles(adapter, releaseDir, key, { vps, app, settings }) {
     return { problem: error.message };
   }
   if (named.key !== key) return { problem: `The manifest names the key ${named.key.slice(0, 12)}, not the release key you chose (${key.slice(0, 12)}).` };
-  const output = { sha256: await sha256Of(outputFile), bytes };
+  const output = { sha256: await sha256Of(outputFile.handle), bytes: outputFile.size };
   if (output.bytes !== named.output.bytes || output.sha256 !== named.output.sha256) {
     return { problem: `${OUTPUT_FILE} is ${output.bytes} bytes with the SHA-256 ${output.sha256}; its manifest names ${named.output.bytes} bytes with ${named.output.sha256}.` };
   }
   if (Object.keys(settings).length > 0) {
     let declaration;
     try {
-      declaration = await adapter.readReleaseDeclaration(outputFile, named.declaration.sha256);
+      declaration = await adapter.readReleaseDeclaration(outputFile.path, named.declaration.sha256);
     } catch (error) {
       return { problem: error.message };
     }
@@ -141,11 +192,25 @@ async function releaseFiles(adapter, releaseDir, key, { vps, app, settings }) {
   return { manifest: { sha256: sha256(manifestBytes), bytes: manifestBytes.length }, output };
 }
 
+/**
+ * A release's files as it was built, its output held open (the caller closes `output.handle`): `{ manifest, output }`,
+ * or null when they are gone, changed, or no longer files.
+ * @param {any} entry
+ */
+async function keptRelease(entry) {
+  const { bytes } = await withReleaseFile(entry.releaseDir, MANIFEST_FILE, manifestBytesOf);
+  if (!bytes || sha256(bytes) !== entry.manifest.sha256) return null;
+  const output = await openReleaseFile(entry.releaseDir, OUTPUT_FILE);
+  if (output.handle && output.size === entry.output.bytes) return { manifest: bytes, output };
+  await output.handle?.close();
+  return null;
+}
+
 /** The manifest of a release as it was built, or null when its files are gone or changed. @param {any} entry */
 async function keptManifest(entry) {
-  const bytes = await bytesOrNull(path.join(entry.releaseDir, MANIFEST_FILE));
-  const outputBytes = await fileSize(path.join(entry.releaseDir, OUTPUT_FILE));
-  return bytes && sha256(bytes) === entry.manifest.sha256 && outputBytes === entry.output.bytes ? bytes : null;
+  const kept = await keptRelease(entry);
+  await kept?.output.handle.close();
+  return kept?.manifest ?? null;
 }
 
 /** A start's problem: a saved commit, a machine's app, a release key's fingerprint. @param {any} start */
@@ -393,27 +458,32 @@ async function signedRelease({
   if (entry.state !== "releasing" && entry.state !== "following") return ended("failed", entry);
 
   if (entry.state === "releasing") {
-    const manifest = await keptManifest(entry);
-    if (!manifest) return fail(entry, "release", GONE);
-    tell({ kind: "step", step: "release", phase: "start", words: `Handing ${entry.target.app} the signed release of ${entry.commit.slice(0, 12)}` });
-    for (let tries = 1; ; tries += 1) {
-      try {
-        const sent = await adapter.releasePrebuilt({
-          vps: entry.target.vps, app: entry.target.app, manifest, signature: entry.signature,
-          output: { path: path.join(entry.releaseDir, OUTPUT_FILE), sha256: entry.output.sha256, bytes: entry.output.bytes }
-        });
-        await keep(entry, { version: sent.version, state: "following", message: "" });
-        tell({ kind: "step", step: "release", phase: "done", words: `${entry.target.app} takes ${sent.version}` });
-        break;
-      } catch (error) {
-        if (!retryable(error)) return fail(entry, "release", `${adapter.title} refused the release: ${error.message}`);
-        if (tries >= SEND_TRIES) {
-          await keep(entry, { message: `${error.message.replace(/\.$/u, "")}. It is sent again when the release is next read.` });
-          tell({ kind: "wait", for: "provider", words: entry.message });
-          return ended("following", entry);
+    // The output sent is the file checked as it was built, held open while it is sent: never a link put at its name.
+    const kept = await keptRelease(entry);
+    if (!kept) return fail(entry, "release", GONE);
+    try {
+      tell({ kind: "step", step: "release", phase: "start", words: `Handing ${entry.target.app} the signed release of ${entry.commit.slice(0, 12)}` });
+      for (let tries = 1; ; tries += 1) {
+        try {
+          const sent = await adapter.releasePrebuilt({
+            vps: entry.target.vps, app: entry.target.app, manifest: kept.manifest, signature: entry.signature,
+            output: { path: kept.output.path, sha256: entry.output.sha256, bytes: entry.output.bytes }
+          });
+          await keep(entry, { version: sent.version, state: "following", message: "" });
+          tell({ kind: "step", step: "release", phase: "done", words: `${entry.target.app} takes ${sent.version}` });
+          break;
+        } catch (error) {
+          if (!retryable(error)) return fail(entry, "release", `${adapter.title} refused the release: ${error.message}`);
+          if (tries >= SEND_TRIES) {
+            await keep(entry, { message: `${error.message.replace(/\.$/u, "")}. It is sent again when the release is next read.` });
+            tell({ kind: "wait", for: "provider", words: entry.message });
+            return ended("following", entry);
+          }
+          for (let one = 0; one < backoffPauses(tries); one += 1) await pause();
         }
-        for (let one = 0; one < backoffPauses(tries); one += 1) await pause();
       }
+    } finally {
+      await kept.output.handle.close();
     }
   }
 

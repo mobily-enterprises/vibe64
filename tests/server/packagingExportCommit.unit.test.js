@@ -2,7 +2,7 @@
 // a bare canonical repository alike, with file times set to the commit time.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -57,6 +57,42 @@ test("a package build leaves out the project's Genesis and agent files, from che
   }
   const { stdout } = await run("git", ["-C", root, "status", "--porcelain"]);
   assert.equal(stdout, "", "the project's own index and worktree are untouched");
+});
+
+// 24 Dec 2026: the export folder is in a folder a session or the project's own code can write, and Git wrote the
+// commit's files there itself (checkout-index), through whatever links it found on the way, from an index file in the
+// workspace's temporary folder. The commit's files are now written from Git's objects by the editor, through no link.
+test("an export folder swapped for a link is refused, and nothing is written where the link leads", async (t) => {
+  const { root, commit } = await gitProject(t, { "package.json": "{\"name\":\"notes\"}\n", "src/index.js": "export {};\n" });
+  const scratch = await mkdtemp(path.join(os.tmpdir(), "vibe64-export-test-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const elsewhere = path.join(scratch, "elsewhere");
+  await mkdir(elsewhere);
+  const directory = path.join(scratch, "work", "project");
+  await mkdir(path.dirname(directory));
+  await symlink(elsewhere, directory);
+  await assert.rejects(exportSavedCommit({ projectRoot: root, commit, directory }), { code: "vibe64_path_link" });
+  assert.deepEqual(await readdir(elsewhere), [], "nothing was written through the link");
+});
+
+test("an export keeps the commit's executable files, links and empty files as Git checks them out", async (t) => {
+  const { root } = await gitProject(t, { "gradlew": "#!/bin/sh\necho build\n", "empty.txt": "", "assets/logo.bin": Buffer.from([0, 255, 10, 13, 0]) });
+  await chmod(path.join(root, "gradlew"), 0o755);
+  await symlink("assets/logo.bin", path.join(root, "logo"));
+  await run("git", ["-C", root, "add", "-A"]);
+  await run("git", ["-C", root, "-c", "user.name=Canary", "-c", "user.email=canary@example.invalid", "commit", "-q", "-m", "Link"]);
+  const commit = (await run("git", ["-C", root, "rev-parse", "HEAD"])).stdout.trim();
+  const scratch = await mkdtemp(path.join(os.tmpdir(), "vibe64-export-test-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const directory = path.join(scratch, "project");
+  const exported = await exportSavedCommit({ projectRoot: root, commit, directory });
+  assert.equal((await stat(path.join(directory, "gradlew"))).mode & 0o100, 0o100, "gradlew stays executable");
+  assert.equal((await stat(path.join(directory, "empty.txt"))).mode & 0o100, 0, "a plain file is not executable");
+  assert.equal(await readFile(path.join(directory, "empty.txt"), "utf8"), "");
+  assert.deepEqual([...await readFile(path.join(directory, "assets", "logo.bin"))], [0, 255, 10, 13, 0], "bytes exactly as committed");
+  assert.ok((await lstat(path.join(directory, "logo"))).isSymbolicLink());
+  assert.equal(await readlink(path.join(directory, "logo")), "assets/logo.bin");
+  assert.equal(Math.round((await lstat(path.join(directory, "assets"))).mtimeMs / 1000), exported.commitTime, "folders get the commit time too");
 });
 
 test("an export is refused for a commit that is not a full id, a folder that is not absolute and one that is not empty, and writes nothing", async (t) => {

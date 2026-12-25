@@ -11,6 +11,7 @@ import {
   publishConfirmationTokenMatches,
   redeemPublishConfirmation
 } from "@local/vibe64-packaging/server/confirmationToken";
+import { noPersonIsLocalOwner } from "@local/vibe64-core/server/actionContext";
 import { PACKAGES_PAGE } from "@local/vibe64-core/shared/pageNames";
 
 import { readJsonFile, serialized, writeJsonFile } from "./state/jsonFile.js";
@@ -21,13 +22,18 @@ const KEEP = 20;
 
 /**
  * Who is acting, from the execution context: only a person's own page request
- * is a person. Colleague turns, automation and internal calls never are.
+ * is a person. Colleague turns, automation and internal calls never are, nor
+ * is a request with no signed-in person, except the standalone editor's own
+ * person (noPersonIsLocalOwner).
  */
 function confirmingActor({ channel, assistant, user }) {
   if (assistant || channel !== "api") {
     return { kind: "assistant", id: "assistant" };
   }
-  return { kind: "person", id: String(user?.id || user?.userKey || user?.username || "local-person") };
+  if (!user) {
+    return noPersonIsLocalOwner() ? { kind: "person", id: "local-person" } : { kind: "nobody", id: "" };
+  }
+  return { kind: "person", id: String(user.id || user.userKey || user.username || "") };
 }
 
 /**

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { appendFile, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -33,7 +33,7 @@ async function fixture(t, { unmeasured = [], resolveTurn = async () => null, rea
   const transcripts = { main: [main], helpers: [], unmeasured };
   const git = async (directory, args) => execFileSync("git", ["-C", directory, ...args], { encoding: "utf8" });
   const coverage = createReadCoverage({
-    sourceRoot: source, transcripts: async () => transcripts, stateDirectory: path.join(root, "state"), resolveTurn, git,
+    sourceRoot: source, connectedRoots: [], transcripts: async () => transcripts, stateDirectory: path.join(root, "state"), resolveTurn, git,
     ...(readSourceFile ? { readSourceFile } : {})
   });
   let calls = 0;
@@ -341,6 +341,37 @@ test("a name that is a file is that file, a glob's characters in it or not", asy
   // A glob is still a glob.
   const globbed = await f.coverage.read({ files: ["src/pages/*.vue"] });
   assert.deepEqual(globbed.files.map((file) => file.path), ["src/pages/[slug].vue"]);
+});
+
+// 24 Dec 2026, security pass: read coverage runs in the editor, which can read what the session's units cannot, and
+// `coverage read ../../../<folder>/**` listed and stat'ed files outside the session's source. A name must be the
+// source's or a listed connected copy's, refused before any file is looked at; one that leads out through a link is
+// not there, even when a read of it was recorded.
+test("a query names only the session's source and its connected copies, and refuses any other name", async (t) => {
+  const f = await fixture(t);
+  const outside = path.join(f.root, "private");
+  await mkdir(outside, { recursive: true });
+  await writeFile(path.join(outside, "secret.txt"), "token = s3cret\n");
+  await symlink(outside, path.join(f.source, "linked"));
+  for (const name of ["../private/secret.txt", "../private/**", "../../*", path.join(outside, "secret.txt"),
+    "src/../../private/secret.txt", "{..,src}/private/*", "src/{x,..}/private/*", "../connected/shop/x.js", ".."]) {
+    await assert.rejects(f.coverage.read({ files: ["src/a.js", name] }), { code: "vibe64_read_coverage_path_outside" }, name);
+  }
+  await f.read(path.join(f.source, "linked", "secret.txt"));
+  const linked = byPath(await f.coverage.read({ files: ["linked/secret.txt"] }))["linked/secret.txt"];
+  assert.deepEqual([linked.exists, linked.lines, linked.status, linked.linesReceived], [false, null, "none", 0]);
+  assert.deepEqual((await f.coverage.read({ files: ["linked/*", "linked/**/*.txt"] })).files, []);
+  // A listed connected copy is named from the source's root, and its files count as the source's do.
+  const shop = path.join(f.root, "connected", "shop");
+  await mkdir(shop, { recursive: true });
+  await writeFile(path.join(shop, "x.js"), "export const x = 1;\n");
+  await f.read(path.join(shop, "x.js"));
+  const connected = createReadCoverage({ sourceRoot: f.source, connectedRoots: [shop], transcripts: async () => f.transcripts,
+    stateDirectory: path.join(f.root, "connected-state"), resolveTurn: async () => null });
+  assert.deepEqual((await connected.read({ files: ["../connected/shop/*.js"] })).files.map((file) => [file.path, file.status]),
+    [["../connected/shop/x.js", "full"]]);
+  await assert.rejects(connected.read({ files: ["../connected/other/x.js"] }), { code: "vibe64_read_coverage_path_outside" });
+  await assert.rejects(connected.read({ files: ["../connected/shop/../../private/secret.txt"] }), { code: "vibe64_read_coverage_path_outside" });
 });
 
 // 11 Dec 2026: every `vibe64-helper coverage` printed "The coverage command failed." and exited 1, its answer

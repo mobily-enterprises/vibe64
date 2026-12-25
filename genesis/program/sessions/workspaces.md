@@ -297,10 +297,32 @@ keep the session's folder from being removed at archive. Sources:
 Removing a session's temporary folder (archive, renewal, project deletion) also
 removes the session's folder of given values, `v64-session-secrets/<the
 temporary folder's name>` beside it (`sessionSecretsPath`, which the secret
-questions write; only the session's own units see it). The
+questions write). Sessions of different people are walled from one another,
+and one person's sessions stay one another's (Execution's `sessionView.js`,
+since the security pass of 24 Dec 2026): a unit of a session sees each
+project's `sessions/active`, each folder of the session helpers (controls,
+wrappers, uploads) and the sessions' secrets folder empty and read-only, with
+only its own person's sessions' folders bound back, and every other session's
+temporary folder there at its start hidden. So a session's given values are
+seen only by the same person's sessions. The person is the session's trusted
+`created_by` record (Terminals' `sessionViewResolver.js`, installed where
+managed execution and the project catalog are on); a renewal's successor takes
+its predecessor's, and the `20261224-session-creators` state upgrade fills it
+for renewed sessions from the trusted renewal records. A session with no
+recorded `created_by` is placed with the workspace owner's sessions but is
+never an owner session (`ownerSession` is true only when the recorded
+`created_by` is the owner), so it gets none of the owner's credentials
+(`ownerCredentialLines`, the `editor-private/owner-credentials` bind only an
+owner session receives). A unit of no session (the editor's own work) keeps
+the whole view; a managed service sees the sessions' secrets folder as an
+empty, read-only folder (`sessionSecretsLines`; [Secret
+questions](../operations/secret-questions.md)). The shared engine runtimes
+(Codex's app server, OpenCode's server) still serve every person's sessions,
+so their own file tools are not walled (the owner's decision of 24 Dec 2026: no engine per person) (`docs/managed-session-filesystem-contract.md`). The
 `20261203-session-secret-values` state upgrade renames each session's values
-from `secrets` in its temporary folder, where release 22 kept them and every
-session could read them, into that folder, whole and unread. Runtime's
+from `secrets` in its temporary folder, where release 22 kept them, into that
+folder, whole and unread: it gave the values a folder of their own outside the
+temporary folder, not secrecy from the workspace's other sessions. Runtime's
 `sessionSecretsUpgrade.js`, supplied by `bin/upgrade-state.js`, leaves a link,
 a file, or a folder others may enter of that name, never following a link, and
 stops at values in both places or a sessions' secrets folder it did not make.
@@ -894,7 +916,21 @@ Session display names use the existing `label` metadata. After accepted delivery
 turns, and claims the `session-name` background task once. The actor's Quick helper
 receives only bounded first-message text through the tool-free `session_title`
 profile. Its owned conversation and scratch directory are cleaned through the
-same naming lifecycle used by Save. Failed cleanup stays recorded for session
+same naming lifecycle used by Save. The task's record is the session's to
+write, so the conversation the cleanup deletes and the AI it deletes with are
+the ones the helper's own turn reported, kept as its owner in the project's
+private folder beside its execution (`helperExecutions.js`,
+`editor-private/projects/<key>/assistant-helpers/<id>/owner.json`); a record
+with no kept owner closes with no native call. Every tool-less helper keeps
+its owner the same way and closes only with it: a Save's commit subject, a
+prompt hint, a database question, a source explanation and an OpenCode
+progress summary in the project's private folder; a Colleague summary beside
+its Colleague history and a lesson review beside the learner's records, both
+in the editor's private state. A source explanation's ledger record that
+names only a thread has no kept owner, so no thread of the session's own
+agent is deleted for it. `20261224-helper-owners` (naming, Save, prompt
+hints) and `20261225-helper-owners-other-kinds` (the rest) kept the owners of
+helpers an earlier release left open. Failed cleanup stays recorded for session
 close; closing a session waits for an in-flight naming task. Server shutdown
 instead stops a running naming Helper turn through the Terminals shutdown signal
 and closes its conversation, recording the task as failed. Subsequent messages and
@@ -1085,7 +1121,12 @@ Renewal creates a fresh native assistant conversation. Its review step
 initially selects main chat's Senior and can choose another model instead.
 Confirmation resolves the destination for the confirming actor before stopping
 the old session and saves that native selection with its routing preferences in
-the durable renewal record. Successor creation and replacement retries retain
+the durable renewal record. That record names the person the renewal acts and
+resumes as, so the session store keeps it in the project's private folder,
+`editor-private/projects/<key>/session-renewals/` (Core's
+`trustedSessionRecords.js`), and never reads one a session leaves at its former
+place below the state root; `20261224-session-renewal-records` moved the
+earlier ones there. Successor creation and replacement retries retain
 both values. A model other than main chat's own makes the successor's chat Custom. If the predecessor's model is
 inaccessible or fails while preparing the draft, renewal presents the canonical editable
 handover template so the person can still leave that provider. The fresh

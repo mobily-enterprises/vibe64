@@ -60,7 +60,9 @@ state and Preview, the editor's crashes without their messages, versions and
 the AI engine, the page's errors, the host's sections, and the main chat's
 newest messages only when included. Every string is masked (the project's
 Development Env secrets, the host's exact secrets, and key, token, password and
-cookie shapes become `[hidden]`) and the bundle is bounded. It is kept as that
+cookie shapes become `[hidden]`; an assignment is hidden by the same rule the
+server's log uses, a name ending in `_PWD` included, `SECRET_ASSIGNMENT_PATTERN`
+in `vibe64-core/src/shared/secretFieldNames.js`) and the bundle is bounded. It is kept as that
 person's draft for 30 minutes; `POST /api/studio/problem-report/send` with
 `{ draftId, note, consents }` masks the note and hands exactly that draft, with
 only the consents the host declared, to the host's `deliver` as `raisedBy:

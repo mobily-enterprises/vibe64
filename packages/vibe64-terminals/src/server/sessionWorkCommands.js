@@ -6,6 +6,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { PROJECT_REPOSITORY_MODE_LOCAL_SOURCE } from "@local/vibe64-core/server/projectRepository";
 import { AppError } from "@jskit-ai/kernel/server/runtime/errors";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
+import {
+  GIT_REPOSITORY_CONFIG_REFUSED_CODE,
+  refuseEditorProgramGitRepositoryConfig
+} from "@local/vibe64-execution/server/gitRepositoryConfigCheck";
 import { GITHUB_TOKEN_COMMAND_ENV, githubTokenConfigRefusal } from "./githubTokenGit.js";
 
 const SAVE_TIMEOUT_MS = 120_000;
@@ -14,6 +18,7 @@ const SAVE_TIMEOUT_MS = 120_000;
 // GitHub itself.
 const GITHUB_CREDENTIAL_TRANSPORTS = new Set(["github-https", "github-token"]);
 const SESSION_WORK_COMMAND_SCOPE = Symbol("vibe64-session-work-command-scope");
+const SESSION_WORK_GIT_CONFIG_REFUSED_CODE = "vibe64_session_work_git_config_refused";
 
 /**
  * A session work refusal: an AppError, a 409 conflict unless `options.status` names another. Its `details` are
@@ -120,7 +125,24 @@ async function saveCommand(runCommand, context, command, args, options = {}) {
     timeout: SAVE_TIMEOUT_MS,
     ...commandOptions
   };
-  if (!GITHUB_CREDENTIAL_TRANSPORTS.has(commandOptions.gitTransport)) return runCommand(request);
+  const credentialed = GITHUB_CREDENTIAL_TRANSPORTS.has(commandOptions.gitTransport);
+  // The gateway reads the repository's config, and where Git finds it, before the editor's own git command
+  // (gitRepositoryConfigCheck.js). A program that runs Git itself where it starts (Save's operation, a shell) never
+  // reaches that read, so it is read for it here, whatever its transport.
+  if (command !== "git") {
+    try {
+      await refuseEditorProgramGitRepositoryConfig({
+        cwd,
+        gitTransport: request.gitTransport,
+        httpsOnly: credentialed,
+        purpose: request.purpose
+      });
+    } catch (error) {
+      if (error?.code === GIT_REPOSITORY_CONFIG_REFUSED_CODE) throw saveError(error.message, SESSION_WORK_GIT_CONFIG_REFUSED_CODE);
+      throw error;
+    }
+  }
+  if (!credentialed) return runCommand(request);
   // Git with the credential, or Save's operation that runs it and passes what
   // it runs with to every Git it starts, runs no program the repository's own
   // config names (githubTokenGit.js).
@@ -139,7 +161,7 @@ async function saveCommand(runCommand, context, command, args, options = {}) {
     })
   });
   if (configRefusal?.timedOut) return configRefusal;
-  if (configRefusal) throw saveError(configRefusal.error, "vibe64_session_work_git_config_refused");
+  if (configRefusal) throw saveError(configRefusal.error, SESSION_WORK_GIT_CONFIG_REFUSED_CODE);
   return runCommand({ ...request, env: { ...env, ...GITHUB_TOKEN_COMMAND_ENV } });
 }
 

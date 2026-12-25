@@ -458,7 +458,7 @@ test("a plan read's first page answers the open pass ledger's counts, no deep ru
   ]);
   await appendPassTicks(folder, "review", [{ path: "src/a.js", at: "2026-12-24T09:05:00.000Z", agent: "helper", transcript: "t1" }]);
   const first = await f.agent({ operation: "read" });
-  assert.deepEqual(first.pass, { id: "review", read: 1, unread: 2, leftOut: 1 });
+  assert.deepEqual(first.pass, { id: "review", read: 1, unread: 2, leftOut: 1, waiting: 0 });
   assert.equal(first.deepRun, undefined, "no deep run's counts");
   // Only a current plan's first page carries the counts.
   const later = await f.agent({ operation: "read", offset: 10, expectedRevision: first.revision, expectedProgressRevision: first.progressRevision });
@@ -469,7 +469,7 @@ test("a plan read's first page answers the open pass ledger's counts, no deep ru
   assert.equal(written.deepRun, undefined);
   await assert.rejects(access(path.join(folder, "deep-run.json")), { code: "ENOENT" }, "no deep run record");
   await appendPassTicks(folder, "review", [{ path: "src/b.js", at: "2026-12-24T09:06:00.000Z", agent: "main", transcript: "t0" }]);
-  assert.deepEqual((await f.agent({ operation: "read" })).pass, { id: "review", read: 2, unread: 1, leftOut: 1 }, "the ledger's counts as they are now");
+  assert.deepEqual((await f.agent({ operation: "read" })).pass, { id: "review", read: 2, unread: 1, leftOut: 1, waiting: 0 }, "the ledger's counts as they are now");
   // The gate's modules are gone: nothing on a plan command's path can count reads again.
   const server = new URL("../../packages/vibe64-terminals/src/server/", import.meta.url);
   for (const name of GATE_MODULES) await assert.rejects(access(new URL(name, server)), { code: "ENOENT" }, name);

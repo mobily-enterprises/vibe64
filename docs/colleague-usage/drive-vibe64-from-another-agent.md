@@ -124,12 +124,47 @@ the same page under **Orchestrator access**: name it after the agent and choose
 the `Authorization: Bearer <token>` header for the MCP address. Never put it in
 an address. It acts with your access, and **Revoke** stops it at once.
 
+A token expires after 90 days without being used: each use moves that date, so
+a token an agent keeps using never expires. Tick **Never expires** before
+**Create token** for one that must keep working however long it sits unused.
+Each token's line shows when it was created, when it was last used, and
+"expires <date> unless used", "expired <date>" or "never expires". An expired
+token stays listed until you revoke it; create a new one for the agent. Tokens
+made before expiry began count their 90 days from the day your editor first
+ran with it, so none stops working on the day it arrives.
+
+On a host where people are members of a workspace, a person who stops being a
+member loses every agent they approved and every token they made, at once.
+Adding the same login back later restores none of them: connect the agents and
+create the tokens again.
+
 ## When something goes wrong
 
 - **The agent says it is not signed in**: run `/mcp` → **Authenticate** again;
   a revoked or expired sign-in starts over.
+- **An agent using a personal access token is refused ("The token is invalid,
+  expired or revoked")**: on **Connected agents**, its token says "expired"
+  when it went 90 days unused. Revoke it, create a new one (tick **Never
+  expires** if the agent uses it rarely) and give it to the agent.
 - **"This sign-in request has ended"**: the request waited more than ten
   minutes or was already answered. Start the agent's sign-in again.
+- **"Too many requests from this address. Try again in N seconds."** (HTTP
+  429): the agent, or something else at its address, started too many
+  sign-ins, registrations or token refreshes in a short time. Wait the seconds
+  it names (its `Retry-After`), then run `/mcp` → **Authenticate** once; repeated
+  retries only keep the wait going.
+- **"Too many agent sign-ins are waiting here. Try again in a few minutes."**:
+  this editor holds as many unanswered sign-ins as it keeps, and it never drops
+  one a person may be answering. Wait a few minutes, until the waiting ones are
+  answered or end, then authenticate again. **"This editor has too many agents
+  signing in or connected to register another"** is the same for new agents.
+- **The agent was signed out and its refreshes fail** after it or something
+  else used the same refresh token twice: a refresh token works once, so a
+  second use looks stolen, and Vibe64 ends that sign-in and closes its
+  connection. Its tokens stop working, as a **Revoke** does. Run `/mcp` →
+  **Authenticate** again and approve it; if it happens again without a reason
+  you know (two copies of the agent sharing one sign-in), revoke it on
+  **Connected agents** and check where its tokens are kept.
 - **A tool says you do not have access**: the agent has your access only; open
   the project yourself to check.
 - **"This browser would not copy"** under the command or a new token: the

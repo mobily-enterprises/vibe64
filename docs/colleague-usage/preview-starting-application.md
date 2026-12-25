@@ -58,7 +58,18 @@ Remove the URL option and run
 `localStorage.removeItem("vibe64:preview-debug")` to stop recording. Existing
 private log retention remains the operator's responsibility. The ordinary
 Preview diagnostics attachment remains a separate, explicitly requested snapshot
-of the current iframe's console/network history.
+of the current iframe's console/network history. Its network entries keep no
+secret the app sent or received: a header, JSON member or form field whose name
+looks like a secret (an authorization, password, token, secret, credential,
+private or API key, database URL, DSN or cookie, or a name ending in `_PASS` or
+`_PWD`) keeps its name, and its value reads `[redacted]`, both as the Preview
+records it and again when it is attached. The same rule hides those values in
+the server's log and in a failed command's details.
+
+The editor takes the Preview frame's messages only from the Preview's own
+address: while it knows none (no Preview address yet), it ignores every message
+the frame sends. A loopback Preview passes its app none of another Preview's
+access cookies, whatever its port.
 
 For a **Chat updates could not reconnect** investigation, the operator can enable
 existing `JSKIT_REALTIME_DEBUG=1` on the workspace daemon (or `realtime.debug` in

@@ -130,9 +130,54 @@ membership records are; so are each project's publishing records and page
 refreshes (`editor-private/projects/<key>/`), the workspace's model routing
 (`editor-private/ai-connections/routing.json`) and the kind of its Codex
 sign-in (`editor-private/auth/codex/sign-in.json`). The session store reads them there alone; what a session writes
-under their names in its own folder is never read. Sessions still share one
-account and see one another's sources and temporary folders; that is the
-workspace's trust domain, not this rule.
+under their names in its own folder is never read.
+
+For the same reason the daemon's home is a session's to write, its Git config
+files (`~/.gitconfig`, `$XDG_CONFIG_HOME/git/config`) included. The editor's own
+Git on a project's or session's repository (Save, Update, a checkpoint, a
+session source's making, history) reads no global Git config on a managed host
+(`GIT_CONFIG_GLOBAL=/dev/null`, Execution's `editorGitGlobalConfigEnv`), so a
+filter, diff or merge driver, ssh command, include or credential helper a
+session planted there never runs with Save's push credential in its
+environment. Everything that Git needs is given at command scope (the Git name
+and email, `safe.directory`, the transport). The system
+config is root's.
+
+Sessions still share one account, so only a unit's view keeps one session from
+another. The sessions one person made are one another's; another person's are
+not. A unit of a session sees, of the workspace's sessions, only those its own
+session's person made: each project's `sessions/active` folder, each folder of
+the workspace's session helpers (a session's controls, wrappers and uploads,
+below the host's `VIBE64_SESSION_HELPERS_ROOT`) and the sessions' secrets folder
+are empty and read-only in it, with that person's sessions' folders bound back,
+and every other session's temporary folder there at its start is hidden
+(Execution's `sessionView.js`). The folders above each of those, up to the
+workspace's folder (each project's folder and its `sessions`, `projects`,
+`tmp`, and the workspace's folder of session helpers), are the daemon's, so each
+is bound onto itself in the unit, as the editor's private state's are: a unit
+that renamed one would have its next unit empty a path where nothing is, and
+read the other person's sessions where the rename put them. Of the services folder, the folders a host
+names as holding one folder per project (`VIBE64_PROJECT_SERVICE_FOLDERS`, such
+as a project's SQLite databases, whose journal files sit beside each, so only a
+folder can be walled) are not bound back whole either: only the folders of the
+projects that person has sessions in, which the view names (`serviceFolders`).
+The editor names that person's sessions in the
+request (`sessionView`, from the session's trusted `created_by` record, through
+the resolver a host installs with `installVibe64SessionViewResolver`), and root
+checks each folder. A session made after a long-running unit started (a
+Preview, a terminal) stays out of its view, even its own person's, unless it is
+the first of a project whose `sessions/active` was not there at the unit's start
+(a project made later); each command starts a new unit and sees it. A unit of no session (the editor's own work)
+keeps the whole view. An engine runtime that serves several sessions (Codex's
+app server, OpenCode's server) is admitted to the controls of the sessions of
+the person it names (`noteVibe64SharedExecution(id, { person })`); one that
+names no person still serves every session. Today neither names one: each is one
+process for every person's sessions, its own file tools reach every session's
+folder, its unit keeps the whole view, and the Codex app server's socket, in the
+agent runtime folder, answers any unit that reaches it. So a person's sessions
+are not walled from another person's AI turns: the owner decided on 24 Dec 2026
+against one engine per person, which would need the memory of a whole engine for
+each active person.
 
 The ACL contract must survive or be re-established before exposing a path
 created by clone, copy, atomic replacement, checkout, reset, move, archive

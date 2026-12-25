@@ -92,13 +92,18 @@ once asked to stop long commands and tell subagents to wrap up, and an AI
 stopped a plan check that had run 19 minutes and ended its turn (7 Dec 2026).
 From the restart's time it says the workspace is restarting now: none of its
 words names a time that has passed. Helper turns are not chats and are never steered. Each notice has a durable record,
-`<systemRoot>/planned-restarts/<id>.json` (the newest 20 kept): the chats told,
+`<systemRoot>/editor-private/planned-restarts/<id>.json` (the newest 20 kept),
+in the editor's private state, which every session, agent and Preview has
+hidden: until 24 Dec 2026 they were in `<systemRoot>/planned-restarts/`, where
+a session could plant a record that put its own words in another session's
+resumed turn (`20261224-planned-restarts-private` moved them, and one planted
+there is never read). A record names the chats told,
 the crucial operations and session commands (each command whole, on one line)
 running at the notice and at the editor's stop (written synchronously as
 shutdown begins), and how it ended.
 
 An editor that starts at or after a minute before `restartAt`, finding a
-record still in force and no notice file, restarted. A restart keeps the state,
+record still in force (one naming its notice's boot) and no notice file, restarted. A restart keeps the state,
 as any orderly restart does (Direct chat's interruptions): the one recovery pass
 as the server starts (`serviceTurnRecovery.js`) reconciles each chat whose turn
 was at work, and routing resumes that turn once, its follow-up led by "Vibe64:

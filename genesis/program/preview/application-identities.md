@@ -115,7 +115,12 @@ other mode gets no Preview authentication. A failed command's error says why,
 for the person and the AI: its exit status and its own words, its protocol
 answer's `code` and `error` or else its stderr's last lines, bounded plain text
 with cookies, credentials and its Env's secret redacted
-(`commandFailureMessage`). Every Vibe64 site that turns a failed captured
+(`commandFailureMessage`): every development Env value marked secret, whatever
+its name, read only when the command fails from the project service's
+`projectEnvironmentSecretKeys` (person-marked typed and linked values, a
+secret-looking name by default, managed resources' secrets), and every value
+when those keys can't be read, besides the names the shared secret-name rule
+(`vibe64-core/src/shared/secretFieldNames.js`) matches. Every Vibe64 site that turns a failed captured
 command into an error keeps the command's words the same way; a source check
 refuses one that drops them.
 

@@ -47,7 +47,7 @@ const Vibe64ColleagueMcpFeature = defineFeature({
    */
   setup({ colleague, terminals, env, events, fastify, http, logger, host, secureRequests }, { actionCatalogue }) {
     const projectContext = getStudioProjectContext();
-    const { projectsListAction, projectsListScope } = assertColleagueMcpHost(host, () => projectContext.selectedProject?.slug || "");
+    const { projectsListAction, projectsListScope, watchPeopleRemoved } = assertColleagueMcpHost(host, () => projectContext.selectedProject?.slug || "");
     const mcp = createColleagueMcp({
       actions: actionCatalogue,
       watchReading: colleague.watchReading,
@@ -59,6 +59,7 @@ const Vibe64ColleagueMcpFeature = defineFeature({
       projectsListAction,
       projectsListScope,
       secureRequests,
+      watchPeopleRemoved,
       logger
     });
     registerMcpOAuthRoutes(fastify, { store: mcp.store, endAccess: mcp.endAccess, handleMcp: mcp.handleMcp });

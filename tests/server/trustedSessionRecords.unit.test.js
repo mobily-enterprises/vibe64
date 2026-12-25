@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import fsPromises, { link, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
@@ -10,6 +10,7 @@ import upgrade from "../../packages/vibe64-core/src/server/stateUpgrades/2026120
 import { moveTrustedRecords } from "../../packages/vibe64-core/src/server/privateStores.js";
 import {
   inTrustedRecordsFormerPlace,
+  LATER_RECORD_MOVES,
   TRUSTED_SESSION_RECORDS
 } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
 import { resolveGithubHomeForStoredActor } from "../../packages/vibe64-execution/src/server/credentialHomes.js";
@@ -20,6 +21,7 @@ import {
   sessionGitCommandActorFromMetadata
 } from "../../packages/vibe64-terminals/src/server/sessionGitCommandActor.js";
 import { IO_COUNTED, bytesRead, rssGrowthDuring } from "./processIo.js";
+import { heldFolderPath } from "./heldFolderPath.js";
 
 // Every session's AI runs as the editor's own account, so it can write whatever the editor keeps in the session's own
 // folder. The records the editor trusts to pick a person, a credential or a permission are kept in the editor's
@@ -180,11 +182,13 @@ test("a temporary chat's or AI task's record is kept with the session's trusted 
 // records a later session of the same id (a retry within the same second gets it) would start with.
 test("a session creation that fails leaves no trusted records, and a new session never takes ones left without a session", async (t) => {
   const f = await fixture(t);
-  const creating = path.join(f.projectRuntimeRoot, "sessions", "active", ".creating");
+  const creating = path.join(realpathSync(f.root), path.relative(f.root, f.projectRuntimeRoot), "sessions", "active", ".creating");
+  // The stage's files are written through their folder held open (/proc/self/fd/N/<name> on Linux), which N names.
   const originalOpen = fsPromises.open;
-  // The staged session's own files (its manifest and status) cannot be written; its metadata can.
+  // The staged session's own files (its manifest and status) cannot be written; its metadata folder and files can.
   const failing = t.mock.method(fsPromises, "open", async (file, ...rest) => {
-    if (path.dirname(path.dirname(String(file))) === creating) {
+    const place = heldFolderPath(file);
+    if (path.dirname(path.dirname(place)) === creating && path.basename(place) !== "metadata") {
       throw Object.assign(new Error("Simulated storage failure"), { code: "ENOSPC" });
     }
     return originalOpen(file, ...rest);
@@ -230,10 +234,13 @@ test("an upgrade ordered before the records' move finds them in the session's ow
 
 test("the upgrade moves every trusted record as it is, by rename, and leaves a link or a second name unread", async (t) => {
   const f = await fixture(t);
-  // Every name the upgrade moves is one the store reads from the private state.
+  // Every name the upgrade moves is one the store reads from the private state, and every other trusted record is one
+  // that joined later: plan_queue_queuers, with no values to move, whose plans queued before it ask to be queued again,
+  // and those a later move of its own took in (LATER_RECORD_MOVES).
   const published = readFileSync(new URL("../../packages/vibe64-core/src/server/stateUpgrades/20261203-trusted-records.js", import.meta.url), "utf8");
   const movedNames = [...published.matchAll(/^ {2}"([a-z_]+)",?$/gmu)].map((match) => match[1]);
-  assert.deepEqual(movedNames, [...TRUSTED_SESSION_RECORDS].sort());
+  const joinedLater = ["plan_queue_queuers", ...LATER_RECORD_MOVES.flatMap((move) => move.sessionNames || [])];
+  assert.deepEqual(movedNames, TRUSTED_SESSION_RECORDS.filter((name) => !joinedLater.includes(name)).sort());
   const sessions = path.join(f.projectRuntimeRoot, "sessions");
   const put = async (relative, text) => {
     await mkdir(path.dirname(path.join(sessions, relative)), { recursive: true });

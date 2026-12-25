@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import net from "node:net";
@@ -12,6 +12,9 @@ import { vibe64ProcessUmask } from "./hostProfile.js";
 import { removeTree } from "./removeTree.js";
 
 const bridgePath = fileURLToPath(new URL("./engines/stdioBridge.js", import.meta.url));
+// The stream bridge serves only a connection that sends it this token first (engines/stdioBridge.js): its socket is
+// in a folder every session's processes can reach, and the first connection would otherwise drive the engine.
+const BRIDGE_TOKEN_ENV = "VIBE64_STDIO_BRIDGE_TOKEN";
 // Each inspection starts a privileged host helper. While the observed process
 // ID still exists, rely on that local check and inspect only this often.
 const INSPECTION_FALLBACK_MS = 30_000;
@@ -158,6 +161,7 @@ export function createVibe64ConversationExecution({
     const uid = typeof process.getuid === "function" ? process.getuid() : "user";
     const root = await mkdtemp(path.join(os.tmpdir(), `v64-conversation-${uid}-`));
     const socketPath = path.join(root, "stream.sock");
+    const bridgeToken = randomBytes(32).toString("hex");
     const outputPath = logPath || path.join(root, "stderr.log");
     let id;
     try {
@@ -166,6 +170,7 @@ export function createVibe64ConversationExecution({
         command: stream ? process.execPath : command,
         args: stream ? [bridgePath, socketPath, vibe64ProcessUmask(), command, ...args] : args,
         baseEnv: env,
+        ...(stream ? { env: { [BRIDGE_TOKEN_ENV]: bridgeToken } } : {}),
         inheritProcessEnv: false,
         credentialHome: processHome,
         cwd,
@@ -224,6 +229,7 @@ export function createVibe64ConversationExecution({
               socket.on("error", () => {});
               socket.once("connect", () => {
                 socket.off("error", reject);
+                socket.write(`${bridgeToken}\n`);
                 resolve(socket);
               });
               socket.once("error", (error) => {

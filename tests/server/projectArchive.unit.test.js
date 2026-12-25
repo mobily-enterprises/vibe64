@@ -170,7 +170,11 @@ function namespaceArchiveRun(input, projectsRoot) {
 async function createLegacyPracticeNamedProject(projectContext) {
   await projectContext.createWorkspaceProjectRecord({ slug: "legacy" });
   await rename(path.join(projectContext.projectsRoot, "legacy"), path.join(projectContext.projectsRoot, PRACTICE_SLUG));
-  await rename(projectContext.projectRuntimeRootForSlug("legacy"), projectContext.projectRuntimeRootForSlug(PRACTICE_SLUG));
+  const legacyRuntimeRoot = projectContext.projectRuntimeRootForSlug("legacy");
+  const practiceRuntimeRoot = projectContext.projectRuntimeRootForSlug(PRACTICE_SLUG);
+  await rename(legacyRuntimeRoot, practiceRuntimeRoot);
+  // Its record is in its private folder (Core's projectState.js), which goes with it.
+  await rename(privateProjectRoot(legacyRuntimeRoot), privateProjectRoot(practiceRuntimeRoot));
   return path.join(projectContext.projectsRoot, PRACTICE_SLUG);
 }
 

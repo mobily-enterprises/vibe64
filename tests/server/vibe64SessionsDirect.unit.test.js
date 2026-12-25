@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
@@ -97,6 +98,11 @@ import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { sessionWorkProblem } from "../../packages/vibe64-terminals/src/shared/sessionWorkProblem.js";
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
 import { createVibe64ActionPolicy, registerVibe64ActionContext } from "@local/vibe64-core/server/actionContext";
+import { configureEditor } from "./editorOwnerContext.js";
+
+// Only named, never created: configuring the editor touches no disk. The standalone editor, whose caller with no
+// signed-in person is its one person (actsAsWorkspaceOwner).
+configureEditor(path.join(os.tmpdir(), "vibe64SessionsDirect-editor"), { standalone: true });
 
 // No Main chat send is held by these conversations' sessions.
 const noHeldMessage = () => null;

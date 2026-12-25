@@ -311,6 +311,33 @@ test("GitHub mirror refresh rejects paths outside the dedicated mirror directory
   });
 });
 
+// A stored remote URL starting with - went to `git clone` and `git remote set-url`/`add` as a positional argument, where
+// Git reads it as an option (--upload-pack=<program> runs that program).
+test("GitHub mirror refresh refuses a remote URL that Git would read as an option, new mirror or existing", async () => {
+  await withTemporaryRoot(async (root) => {
+    const remotePath = path.join(root, "remote.git");
+    const sourceRoot = path.join(root, "source");
+    const mirrorPath = path.join(root, "github-mirror", "repository.git");
+    const marker = path.join(root, "upload-pack-ran");
+    await run("git", ["init", "--bare", "--initial-branch=main", remotePath], root);
+    await createRepositoryWithCommit(sourceRoot);
+    await run("git", ["push", remotePath, "HEAD:refs/heads/main"], sourceRoot);
+    const refresh = (remoteUrl) => {
+      const [command, ...args] = githubMirrorRefreshInvocation({ mirrorPath, remoteUrl });
+      return run(command, args, root);
+    };
+    const optionUrl = `--upload-pack=touch ${marker}`;
+    const refused = (error) => /Refusing a GitHub mirror remote URL that starts with -/u.test(String(error?.stderr || ""));
+
+    await assert.rejects(refresh(optionUrl), refused);
+    await assert.rejects(access(mirrorPath), { code: "ENOENT" });
+    await refresh(remotePath);
+    await assert.rejects(refresh(optionUrl), refused);
+    assert.equal(await run("git", ["--git-dir", mirrorPath, "config", "--get", "remote.origin.url"], root), remotePath);
+    await assert.rejects(access(marker), { code: "ENOENT" });
+  });
+});
+
 test("canonical repository initialization rejects a symlinked storage role", async () => {
   await withTemporaryRoot(async (root) => {
     const externalRoot = path.join(root, "external-canonical-storage");

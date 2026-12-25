@@ -1,5 +1,7 @@
 // A pass's plan completes only when every line of its ledger is ticked or left out (the owner's design, 24 Dec 2026):
-// its Review and Deslop's `complete` is refused while one is unread, naming them and saying how to go on. Once it
+// its Review and Deslop's `complete` is refused while one is unread, naming them and saying how to go on, and while a
+// file the AI left out on its own waits for the person's Leave out in Passes; a declared rule's leave-out needs no one
+// (security pass, 24 Dec 2026, the owner's decision 34). Once it
 // completes, Vibe64 archives it and has Genesis record the ledger's pass, `passes done <pass> --commit`, at the commit
 // Vibe64 already records passes at (sessionPassRecords.js), once. A plan with no pass ledger completes as before.
 // Genesis stands in here, writing and committing its record as Genesis's pass-record.js does.
@@ -12,7 +14,9 @@ import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 
 import { createAssistantRoutingPlanFinish } from "../../packages/vibe64-terminals/src/server/assistantRoutingPlanFinish.js";
 import { manageWorkPlan, planDirectory, readPlanFinish, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
-import { appendPassTicks, createPassLedger, leavePassLedgerFilesOut } from "../../packages/vibe64-terminals/src/server/passLedger.js";
+import { appendPassTicks, createPassLedger, leavePassLedgerFilesOut, readPassLedger } from "../../packages/vibe64-terminals/src/server/passLedger.js";
+import { createAgentPassCommand } from "../../packages/vibe64-terminals/src/server/passLedgerCommands.js";
+import { createProjectPasses } from "../../packages/vibe64-terminals/src/server/projectPasses.js";
 import { createServiceState } from "../../packages/vibe64-terminals/src/server/serviceState.js";
 import { createServiceSessionWork } from "../../packages/vibe64-terminals/src/server/serviceSessionWork.js";
 import { commandRunner, git } from "./connectedCopiesTestHelpers.js";
@@ -142,7 +146,7 @@ test("a pass's plan with an unread ledger line can't complete; the refusal names
     assert.match(error.message, /: app\.txt\./u);
     assert.doesNotMatch(error.message, /lib\.txt|package-lock/u);
     assert.match(error.message, /vibe64-helper pass tick/u);
-    assert.match(error.message, /vibe64-helper pass leave-out --person --reason/u);
+    assert.match(error.message, /vibe64-helper pass leave-out --reason <why> <file>\.\.\., which waits for the person/u);
     assert.deepEqual(error.params, { pass: PASS, unread: 1, paths: ["app.txt"] });
     return true;
   });
@@ -189,18 +193,92 @@ test("once its last line is ticked, the pass's plan completes and Genesis record
   assert.deepEqual(f.asked, [{ pass: PASS }]);
 });
 
-test("a file the person leaves out lets the pass's plan complete, and the pass is recorded", async (t) => {
+/** The session's AI's `vibe64-helper pass`, over the session's store; it never ticks here. */
+const agentPass = (f) => createAgentPassCommand({
+  runInSessionProject: (_sessionId, operation) => operation({ store: f.context.runtime.store, sourceRoot: f.source }),
+  coverageFor: async () => assert.fail("nothing here ticks"),
+  ledgerChanged: () => {}
+});
+/** The chat's Passes over the session, where the person's own Leave out and Add are. */
+const personPasses = (f, changes = []) => createProjectPasses({
+  sessionContext: async () => ({ runtime: f.context.runtime, session: f.context.session }),
+  ledgerChanged: (change) => changes.push(change)
+});
+
+// Security pass, 24 Dec 2026 (the owner's decision 34): `vibe64-helper pass leave-out` is the AI's own command line, so a
+// file it leaves out, `--person` or not, settles nothing: the pass waits for the person's own Leave out or Add.
+test("a file the AI leaves out on its own, --person or not, keeps the pass's plan from completing: it waits for the person", async (t) => {
+  const f = await session(t);
+  await f.ledger([{ path: "app.txt" }, { path: "vendor/big.js" }, { path: "notes.md" }]);
+  await appendPassTicks(f.planFolder, PASS, [tick("app.txt")]);
+  const command = agentPass(f);
+  const answer = await command("session-1", { args: ["leave-out", "--reason", "vendored", "vendor/big.js"] });
+  assert.match(answer.text, /Left out, waiting for the person: vendor\/big\.js/u);
+  assert.match(answer.text, /Leave out or Add each in the chat's Passes/u);
+  await command("session-1", { args: ["leave-out", "--person", "--reason", "notes", "notes.md"] });
+  const plan = await f.plan();
+
+  await assert.rejects(f.complete(plan), (error) => {
+    assert.equal(error.code, "vibe64_work_plan_pass_waiting");
+    assert.match(error.message, /security-pass pass has 2 files the AI left out that wait for the person/u);
+    assert.match(error.message, /: vendor\/big\.js, notes\.md\./u);
+    assert.match(error.message, /they Leave out or Add each in the chat's Passes/u);
+    assert.deepEqual(error.params, { pass: PASS, waiting: 2, paths: ["vendor/big.js", "notes.md"] });
+    return true;
+  });
+  assert.equal((await readWorkPlan(f.context)).status, "active", "the plan stays active");
+  assert.deepEqual(f.asked, [], "the pass is not recorded");
+});
+
+test("the person's Leave out in Passes settles what the AI left out, and the pass's plan completes and is recorded", async (t) => {
   const f = await session(t);
   await f.ledger([{ path: "app.txt" }, { path: "vendor/big.js" }]);
   await appendPassTicks(f.planFolder, PASS, [tick("app.txt")]);
+  await agentPass(f)("session-1", { args: ["leave-out", "--person", "--reason", "vendored", "vendor/big.js"] });
   const plan = await f.plan();
-  await assert.rejects(f.complete(plan), /vendor\/big\.js/u);
+  await assert.rejects(f.complete(plan), { code: "vibe64_work_plan_pass_waiting" });
 
-  await leavePassLedgerFilesOut(f.planFolder, PASS, ["vendor/big.js"], "vendored (the person)");
+  const changes = [];
+  const decided = await personPasses(f, changes).decidePassFiles("session-1", { pass: PASS, decision: "leave-out", files: ["vendor/big.js"] });
+  assert.deepEqual([decided.ok, decided.changed, decided.ledger.waiting], [true, ["vendor/big.js"], []]);
+  assert.equal(changes.length, 1, "the pass pages are told once");
+  assert.deepEqual((await readPassLedger(f.planFolder, PASS)).files.get("vendor/big.js"),
+    { state: "left-out", info: "left out (the person, on the pass's page)", tick: null });
   await f.archive(await f.complete(plan));
 
   assert.deepEqual(f.asked, [{ pass: PASS }]);
   assert.match(await f.subject(), /^Pass finished: Security pass at /u);
+});
+
+// The owner's condition: what a pass's start leaves out by the ledger's declared rules stays automatic, so a pass never
+// stalls overnight waiting for the person.
+test("files the ledger leaves out by its declared rules let the pass's plan complete without the person", async (t) => {
+  const f = await session(t);
+  const rules = ["deleted", "link", "not-a-file", "lockfile", "genesis", "pass", "generated", "empty", "binary"];
+  await f.ledger([{ path: "app.txt" }, ...rules.map((rule) => ({ path: `left/${rule}`, state: "left-out", info: rule }))]);
+  await appendPassTicks(f.planFolder, PASS, [tick("app.txt")]);
+  const ledger = await readPassLedger(f.planFolder, PASS);
+  assert.deepEqual([ledger.leftOut, ledger.waiting], [rules.length, 0]);
+
+  await f.archive(await f.complete(await f.plan()));
+  assert.deepEqual(f.asked, [{ pass: PASS }]);
+});
+
+// A ledger stored before this change keeps working: a line `--person` wrote then ("(the person)", the AI's in the
+// person's name) is shown as waiting, with its reason, never dropped, and the person settles it as any other.
+test("a leave-out stored before the person's own action existed is shown as waiting with its reason, never lost", async (t) => {
+  const f = await session(t);
+  await f.ledger([{ path: "app.txt" }, { path: "vendor/big.js" }]);
+  await appendPassTicks(f.planFolder, PASS, [tick("app.txt")]);
+  await leavePassLedgerFilesOut(f.planFolder, PASS, ["vendor/big.js"], "vendored (the person)");
+  const ledger = await readPassLedger(f.planFolder, PASS);
+  assert.deepEqual([ledger.waitingPaths, ledger.files.get("vendor/big.js").info, ledger.leftOut], [["vendor/big.js"], "vendored (the person)", 0]);
+  const plan = await f.plan();
+  await assert.rejects(f.complete(plan), { code: "vibe64_work_plan_pass_waiting" });
+
+  await personPasses(f).decidePassFiles("session-1", { pass: PASS, decision: "leave-out", files: ["vendor/big.js"] });
+  await f.archive(await f.complete(plan));
+  assert.deepEqual(f.asked, [{ pass: PASS }]);
 });
 
 test("a pass's plan archived before it completes leaves its ledger to the plan that goes on with the pass", async (t) => {

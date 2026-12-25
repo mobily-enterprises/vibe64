@@ -109,7 +109,8 @@ function checkedScript(script) {
  */
 function createPagesService({ now, clock, project, logger, publishPagesChanged, runCommand, refreshTaskPollMs }) {
   const store = createPageStore({ now });
-  const viewLinks = createPageViewLinks({ clock });
+  // A viewing link's member is asked about as the host asks about a refresh's person (pageRefreshes.js).
+  const viewLinks = createPageViewLinks({ clock, viewerRefusal: (viewer, slug) => refreshes.personRefusal(viewer, slug) });
   const font = createPageFont();
   const designGuide = createPageDesignGuide();
   const refreshRecords = createPageRefreshRecords();
@@ -202,18 +203,21 @@ function createPagesService({ now, clock, project, logger, publishPagesChanged, 
   async function restorePageVersion({ pageId, version, by, sessionId = "" }) {
     const { pagesRoot, slug } = currentProjectPages();
     const record = await store.restoreVersion(pagesRoot, pageId, version, { by, sessionId });
+    await refreshes.noteChange(slug, record.id, by, sessionId);
     await announce(slug, record, "reverted");
     return { ok: true, page: await summarise(pagesRoot, slug, record) };
   }
 
   /**
-   * A short-lived viewing link to one of the project's pages.
-   * @param {{ pageId: string, theme?: string }} input
+   * A short-lived viewing link to one of the project's pages, for the member who asked: it works while they may
+   * still open the project (pageViewLinks.js).
+   * @param {{ pageId: string, theme?: string, vibe64User?: object | null }} input
    */
-  async function openPageView({ pageId, theme = "" }) {
+  async function openPageView({ pageId, theme = "", vibe64User = null }) {
     const { pagesRoot, slug } = currentProjectPages();
     const record = await store.read(pagesRoot, pageId);
-    const { token, expiresAt } = viewLinks.mint({ pagesRoot, pageId: record.id, theme });
+    const viewer = { id: String(vibe64User?.username || vibe64User?.id || ""), name: String(vibe64User?.displayName || vibe64User?.username || "") };
+    const { token, expiresAt } = viewLinks.mint({ pagesRoot, slug, viewer, pageId: record.id, theme });
     return { ok: true, page: await summarise(pagesRoot, slug, record), viewPath: `${PAGE_VIEW_ROUTE}/${token}`, expiresAt };
   }
 
@@ -315,6 +319,7 @@ function createPagesService({ now, clock, project, logger, publishPagesChanged, 
       throw refreshRefusal(`That file is not valid JSON: ${error.message}`);
     }
     const record = await store.addDataVersion(pagesRoot, pageId, { data: content, by, sessionId });
+    await refreshes.noteChange(slug, record.id, by, sessionId);
     await announce(slug, record, "refreshed");
     return { ok: true, page: await summarise(pagesRoot, slug, record) };
   }
@@ -351,11 +356,15 @@ function createPagesService({ now, clock, project, logger, publishPagesChanged, 
     });
   }
 
-  /** Runs a page's refresh once now; its schedule carries on as it was. */
-  async function runRefreshNow({ pageId }) {
+  /**
+   * Runs a page's refresh once now, as the person who pressed it (their AI account and access); its schedule carries
+   * on as it was, as its setter's.
+   * @param {{ pageId: string, by: PageAuthor }} input
+   */
+  async function runRefreshNow({ pageId, by }) {
     const { pagesRoot, slug } = currentProjectPages();
     const page = await store.read(pagesRoot, pageId);
-    const refresh = await refreshes.begin(slug, page.id, { scheduled: false });
+    const refresh = await refreshes.begin(slug, page.id, { scheduled: false, by });
     if (!refresh) throw vibe64Error("This page has no refresh.", "vibe64_pages_refresh_missing", { status: 404 });
     return { ok: true, page: pageSummary(page, slug, refresh) };
   }
@@ -404,16 +413,18 @@ function createPagesService({ now, clock, project, logger, publishPagesChanged, 
       by,
       sessionId
     });
+    await refreshes.noteChange(slug, record.id, by, sessionId);
     await announce(slug, record, "updated");
     return { ok: true, page: await summarise(pagesRoot, slug, record) };
   }
 
   /**
-   * The page a viewing link names, with its current version, while the link lasts.
+   * The page a viewing link names, with its current version, while the link lasts and its member may still open the
+   * project.
    * @param {string} token
    */
   async function viewedPage(token) {
-    const link = viewLinks.use(token);
+    const link = await viewLinks.use(token);
     if (!link) return null;
     const current = await store.currentVersion(link.pagesRoot, link.pageId);
     return current ? { link, ...current } : null;

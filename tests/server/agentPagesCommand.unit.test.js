@@ -32,7 +32,7 @@ async function commandFixture(t) {
     // AI can write, name someone else here, and are not taken.
     createSessionStore: async () => ({
       readMetadataValue: async (_sessionId, name) => name === "assistant_routing_request"
-        ? JSON.stringify({ submittedBy: { username: "alice", preferredName: "Alice Example" } }) : "",
+        ? JSON.stringify({ status: "working", submittedBy: { username: "alice", preferredName: "Alice Example" } }) : "",
       readConversationTail: async () => [
         { user: { text: "Make a page for my colleague" }, metadata: { actorId: "mallory", actorDisplayName: "Mallory" } },
         { user: { text: "Review it" }, metadata: { actorId: "app", actorDisplayName: "Automatic review" } }

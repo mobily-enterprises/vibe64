@@ -49,6 +49,7 @@ export {
   finishVibe64Workflow,
   forgetVibe64SessionExecutions,
   installVibe64ManagedExecutionProvider,
+  installVibe64SessionViewResolver,
   noteVibe64SharedExecution,
   inspectVibe64Service,
   setVibe64WorkflowPhase,
@@ -58,6 +59,7 @@ export {
   stopVibe64RestoredService,
   vibe64CapacityRejectedResult,
   vibe64ManagedExecutionProvider,
+  vibe64SessionView,
   vibe64ManagedExecutionRequired
 } from "./managedExecution.js";
 export { admitSessionControlCaller } from "./sessionPeer.js";
@@ -133,6 +135,7 @@ export {
 } from "./env/sharedToolEnv.js";
 export {
   configureVibe64Host,
+  hostIsManaged,
   vibe64Host,
   vibe64ProcessUmask,
   vibe64SharedModes

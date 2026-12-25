@@ -468,7 +468,11 @@ test("a result over the frame bound goes as ordered result-part frames that rejo
 test("a large result with quotes and non-ASCII text keeps each frame under the bound", async () => {
   const { chrome, socket, firstTab } = await lentOnShop();
   const value = "\"é😀\\".repeat(150_000);
-  chrome.debugger.sendCommand = async () => ({ result: { type: "string", value } });
+  const sendCommand = chrome.debugger.sendCommand;
+  // Only the AI's script answers with the large value: the extension's own field probes are answered as usual.
+  chrome.debugger.sendCommand = async (target, method, params) => (params?.expression === "big"
+    ? { result: { type: "string", value } }
+    : sendCommand(target, method, params));
   await socket.receive({ type: "command", id: "c10", op: "eval", params: { tabId: firstTab, expression: "big" } });
   const frames = socket.sent.filter((message) => message.type === "result-part");
   assert.ok(frames.length > 1);
@@ -567,19 +571,28 @@ test("the clipboard is out of reach: copy, cut and paste commands and shortcuts,
   ]) assert.equal((await extension.runCommand({ id: "ok", op: "cdp", params: { tabId: firstTab, ...cdp } })).ok, true, JSON.stringify(cdp));
 });
 
-test("scripts run only in the page's main world: the AI's context ids are dropped", async () => {
+test("scripts run only in the page's main world, never as a user gesture or with the command line API", async () => {
   const context = await lentOnShop();
   const { extension, calls, firstTab, page } = context;
   page.nodes = { 8: { type: "text", autocomplete: "", name: "q", id: "" } };
   const cdp = (id, method, params) => extension.runCommand({ id, op: "cdp", params: { tabId: firstTab, method, params } });
   const functionDeclaration = "function () { return 1; }";
+  const gesture = { userGesture: true, includeCommandLineAPI: true };
+  const clipboard = "navigator.clipboard.writeText('x')";
   await cdp("c1", "Runtime.evaluate", { expression: "1", contextId: 77, uniqueContextId: "u-77", returnByValue: true });
   await cdp("c2", "Runtime.callFunctionOn", { functionDeclaration, executionContextId: 77, uniqueContextId: "u-77", objectId: "o" });
   await cdp("c3", "DOM.resolveNode", { nodeId: 8, executionContextId: 77 });
-  assert.deepEqual(calls.sendCommand.map(([, method, params]) => [method, params]), [
+  await cdp("c4", "Runtime.evaluate", { expression: clipboard, awaitPromise: true, ...gesture });
+  await cdp("c5", "Runtime.callFunctionOn", { functionDeclaration, objectId: "o", ...gesture });
+  // The field probes the extension runs itself are in its isolated world (contextId 77); the AI's commands are not.
+  const aiCommands = calls.sendCommand.filter(([, method, params]) => ["Runtime.evaluate", "Runtime.callFunctionOn", "DOM.resolveNode"].includes(method)
+    && params.contextId === undefined && params.objectGroup === undefined);
+  assert.deepEqual(aiCommands.map(([, method, params]) => [method, params]), [
     ["Runtime.evaluate", { expression: "1", returnByValue: true }],
     ["Runtime.callFunctionOn", { functionDeclaration, objectId: "o" }],
-    ["DOM.resolveNode", { nodeId: 8 }]
+    ["DOM.resolveNode", { nodeId: 8 }],
+    ["Runtime.evaluate", { expression: clipboard, awaitPromise: true }],
+    ["Runtime.callFunctionOn", { functionDeclaration, objectId: "o" }]
   ]);
 });
 
@@ -689,7 +702,8 @@ test("a tab that moves to another site while the debugger attaches is refused, a
   attaching.resolve();
   const refused = await running;
   assert.deepEqual([refused.ok, refused.error.reason], [false, "refused-url"]);
-  assert.equal(context.calls.sendCommand.some(([, method]) => method === "Runtime.evaluate"), false);
+  // Only the extension's own field probe ran (in its isolated world): the AI's script never did.
+  assert.equal(context.calls.sendCommand.some(([, method, params]) => method === "Runtime.evaluate" && params.expression === "6*7"), false);
 
   // A slow attach on a page that stays put goes through.
   const again = deferred();

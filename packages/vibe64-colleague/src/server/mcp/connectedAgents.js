@@ -71,7 +71,7 @@ function createConnectedAgents({ store, endAccess }) {
 
   async function createToken(input, { context }) {
     try {
-      return { ok: true, ...await store.createToken(signedIn(context), input.name.trim()) };
+      return { ok: true, ...await store.createToken(signedIn(context), input.name.trim(), { neverExpires: input.neverExpires === true }) };
     } catch (error) {
       if (error?.code === "too_many_tokens") throw new AppError(409, error.message, { code: "vibe64_colleague_agent_tokens_full" });
       throw error;

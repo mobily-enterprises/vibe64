@@ -10,6 +10,7 @@ import { sessionHasActiveAgentRun } from "./sessionRenewalRules.js";
 import { readSessionRenewalState, SESSION_RENEWAL_STAGE, SESSION_RENEWAL_STATUS } from "./sessionRenewalState.js";
 import { nameIncomingVersions } from "./sessionNewerSaved.js";
 import { sessionResult } from "./sessionResults.js";
+import { projectSessionKey } from "@local/vibe64-core/server/projectRequestContext";
 import { normalizeObject, normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
@@ -171,10 +172,11 @@ function createSessionRepositoryUpdates({
 
   async function checkSessionUpdates(sessionId, input) {
     return sessionResult(async () => {
-      const normalizedSessionId = normalizeText(sessionId);
+      // Under the project's key: another project's check of a session with the same id is never this one's answer.
+      const checkKey = projectSessionKey(normalizeText(sessionId));
       const runtime = await project.createRuntimeWithoutSource();
       const session = await runtime.getSessionWithoutSource(sessionId);
-      const activeCheck = activeRepositoryUpdateChecks.get(normalizedSessionId);
+      const activeCheck = activeRepositoryUpdateChecks.get(checkKey);
       if (activeCheck) {
         return activeCheck;
       }
@@ -222,12 +224,12 @@ function createSessionRepositoryUpdates({
           ...updateCheck
         };
       })();
-      activeRepositoryUpdateChecks.set(normalizedSessionId, check);
+      activeRepositoryUpdateChecks.set(checkKey, check);
       try {
         return await check;
       } finally {
-        if (activeRepositoryUpdateChecks.get(normalizedSessionId) === check) {
-          activeRepositoryUpdateChecks.delete(normalizedSessionId);
+        if (activeRepositoryUpdateChecks.get(checkKey) === check) {
+          activeRepositoryUpdateChecks.delete(checkKey);
         }
       }
     }, "Vibe64 could not check this session for updates.");

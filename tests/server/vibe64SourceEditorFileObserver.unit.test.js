@@ -139,11 +139,14 @@ test("source file observer reports a failed watch to every file and replaces it 
   }, (event) => testEvents.push(event));
   await Promise.resolve();
 
-  watchers[0].watcher.emit("error", new Error("gone"));
+  const failure = new Error(`EACCES: permission denied, watch '${path.join(sourceRoot, "src")}'`);
+  watchers[0].watcher.emit("error", failure);
 
-  assert.deepEqual(appEvents.at(-1), { error: "gone", kind: "error" });
-  assert.deepEqual(testEvents.at(-1), { error: "gone", kind: "error" });
+  // The person reads the editor's words; the host's path stays in the log.
+  assert.deepEqual(appEvents.at(-1), { error: "Source file watcher failed.", kind: "error" });
+  assert.deepEqual(testEvents.at(-1), { error: "Source file watcher failed.", kind: "error" });
   assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].details.error, failure);
   assert.equal(warnings[0].details.directoryPath, path.join(sourceRoot, "src"));
 
   unsubscribeApp();

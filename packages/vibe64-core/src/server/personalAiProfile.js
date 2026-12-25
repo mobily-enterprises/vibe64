@@ -3,8 +3,15 @@ import path from "node:path";
 import { writeJsonFileAtomic } from "./atomicFile.js";
 
 import { isMissingPathError, isPlainObject, vibe64Error } from "./core.js";
+import { trustedStatePath } from "./trustedSessionRecords.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 
+// A local installation's preferred name: the name its person's chat messages are recorded and shown under (Terminals'
+// conversationActor.js) and Vibe64's welcomes use. It is kept in the editor's private state (trustedSessionRecords.js's
+// trustedStatePath), which every session, agent and Preview has hidden though each runs as the editor's own account,
+// at editor-private/profile/personal.json. Until 24 Dec 2026 it was below the state root, at profile/personal.json,
+// where any session's AI could rename the person in every other chat; 20261224-personal-profile-private moved it, and
+// a file left or planted in the old place is never read.
 const PERSONAL_AI_PROFILE_DIRECTORY = "profile";
 const PERSONAL_AI_PROFILE_FILE = "personal.json";
 const PERSONAL_AI_PROFILE_VERSION = 1;
@@ -36,7 +43,7 @@ function personalAiProfilePath(systemRoot = "") {
       "vibe64_personal_ai_profile_root_required"
     );
   }
-  return path.join(path.resolve(root), PERSONAL_AI_PROFILE_DIRECTORY, PERSONAL_AI_PROFILE_FILE);
+  return trustedStatePath(path.resolve(root), PERSONAL_AI_PROFILE_DIRECTORY, PERSONAL_AI_PROFILE_FILE);
 }
 
 function emptyPersonalAiProfile() {

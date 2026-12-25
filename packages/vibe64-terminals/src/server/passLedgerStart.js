@@ -20,9 +20,9 @@ import { lstat, open } from "node:fs/promises";
 import path from "node:path";
 import { listGenesisPasses, listGenesisProjectChanges } from "@local/vibe64-genesis/server";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
-import { planDirectory } from "./assistantWorkPlan.js";
+import { passLedgerDirectory } from "./assistantWorkPlan.js";
 import { planError } from "./assistantWorkPlanFiles.js";
-import { createPassLedger } from "./passLedger.js";
+import { LEFT_OUT_RULES, createPassLedger } from "./passLedger.js";
 import { clearEndedPassLedger } from "./passLedgerDone.js";
 import { ledgerRangesText } from "./passLedgerReads.js";
 import { LOCKFILES, generatedOrVendoredFiles, genesisFile, nulList, passLeavesOut } from "./passLedgerRules.js";
@@ -34,18 +34,9 @@ const SNIFF_BYTES = 8 * 1024;
 const READ_BATCH = 32;
 const EXAMPLES = 20;
 const SPOKEN_EXAMPLES = 3;
-// Each reason a file is left out, in the order a file is judged, with the words the person reads.
-const REASONS = Object.freeze({
-  deleted: ["file deleted in the session", "files deleted in the session"],
-  link: ["link", "links"],
-  "not-a-file": ["entry that is not a file (a submodule)", "entries that are not files (submodules)"],
-  lockfile: ["lockfile", "lockfiles"],
-  genesis: ["Genesis file", "Genesis's own files"],
-  pass: ["file the pass leaves out", "files the pass leaves out"],
-  generated: ["generated or vendored file", "generated or vendored files"],
-  empty: ["empty file", "empty files"],
-  binary: ["binary file", "binary files"]
-});
+// Each reason a file is left out, in the order a file is judged, with the words the person reads: the rules the ledger
+// declares (passLedger.js), whose left-out lines are settled without the person.
+const REASONS = LEFT_OUT_RULES;
 
 const lockfile = (file) => {
   const name = path.posix.basename(file);
@@ -260,7 +251,7 @@ async function startPassLedger(context, { pass, request, since, listPasses = lis
     ? await sinceRunLines({ sourceRoot, since: from, pass, leaveOut, listChanges })
     : { lines: await firstRunLines({ sourceRoot, leaveOut }), dropped: [], fallback: false, share: 0 };
   const { lines } = run;
-  const planFolder = planDirectory(context);
+  const planFolder = passLedgerDirectory(context);
   await clearEndedPassLedger(planFolder, pass);
   await createPassLedger(planFolder, { pass, request, run: from ? "since" : "first", base, since: from || null, start }, lines);
   const byReason = {};

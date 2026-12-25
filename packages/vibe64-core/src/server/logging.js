@@ -3,6 +3,8 @@ import {
   DEFAULT_VIBE64_LOG_LEVEL,
   resolveVibe64LogLevel
 } from "../shared/logging.js";
+import { SECRET_ASSIGNMENT_PATTERN, isSecretFieldName } from "../shared/secretFieldNames.js";
+import { projectContextStorage } from "./practiceContext.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
@@ -32,8 +34,9 @@ const VIBE64_LOG_REDACT_PATHS = Object.freeze([
   "*.refresh_token"
 ]);
 const VIBE64_LOG_REDACTED_VALUE = "[redacted]";
-const VIBE64_LOG_SECRET_FIELD_PATTERN = /(?:authorization|password|passphrase|token|secret|credential|api[_-]?key|api[_-]?token|access[_-]?token|refresh[_-]?token|database[_-]?url|dsn)/iu;
-const VIBE64_LOG_SECRET_ASSIGNMENT_PATTERN = /\b((?:DATABASE[_-]?URL|DSN)|(?:[A-Za-z_][A-Za-z0-9_-]*?)?(?:PASSWORD|PASS|PASSPHRASE|TOKEN|SECRET|CREDENTIAL|API[_-]?KEY|API[_-]?TOKEN|ACCESS[_-]?TOKEN|REFRESH[_-]?TOKEN|DSN)[A-Za-z0-9_-]*)\b(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/giu;
+// An assignment whose name holds a secret word, as the field rule reads names: the one text rule a problem report's
+// masking shares (secretFieldNames.js).
+const VIBE64_LOG_SECRET_ASSIGNMENT_PATTERN = SECRET_ASSIGNMENT_PATTERN;
 const VIBE64_LOG_AUTH_VALUE_PATTERN = /\b(authorization|proxy-authorization)\b(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|(?:Bearer|Basic)\s+[^\s,;]+|[^\s,;]+)/giu;
 const VIBE64_LOG_BEARER_PATTERN = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/giu;
 const VIBE64_LOG_URL_CREDENTIALS_PATTERN = /\b([a-z][a-z0-9+.-]*:\/\/)([^/@\s:]+):([^/@\s]+)@/giu;
@@ -96,7 +99,7 @@ function normalizeLogEventName(value = "", fallback = "vibe64.operational_event"
 }
 
 function shouldRedactLogField(key = "") {
-  return VIBE64_LOG_SECRET_FIELD_PATTERN.test(String(key || ""));
+  return isSecretFieldName(key);
 }
 
 function sanitizeLogText(value = "") {
@@ -222,9 +225,23 @@ function operationalLogFields(fields = {}) {
     : {};
   return redactLogValue({
     ...source,
+    ...sessionProject(source),
     component: normalizeLogEventName(source.component, "vibe64"),
     event: normalizeLogEventName(source.event, "vibe64.operational_event")
   });
+}
+
+/**
+ * The project of an event about a session that names none: the project its request runs in. A session's id is unique
+ * only within its project, so a reader of one session's events (vibe64-helper logs) tells it from another project's
+ * session of the same id only by its project.
+ * @param {Record<string, unknown>} fields
+ * @returns {{ projectSlug?: string }}
+ */
+function sessionProject(fields) {
+  if (!fields.sessionId || fields.projectSlug) return {};
+  const slug = String(projectContextStorage.getStore()?.slug || "").trim();
+  return slug ? { projectSlug: slug } : {};
 }
 
 /**

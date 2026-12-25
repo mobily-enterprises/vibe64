@@ -108,6 +108,13 @@ if [ -z "$mirror_path" ] || [ -z "$remote_url" ]; then
   printf '[studio] GitHub mirror refresh requires a mirror path and remote URL.\n' >&2
   exit 1
 fi
+# Git would read a URL starting with - as an option (--upload-pack=<program>); every URL below also follows --.
+case "$remote_url" in
+  -*)
+    printf '[studio] Refusing a GitHub mirror remote URL that starts with -: %s.\n' "$remote_url" >&2
+    exit 1
+    ;;
+esac
 case "$mirror_path" in
   /*/github-mirror/repository.git) ;;
   *)
@@ -154,7 +161,7 @@ if [ ! -d "$mirror_path" ]; then
     rm -rf "$staging_root"
   }
   trap cleanup_github_mirror_staging EXIT
-  git clone --bare ${GIT_CLONE_MAINTENANCE_OFF_ARGS.join(" ")} "$remote_url" "$staging_root/repository.git"
+  git clone --bare ${GIT_CLONE_MAINTENANCE_OFF_ARGS.join(" ")} -- "$remote_url" "$staging_root/repository.git"
   mv "$staging_root/repository.git" "$mirror_path"
   rmdir "$staging_root"
   staging_root=
@@ -166,9 +173,9 @@ fi
 # No Git starts maintenance here; Vibe64 runs it itself (gitUpkeep.js). A mirror made before that gets it now.
 git --git-dir "$mirror_path" ${GIT_MAINTENANCE_OFF_CONFIG_ARGS.join(" ")}
 if git --git-dir "$mirror_path" remote get-url origin >/dev/null 2>&1; then
-  git --git-dir "$mirror_path" remote set-url origin "$remote_url"
+  git --git-dir "$mirror_path" remote set-url -- origin "$remote_url"
 else
-  git --git-dir "$mirror_path" remote add origin "$remote_url"
+  git --git-dir "$mirror_path" remote add -- origin "$remote_url"
 fi
 git --git-dir "$mirror_path" fetch --prune --atomic origin '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'
 # Kept: an unknown remote HEAD, or a lookup that fails after the fetch above, keeps the mirror's own until the next

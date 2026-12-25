@@ -186,7 +186,8 @@ its current format and Colleague teaches it from its steps.
 Courses, course pages and their states are described in
 [Choosing lessons and courses](learning-mode-ui.md). Opening a course does not
 install or enable content. Colleague installs or updates an official catalogue
-course only on your direct request or accepted offer (see
+course only on the workspace owner's direct request or accepted offer, and the
+server refuses it for anyone else (see
 [Installing and updating Learning courses](learning-course-catalogue.md)).
 
 A start requests that exact published lesson from an enabled release; the host's

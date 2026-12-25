@@ -4,6 +4,7 @@ import { checkpointSessionTurn } from "./sessionTurnCheckpoint.js";
 import { isoNow } from "./isoNow.js";
 import { claudeConversationError } from "./terminalShared.js";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
+import { projectSessionKey } from "@local/vibe64-core/server/projectRequestContext";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { backgroundItemsFrom, backgroundItemsKey, withShownBackgroundItems } from "./backgroundItems.js";
@@ -69,7 +70,8 @@ function createClaudeConversationEvents({
   /**
    * Each session's active Main turn as its working line last showed it: its id and its background tasks. The session's
    * read carries them too (withBackgroundItems), as a page that reads the session again (after a stop of one task, say)
-   * shows that read in place of the last published turn.
+   * shows that read in place of the last published turn. Kept by project and session (projectSessionKey): a session's id
+   * is unique only within its project, so another project's session of the same id never replaces or drops it.
    * @type {Map<string, { turnId: string, backgroundTasks: number, backgroundItems: ReturnType<typeof backgroundItemsFrom>,
    *   quietWait: { since: string, items: number } | null }>}
    */
@@ -121,9 +123,9 @@ function createClaudeConversationEvents({
     // Only while the watchdog finds the wait quiet; null otherwise, so the page drops a stretch that ended.
     const quietWait = active ? quietWaits.read(sessionId, entry.turn.id) : null;
     if (active) {
-      shownBackground.set(sessionId, { turnId: entry.turn.id, backgroundTasks, backgroundItems, quietWait });
+      shownBackground.set(projectSessionKey(sessionId), { turnId: entry.turn.id, backgroundTasks, backgroundItems, quietWait });
     } else {
-      shownBackground.delete(sessionId);
+      shownBackground.delete(projectSessionKey(sessionId));
       quietWaits.stop(sessionId);
     }
     // The client applies a turn overlay only with the session revision this
@@ -300,7 +302,7 @@ function createClaudeConversationEvents({
 
   /** Whether Claude's word about its tasks differs from what the session's working line shows. */
   function backgroundChanged(sessionId, event) {
-    const shown = shownBackground.get(sessionId);
+    const shown = shownBackground.get(projectSessionKey(sessionId));
     return event.backgroundTasks !== (shown?.backgroundTasks ?? 0) ||
       backgroundItemsKey(backgroundItemsFrom(event.tasks)) !== backgroundItemsKey(shown?.backgroundItems || []);
   }
@@ -311,7 +313,7 @@ function createClaudeConversationEvents({
    * @param {Record<string, any> | null | undefined} turn the turn as the session's read has it
    */
   function withBackgroundItems(sessionId, turn) {
-    return withShownBackgroundItems(turn, shownBackground.get(sessionId));
+    return withShownBackgroundItems(turn, shownBackground.get(projectSessionKey(sessionId)));
   }
 
   function onEvent(entry, event) {

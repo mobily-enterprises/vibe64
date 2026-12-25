@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { currentActorUser } from "@local/vibe64-execution/server";
 import { registerWorkspaceTeamReader } from "@local/vibe64-core/server/workspaceTeam";
 import { fixture, planCommands } from "../fixtures/assistantRouting.js";
 import { end, noticeTexts } from "../fixtures/assistantPlanFlow.js";
+import { configureEditor } from "./editorOwnerContext.js";
 import {
-  __testables, manageWorkPlan, queueAdd, queueList, readPlanState, readWorkPlan, writePlanState
+  __testables, manageWorkPlan, queueList, readPlanState, readWorkPlan, writePlanState
 } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { queuePlanEntry } from "../../packages/vibe64-terminals/src/server/planQueueQueuers.js";
 
 // Asking for a plan while another plan is building puts it in this session's queue (vibe64-helper plan queue), and
 // Vibe64 answers with its own line in the chat: "Queued 2nd, after <title>". With nothing current or building, the
@@ -131,7 +134,7 @@ test("a plan the person pauses during the turn that queued it waits for their Re
 
 test("plans a hand archive left queued wait for Resume queue: queueing another starts none of them", async (t) => {
   const { f, queue } = await runningTurn(t);
-  await queueAdd(f.context, { text: queuedText("Registers, part 2"), queuedBy: KATIA });
+  await queuePlanEntry(f.context, { text: queuedText("Registers, part 2"), queuedBy: KATIA });
   // The person archives the current plan by hand, which leaves the queue as it is.
   const current = await readWorkPlan(f.context);
   await manageWorkPlan(f.context, { operation: "archive", expectedRevision: current.revision,
@@ -275,6 +278,8 @@ for (const [name, text, code, words] of [
 }
 
 test("in local Studio, with nobody signed in, the plan is queued as its local owner and starts as nobody's request", async (t) => {
+  // The standalone editor: no sign-in, so the request with no person is its owner's (actsAsWorkspaceOwner).
+  configureEditor(path.join(os.tmpdir(), "plan-queue-command-standalone"), { standalone: true });
   const { f, queue } = await runningTurn(t, { readyPlan: false, person: null });
   assert.equal(f.state().submittedBy ?? null, null, "local Studio's request names no person");
   const local = currentActorUser();
@@ -289,6 +294,24 @@ test("in local Studio, with nobody signed in, the plan is queued as its local ow
   assert.equal(f.state().stage, "queued-start");
   assert.equal(f.state().submittedBy, null, "its turns act as local Studio's own, as the person's own requests there do");
   assert.ok(noticeTexts(f).includes(`Starting the next queued plan: Registers, part 2 (queued by ${name}).`), noticeTexts(f).join("\n"));
+});
+
+test("on a host with people, a request with no person queues nothing: nobody is not the owner there", async (t) => {
+  configureEditor(path.join(os.tmpdir(), "plan-queue-command-hosted"), { standalone: false });
+  // Such a request waits for the owner's approval before it runs: nobody's message is not the owner's there.
+  await assert.rejects(runningTurn(t, { planState: BUILDING, person: null }), { code: "vibe64_main_chat_approval_required" });
+  // A running turn whose recorded request names no person (and whose call carries none) still queues nothing.
+  const { f, queue } = await runningTurn(t, { planState: BUILDING });
+  f.metadata.assistant_routing_request = JSON.stringify({ ...f.state(), submittedBy: null });
+  f.context.vibe64User = null;
+  assert.equal(f.state().submittedBy ?? null, null, "the request names no person");
+  await assert.rejects(queue("Registers, part 2"), {
+    code: "vibe64_plan_queue_owner_only",
+    message: "Only the owner can queue plans in session-1: a queued plan starts work there without the owner's approval, " +
+      "so nothing changed. Say the plan was not queued."
+  });
+  assert.deepEqual((await queueList(f.context)).entries, []);
+  assert.ok(!noticeTexts(f).some((line) => line.startsWith("Queued")));
 });
 
 test("a member's plan queue in this session is refused when queued, as across sessions: only the owner starts work here", async (t) => {

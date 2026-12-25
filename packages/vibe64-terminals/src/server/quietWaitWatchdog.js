@@ -11,6 +11,7 @@
 
 import { toText as text } from "@jskit-ai/kernel/shared/support/normalize";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
+import { projectSessionKey } from "@local/vibe64-core/server/projectRequestContext";
 
 const MINUTE_MS = 60_000;
 const QUIET_WAIT_MS = 10 * MINUTE_MS;
@@ -89,9 +90,11 @@ function createQuietWaitWatchdog({
   quietMs = QUIET_WAIT_MS
 }) {
   /**
+   * Both maps are kept by project and session (projectSessionKey, of the project each call runs in): a session's id is
+   * unique only within its project, so one project's turn never ends, restarts or hides another's wait of the same id.
    * answering: the turn left its background wait after the note, to answer it; activity: each item's last progress seen
-   * @type {Map<string, { turnId: string, items: object[], key: string, stretchMs: number, woke: boolean, answering: boolean,
-   *   activity: Map<string, { outputAt: number, lastOutput: string }>, timer: unknown, onShown: () => unknown }>}
+   * @type {Map<string, { slot: string, turnId: string, items: object[], key: string, stretchMs: number, woke: boolean,
+   *   answering: boolean, activity: Map<string, { outputAt: number, lastOutput: string }>, timer: unknown, onShown: () => unknown }>}
    */
   const waits = new Map();
   /** Each session's notes being delivered: what happens in its chat meanwhile is the note's own admission. */
@@ -115,17 +118,22 @@ function createQuietWaitWatchdog({
    * @param {string} sessionId
    * @param {string} message
    */
-  async function sendNote(sessionId, message) {
-    delivering.set(sessionId, (delivering.get(sessionId) || 0) + 1);
+  function sendNote(sessionId, message) {
+    return deliver(sessionId, projectSessionKey(sessionId), message);
+  }
+
+  /** sendNote's delivery, counted under the session's key (`slot`), which a timer's wake carries from its watch. */
+  async function deliver(sessionId, slot, message) {
+    delivering.set(slot, (delivering.get(slot) || 0) + 1);
     try {
       return await note(sessionId, message);
     } catch (error) {
       noteFailed(sessionId)(error);
       return null;
     } finally {
-      const left = delivering.get(sessionId) - 1;
-      if (left) delivering.set(sessionId, left);
-      else delivering.delete(sessionId);
+      const left = delivering.get(slot) - 1;
+      if (left) delivering.set(slot, left);
+      else delivering.delete(slot);
     }
   }
 
@@ -145,12 +153,12 @@ function createQuietWaitWatchdog({
 
   function fire(sessionId, wait) {
     wait.timer = undefined;
-    if (waits.get(sessionId) !== wait || wait.woke) return;
+    if (waits.get(wait.slot) !== wait || wait.woke) return;
     const nowMs = now();
     // A clock that ran slow against its timer waits the rest.
     if (nowMs - wait.stretchMs < quietMs) return schedule(sessionId, wait);
     wait.woke = true;
-    void sendNote(sessionId, quietNote(wait, nowMs));
+    void deliver(sessionId, wait.slot, quietNote(wait, nowMs));
     shownChanged(sessionId, wait);
   }
 
@@ -167,7 +175,8 @@ function createQuietWaitWatchdog({
     const listed = Array.isArray(items) ? items.filter((item) => text(item?.id)) : [];
     if (!sessionId || !turnId || !listed.length) return stop(sessionId);
     const key = itemsKey(listed);
-    const wait = waits.get(sessionId);
+    const slot = projectSessionKey(sessionId);
+    const wait = waits.get(slot);
     if (wait?.turnId === turnId) {
       wait.items = listed;
       wait.onShown = onShown;
@@ -180,6 +189,7 @@ function createQuietWaitWatchdog({
     }
     stop(sessionId);
     const started = {
+      slot,
       turnId,
       items: listed,
       key,
@@ -190,7 +200,7 @@ function createQuietWaitWatchdog({
       timer: undefined,
       onShown
     };
-    waits.set(sessionId, started);
+    waits.set(slot, started);
     schedule(sessionId, started);
   }
 
@@ -212,8 +222,9 @@ function createQuietWaitWatchdog({
    * @param {{ admitted?: boolean }} [event] admitted: a message was admitted into the turn
    */
   function activity(sessionId, { admitted = false } = {}) {
-    const wait = waits.get(sessionId);
-    if (!wait || delivering.has(sessionId)) return;
+    const slot = projectSessionKey(sessionId);
+    const wait = waits.get(slot);
+    if (!wait || delivering.has(slot)) return;
     if (!wait.answering) restart(sessionId, wait);
     else if (admitted) stop(sessionId);
   }
@@ -227,7 +238,7 @@ function createQuietWaitWatchdog({
    * @param {string} [output]
    */
   function taskActivity(sessionId, itemId, output = "") {
-    const wait = waits.get(sessionId);
+    const wait = waits.get(projectSessionKey(sessionId));
     if (!wait?.items.some((item) => item.id === itemId)) return;
     if (wait.answering) return stop(sessionId);
     const lastOutput = text(output) || wait.activity.get(itemId)?.lastOutput || "";
@@ -242,17 +253,18 @@ function createQuietWaitWatchdog({
    * @param {string} sessionId
    */
   function away(sessionId) {
-    const wait = waits.get(sessionId);
+    const wait = waits.get(projectSessionKey(sessionId));
     if (wait?.woke) wait.answering = true;
     else stop(sessionId);
   }
 
   /** The session's turn no longer waits only on background items, or ended. @param {string} sessionId */
   function stop(sessionId) {
-    const wait = waits.get(sessionId);
+    const slot = projectSessionKey(sessionId);
+    const wait = waits.get(slot);
     if (!wait) return;
     if (wait.timer !== undefined) clearTimer(wait.timer);
-    waits.delete(sessionId);
+    waits.delete(slot);
     if (wait.woke) shownChanged(sessionId, wait);
   }
 
@@ -263,7 +275,7 @@ function createQuietWaitWatchdog({
    * @returns {{ since: string, items: number } | null}
    */
   function read(sessionId, turnId) {
-    const wait = waits.get(sessionId);
+    const wait = waits.get(projectSessionKey(sessionId));
     if (!wait?.woke || wait.turnId !== turnId) return null;
     return { since: new Date(wait.stretchMs).toISOString(), items: wait.items.length };
   }

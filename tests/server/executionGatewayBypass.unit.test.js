@@ -36,8 +36,8 @@ const DIRECT_EXECUTION_ALLOWLIST = new Map([
   ["packages/vibe64-packaging/src/server/stages.js", {
     "command starter import": { count: 1, reason: "Packaging stages run Vibe64's pinned signing, upload and toolchain tools with an exact environment; the project's own build goes through the gateway." }
   }],
-  ["packages/vibe64-genesis/src/server/index.js", {
-    "command starter import": { count: 1, reason: "Genesis starts its own fixed commands (Git above all) with the starter Vibe64 hands it, spawnCommand, so they start where the process's other commands do and never fork the editor's heap; it started them itself before, outside the gateway as now." }
+  ["packages/vibe64-genesis/src/server/genesisProcessStarter.js", {
+    "command starter import": { count: 1, reason: "Genesis starts its own fixed commands (Git above all) with the starter Vibe64 hands it (genesisProcessStarter.js, spawnCommand under the editor's Git rules), so they start where the process's other commands do and never fork the editor's heap; it started them itself before, outside the gateway as now." }
   }],
   ["packages/vibe64-terminals/src/server/codexGitCommandWrappers.js", {
     "command starter import": { count: 1, reason: "The editor builds its native git client with the C compiler (cc --version, cc, and the built client asked its key), in the editor and never in a session: it compiles the editor's own fixed source and generated header, never session input." }
