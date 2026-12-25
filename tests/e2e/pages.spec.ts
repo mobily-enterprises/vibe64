@@ -103,10 +103,11 @@ async function startPagesWorld(frontend: string, root: string, started: {
     runInProjectContext: (slug: string, operation: () => Promise<unknown>) => runWithProjectRequestContext({ slug, projectRuntimeRoot }, operation),
     listProjects: async () => ({ projects: [{ slug: WORKSPACE_SLUG }] }),
     // A page is by the person behind the session's current request, the editor's own record, since 0f1a22fb7 and
-    // abb6665d7: the chat's turns, which a session's AI can write, name someone else here and are not taken.
+    // abb6665d7: the chat's turns, which a session's AI can write, name someone else here and are not taken. Since
+    // 800d6daca (Security pass) only an open request's submitter counts (sessionRequestPerson.js), so the AI works on it.
     createSessionStore: async () => ({
       readMetadataValue: async (_sessionId: string, name: string) => name === "assistant_routing_request"
-        ? JSON.stringify({ submittedBy: { username: "alice", preferredName: "Alice Example" } }) : "",
+        ? JSON.stringify({ status: "working", submittedBy: { username: "alice", preferredName: "Alice Example" } }) : "",
       readConversationTail: async () => [{ user: { text: "Make me a page" }, metadata: { actorId: "mallory", actorDisplayName: "Mallory" } }]
     })
   };

@@ -70,6 +70,11 @@ const PROCESS_STARTERS = new Map([
     uses: 1,
     why: "The publishing command line, its own program, which runs Vibe64's fixed Git and tool commands without a shell."
   }],
+  ["packages/vibe64-project/src/server/connectedAdapters/runStepCommand.js", {
+    kind: NOT_THE_EDITOR,
+    uses: 1,
+    why: "The command runner of bin/vibe64-connected, its own program (only it imports this file), which runs a connected adapter's step commands where the session's folders are, such as on a test machine, without a shell and with a time limit."
+  }],
   ["bin/server.js", {
     kind: THE_BROWSER,
     uses: 3,

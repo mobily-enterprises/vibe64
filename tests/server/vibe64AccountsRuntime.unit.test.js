@@ -3194,7 +3194,8 @@ test("model routing preserves unavailable assignments and their provenance while
     assert.deepEqual(saved.owner.senior, f.senior);
     assert.equal(saved.owner.quickHelper.engineId, "opencode");
     assert.equal(saved.owner.quickHelper.selectionSource, "explicit");
-    assert.match(result.setups.owner.roles.senior.error, /unavailable/);
+    // The Quality pass (2054ea2c5) names the model and where to choose another.
+    assert.equal(result.setups.owner.roles.senior.error, `${f.senior.modelId} is no longer available. Choose another model in Models.`);
     const stale = await f.service.previewModelRouting({ vibe64User: f.owner, revision: 1 });
     assert.equal(stale.code, "vibe64_assistant_routing_stale");
     f.unavailable.delete(f.senior.modelId);

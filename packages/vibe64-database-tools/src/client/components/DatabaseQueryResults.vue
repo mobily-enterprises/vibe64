@@ -61,7 +61,6 @@
               <v-btn
                 :disabled="!rowDeleteIdentity(queryResult, entry.index)"
                 aria-label="Delete source row"
-                class="database-workspace__touch-target"
                 icon="$delete"
                 size="small"
                 title="Delete source row"
@@ -189,7 +188,6 @@ function cellTitle(rowIndex, columnIndex) {
 .database-workspace__table-wrap thead th small { color: rgba(var(--v-theme-on-surface), 0.48); font-size: 0.58rem; font-weight: 400; }
 .database-workspace__row-number { position: sticky; z-index: 1; left: 0; width: 3rem; background: rgb(var(--v-theme-surface-container-low)); color: rgba(var(--v-theme-on-surface), 0.48); text-align: right !important; }
 .database-workspace__row-actions { width: 4rem; text-align: center !important; }
-@media (pointer: coarse) { .database-workspace__touch-target.v-btn { width: 48px; height: 48px; } }
 .database-workspace__cell--editable { padding: 0 !important; }
 .database-workspace__cell-editor { display: grid; width: 100%; min-width: 0; grid-template-columns: minmax(0, 1fr) auto; gap: 0.45rem; align-items: center; padding: 0.42rem 0.6rem; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .database-workspace__cell-editor:hover { background: rgba(var(--v-theme-primary), 0.1); }

@@ -417,8 +417,10 @@ test("a Deploy is refused when its plan is stale, and while another Vibe64 holds
   const { standIn, client, run, record } = setup();
   await assert.rejects(run({ record, commit: "c1", planHash: "sha256:old" }), { code: "production_deploy_plan_stale" });
   const { lease } = await client.takeLease({ name: `deploy:${record.deploymentId}`, holder: "Vibe64 on my-workstation", seconds: 600 });
-  await assert.rejects(run({ record, commit: "c1" }), (error) => error.code === "production_deploy_lease_held"
-    && /^Another Vibe64 on my-workstation is deploying this since \d\d:\d\d UTC; try again when it finishes\.$/u.test(error.message));
+  // The stand-in's clock took the lease on 20 Nov 2026 (AT), an earlier day than any run's: the refusal names its date
+  // (2054ea2c5's Quality pass; deployFailures.unit.test.js pins today's lease without one).
+  await assert.rejects(run({ record, commit: "c1" }), { code: "production_deploy_lease_held",
+    message: "Another Vibe64 on my-workstation is deploying this since 2026-11-20 09:00 UTC; try again when it finishes." });
   assert.deepEqual(standIn.requests().filter((request) => request.method === "POST" && /\/(services|hosted-services)$/u.test(request.path)), [], "nothing was made");
   await client.releaseLease(lease.id);
 

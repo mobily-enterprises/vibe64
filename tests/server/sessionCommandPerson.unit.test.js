@@ -1,6 +1,6 @@
 // Whom a session's AI command acts for (sessionCommandPerson), the one rule of vibe64-helper env and of a host's
-// Preview launch that a start names no person for: the AI's `vibe64-helper preview ensure`, or the platform release
-// check's dev:check, which the editor runs in the session the owner made (platform release attempt 2, 26 Dec 2026).
+// Preview launch that a start names no person for: the AI's `vibe64-helper preview ensure`, or a host's release
+// check, which the editor runs in the session the owner made (26 Dec 2026).
 import assert from "node:assert/strict";
 import test from "node:test";
 

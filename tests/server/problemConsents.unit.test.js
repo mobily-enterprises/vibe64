@@ -209,8 +209,10 @@ test("two Allows of one card at once tell the host once; the second finds it ans
   const f = await fixture(t);
   await f.consents.ask(SESSION, { id: "access-14d", question: QUESTION, reference: "PR-1" });
   const results = await Promise.allSettled([1, 2].map(() => f.consents.allow(SESSION, { consentId: "access-14d", actor: ADA })));
-  assert.deepEqual(results.map(({ status, value, reason }) => status === "fulfilled" ? [status, value.message] : [status, reason.status, reason.code]),
-    [["fulfilled", ALLOWED], ["rejected", 404, "vibe64_problem_consent_missing"]]);
+  // Either call may take the lock first: one is allowed, the other finds the card answered.
+  assert.deepEqual(results.map(({ status, value, reason }) => status === "fulfilled" ? [status, value.message] : [status, reason.status, reason.code])
+    .sort(([a], [b]) => a.localeCompare(b)),
+  [["fulfilled", ALLOWED], ["rejected", 404, "vibe64_problem_consent_missing"]]);
   assert.equal(f.host.answers.length, 1, "the host is told once");
   assert.deepEqual(await f.cards(), []);
 });

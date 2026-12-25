@@ -6,7 +6,7 @@ import { createConversationRuntime } from "@jskit-ai/assistant-core/server/conve
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { createAssistantRoutingStore } from "@local/vibe64-core/server/assistantRoutingStore";
-import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
+import { currentProjectRequestContext, runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { flushSessionTimeline } from "@local/vibe64-core/server/sessionTimeline";
 import { readSessionTimeline } from "@local/vibe64-core/server/sessionTimelineCli";
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
@@ -46,6 +46,8 @@ const conflictResult = (reviewId = "review-2", paths = ["a.js"]) => ({
   details: { conflictPaths: paths, conflictRecovery: { reviewId, conflictPaths: paths } }
 });
 const never = () => new Promise(() => {});
+// The project a server that holds "alpha" names (ProjectService.currentProjectSlug()): the request's, else its own.
+const currentProjectSlug = () => String(currentProjectRequestContext()?.slug || "alpha");
 
 const saveFailure = { status: "failed", code: "vibe64_session_save_git_failed", error: "The pre-commit hook failed.", operationId: "save-1" };
 const setupFailure = { status: "failed", diagnostic: "npm ci failed: ERESOLVE could not resolve.", transcript: "$ npm ci\nnpm error ERESOLVE", updatedAt: "t1" };
@@ -72,7 +74,7 @@ async function taskFixture(root, { updateFailure = conflictFailure, saveFailed =
   const runtime = { store, stateRoot: projectRuntimeRoot(root), getSession: id => store.readSession(id),
     getSessionWithoutSource: async id => ({ ...await store.readSession(id), workspaceSetup: server.workspaceSetup }),
     listSessionSummaries: async () => [{ sessionId: SESSION }] };
-  const project = { createRuntime: async () => runtime, createRuntimeWithoutSource: async () => runtime,
+  const project = { createRuntime: async () => runtime, createRuntimeWithoutSource: async () => runtime, currentProjectSlug,
     readOnboarding: input => server.onboarding(input) };
   const attachments = createSessionAttachments({ project, env: { VIBE64_CODEX_ATTACHMENTS_ROOT: path.join(root, "uploads") } });
   // The AI outlives any server, as the real one does: restarts keep this state.
@@ -1727,7 +1729,7 @@ function leftRecords(left) {
   };
   const sessionIds = [...new Set(left.map(record => record.sessionId))];
   const runtime = { store, listSessionSummaries: async () => sessionIds.map(sessionId => ({ sessionId })) };
-  return { records, project: { createRuntimeWithoutSource: async () => runtime } };
+  return { records, project: { createRuntimeWithoutSource: async () => runtime, currentProjectSlug } };
 }
 
 test("a restart picks up every open session's task at once: one session's long check never holds back another's", async () => {

@@ -141,6 +141,9 @@ function createAiTaskRunner({
 }) {
   // A session's drive and wake timer, by project and session (projectSessionKey): one editor serves every project,
   // and a session id is unique only within its project. A drive and its timers run in the project context they began in.
+  // The project is the one the server names (project.currentProjectSlug(): the request's, else the one it holds), so a
+  // wake from outside any request (a turn that ended on its own, a timer) joins the drive its project's request began
+  // instead of running a second one beside it; on a server of every project, a wake that names none is refused.
   const drives = new Map();
   const timers = new Map();
   // Each running check's stop, by task: Cancel aborts it.
@@ -228,9 +231,15 @@ function createAiTaskRunner({
     };
   }
 
+  /** @returns {string} the session's drive key, or "" when no project is named */
+  function driveKey(sessionId) {
+    const slug = String(project.currentProjectSlug() || "").trim();
+    return slug ? projectSessionKey(sessionId, slug) : "";
+  }
+
   function wakeLater(sessionId, delayMs) {
-    const key = projectSessionKey(sessionId);
-    if (closed || timers.has(key)) return;
+    const key = driveKey(sessionId);
+    if (closed || !key || timers.has(key)) return;
     const timer = setTimeout(() => {
       timers.delete(key);
       void wake(sessionId);
@@ -387,7 +396,13 @@ function createAiTaskRunner({
    */
   function wake(sessionId) {
     if (closed) return Promise.resolve();
-    const key = projectSessionKey(sessionId);
+    const key = driveKey(sessionId);
+    if (!key) {
+      const unnamed = { code: "vibe64_ai_task_project_unnamed", message: "No project was named." };
+      const message = "An AI task wake named no project, so nothing ran; the project's next turn or read wakes its tasks.";
+      warn(sessionId, "wake_without_project", unnamed, message);
+      return Promise.resolve();
+    }
     const running = drives.get(key);
     if (running) {
       running.again = true;

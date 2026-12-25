@@ -88,8 +88,9 @@ describe("Env panel", () => {
 
   it("saves a changed development database choice to its own endpoint, then rereads the settings, even when refused", async () => {
     const reload = vi.fn(async () => {});
-    const data = ref({ developmentDatabase: { managed: true, canChange: true, scope: "session", allowSharedDatabaseSessions: false,
-      options: { session: { available: true }, project: { available: true } } } });
+    // Only the owner changes the choice (canEdit, Security pass 800d6daca); a non-owner's change is never sent.
+    const data = ref({ developmentDatabase: { managed: true, canChange: true, canEdit: false, scope: "session",
+      allowSharedDatabaseSessions: false, options: { session: { available: true }, project: { available: true } } } });
     const settings = useVibe64DevelopmentDatabaseSettings({ resource: { data, reload } });
     const save = commands.find((command) => command.options.apiSuffix === VIBE64_DEVELOPMENT_DATABASE_API_SUFFIX);
     expect(save.options.buildCommandOptions()).toEqual({ method: "PUT", path: DEVELOPMENT_DATABASE_ENDPOINT });
@@ -103,6 +104,11 @@ describe("Env panel", () => {
 
     settings.scopeDraft.value = "project";
     settings.sharedSessionsDraft.value = true;
+    await settings.saveDatabase();
+    expect(save.run).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+
+    data.value.developmentDatabase.canEdit = true;
     await settings.saveDatabase();
     expect(save.run).toHaveBeenCalledWith({ scope: "project", allowSharedDatabaseSessions: true });
     expect(reload).toHaveBeenCalledTimes(1);

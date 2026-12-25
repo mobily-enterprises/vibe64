@@ -438,13 +438,20 @@ describe("Database tools empty schema", () => {
 });
 
 describe("Database tools touch targets", () => {
-  it("makes the destructive icon buttons at least small, 48 pixels on a coarse pointer", () => {
+  // Material 3 in JSKIT: every button keeps a 48dp touch target around it, so a component sets no height on one.
+  const fixedButtonSize = (file) => {
+    const style = componentSource(file).slice(componentSource(file).indexOf("<style"));
+    return [...style.matchAll(/([^{}]+)\{([^{}]*)\}/gu)]
+      .filter(([, selectors, body]) => /v-btn|touch-target/u.test(selectors) && /(^|[\s;])(min-)?height\s*:/u.test(body))
+      .map(([rule]) => rule.trim());
+  };
+
+  it("makes the destructive icon buttons small, with JSKIT's own 48dp touch target and no fixed size", () => {
     const result = mountPart(DatabaseQueryResults, { queryResult: { kind: "result-set", columns: [{ index: 0, label: "id", databaseType: "int" }], rows: [[1]], fullRowCount: 1, durationMs: 2 } });
     try {
       const remove = buttons(result.container).find((node) => node.props.title === "Delete source row");
       expect(remove.props.size).toBe("small");
       expect(remove.props["aria-label"]).toBe("Delete source row");
-      expect(remove.props.class).toContain("database-workspace__touch-target");
     } finally { result.unmount(); }
     const navigator = mountPart(DatabaseNavigator, {
       history: [], snippets: [{ id: "s1", name: "Orders", sql: "select 1", updatedAt: "2026-12-01T10:00:00Z" }], schema: { schemas: [], tables: [] }, tab: "saved"
@@ -452,25 +459,22 @@ describe("Database tools touch targets", () => {
     try {
       const remove = buttons(navigator.container).find((node) => node.props.title === "Delete snippet");
       expect(remove.props.size).toBe("small");
-      expect(remove.props.class).toContain("database-workspace__touch-target");
     } finally { navigator.unmount(); }
-    for (const file of ["DatabaseQueryResults.vue", "DatabaseNavigator.vue"]) {
-      expect(componentSource(file), file).toMatch(/@media \(pointer: coarse\) \{ \.database-workspace__touch-target\.v-btn \{ width: 48px; height: 48px; \} \}/u);
-    }
+    for (const file of ["DatabaseQueryResults.vue", "DatabaseNavigator.vue"]) expect(fixedButtonSize(file), file).toEqual([]);
   });
 
-  it("makes the diagram cards' pin and collapse buttons at least small, 44 pixels on a coarse pointer", () => {
+  it("makes the diagram cards' pin and collapse buttons small, with JSKIT's own 48dp touch target and no fixed size", () => {
     const table = { schema: "public", name: "items", qualifiedName: "public.items", kind: "table", comment: "", columns: [] };
     const card = mountPart(DatabaseErdNode, { id: "public.items", data: {
       table, columns: [], relationshipPorts: [], primaryColumns: new Set(), foreignColumns: new Set(), uniqueColumns: new Set(),
       columnMode: "all", collapsed: false, pinned: false, keyColumnCount: 1, onPin() {}, onToggle() {}, onExpand() {}
     } });
     try {
-      const icons = buttons(card.container).filter((node) => node.props.class?.includes("database-erd-node__touch-target"));
+      const icons = buttons(card.container).filter((node) => ["Pin table", "Collapse table"].includes(node.props["aria-label"]));
       expect(icons.map((node) => node.props["aria-label"])).toEqual(["Pin table", "Collapse table"]);
       expect(icons.map((node) => node.props.size)).toEqual(["small", "small"]);
     } finally { card.unmount(); }
-    expect(componentSource("DatabaseErdNode.vue")).toMatch(/@media \(pointer: coarse\) \{ \.database-erd-node__touch-target\.v-btn \{ width: 44px; height: 44px; \} \}/u);
+    expect(fixedButtonSize("DatabaseErdNode.vue")).toEqual([]);
   });
 });
 

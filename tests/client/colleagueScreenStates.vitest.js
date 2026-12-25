@@ -60,8 +60,14 @@ describe("Previous conversations", () => {
 });
 
 describe("the composer's touch targets", () => {
-  it("are 48px on a coarse pointer", () => {
-    expect(colleagueSource).toMatch(/@media \(pointer: coarse\)\s*\{[^}]*\.vibe64-colleague__composer-actions \.v-btn \{ min-width: 48px; min-height: 48px; \}/u);
+  // Material 3 in JSKIT: every button keeps a 48dp touch target around it, so the composer sets no height on one.
+  it("are JSKIT's own 48dp targets, with no fixed size, a gap apart on a coarse pointer", () => {
+    const style = colleagueSource.slice(colleagueSource.indexOf("<style"));
+    const sizedButtons = [...style.matchAll(/([^{}]+)\{([^{}]*)\}/gu)]
+      .filter(([, selectors, body]) => /v-btn/u.test(selectors) && /(^|[\s;])(min-)?height\s*:/u.test(body))
+      .map(([found]) => found.trim());
+    expect(sizedButtons).toEqual([]);
+    expect(colleagueSource).toMatch(/@media \(pointer: coarse\)\s*\{[^}]*\.vibe64-colleague__composer-actions, \.vibe64-colleague__delivery \{ gap: 8px; \}/u);
   });
 });
 

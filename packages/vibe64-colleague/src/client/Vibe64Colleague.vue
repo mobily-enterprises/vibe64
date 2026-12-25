@@ -512,9 +512,8 @@ onBeforeUnmount(() => {
 .vibe64-colleague__composer-actions { width: 100%; flex-wrap: wrap; }
 .vibe64-colleague__delivery { margin-inline-start: auto; flex-shrink: 0; }
 .vibe64-colleague__refusal { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-/* A touch screen gets the 48px hit area the composer's small buttons lack; Stop and Send stay a gap apart. */
+/* On a touch screen Stop and Send stay a gap apart; each button's 48dp touch target is JSKIT's own. */
 @media (pointer: coarse) {
-  .vibe64-colleague__composer-actions .v-btn { min-width: 48px; min-height: 48px; }
   .vibe64-colleague__composer-actions, .vibe64-colleague__delivery { gap: 8px; }
 }
 .vibe64-colleague__voice-tools { display: flex; min-width: 0; }

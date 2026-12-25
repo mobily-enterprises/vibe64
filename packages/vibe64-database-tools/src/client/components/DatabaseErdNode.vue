@@ -23,7 +23,7 @@
       <v-btn
         :aria-label="data.pinned ? 'Unpin table' : 'Pin table'"
         :aria-pressed="data.pinned"
-        class="nodrag database-erd-node__touch-target"
+        class="nodrag"
         :icon="data.pinned ? '$keepFilled' : '$keep'"
         size="small"
         variant="text"
@@ -32,7 +32,7 @@
       <v-btn
         v-if="controlsVisible"
         :aria-label="data.collapsed ? 'Expand table' : 'Collapse table'"
-        class="nodrag database-erd-node__touch-target"
+        class="nodrag"
         :icon="data.collapsed ? '$expand' : '$collapse'"
         size="small"
         variant="text"
@@ -92,7 +92,6 @@ defineProps({
 }
 .database-erd-node--selected { outline: 2px solid rgb(var(--v-theme-primary)); }
 .database-erd-node--dimmed { opacity: 0.35; }
-@media (pointer: coarse) { .database-erd-node__touch-target.v-btn { width: 44px; height: 44px; } }
 .database-erd-node header {
   display: flex;
   align-items: center;

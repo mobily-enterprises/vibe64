@@ -174,6 +174,7 @@ function normalizePlainObject(value) {
 }
 
 export {
+  failureWordsAreServers,
   vibe64ErrorResponse,
   vibe64Result,
   vibe64ServerFault,

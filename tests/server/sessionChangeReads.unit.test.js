@@ -12,20 +12,33 @@ import { projectRuntimeRoot, sourceMetadata, withTemporaryRoot } from "./vibe64T
 // session for it: every metadata value, agent run and background task, 76 KB on a session open for two months and
 // 1.7 MB after a metadata write. The session's change is now read from its manifest and status alone.
 
-/** The names of the files read below `root` while `operation` runs. */
+/**
+ * The names of the files read below `root` while `operation` runs. On Linux the session's files are opened through
+ * their folder held open (/proc/self/fd/<n>/<name>, Execution's filesBeneath.js, since 800d6daca's Security pass): such
+ * a name is the held folder's place and its own, and a folder opened to be held is no file read.
+ */
 async function filesReadBelow(root, operation) {
   const { open, readFile } = fsPromises;
   const read = [];
+  // What each open handle's descriptor was opened as, for the names given through it.
+  const opened = new Map();
+  const place = (file) => {
+    const held = /^\/proc\/self\/fd\/(\d+)\/(.+)$/u.exec(String(file));
+    return held && opened.has(Number(held[1])) ? path.join(opened.get(Number(held[1])), held[2]) : String(file);
+  };
   const note = (file) => {
-    if (String(file).startsWith(root)) read.push(path.relative(root, String(file)));
+    if (file.startsWith(`${root}${path.sep}`)) read.push(path.relative(root, file));
   };
   fsPromises.readFile = function countedReadFile(file, ...rest) {
-    note(file);
+    note(place(file));
     return readFile.call(this, file, ...rest);
   };
-  fsPromises.open = function countedOpen(file, ...rest) {
-    note(file);
-    return open.call(this, file, ...rest);
+  fsPromises.open = async function countedOpen(file, ...rest) {
+    const named = place(file);
+    const handle = await open.call(this, file, ...rest);
+    opened.set(handle.fd, named);
+    if (!(await handle.stat()).isDirectory()) note(named);
+    return handle;
   };
   syncBuiltinESMExports();
   try {

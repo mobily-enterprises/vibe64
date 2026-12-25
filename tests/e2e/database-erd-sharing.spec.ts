@@ -1425,7 +1425,8 @@ test("@data-overview main connections reduce clutter while all connections and p
     await page.getByRole("button", { name: "Data overview", exact: true }).click();
     await server.setOverview({ ...definition, mainRelationships: ["removed_fk"] });
     await overviewAction(page, "Reload overview");
-    await expect(page.getByRole("alert").filter({ hasText: "main connections are missing" })).toBeVisible();
+    // One main connection, counted in the singular (2054ea2c5's countText).
+    await expect(page.getByRole("alert").filter({ hasText: "1 main connection is missing from the refreshed schema." })).toBeVisible();
     await expect(lines).toHaveCount(0);
     await page.getByRole("button", { name: "Overview options", exact: true }).click();
     await page.getByRole("checkbox", { name: "All connections", exact: true }).check();
@@ -1449,9 +1450,10 @@ for (const { width, otherWidths } of [{ width: 390, otherWidths: [768] }, { widt
       page.on("pageerror", error => errors.push(error.message));
       await openDiagram(page, server.url, { view: "Overview", waitForReady: false });
       const overviewToolbar = page.getByLabel("Data overview controls");
-      // Review for the ungrouped tables, Fit and Overview options.
+      // Review for the one ungrouped table (audit_log, counted in the singular by 2054ea2c5's countText), Fit and
+      // Overview options.
       await expect(overviewToolbar.getByRole("button")).toHaveCount(3);
-      await expect(overviewToolbar.getByRole("button", { name: /^Review \d+ ungrouped tables$/u })).toBeVisible();
+      await expect(overviewToolbar.getByRole("button", { name: "Review 1 ungrouped table", exact: true })).toBeVisible();
       const map = page.locator(".database-overview__map");
       const camera = map.locator(".vue-flow__transformationpane");
       // Explores Bookings and returns at `shown` px; `first` is the behaviour's own run, which also checks what no

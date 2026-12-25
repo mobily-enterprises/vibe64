@@ -28,10 +28,11 @@
 // Readers keep each ledger's folded state in this process and refresh it from the files' sizes: one stat each when
 // nothing changed, and only the bytes appended since otherwise, never a re-read per command.
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, readFile, rm } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 import { planError } from "./assistantWorkPlanFiles.js";
 
 const PASSES = "passes";
@@ -380,7 +381,7 @@ function removePassLedger(planFolder, pass) {
   const folder = passLedgerFolder(planFolder, pass);
   return ledgerQueue.run(folder, async () => {
     folded.delete(folder);
-    await rm(folder, { recursive: true, force: true });
+    await removeTree(folder);
   });
 }
 

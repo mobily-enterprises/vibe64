@@ -3991,8 +3991,10 @@ test("@preview-lifecycle switching to per-session databases restores the ordinar
   });
   let databaseScope = "project";
   const databaseChoiceRequests: Array<{ body: unknown; method: string }> = [];
+  // The owner's settings: only the owner changes the database choice (canEdit) since 800d6daca (Security pass).
   const developmentDatabase = () => ({
     canChange: true,
+    canEdit: true,
     managed: true,
     openSessionCount: 0,
     options: {

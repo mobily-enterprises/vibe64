@@ -258,6 +258,19 @@ test("every CI job that installs the browser's system packages gives apt the Ubu
   assert.match(await readFile(path.join(APP_ROOT, "tooling", "ci", "ubuntu-apt-sources.sh"), "utf8"), /o=Ubuntu,/u);
 });
 
+// The source editor's file finder and search run rg, which GitHub's runner image lacks: without it their server tests
+// fail ("this test needs ripgrep (rg) on PATH") or skip. The server test job installs it.
+test("the CI server test job installs ripgrep, from the Ubuntu archive, before its tests", async () => {
+  const workflowSource = await readFile(path.join(APP_ROOT, ".github", "workflows", "jskit-verify.yml"), "utf8");
+  const jobs = workflowSource.slice(workflowSource.search(/^jobs:$/mu)).split(/^ {2}(?=[a-z-]+:$)/mu).slice(1);
+  const serverJob = jobs.find((job) => job.startsWith("server-tests:"));
+  assert.ok(serverJob, "Vibe64 Verify has a server-tests job");
+  const install = serverJob.search(/^ +run: sudo apt-get install -y -q ripgrep$/mu);
+  assert.ok(install >= 0, "the server-tests job installs ripgrep");
+  assert.ok(serverJob.indexOf("run: sh tooling/ci/ubuntu-apt-sources.sh") < install, "after apt has the Ubuntu archive");
+  assert.ok(install < serverJob.indexOf("run: npm run test:full"), "before the server tests");
+});
+
 test("application foundation does not include the retired app.manifest contract", async () => {
   await assert.rejects(access(path.join(APP_ROOT, "framework/app.manifest.mjs")), /ENOENT/);
 });

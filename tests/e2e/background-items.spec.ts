@@ -128,6 +128,9 @@ async function openChat(page: Page, theme: (typeof THEMES)[number] = "light") {
   }
   await page.addInitScript((value) => window.localStorage.setItem("vibe64.appearance", JSON.stringify(value)), theme);
   await page.goto(`${server.url}${DASHBOARD_PATH}/env`);
+  // A phone or tablet (980px or narrower) opens a Dashboard page's address on the project side, the chat behind Show
+  // chat (2054ea2c5: Dashboard deep links open their page at every width).
+  if ((page.viewportSize()?.width ?? 0) <= 980) await page.getByRole("button", { name: "Show chat", exact: true }).click();
   await expect(page.getByLabel("Message AI assistant")).toBeVisible();
   await expect(page.locator(`.v-theme--${theme}`).first()).toBeAttached();
 }

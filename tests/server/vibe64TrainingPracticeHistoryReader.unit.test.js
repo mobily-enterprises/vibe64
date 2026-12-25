@@ -11,6 +11,12 @@ import { createInstalledTrainingContent } from "../../packages/vibe64-training/s
 import { createPracticeHistoryReader } from "../../packages/vibe64-training/src/server/practiceHistoryReader.js";
 import { upgradeLearningPracticeHistory } from "../../packages/vibe64-training/src/server/practiceHistoryUpgrade.js";
 import { createVibe64SessionStore } from "../../packages/vibe64-runtime/src/server/sessionStore.js";
+import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
+
+// The 20261008-learning-practice-history upgrade runs on state from before 20261203-trusted-records and
+// 20261224-project-records-private, which kept a session's trusted records in its own folder and a project's record
+// (project.json) in its runtime root: the upgrade command runs it so (inTrustedRecordsFormerPlace), and so does this file.
+enterTrustedRecordsFormerPlace();
 
 // The frozen reader of version 1 learner progress (vibe64 0.1.35 to Learning
 // v2 Rev 3), used only by the published 20261008-learning-practice-history

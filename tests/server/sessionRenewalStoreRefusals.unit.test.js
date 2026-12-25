@@ -36,9 +36,12 @@ async function createFixture(store, { renewalId = "renewal-1", sourceSessionId =
   return { renewalId, sourceSessionId, successorSessionId };
 }
 
+// The actor comes from the editor-private renewal record, which the caller reads and passes (800d6daca).
 function handover(fixture) {
   return {
     acknowledgedAt: "2026-08-24T01:03:00.000Z",
+    actorDisplayName: "Ada",
+    actorId: "ada-owner",
     renewedAt: "2026-08-24T01:04:00.000Z",
     ...fixture
   };
@@ -95,7 +98,7 @@ test("a renewal handover needs a quiesced predecessor and a pending successor", 
     await rejectsWith(
       store.transitionRenewalSuccessor(handover(fixture)),
       "vibe64_session_renewal_status_pair_invalid",
-      /active -> renewal_pending/u
+      /only a renewal_quiesced session to its renewal_pending successor/u
     );
     assert.equal((await store.readSessionForRenewal(fixture.successorSessionId)).metadata.renewal_handover_delivered_at, undefined);
   });
@@ -129,12 +132,12 @@ test("a renewal successor is activated, rolled back and committed only from the 
     await rejectsWith(
       store.activateRenewalSuccessor(fixture),
       "vibe64_session_renewal_activation_status_invalid",
-      /from status active/u
+      /activated only while it is renewal_pending/u
     );
     await rejectsWith(
       store.rollbackRenewalSuccessorActivation(fixture),
       "vibe64_session_renewal_rollback_status_invalid",
-      /from status active/u
+      /rolled back only while it is renewal_activating/u
     );
 
     await writeStatus(store, fixture.successorSessionId, VIBE64_SESSION_STATUS.RENEWAL_PENDING);
@@ -230,7 +233,7 @@ test("an archive commit refuses a predecessor that is no longer the quiesced one
     await store.finalizeRenewalCurrentSession(fixture);
 
     await writeStatus(store, fixture.sourceSessionId, "active");
-    await rejectsWith(store.commitRenewalArchive(fixture), "vibe64_session_renewal_archive_commit_status_invalid", /from status active/u);
+    await rejectsWith(store.commitRenewalArchive(fixture), "vibe64_session_renewal_archive_commit_status_invalid", /committed only while it is renewal_quiesced/u);
     await assert.rejects(access(sessionArchiveMetadataPath(store.paths(), fixture.sourceSessionId)), { code: "ENOENT" });
   });
 });

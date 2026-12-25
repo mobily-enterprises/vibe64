@@ -5,11 +5,13 @@
 // records the read), tick the pass's files they read and write Progress, each a few seconds after the last, through the
 // session's control socket; 10 open pages per session read the plan's summary after every plan change; its Main chat
 // starts a turn every few seconds (JSKIT's real goal read over the native transcript, a fake engine) and its Review tries
-// to complete the plan. The editor is a process of its own (editorLoadWorker.js), measured over a 20 s window at 2
-// sessions and at 10: its CPU per wall second, its event loop's delay, each command's time, and what it read and parsed
-// per request. The bar is the owner's: event-loop delay p99 under 100 ms, plan read p95 under 500 ms, complete and turn
-// start p95 under 1 s, under one core-second of CPU per wall second; and the bytes and parses a request costs at 10
-// sessions within half again of their cost at 2, since each session's history is the same size in both.
+// to complete the plan. The editor is a process of its own (editorLoadWorker.js), measured at 2 sessions and at 10 over
+// a window that opens once every helper has had its first plan read answered and closes once it has answered five
+// commands per helper (about 20 s, a helper's commands a few seconds apart): its CPU per wall second, its event
+// loop's delay, each command's time, and what it read and parsed per request. The bar is the owner's: event-loop
+// delay p99 under 100 ms, plan read p95 under 500 ms, complete and turn start p95 under 1 s, under one core-second of
+// CPU per wall second; and the bytes and parses a request costs at 10 sessions within half again of their cost at 2,
+// since each session's history is the same size in both.
 // A machine whose disk can't hold 10 sessions (about 470 MB each) runs as many as it holds, each of the real size, and
 // says so.
 import assert from "node:assert/strict";
@@ -35,8 +37,8 @@ const HELPERS = 20;
 const PAGES_PER_SESSION = 10;
 const SESSION_DISK_BYTES = 470 * 1024 * 1024;
 const THINK_MS = 4000;
-const WARM_MS = 5000;
-const MEASURE_MS = 20_000;
+// The window's commands per helper: about 20 s of each helper's work (four commands took 16 s, check 49a98b5b).
+const MEASURED_COMMANDS_PER_HELPER = 5;
 const DRAIN_MS = 60_000;
 const BAR = Object.freeze({ eventLoopP99: 100, planReadP95: 500, completeP95: 1000, turnStartP95: 1000, cpuPerWallSecond: 1 });
 const PLAN = ["# The editor stays light", "", "What the session builds.", "",
@@ -44,6 +46,12 @@ const PLAN = ["# The editor stays light", "", "What the session builds.", "",
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const jitter = (ms) => ms / 2 + Math.random() * ms;
+/** A promise and the function that settles it, for a window that closes on what it has answered. */
+function signal() {
+  let resolve;
+  const promise = new Promise((settle) => { resolve = settle; });
+  return { promise, resolve };
+}
 
 const children = new Set();
 /** The editor worker: its answers one line at a time, failing once it exits early. */
@@ -79,6 +87,8 @@ function startWorker(setup, env) {
       clearTimeout(timer);
       return { code, ms: Math.round(performance.now() - began), ...(code === 0 ? {} : { stderr: stderr.slice(-2000) }) };
     },
+    /** Waits for `promise`, failing with the editor's exit should it end first. */
+    whileRunning: (promise) => Promise.race([promise, exited.then(() => { throw ended; })]),
     kill: () => child.kill("SIGKILL")
   };
 }
@@ -189,7 +199,9 @@ async function phase(count) {
 /** The window itself, at `count` sessions against `editor`; `world.stopped` ends its helpers. */
 async function measuredPhase(count, sessions, editor, world) {
   const ready = JSON.parse(await editor.next());
-  Object.assign(world, { measuring: false, calls: 0, failures: {}, times: { read: [], readHook: [], tick: [], write: [] }, pending: 0 });
+  const helpers = sessions.length * HELPERS;
+  Object.assign(world, { measuring: false, calls: 0, failures: {}, times: { read: [], readHook: [], tick: [], write: [] }, pending: 0,
+    started: 0, warm: signal(), target: helpers * MEASURED_COMMANDS_PER_HELPER, measured: signal() });
   const control = (index) => ready.controls[index];
   const tick = (index, files) => f.ticksThroughPass
     ? command(control(index), "pass", { args: ["tick", "--pass", PASS, ...files] })
@@ -211,6 +223,7 @@ async function measuredPhase(count, sessions, editor, world) {
       world.calls += 1;
       world.times[kind].push(Math.round(performance.now() - began));
       if (failed) world.failures[kind] = (world.failures[kind] || 0) + 1;
+      if (world.calls === world.target) world.measured.resolve();
     }
     return answer?.payload;
   }
@@ -223,6 +236,7 @@ async function measuredPhase(count, sessions, editor, world) {
       await sleep(jitter(THINK_MS));
       if (world.stopped) break;
       const page = await op("read", () => command(control(index), "plan", { operation: "read" }));
+      if (step === 0 && ++world.started === helpers) world.warm.resolve();
       // Every third step the helper writes what it found in Progress, from the plan it just read through.
       if (step % 3 === 0 && page?.readThrough && !world.stopped) {
         await sleep(jitter(THINK_MS));
@@ -256,11 +270,12 @@ async function measuredPhase(count, sessions, editor, world) {
   }));
   const loops = sessions.flatMap((_session, index) => Array.from({ length: HELPERS }, (_, number) => helper(index, number)));
   world.loops = loops;
-  await sleep(WARM_MS);
+  // The warm-up lasts until every helper is at work: each has had its first plan read answered.
+  await editor.whileRunning(world.warm.promise);
   await editor.answer("measure");
   const clientCpu = process.cpuUsage();
   world.measuring = true;
-  await sleep(MEASURE_MS);
+  await editor.whileRunning(world.measured.promise);
   world.measuring = false;
   const measured = await editor.answer("stop");
   const clientUsed = process.cpuUsage(clientCpu);

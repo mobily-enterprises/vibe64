@@ -667,14 +667,9 @@ const previewNavVisible = computed(() => Boolean(props.embeddedPreview && previe
   }
 }
 
-/* A finger needs a larger target than the compact 28px address-bar buttons: Reload, Stop and Restart sit side by side. */
+/* A finger needs a larger target than the collapsed bar's 1.9rem button; the address-bar buttons keep JSKIT's own 48dp
+   touch target around their compact 28px. */
 @media (pointer: coarse) {
-  .vibe64-launch-controls__toolbar :deep(.v-btn--icon.v-btn--size-small) {
-    height: 2.75rem;
-    min-width: 2.75rem;
-    width: 2.75rem;
-  }
-
   .vibe64-launch-controls__mobile-expand {
     height: 2.75rem;
     min-width: 3.4rem;

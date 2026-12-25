@@ -97,6 +97,10 @@ jobs:
       - id: ubuntu-apt-sources
         name: Ubuntu package sources
         run: sh tooling/ci/ubuntu-apt-sources.sh
+      # The source editor's file finder and search run rg, which the runner image lacks; its tests need it.
+      - id: install-ripgrep
+        name: Install ripgrep
+        run: sudo apt-get install -y -q ripgrep
       - id: install-browser
         name: Install test browser
         run: npx --no-install playwright install --with-deps chromium

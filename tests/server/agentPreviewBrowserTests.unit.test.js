@@ -164,10 +164,12 @@ async function settlesSoon(promise) {
   return outcome === "settled";
 }
 
-// What each run answers: one whose directory fails its mode never starts; one that ran has no browser worker here.
+// What each run answers: one whose directory fails its mode never starts; one that ran finds the session's browser
+// registered (its directory is made in that session's folder, 800d6daca) but named with no runtime, so its command is
+// refused as not the registered runtime's.
 for (const { name, chmodFails, code } of [
   { name: "whose directory cannot take its mode", chmodFails: true, code: "vibe64_managed_playwright_run_failed" },
-  { name: "that ran", chmodFails: false, code: "vibe64_managed_browser_not_registered" }
+  { name: "that ran", chmodFails: false, code: "vibe64_managed_browser_runtime_invalid" }
 ]) {
   test(`a browser test ${name} still ends when its directory cannot be removed: logged, unlisted, and the next run starts`, async (t) => {
     const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-browser-tests-"));

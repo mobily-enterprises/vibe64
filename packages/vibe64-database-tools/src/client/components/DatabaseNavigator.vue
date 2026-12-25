@@ -40,7 +40,6 @@
         </button>
         <v-btn
           :aria-label="`Delete snippet ${snippet.name}`"
-          class="database-workspace__touch-target"
           icon="$delete"
           size="small"
           title="Delete snippet"
@@ -98,7 +97,6 @@ const tab = defineModel("tab", { type: String, default: "tables" });
 .database-workspace__saved-query:hover { background: rgba(var(--v-theme-on-surface), 0.055); }
 .database-workspace__saved-query:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
 .database-workspace__saved-query span { min-width: 0; }
-@media (pointer: coarse) { .database-workspace__touch-target.v-btn { width: 48px; height: 48px; } }
 .database-workspace__snippet { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-radius: 10px; }
 .database-workspace__snippet:hover { background: rgba(var(--v-theme-on-surface), 0.055); }
 .database-workspace__snippet > .database-workspace__saved-query { grid-template-columns: 1.25rem minmax(0, 1fr); }

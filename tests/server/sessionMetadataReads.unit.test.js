@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import fsPromises, { mkdtemp, readdir, rm, stat, utimes } from "node:fs/promises";
+import { readlinkSync } from "node:fs";
+import fsPromises, { mkdtemp, readdir, realpath, rm, stat, utimes } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -12,19 +13,44 @@ import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionSt
 // many values cost that many file reads on each of the many reads a page's polls make. An unchanged session's values
 // are now read once.
 
-/** The names of the files read below `root` while `operation` runs, in the order they were read. */
+/** The file an open handle reads, by its descriptor (Linux's /proc), or "" where that is not to be had. */
+function handlePath(handle) {
+  try {
+    return readlinkSync(`/proc/self/fd/${handle.fd}`);
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The names of the files read below `root` while `operation` runs, in the order they were read: by path
+ * (fs/promises' readFile) or through a handle opened on them, as a session's own folder is read (filesBeneath's
+ * readFileBeneath, since the 25 Dec 2026 Security pass, 800d6daca).
+ */
 async function filesReadBelow(root, operation) {
+  const roots = [...new Set([root, await realpath(root)])];
+  const below = (file) => roots.some((place) => String(file).startsWith(`${place}${path.sep}`));
   const readFile = fsPromises.readFile;
+  const probe = await fsPromises.open(new URL(import.meta.url));
+  const handlePrototype = Object.getPrototypeOf(probe);
+  await probe.close();
+  const handleReadFile = handlePrototype.readFile;
   const read = [];
   fsPromises.readFile = function countedReadFile(file, ...rest) {
-    if (String(file).startsWith(root)) read.push(path.basename(String(file)));
+    if (below(file)) read.push(path.basename(String(file)));
     return readFile.call(this, file, ...rest);
+  };
+  handlePrototype.readFile = function countedHandleReadFile(...rest) {
+    const file = handlePath(this);
+    if (below(file)) read.push(path.basename(file));
+    return handleReadFile.apply(this, rest);
   };
   syncBuiltinESMExports();
   try {
     await operation();
   } finally {
     fsPromises.readFile = readFile;
+    handlePrototype.readFile = handleReadFile;
     syncBuiltinESMExports();
   }
   return read;

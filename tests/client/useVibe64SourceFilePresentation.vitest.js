@@ -179,35 +179,32 @@ describe("Markdown", () => {
     return view;
   }
 
-  it("opens a Markdown file rendered, with relative images read from the session's files", async () => {
+  // d3a889387 moved the formatting into Vibe64SourceMarkdown, which loads no image (tests/client/sourceEditorMarkdownImages.vitest.js):
+  // the composable only chooses how the file opens.
+  it("opens a Markdown file rendered", async () => {
     const { presentation } = await openMarkdown();
     expect(presentation.filePresentation.value).toBe("rendered");
     expect(presentation.markdownRenderable.value).toBe(true);
-    const html = presentation.renderedMarkdownHtml.value;
-    expect(html).toContain(`src="${DOWNLOAD}?path=docs%2Fimg%2Flogo.png"`);
-    expect(html).toContain('src="https://cdn.test/y.png"');
-    expect(html).toContain('href="guide.md"');
   });
 
-  it("opens it as code when the code was asked for, and renders nothing then", async () => {
+  it("opens it as code when the code was asked for", async () => {
     const { presentation } = await openMarkdown({ codeFocusMode: true });
+    expect(presentation.markdownRenderable.value).toBe(true);
     expect(presentation.filePresentation.value).toBe("code");
-    expect(presentation.renderedMarkdownHtml.value).toBe("");
   });
 
-  it("keeps an embedded single-file view on the interface, with nothing rendered", async () => {
+  it("keeps an embedded single-file view on the interface, with nothing to render", async () => {
     const { presentation } = await openMarkdown({ singleFile: true });
     expect(presentation.markdownRenderable.value).toBe(false);
     expect(presentation.filePresentation.value).toBe("interface");
-    expect(presentation.renderedMarkdownHtml.value).toBe("");
   });
 
   it("opens a file that is not Markdown on its interface", async () => {
     const { editor, presentation } = setup();
     editor.selectedPath.value = "src/b.js";
     await nextTick();
+    expect(presentation.markdownRenderable.value).toBe(false);
     expect(presentation.filePresentation.value).toBe("interface");
-    expect(presentation.renderedMarkdownHtml.value).toBe("");
   });
 
   describe("a link", () => {

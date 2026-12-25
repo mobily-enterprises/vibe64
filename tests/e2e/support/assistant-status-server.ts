@@ -19,6 +19,7 @@ import { createConversationRuntime, createConversationTranscript } from "@jskit-
 import { normalizeConversationTurn } from "@jskit-ai/assistant-core/shared/conversation";
 import { registerVibe64ActionContext, createVibe64ActionPolicy } from "@local/vibe64-core/server/actionContext";
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
+import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { requestBody, requestQuery, vibe64RouteHandler, vibe64RouteHttp } from "@local/vibe64-core/server/featureRoutes";
 import { createSessionChangedPublisher, vibe64ProjectSessionsRoom, vibe64SessionViewersRoom } from "@local/vibe64-core/server/sessionRealtimeEvents";
 import { PROJECT_WATCH } from "@local/vibe64-sessions/shared/project-watch";
@@ -222,7 +223,10 @@ async function startAssistantStatusServer({ temporaryEngineId = null, colleague 
           aiTaskWorld.overviewReads += 1;
           return aiTaskWorld.overview();
         } },
-        project: { createRuntime: runtime, createRuntimeWithoutSource: runtime, readOnboarding: () => aiTaskWorld.onboarding() },
+        // The page's requests name the project; a scenario's turn ends and restarts come from outside any request, where
+        // this server, like one that holds one project, names its own.
+        project: { createRuntime: runtime, createRuntimeWithoutSource: runtime, readOnboarding: () => aiTaskWorld.onboarding(),
+          currentProjectSlug: () => String(currentProjectRequestContext()?.slug || WORKSPACE_SLUG) },
         // A scenario moves a task from outside any request, so nothing names the project for it.
         publishSessionChanged: (sessionId, event) => publishSessionChanged(sessionId, { projectSlug: WORKSPACE_SLUG, ...event }),
         terminals: { ...temporary!.terminals, verifyPreviewIdentity: (_sessionId, input) => {

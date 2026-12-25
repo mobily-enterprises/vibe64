@@ -5,7 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { withSessionKnex } from "../../packages/vibe64-database-tools/src/server/connection.js";
-import { inspectDatabaseSchema } from "../../packages/vibe64-database-tools/src/server/databaseDialect.js";
+import { databaseDialect, inspectDatabaseSchema } from "../../packages/vibe64-database-tools/src/server/databaseDialect.js";
 import { searchDatabaseLookup } from "../../packages/vibe64-database-tools/src/server/lookup.js";
 import { __testables as queryExecutorTestables, cancelDatabaseQuery, executeDatabaseQuery, insertDatabaseRow, updateDatabaseCell, deleteDatabaseRow } from "../../packages/vibe64-database-tools/src/server/queryExecutor.js";
 
@@ -64,11 +64,20 @@ test("SQLite schema, results, edits, read isolation and cancellation use real da
         truncated: false
       });
       assert.doesNotThrow(() => JSON.stringify(lookup), "SQLite integer keys must reach HTTP as JSON");
-      // The worker's authorizer refuses a write, a pragma that changes a setting and an ATTACH; a VACUUM INTO, which writes
+      // A read-only run refuses a statement that may write before it reaches the database. Past that refusal, the
+      // worker's authorizer refuses a write, a pragma that changes a setting and an ATTACH; a VACUUM INTO, which writes
       // a file, cannot start inside the read-only transaction every read runs in.
       for (const [sql, refusal] of [["DELETE FROM people", /not authorized/u], ["PRAGMA query_only = OFF", /not authorized/u],
         ["ATTACH DATABASE ':memory:' AS outside", /not authorized/u], ["VACUUM INTO 'outside.sqlite'", /cannot VACUUM from within a transaction/u]]) {
-        await assert.rejects(executeDatabaseQuery({ connection, knex, schema, sql }), { message: refusal }, sql);
+        await assert.rejects(executeDatabaseQuery({ connection, knex, schema, sql }), { code: "vibe64_database_read_only_statement_writes" }, sql);
+        const raw = await knex.client.acquireConnection();
+        try {
+          await databaseDialect("sqlite").beginReadOnly(knex, raw);
+          await assert.rejects(queryExecutorTestables.sendStatement(knex, raw, "sqlite", sql), { message: refusal }, sql);
+        } finally {
+          await knex.raw("ROLLBACK").connection(raw).catch(() => null);
+          await knex.client.releaseConnection(raw);
+        }
       }
       // None of them changed what the connection holds: only the database itself, with its one person.
       const held = await executeDatabaseQuery({ connection, knex, schema, sql: "PRAGMA database_list" });

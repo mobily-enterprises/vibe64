@@ -93,7 +93,8 @@ test("when all 200 clients are approved, registration is refused with invalid_cl
   assert.equal(response.status, 400);
   const body = await response.json();
   assert.equal(body.error, "invalid_client_metadata");
-  assert.match(body.error_description, /too many connected agents/u);
+  // The Security pass (800d6daca) counts clients still signing in as well as connected ones, and says so.
+  assert.match(body.error_description, /too many agents signing in or connected to register another/u);
   assert.ok(await store.readClient(clients[0].clientId), "no approved client was dropped");
 });
 
