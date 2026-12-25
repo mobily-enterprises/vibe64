@@ -7,10 +7,14 @@ import { getStudioProjectContext } from "@local/vibe64-core/server/studioProject
 /**
  * Original Main facade request projection. Keep contributor grants out of the
  * retained context so later native effects resolve current authority again.
- * A Fastify request's method, route and headers are getters on its prototype,
- * which a spread leaves behind: the copy names them, so what the send does
- * (its session timeline line among them) still says which request asked, also
- * while its delivery is held past the request's answer. Work for a person
+ * A Fastify request's method, route, headers and transport (its socket,
+ * protocol, address and host) are getters on its prototype, which a spread
+ * leaves behind: the copy names them, so what the send does (its session
+ * timeline line among them) still says which request asked, and the person is
+ * read again from the request they sent, by the cookie its transport names,
+ * also while its delivery is held past the request's answer (a copy without
+ * its transport read as plain HTTP behind a host's TLS edge and found no one,
+ * 25 Dec 2026). Work for a person
  * outside any request of theirs (an MCP client's send) has no request: its
  * host's resolver (`resolveAssistantUser`, the assistant runtime's
  * createActionContext) is kept, so every action of the send resolves that
@@ -29,6 +33,11 @@ function mainConversationRequestContext(context = {}) {
         method: request.method,
         routeOptions: request.routeOptions,
         headers: request.headers,
+        socket: request.socket,
+        protocol: request.protocol,
+        ip: request.ip,
+        host: request.host,
+        hostname: request.hostname,
         vibe64User: authenticatedVibe64User(context)
       }
     } : context.requestMeta
