@@ -98,10 +98,11 @@ async function runWhileGrowing(run, {
     const result = await run(controller.signal);
     if (!stalled) return result;
     // The archive is written to a temporary file that is published only once complete, so a stall removes nothing.
-    const error = new Error(`Packing the archive stopped growing for ${Math.round(stallMs / 60_000)} minutes, so it was cancelled and nothing was removed. `
-      + "Try again, or ask the workspace owner to check the disk.");
+    // Its path goes in the cause, which the logs keep and a response never carries (a response carries the details).
+    const minutes = Math.round(stallMs / 60_000);
+    const error = new Error(`Packing the archive stopped growing for ${minutes} minutes, so it was cancelled and nothing was removed. `
+      + "Try again, or ask the workspace owner to check the disk.", { cause: new Error(`${watch}: no growth for ${minutes} minutes`) });
     error.code = "vibe64_archive_stalled";
-    error.details = { path: watch };
     error.result = result;
     throw error;
   } finally {

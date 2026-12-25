@@ -194,6 +194,29 @@ describe("a table whose rows fail to load", () => {
     expect(queries.queryResult.value.kind).toBe("result-set");
   });
 
+  // Review of the Quality pass: Retry sent a failed confirmed write again read-only, which the server refuses as an
+  // unconfirmed write; a write is asked for again, as the person's first Run asked.
+  it.each([
+    ["a writing statement", "DELETE FROM items WHERE id = 1", "requestRun"],
+    ["a reading verb run as a write", "SELECT nextval('items_id_seq')", "requestRunAsWrite"]
+  ])("asks again before retrying %s that failed, never sending it read-only", async (_kind, sql, run) => {
+    const runQuery = vi.fn(async () => null);
+    const queries = useDatabaseTableQueries(options(runQuery));
+    queries.sqlText.value = sql;
+    await queries[run]();
+    expect(queries.pendingWrite.value).toEqual({ database: "audit_database", sql });
+    await queries.confirmWrite();
+    expect(runQuery).toHaveBeenCalledTimes(1);
+    expect(runQuery.mock.calls[0][0]).toMatchObject({ readOnly: false, confirmed: true, sql });
+    expect(queries.queryError.value).toBe("The SQL statement could not be run.");
+    await queries.retryQuery();
+    expect(runQuery).toHaveBeenCalledTimes(1);
+    expect(queries.pendingWrite.value).toEqual({ database: "audit_database", sql });
+    await queries.confirmWrite();
+    expect(runQuery).toHaveBeenCalledTimes(2);
+    expect(runQuery.mock.calls[1][0]).toMatchObject({ readOnly: false, confirmed: true, sql });
+  });
+
   it("shows the failure with Retry in the results area, not the first-use prompt", async () => {
     const runQuery = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({
       kind: "result-set", columns: [{ index: 0, label: "id", databaseType: "int" }], rows: [[7]]

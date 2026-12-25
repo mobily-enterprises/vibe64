@@ -248,15 +248,17 @@ function createTrainingService({
     logger.warn({ error, attemptId }, "The exercise's setup finished but its readiness follow-up could not; Resume recovers it.");
     try {
       const current = await learners.resumeAttempt({ actor, attemptId });
-      const { phase, initialSessionId } = current.attempt.preparation;
-      if (phase === "ready" || !initialSessionId) return null;
+      const { phase, initialSessionId, failure } = current.attempt.preparation;
+      const code = String(error?.code || "VIBE64_TRAINING_PREPARATION_FAILED").slice(0, 64);
+      // The recheck itself already saved this failure, in its own words: they say what to do, so they stay.
+      if (phase === "ready" || !initialSessionId || failure?.code === code) return null;
       await learners.recordPreparationFailure({
         actor,
         attemptId,
         expectedRevision: current.revision,
         initialSessionId,
         stage: "setup",
-        code: String(error?.code || "VIBE64_TRAINING_PREPARATION_FAILED").slice(0, 64),
+        code,
         message: "Workspace setup finished, but this lesson could not be rechecked. Press Resume to continue the same lesson."
       });
     } catch (cause) {

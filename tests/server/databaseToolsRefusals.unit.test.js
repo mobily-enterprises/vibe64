@@ -33,8 +33,22 @@ test("the assistant's tool result keeps the server's own refusal message and cod
   assert.equal(refused.ok, false);
   assert.equal(refused.code, "vibe64_database_unreachable");
   assert.equal(refused.error, "Nothing is answering at db.internal:5432.");
-  assert.equal(transformResult({ ok: false, code: "x", error: "y".repeat(2_000) }).error.length, 512);
+  assert.equal(transformResult({ ok: false, code: "vibe64_database_schema_refresh_required", error: "y".repeat(2_000) }).error.length, 512);
   assert.match(transformResult({ ok: false, code: "x" }).error, /Open Database for details/u, "no message keeps the generic sentence");
+});
+
+test("the assistant's tool result keeps a driver's own words out, with the generic sentence and its bounded code", () => {
+  const generic = "The database operation failed. Open Database for details, or ask a coding agent to investigate.";
+  const { transformResult } = databaseControlTool("state.read");
+  for (const [code, error] of [
+    ["ER_ACCESS_DENIED_ERROR", "Access denied for user 'shop'@'10.0.0.7' (using password: YES)"],
+    ["42P01", "select \"secret_col\" from \"payroll\" - relation \"payroll\" does not exist"],
+    // An uncoded failure takes the module's fallback code, but its words are still the driver's.
+    ["vibe64_database_operation_failed", "Knex: Timeout acquiring a connection to db.internal:5432"]
+  ]) {
+    assert.deepEqual(transformResult({ ok: false, code, error }), { ok: false, code, error: generic }, code);
+  }
+  assert.equal(transformResult({ ok: false, code: "E".repeat(2_000), error: "x" }).code.length, 512);
 });
 
 test("only a real too-long conversation is told to start a shorter one", () => {

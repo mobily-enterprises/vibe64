@@ -71,10 +71,12 @@ schema object/schema counts and refresh time. State includes at most 50 current
 query reservations with exact ID, read-only flag, start time and whether the
 cancellation callback is available; total count and truncation are explicit.
 Names are bounded to 512 characters. SQL, rows, full schema, connection credentials,
-layout and workspace contents remain outside these tool results. Native service
-failures retain a bounded code with a generic message directing the person to
-Database; raw driver errors remain in the normal UI result. HTTP retains its full
-result, with added runtime query metadata.
+layout and workspace contents remain outside these tool results. A failure keeps
+its bounded code. Vibe64's own refusals (a `vibe64_` code other than the uncoded
+failure's `vibe64_database_operation_failed`) keep their bounded words; native
+failures (a driver's code, or no code of their own) keep the generic message
+directing the person to Database, and raw driver errors remain in the normal UI
+result. HTTP retains its full result, with added runtime query metadata.
 
 State can inspect and save the normal schema snapshot on its first read; later
 reads may use that snapshot. An explicit refresh uses the existing reader metadata

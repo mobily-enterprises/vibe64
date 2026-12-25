@@ -56,11 +56,12 @@ function normalizeAsking(askBeforeNewSites) {
   return askBeforeNewSites;
 }
 
-// The person is told what to do; the file and the parse error stay in the details, for the logs.
+// The person is told what to do. The file and the parse error go in the cause, which the logs keep and a response
+// never carries (a response carries the details).
 function unreadable(file, reason) {
   return new AppError(500, "Your saved site lists can't be read. Start again with empty lists to replace them.", {
     code: "vibe64_browser_site_lists_unreadable",
-    details: { file, reason }
+    cause: new Error(`${file}: ${reason}`)
   });
 }
 

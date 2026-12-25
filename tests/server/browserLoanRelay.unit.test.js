@@ -386,14 +386,15 @@ test("the loan takes commands only once ready has carried the site lists", async
 });
 
 test("site lists that cannot be read end the loan instead of pairing without them", async () => {
-  const { browserLoan, warnings, relay } = await harness({ siteLists: async () => { throw new Error("corrupt"); } });
+  const corrupt = new Error("corrupt", { cause: new Error("/state/site-lists.json: Unexpected token") });
+  const { browserLoan, warnings, relay } = await harness({ siteLists: async () => { throw corrupt; } });
   const socket = connect(relay);
   await settle();
   assert.equal(socket.sent.some((message) => message.type === "ready"), false);
   assert.deepEqual(socket.closed, { code: 1011, reason: "Your saved site lists can't be read, so the loan ended. Fix them in Settings, Your browser." });
   assert.equal(browserLoan.current(), null);
   assert.equal((await browserLoan.status({ ...session, vibe64User: OWNER })).lastEnd.reason, "disconnected");
-  assert.ok(warnings.some(([fields]) => fields.error === "corrupt"));
+  assert.ok(warnings.some(([fields]) => fields.error === "corrupt" && fields.cause === "/state/site-lists.json: Unexpected token"));
 });
 
 test("a browser that goes away while its lists are read gets no ready", async () => {

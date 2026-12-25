@@ -274,7 +274,7 @@ function createBrowserLoanRelay({
       lists = await listsForReady(socket);
     } catch (error) {
       // Without its lists the browser would let the AI onto blocked sites: the loan ends instead.
-      logger.warn({ error: String(error?.message || error), details: error?.details }, "Vibe64 could not read the browser's site lists; the loan ends.");
+      logger.warn({ error: String(error?.message || error), cause: error?.cause?.message }, "Vibe64 could not read the browser's site lists; the loan ends.");
       if (attached?.socket === socket) drop(CLOSE_INTERNAL_ERROR, SITE_LISTS_UNREADABLE);
       return;
     }

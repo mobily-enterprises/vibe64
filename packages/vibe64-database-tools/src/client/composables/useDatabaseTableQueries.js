@@ -75,6 +75,8 @@ function useDatabaseTableQueries({ activeView, cancelQuery, connection, reload, 
   const resultSearch = ref("");
   const filters = ref([]);
   const pendingWrite = ref(null);
+  // Whether the run that failed last was a confirmed write: its retry asks again, as the server needs each write confirmed.
+  let failedRunWrote = false;
   const tableQueryStates = new Map();
 
   const selectedTable = computed(() => schema.value.tables.find((table) => table.qualifiedName === selectedTableName.value) || null);
@@ -291,6 +293,7 @@ function useDatabaseTableQueries({ activeView, cancelQuery, connection, reload, 
     const querySql = write ? write.sql : sqlText.value;
     activeQueryId.value = queryId;
     queryError.value = "";
+    failedRunWrote = false;
     try {
       const result = await runQuery(write ? {
         automatic: false,
@@ -304,6 +307,7 @@ function useDatabaseTableQueries({ activeView, cancelQuery, connection, reload, 
       if (result) {
         queryResult.value = result;
       } else {
+        failedRunWrote = Boolean(write);
         queryError.value = selectedTable.value && sqlText.value.trim() === defaultTableSql(selectedTable.value)
           ? `The rows of ${selectedTable.value.name} could not be loaded.`
           : "The SQL statement could not be run.";
@@ -316,11 +320,12 @@ function useDatabaseTableQueries({ activeView, cancelQuery, connection, reload, 
   }
 
   /**
-   * Runs the editor's SQL again after a failed run, as that run did.
+   * Runs the editor's SQL again after a failed run, as Run does: a write, or a run that failed as a write, is asked for
+   * again before it is sent.
    */
   async function retryQuery() {
-    if (!sqlText.value.trim() || running.value) return;
-    await executeQuery();
+    if (failedRunWrote) requestRunAsWrite();
+    else await requestRun();
   }
 
   async function cancelActiveQuery() {

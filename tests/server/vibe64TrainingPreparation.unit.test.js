@@ -629,3 +629,29 @@ test("a setup follow-up that stays busy waits between tries, logs, and leaves th
   assert.match(f.failure.message, /Press Resume to continue the same lesson\./u);
   assert.ok(warnings.length >= 1, "the final failure is logged");
 });
+
+test("a setup follow-up whose recheck is refused keeps that refusal's own words on the attempt", async t => {
+  const f = await fixture(t);
+  const finished = Promise.withResolvers();
+  f.owners.terminals.waitForWorkspaceSetup = () => finished.promise;
+  // The store keeps the recorded failure on the attempt's preparation, as the learner store does.
+  const record = f.owners.learners.recordPreparationFailure;
+  f.owners.learners.recordPreparationFailure = async input => {
+    f.attempt.preparation.failure = { stage: input.stage, code: input.code, message: input.message };
+    return record(input);
+  };
+  const warned = Promise.withResolvers();
+  const service = createTrainingService({ ...f.owners, logger: { warn: () => warned.resolve() } });
+  await service.startLesson({ actor, ...pin.course, lessonCode: pin.lesson.code, expectedRevision: 0, requestId: "start-refused" });
+  // Setup finished, but it no longer matches the session: the recheck refuses with its own recovery text.
+  f.setSession({ sessionId: `training-${attemptId}`, status: "open", workspaceSetup: { status: "succeeded" } });
+  f.owners.terminals.workspaceSetupIsPrepared = async () => false;
+  finished.resolve();
+  await warned.promise;
+  // What follows the log is promise turns only, which one turn of the event loop drains.
+  await new Promise(resolve => setImmediate(resolve));
+  const failures = f.calls.filter(([name]) => name === "failure");
+  assert.equal(failures.length, 1, "the recheck's own failure is the one saved");
+  assert.equal(f.failure.code, "VIBE64_TRAINING_SETUP_CHANGED");
+  assert.match(f.failure.message, /^Workspace setup no longer matches this exercise session\. Use its existing setup recovery/u);
+});

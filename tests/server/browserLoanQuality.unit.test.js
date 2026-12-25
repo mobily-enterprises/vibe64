@@ -41,7 +41,7 @@ test("a workspace that could not read the site lists says so in the popup, with 
   assert.deepEqual(await popupAfterClose(1006, ""), ["closed", "The workspace closed the connection."]);
 });
 
-test("an unreadable site lists file is refused in words, with the path and the parse error kept in details", async (t) => {
+test("an unreadable site lists file is refused in words, its path and parse error only in the cause, for the logs", async () => {
   const systemRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-site-lists-quality-"));
   roots.push(systemRoot);
   const siteLists = createBrowserSiteLists({ systemRoot, lenderPolicy: ownerLenderPolicy(), onChange() {} });
@@ -52,7 +52,9 @@ test("an unreadable site lists file is refused in words, with the path and the p
   assert.equal(error.status, 500);
   assert.equal(error.code, "vibe64_browser_site_lists_unreadable");
   assert.equal(error.message, "Your saved site lists can't be read. Start again with empty lists to replace them.");
-  assert.equal(error.details.file, file);
-  assert.match(error.details.reason, /JSON/u);
-  t.diagnostic("kept in details for the logs");
+  // JSKIT answers a request with an AppError's details and logs only its message and cause.
+  assert.equal(JSON.stringify(error.details ?? {}).includes(file), false);
+  assert.ok(error.cause instanceof Error);
+  assert.equal(error.cause.message.startsWith(`${file}: `), true);
+  assert.match(error.cause.message, /JSON/u);
 });

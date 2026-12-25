@@ -138,7 +138,8 @@ async function resolvedConflictTree(runCommand, context, {
 
 /**
  * A session saving to another branch than the project's: how many commits of the project's branch its HEAD lacks, which
- * bringing that branch in merges. Null for a session saving to the project's branch, or a project with no such branch.
+ * bringing that branch in merges. Null for a session saving to the project's branch, or a project whose branch Git
+ * cannot read (none such, or the repository out of reach).
  * @param {Function} runCommand
  * @param {object} context
  * @param {string} savedBranch the branch the session saves to
@@ -153,7 +154,8 @@ async function mainBranchBehind(runCommand, context, savedBranch, sessionHead, o
   try {
     mainCommit = await readBranchCommit(runCommand, context, main, operationId, options);
   } catch (error) {
-    if (error?.code === "vibe64_session_bring_in_branch_missing") return null;
+    // The count is extra to the update check: a branch Git cannot read, missing or unreachable, leaves it out.
+    if (["vibe64_session_bring_in_branch_missing", "vibe64_session_bring_in_branch_unreadable"].includes(error?.code)) return null;
     throw error;
   }
   const behind = Number(await gitOutput(runCommand, context, ["rev-list", "--count", `${sessionHead}..${mainCommit}`], options));

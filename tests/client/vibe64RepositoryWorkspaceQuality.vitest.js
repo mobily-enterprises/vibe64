@@ -1,6 +1,9 @@
 import path from "node:path";
 import * as Vue from "vue";
 import { describe, expect, it } from "vitest";
+import { validateSchemaPayload } from "@jskit-ai/kernel/shared/validators";
+import { sessionUpdateInputValidator } from "../../packages/vibe64-sessions/src/server/inputSchemas.js";
+import { historyReviewPaths } from "../../packages/vibe64-terminals/src/server/sessionWorkUpdate.js";
 import { allNodes, compiledUi, createTreeRenderer, textOf } from "./helpers/compiledComponent.js";
 
 // The repository workspace's states a person meets: why Review changes is blocked, what shows while the lists load,
@@ -184,6 +187,32 @@ describe("Repository workspace states", () => {
       review.props.onClick();
       await Vue.nextTick();
       expect(textOf(root)).toContain("And 150 more files");
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it("reconciles with a review the Update's input accepts, though the check also counted its files", async () => {
+    const applied = [];
+    const state = workspaceState({ applyUpdates: async (options) => { applied.push(options); } });
+    const identities = Object.fromEntries(["baseCommit", "canonicalCommit", "sessionHead", "worktreeTree"]
+      .map((key, index) => [key, String(index + 1).repeat(40)]));
+    state.updates.payload = {
+      canonicalCommit: identities.canonicalCommit,
+      historyReview: { ...identities, ...historyReviewPaths(Array.from({ length: 150 }, (_, index) => `file-${index}.txt`)) },
+      ok: true,
+      updateAvailable: true
+    };
+    const { app, root } = await mountWorkspace(state, "history");
+    try {
+      tagged(root, "v-btn").find((node) => textOf(node).includes("Review and reconcile session")).props.onClick();
+      await Vue.nextTick();
+      await tagged(root, "v-btn").find((node) => textOf(node).trim() === "Reconcile session").props.onClick();
+      expect(applied).toHaveLength(1);
+      expect(applied[0].historyReview).toMatchObject(identities);
+      expect(applied[0].historyReview.changedPaths).toHaveLength(100);
+      expect(() => validateSchemaPayload({ ...sessionUpdateInputValidator, mode: "create" },
+        { sessionId: "session-1", ...applied[0] }, { context: "updates.apply input" })).not.toThrow();
     } finally {
       app.unmount();
     }

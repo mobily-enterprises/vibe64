@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { vibe64ErrorResponse } from "../../packages/vibe64-core/src/server/serverResponses.js";
 import { runWhileGrowing } from "../../packages/vibe64-execution/src/server/archiveProgress.js";
 import { createVibe64ConversationExecution } from "../../packages/vibe64-execution/src/server/conversationExecution.js";
 import { closeTerminalSessionsForNamespace } from "../../packages/vibe64-execution/src/server/engines/terminalSessionClosing.js";
@@ -12,7 +13,7 @@ import { forgetTerminalSession, startedSessionsForNamespace } from "../../packag
 // What a person reads when the execution engine gives up: an archive that stopped growing, an assistant process that
 // never opened its stream, and terminals that would not close.
 
-test("an archive that stopped growing is refused in the person's words, with nothing removed and the path kept as detail", async (t) => {
+test("an archive that stopped growing is refused in the person's words, with nothing removed and the path only in the cause, for the logs", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-archive-stall-wording-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const watch = path.join(root, "out.tar.gz");
@@ -31,7 +32,11 @@ test("an archive that stopped growing is refused in the person's words, with not
     assert.equal(error.message, "Packing the archive stopped growing for 5 minutes, so it was cancelled and nothing was removed. "
       + "Try again, or ask the workspace owner to check the disk.");
     assert.ok(!error.message.includes(root), "no internal path in what a person reads");
-    assert.deepEqual(error.details, { path: watch });
+    // A response carries the details (vibe64ErrorResponse), so the path stays out of them; the logs keep the cause.
+    assert.equal(error.details, undefined);
+    assert.ok(!JSON.stringify(vibe64ErrorResponse(error)).includes(root), "no internal path in the response");
+    assert.ok(error.cause instanceof Error);
+    assert.ok(error.cause.message.startsWith(`${watch}: `), error.cause.message);
     return true;
   });
 });

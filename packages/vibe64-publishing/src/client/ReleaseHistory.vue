@@ -103,12 +103,13 @@ async function downloadApk(release, targetId) {
   apkErrors.value = { ...apkErrors.value, [key]: "" };
   try {
     const file = await getHttpWebClient().request(apkDownloadUrl(release.id, targetId), { response: "file", timeoutMs: APK_DOWNLOAD_MS });
-    const link = document.createElement("a");
+    // Saved as RecoveryKitDialog saves its kit: a link in the page, and its address kept until the download has begun.
     const url = URL.createObjectURL(file.blob);
-    link.href = url;
-    link.download = file.fileName || "app.apk";
+    const link = Object.assign(document.createElement("a"), { href: url, download: file.fileName || "app.apk" });
+    document.body.append(link);
     link.click();
-    URL.revokeObjectURL(url);
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (error) {
     apkErrors.value = { ...apkErrors.value, [key]: apkFailureText(error) };
   } finally {

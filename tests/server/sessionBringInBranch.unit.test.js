@@ -12,7 +12,7 @@ import { promisify } from "node:util";
 import test from "node:test";
 
 import { saveSessionWorkDirect } from "../../packages/vibe64-terminals/src/server/sessionWorkSave.js";
-import { checkSessionUpdates, updateSessionWork } from "../../packages/vibe64-terminals/src/server/sessionWorkUpdate.js";
+import { checkSessionUpdates, checkSessionUpdatesDirect, updateSessionWork } from "../../packages/vibe64-terminals/src/server/sessionWorkUpdate.js";
 import { normalizeRepositoryUpdateCheck } from "../../packages/vibe64-core/src/shared/repositoryUpdateStatus.js";
 import { endChildInput } from "./childInputTestHelpers.js";
 import { withSessionWorkOperationsInProcess } from "./sessionWorkOperationsInProcess.js";
@@ -234,4 +234,18 @@ test("the update check of a session on tony counts the commits of main it lacks,
   // A session saving to the project's own branch has no other to be behind.
   repo.project.repository.defaultBranch = "tony";
   assert.equal((await check()).mainBehind, undefined);
+});
+
+test("the update check still answers, without main's count, when main cannot be fetched for a reason other than a missing branch", async (t) => {
+  const repo = await divergedRepository(t);
+  // The fetch of main alone fails as an unreachable repository does; the session's own branch reads as usual.
+  const mainUnreachable = async (request = {}) => request.command === "git" && request.args?.[0] === "fetch" &&
+    request.args.some((arg) => String(arg).startsWith("+refs/heads/main:"))
+    ? { code: "git_failed", ok: false, output: "", stderr: "fatal: unable to access 'https://example.test/r.git/': Could not resolve host: example.test\n", stdout: "" }
+    : childCommandRunner(request);
+  const check = await checkSessionUpdatesDirect({ project: repo.project, runCommand: mainUnreachable, session: repo.session });
+  assert.equal(check.ok, true);
+  assert.equal(check.behind, 0);
+  assert.equal(check.updateAvailable, false);
+  assert.equal(check.mainBehind, undefined);
 });

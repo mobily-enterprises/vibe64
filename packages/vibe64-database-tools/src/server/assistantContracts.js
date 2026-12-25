@@ -9,6 +9,11 @@ const descriptions = {
   "query.cancel": "Request cancellation of one exact Database query in the exact project/session when the user asks to stop it. Use a current queryId from state.read or the user; do not guess, cancel all queries or substitute another request. Manual and database Copilot SQL share this existing cancellation owner. cancelled=true acknowledges the driver's cancellation request, not settled execution, rollback or undone changes. cancelled=false can mean acquisition is still pending or the query already finished; reread state instead of claiming it stopped. A failure leaves the existing query ownership intact. Do not blindly repeat cancellation after an uncertain result. This does not stop a coding agent or the database service."
 };
 
+/** Whether a failure's code is one Vibe64 words itself, not a driver's or the uncoded failure's fallback. */
+function vibe64Refusal(code) {
+  return /^vibe64_/iu.test(code) && code !== "vibe64_database_operation_failed";
+}
+
 export function databaseControlTool(operation) {
   return {
     description: descriptions[operation],
@@ -49,11 +54,13 @@ export function databaseControlTool(operation) {
     },
     transformResult(result) {
       if (result.ok !== true) {
+        const code = String(result.code || "");
         return {
           ok: false,
-          code: String(result.code || "").slice(0, 512),
-          // The server's own refusal says what happened and what to do; the generic sentence is only for no message.
-          error: String(result.error || "").slice(0, 512) ||
+          code: code.slice(0, 512),
+          // Vibe64's own refusal keeps its words; a driver's (its code, or the fallback code of an uncoded failure) can
+          // quote SQL, names or hosts, and stays in Database's own result.
+          error: (vibe64Refusal(code) && String(result.error || "").slice(0, 512)) ||
             "The database operation failed. Open Database for details, or ask a coding agent to investigate."
         };
       }

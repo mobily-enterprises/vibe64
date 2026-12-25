@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import process from "node:process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -412,6 +412,20 @@ test("an unreadable suggestions file does not stop the Passes list, and Later or
   assert.deepEqual(Object.keys(JSON.parse(await readFile(file, "utf8")).passes), [GENESIS_PASSES[0].id]);
   await writeFile(file, "{");
   await assert.rejects(readProjectPassRecords(f.stateRoot), /settings\/pass-suggestions\.json.*Remove that file/u);
+});
+
+test("Dismiss on a damaged suggestions file keeps its bytes beside it, timestamped, before writing the new record", async (t) => {
+  const f = await project(t, { lastRuns: Object.fromEntries(GENESIS_PASSES.map(({ id }) => [id, ago(1)])), files: () => 0, commits: () => 0, fullTestSuitePassedAt: ago(1) });
+  const settings = path.join(f.stateRoot, "settings");
+  const damaged = `{"passes": {"${GENESIS_PASSES[1].id}": {"dismissedAt": "${ago(3)}"}, `;
+  await mkdir(settings, { recursive: true });
+  await writeFile(path.join(settings, "pass-suggestions.json"), damaged);
+  const dismissed = await f.passes.changePassRecommendation("session-1", { passId: GENESIS_PASSES[0].id, action: "dismiss" });
+  assert.equal(dismissed.ok, true, JSON.stringify(dismissed));
+  const kept = (await readdir(settings)).filter((name) => name.startsWith("pass-suggestions.json.damaged-"));
+  assert.equal(kept.length, 1, `the damaged file is kept beside the new one: ${(await readdir(settings)).join(", ")}`);
+  assert.equal(await readFile(path.join(settings, kept[0]), "utf8"), damaged);
+  assert.deepEqual(Object.keys(JSON.parse(await readFile(path.join(settings, "pass-suggestions.json"), "utf8")).passes), [GENESIS_PASSES[0].id]);
 });
 
 test("files are counted in the session source: those changed since a commit, or every file in HEAD", async (t) => {

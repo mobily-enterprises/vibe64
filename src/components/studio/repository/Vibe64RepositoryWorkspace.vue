@@ -371,7 +371,8 @@ function applyUpdates() {
   return applyReviewedUpdates();
 }
 async function reconcileHistory() {
-  const review = historyReview.value;
+  // The check's file count is for the dialog alone: the Update takes the review's identities and listed files.
+  const { changedPathCount, ...review } = historyReview.value || {};
   historyReview.value = null;
   return applyReviewedUpdates({ historyReview: review });
 }

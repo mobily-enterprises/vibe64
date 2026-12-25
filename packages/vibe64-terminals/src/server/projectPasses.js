@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, rename } from "node:fs/promises";
 import path from "node:path";
 
 import { listGenesisPasses } from "@local/vibe64-genesis/server";
@@ -79,8 +79,8 @@ async function readProjectPassRecords(projectRuntimeRoot) {
 }
 
 /**
- * The pass records a screen or a change can work from: a settings file that cannot be read is no snooze or dismissal
- * at all, so the Passes list still opens and Later and Dismiss can write the file afresh.
+ * The pass records the Passes list works from: a settings file that cannot be read is no snooze or dismissal at all,
+ * so the list still opens (and Later or Dismiss keeps that file aside: readProjectPassRecordsForChange).
  * @param {string} projectRuntimeRoot
  * @returns {Promise<Record<string, ProjectPassRecord>>}
  */
@@ -94,15 +94,36 @@ async function readUsableProjectPassRecords(projectRuntimeRoot) {
 }
 
 /**
+ * The project's pass records for a change to them. A settings file that cannot be read is moved aside first, to a
+ * `.damaged-<time>` copy beside it, so the change writes a fresh file and never overwrites the records it held.
+ * @param {string} projectRuntimeRoot
+ * @param {{ warn: Function }} logger
+ * @returns {Promise<Record<string, ProjectPassRecord>>}
+ */
+async function readProjectPassRecordsForChange(projectRuntimeRoot, logger) {
+  try {
+    return await readProjectPassRecords(projectRuntimeRoot);
+  } catch (error) {
+    if (error?.code !== "vibe64_project_passes_invalid") throw error;
+    const filePath = projectPassesPath(projectRuntimeRoot);
+    const keptAt = `${filePath}.damaged-${new Date().toISOString().replace(/[:.]/gu, "-")}`;
+    await rename(filePath, keptAt);
+    logger.warn({ filePath, keptAt }, "The pass suggestion settings were not valid JSON: kept them aside and started a fresh file.");
+    return {};
+  }
+}
+
+/**
  * Replaces one pass's record with what change returns for it, one change per project at a time.
  * @param {string} projectRuntimeRoot
  * @param {string} passId
  * @param {(record: ProjectPassRecord) => ProjectPassRecord} change
+ * @param {{ warn: Function }} logger
  */
-async function updateProjectPassRecord(projectRuntimeRoot, passId, change) {
+async function updateProjectPassRecord(projectRuntimeRoot, passId, change, logger) {
   const filePath = projectPassesPath(projectRuntimeRoot);
   return serializeByKey(recordUpdates, filePath, async () => {
-    const passes = await readUsableProjectPassRecords(projectRuntimeRoot);
+    const passes = await readProjectPassRecordsForChange(projectRuntimeRoot, logger);
     passes[passId] = change(passes[passId] || {});
     await writeJsonFileAtomic(filePath, { passes }, { fileMode: vibe64SharedModes().file });
     return passes[passId];
@@ -189,6 +210,7 @@ function createProjectPasses({
   countFiles = countChangedFiles,
   listPasses = listGenesisPasses,
   ledgerChanged,
+  logger = console,
   now = Date.now
 }) {
   /** The session's plan context, where its passes' ledgers are. */
@@ -280,7 +302,7 @@ function createProjectPasses({
       ...(input.action === "snooze"
         ? { snoozedUntil: new Date(at + PASS_SNOOZE_DAYS * DAY_MS).toISOString() }
         : { dismissedAt: new Date(at).toISOString() })
-    }));
+    }), logger);
     return readPasses(sessionId);
   }
 

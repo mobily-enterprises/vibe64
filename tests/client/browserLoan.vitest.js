@@ -492,8 +492,9 @@ it("the banner announces only whether the extension is connected and when the lo
   expect(view.text(live()[0])).not.toMatch(/eval/u);
   member.status.value = { active: false };
   await Vue.nextTick();
-  const [ended] = view.all("v-alert");
-  expect(Object.hasOwn(ended.props, "data-vibe64-browser-ended"), "only the visible ended line is left of the banner").toBe(true);
+  const alerts = view.all("v-alert");
+  expect(alerts, "only the visible ended line is left of the banner").toHaveLength(1);
+  expect(Object.hasOwn(alerts[0].props, "data-vibe64-browser-ended"), "only the visible ended line is left of the banner").toBe(true);
   expect(live(), "the live region outlives the banner, to say it ended").toHaveLength(1);
   expect(view.text(live()[0])).toMatch(/ended/u);
 });

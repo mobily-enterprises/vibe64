@@ -53,7 +53,7 @@ function displayValue(value) {
   if (value === null) return "NULL";
   if (value === undefined) return "";
   if (value?.kind === "binary" && Number.isFinite(value.byteLength)) {
-    return `(binary, ${value.byteLength} ${value.byteLength === 1 ? "byte" : "bytes"})`;
+    return `(binary, ${countText(value.byteLength, "byte")})`;
   }
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
