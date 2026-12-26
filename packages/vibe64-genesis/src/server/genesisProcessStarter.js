@@ -22,6 +22,19 @@ import { refuseEditorGitRepositoryConfig } from "@local/vibe64-execution/server/
 const FORWARDED_EVENTS = Object.freeze(["stdout", "stderr", "error", "close"]);
 // The running Genesis operation's first refused git command, { refusal }.
 const operationRefusals = new AsyncLocalStorage();
+// The variables the running Genesis operation's git commands take over its own: the session's commit identity, for a
+// commit Genesis makes for the host (withGenesisGitEnv).
+const operationGitEnv = new AsyncLocalStorage();
+
+/**
+ * Runs `operation` with every git command Genesis starts in it given `env` too: a pass finish's record commit names
+ * the session's person (GIT_AUTHOR_* and GIT_COMMITTER_*, as the AI's own commits name them), whatever Git config the
+ * editor's account has, since Genesis hands its commit the editor's own environment.
+ * @template T @param {Record<string, string>} env @param {() => Promise<T>} operation @returns {Promise<T>}
+ */
+function withGenesisGitEnv(env, operation) {
+  return operationGitEnv.run({ ...env }, operation);
+}
 
 /**
  * Runs one Genesis operation, refused with the refusal of the first git command of it the repository's config or layout
@@ -46,7 +59,7 @@ async function withGenesisGitRefusals(operation) {
  * @param {string} command @param {string[]} args @param {{ cwd: string, env: object, stdio: string[], input?: unknown }} options
  */
 function startEditorGit(command, args, options) {
-  const env = editorGitProgramsOffEnv(options.env);
+  const env = editorGitProgramsOffEnv({ ...options.env, ...operationGitEnv.getStore() });
   const handle = new EventEmitter();
   let child = null;
   let ended = false;
@@ -93,4 +106,4 @@ function genesisProcessStarter(command, args, options) {
   return spawnCommand(command, args, options);
 }
 
-export { genesisProcessStarter, withGenesisGitRefusals };
+export { genesisProcessStarter, withGenesisGitEnv, withGenesisGitRefusals };

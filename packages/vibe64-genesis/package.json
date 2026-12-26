@@ -9,6 +9,7 @@
     "./server/agentSpecs": "./src/server/agentSpecs.js",
     "./server/packaging": "./src/server/packaging.js",
     "./server/passCatalog": "./src/server/passCatalog.js",
+    "./server/passFinish": "./src/server/genesisPassFinish.js",
     "./server/passHost": "./src/server/passLedgerGuidance.js",
     "./server/promptContext": "./src/server/promptContext.js",
     "./shared/connectedPackageTypes": "./src/shared/connectedPackageTypes.js",

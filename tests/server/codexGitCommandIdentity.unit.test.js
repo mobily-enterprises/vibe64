@@ -227,6 +227,38 @@ test("the AI's commit through the wrapper names the person who last spoke, whate
   });
 });
 
+// A commit the editor makes for the session (Genesis's pass record at a pass's finish, genesisPassRun.js) names whom
+// the AI's own commits name, recorded for the push check as theirs are: on 26 Dec 2026 it took the editor's account's
+// Git config, which had no email, and Git refused it with exit 128.
+test("the editor's own commit for the session names the person who last spoke, as the AI's commits do", async () => {
+  await withTemporaryRoot(async (root) => {
+    const session = githubSession(root, "editor-commit");
+    const sourceRoot = session.metadata.source_path;
+    await mkdir(sourceRoot, { recursive: true });
+    const service = serviceForSession(session, {
+      runGatewayCommand: (request) => request.actor === "owner-user"
+        ? { exitCode: 0, ok: true, stdout: "user.name Ana Diaz\nuser.email ana@example.test\n" }
+        : runVibe64Command(request)
+    });
+    assert.deepEqual(await service.sessionCommitIdentityEnv({ session: { sessionId: session.sessionId }, sourceRoot }), {
+      GIT_AUTHOR_EMAIL: "ana@example.test",
+      GIT_AUTHOR_NAME: "Ana Diaz",
+      GIT_COMMITTER_EMAIL: "ana@example.test",
+      GIT_COMMITTER_NAME: "Ana Diaz"
+    });
+    assert.deepEqual(JSON.parse(session.metadata.session_git_identities), [{ email: "ana@example.test", name: "Ana Diaz" }]);
+
+    // A read of the person's identity that fails refuses the commit with why, as it refuses the AI's.
+    const failing = serviceForSession(githubSession(root, "editor-commit-unread"), {
+      runGatewayCommand: (request) => request.actor === "owner-user"
+        ? { exitCode: 1, ok: false, code: "vibe64_helper_unavailable", stdout: "" }
+        : runVibe64Command(request)
+    });
+    await assert.rejects(failing.sessionCommitIdentityEnv({ session: { sessionId: "editor-commit-unread" }, sourceRoot }),
+      { code: "vibe64_session_git_author_unavailable", message: /could not read your Git name and email/u });
+  });
+});
+
 // The exit check as Git runs it, its pre-push hook: commits the remote has not got whose author or committer is not
 // someone the session's commits named.
 test("the push check refuses commits naming someone who never spoke, and nothing the remote has or nobody sends", async () => {

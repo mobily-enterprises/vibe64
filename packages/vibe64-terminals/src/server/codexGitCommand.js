@@ -215,6 +215,32 @@ function locationCheckTimedOut() {
   ), { code: "vibe64_codex_git_command_place_timed_out" });
 }
 
+/**
+ * The GIT_AUTHOR_* and GIT_COMMITTER_* of a commit the editor makes in the session's source on the session's behalf
+ * (Genesis's pass record, at a pass's finish): the person who last spoke, as the AI's own commits name them
+ * (identities.current), recorded for the push check as theirs are. The reader rejects with why when it can't be read,
+ * as the AI's commit would be refused.
+ * @param {{ identities: ReturnType<typeof createSessionGitIdentities>, project: ProjectService, runCommand: Function }} dependencies
+ * @returns {(context: { session: { sessionId: string }, sourceRoot: string }) => Promise<Record<string, string>>}
+ */
+function sessionCommitIdentityReader({ identities, project, runCommand }) {
+  return async function sessionCommitIdentityEnv({ session: { sessionId }, sourceRoot }) {
+    const session = await readGitCommandSession(project, normalizeText(sessionId));
+    const actor = gitCommandActorFromSession(session, { command: "git" });
+    const speaker = actor.ok === false ? actor : await identities.current({ actor, cwd: sourceRoot, runCommand, session });
+    if (speaker.ok === false) {
+      throw Object.assign(new Error(normalizeText(speaker.error || speaker.message) ||
+        "Vibe64 could not read who this session's commits name."), { code: normalizeText(speaker.code) || undefined });
+    }
+    return {
+      GIT_AUTHOR_EMAIL: speaker.author.email,
+      GIT_AUTHOR_NAME: speaker.author.name,
+      GIT_COMMITTER_EMAIL: speaker.committer.email,
+      GIT_COMMITTER_NAME: speaker.committer.name
+    };
+  };
+}
+
 function normalizeHostCwd(cwd = "", actor = {}) {
   const normalizedCwd = normalizeText(cwd);
   if (!normalizedCwd) {
@@ -849,9 +875,12 @@ function createCodexGitCommandService({
     }
   }
 
+  const sessionCommitIdentityEnv = sessionCommitIdentityReader({ identities, project, runCommand: gatewayCommandRunner });
+
   return Object.freeze({
     logger,
     run,
+    sessionCommitIdentityEnv,
     sessionWorkSaveContext
   });
 }

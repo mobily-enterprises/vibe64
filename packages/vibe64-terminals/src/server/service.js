@@ -256,12 +256,14 @@ function agentAttachmentSurface(agentConversations) {
 
 /**
  * What the routing's pass requests run on (passes out of plans, 26 Dec 2026): Genesis's pass runs, through its own CLI
- * (genesisPassRun.js), and the session's pass-run pages, which follow each step of a pass run Vibe64 writes. The
+ * (genesisPassRun.js), and the session's pass-run pages, which follow each step of a pass run Vibe64 writes. A pass's
+ * finish commits its record naming whom the AI's own commits name (Managed Git's sessionCommitIdentityEnv). The
  * command services are made before the routing.
- * @param {{ passRunPages: { passPlanChanged: Function } }} commands
+ * @param {{ passRunPages: { passPlanChanged: Function }, codexGitCommand: { sessionCommitIdentityEnv: Function } }} commands
  */
 function passRunning(commands) {
-  return { passRun: createGenesisPassRun(), passRunChanged: (change) => commands.passRunPages.passPlanChanged(change) };
+  const passRun = createGenesisPassRun({ commitIdentityEnv: (context) => commands.codexGitCommand.sessionCommitIdentityEnv(context) });
+  return { passRun, passRunChanged: (change) => commands.passRunPages.passPlanChanged(change) };
 }
 
 /**

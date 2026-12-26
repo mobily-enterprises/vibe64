@@ -11,6 +11,7 @@
 import path from "node:path";
 import { AppError } from "@jskit-ai/kernel/server/runtime/errors";
 import { GENESIS_PASS_HOST_ENV, runGenesisPass } from "@local/vibe64-genesis/server";
+import { runGenesisPassFinish } from "@local/vibe64-genesis/server/passFinish";
 import { passLedgerDirectory } from "./assistantWorkPlan.js";
 
 // The words Genesis's pass commands start with: `genesis pass` today, which may later move under `genesis passes`.
@@ -34,11 +35,15 @@ function inputError(message) {
 
 /**
  * The refusal Genesis answered with exit 2: its `code` and `message`, a 409, and its whole answer as `details`, such as
- * `missing` of PASS_STEPS_MISSING.
- * @param {{ code?: string, message?: string }} answer
+ * `missing` of PASS_STEPS_MISSING. A refusal that carries what a command Genesis ran said (its `stderr`, as a record
+ * commit's PASS_RECORD_COMMIT_FAILED does) says it too, so the person reads Git's own words, never only its exit status.
+ * @param {{ code?: string, message?: string, command?: string, stderr?: string }} answer
  */
 function genesisPassRefusal(answer) {
-  return new AppError(409, String(answer.message || "Genesis refused the pass command."), { code: String(answer.code), details: answer });
+  const message = String(answer.message || "Genesis refused the pass command.");
+  const said = typeof answer.stderr === "string" ? answer.stderr.trim() : "";
+  const shown = said ? `${message} ${answer.command ? `${answer.command} said` : "It said"}: ${said}` : message;
+  return new AppError(409, shown, { code: String(answer.code), details: answer });
 }
 
 /** A pass command that failed rather than refused: how it ended, and what Genesis said on stderr. */
@@ -119,33 +124,46 @@ function stepFlags({ step, through, head, tree, exit, ref, checkpoint }) {
  * Runs a pass command line in the editor's own process through Genesis's library (vibe64-genesis runGenesisPass), so it
  * reaches the session's editor-private pass state, which only the editor's account can open: on a managed host the
  * `genesis` command run through the execution helper, as the daemon, was refused there with EACCES (26 Dec 2026).
- * Genesis's Git commands still go through the command spawner, as every Genesis operation's do.
- * @param {{ sourceRoot: string, args: string[] }} run
+ * Genesis's Git commands still go through the command spawner, as every Genesis operation's do. A finish (`gitEnv`
+ * given) commits the pass's record with the session's commit identity and leaves the record as it found it when it
+ * fails (vibe64-genesis runGenesisPassFinish).
+ * @param {{ sourceRoot: string, args: string[], gitEnv?: Record<string, string> }} run
  * @returns {Promise<{ exitCode: number, stdout: string, stderr: string }>}
  */
-function runGenesisInEditor({ sourceRoot, args }) {
+function runGenesisInEditor({ sourceRoot, args, gitEnv }) {
+  if (gitEnv) return runGenesisPassFinish({ projectRoot: sourceRoot, args, gitEnv });
   return runGenesisPass({ projectRoot: sourceRoot, args });
+}
+
+/** Without the session's commit identity, a finish's record commit takes what Git finds. */
+async function noCommitIdentity() {
+  return {};
 }
 
 /**
  * The session's pass state through Genesis's pass commands. Each method takes the session's plan context with its
  * source (`{ runtime: { store }, session: { sessionId }, sourceRoot }`) and resolves to Genesis's JSON answer, or
  * rejects with a refusal (genesisPassRefusal) or a failure.
- * @param {{ runGenesis?: (run: { sourceRoot: string, args: string[], env: Record<string, string>, stateDir: string }) =>
- *   Promise<{ exitCode: number, stdout: string, stderr: string }> }} [dependencies] runGenesis: how Genesis runs
- *   (its own CLI unless a test stands in for it)
+ * @param {{ runGenesis?: (run: { sourceRoot: string, args: string[], env: Record<string, string>, stateDir: string,
+ *   gitEnv?: Record<string, string> }) => Promise<{ exitCode: number, stdout: string, stderr: string }>,
+ *   commitIdentityEnv?: (context: object) => Promise<Record<string, string>> }} [dependencies] runGenesis: how Genesis
+ *   runs (its library in the editor's process unless a test stands in for it); commitIdentityEnv: the GIT_AUTHOR_* and
+ *   GIT_COMMITTER_* a finish's record commit takes, the session's commit identity, the one the AI's own commits name
+ *   (Managed Git's sessionCommitIdentityEnv); a finish is the one pass command that commits (its record, and a Master
+ *   pass's at a queue's end)
  */
-function createGenesisPassRun({ runGenesis = runGenesisInEditor } = {}) {
+function createGenesisPassRun({ runGenesis = runGenesisInEditor, commitIdentityEnv = noCommitIdentity } = {}) {
   /** The session's editor-private pass state folder, never in its source. @param {object} context */
   const stateDir = (context) => path.join(passLedgerDirectory(context), PASS_STATE_FOLDER);
 
   // Files (or a finding's summary) go last, after `--`, so a path that starts with a dash is never read as an option.
-  async function run(context, words, files = []) {
+  async function run(context, words, files = [], { commits = false } = {}) {
     const sourceRoot = String(context?.sourceRoot || "");
     if (!path.isAbsolute(sourceRoot)) throw inputError("A pass command runs in the session's source, an absolute path.");
     const dir = stateDir(context);
     const args = [...GENESIS_PASS_WORDS, ...words, "--state-dir", dir, "--json", ...(files.length ? ["--", ...files] : [])];
-    const result = await runGenesis({ sourceRoot, args, env: { ...GENESIS_PASS_HOST_ENV }, stateDir: dir });
+    const identity = commits ? { gitEnv: { ...await commitIdentityEnv(context) } } : {};
+    const result = await runGenesis({ sourceRoot, args, env: { ...GENESIS_PASS_HOST_ENV }, stateDir: dir, ...identity });
     const answer = parsedObject(result?.stdout);
     const shown = [...GENESIS_PASS_WORDS, ...words.slice(0, words[0] === "fix" || words[0] === "queue" ? 2 : 1)];
     if (result?.exitCode === REFUSED_EXIT && answer?.code) throw genesisPassRefusal(answer);
@@ -173,7 +191,7 @@ function createGenesisPassRun({ runGenesis = runGenesisInEditor } = {}) {
     ]),
     fixDismiss: (context, { n, reason } = {}) => run(context, ["fix", "dismiss", findingOf(n), textOption("reason", reason)]),
     step: (context, input = {}) => run(context, ["step", ...stepFlags(input)]),
-    finish: (context, { next = true } = {}) => run(context, ["finish", ...(next ? [] : ["--no-next"])]),
+    finish: (context, { next = true } = {}) => run(context, ["finish", ...(next ? [] : ["--no-next"])], [], { commits: true }),
     abandon: (context, { pass, reason } = {}) => run(context, ["abandon", passOf(pass), textOption("reason", reason)]),
     queueAdd: (context, { passes, scope, verify = "each", request } = {}) => {
       if (!QUEUE_SCOPES.includes(scope)) throw inputError("A queue runs its passes over the whole source or since-last.");
