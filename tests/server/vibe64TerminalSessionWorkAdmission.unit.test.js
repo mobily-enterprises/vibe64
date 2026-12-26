@@ -872,6 +872,48 @@ for (const practice of [true, false]) test(`${practice ? "practice" : "ordinary"
   }
 });
 
+// F17: a refresh left Genesis's newer content in tracked files uncommitted, which every pass's start and finish and
+// every clean-tree check then refused, though the AI never touched them.
+test("a guidance refresh commits only the tracked files it changed and leaves the person's own changes as they were", async (t) => {
+  const lock = agentWriteLockHarness();
+  const { service, session, project } = await terminalServiceFixture(t, lock, {
+    opencodeTerminalController: { createServerProcess() { throw new Error("The test does not start an AI provider."); } }
+  });
+  project.runProjectSourceExclusive = async (operation) => operation();
+  const projectRoot = session.metadata.source_path;
+  const git = async (...args) => (await execFileAsync("git", args, { cwd: projectRoot })).stdout;
+  await git("init", "--quiet");
+  await initializeGenesisProject({ projectRoot });
+  const claudePath = path.join(projectRoot, ".claude/settings.json");
+  const expectedClaude = await readFile(claudePath, "utf8");
+  // An older Genesis's settings, committed as the project has them.
+  await writeFile(claudePath, "{}\n");
+  await writeFile(path.join(projectRoot, "staged.txt"), "committed\n");
+  await writeFile(path.join(projectRoot, "unstaged.txt"), "committed\n");
+  await git("add", "--all");
+  await git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--quiet", "-m", "Project");
+  const base = (await git("rev-parse", "HEAD")).trim();
+  await writeFile(path.join(projectRoot, "staged.txt"), "the person's staged change\n");
+  await git("add", "staged.txt");
+  await writeFile(path.join(projectRoot, "unstaged.txt"), "the person's unstaged change\n");
+  const person = async () => ({
+    status: await git("status", "--porcelain", "--untracked-files=no"),
+    staged: await git("diff", "--cached"),
+    unstaged: await git("diff")
+  });
+  const before = await person();
+  assert.equal(before.status, "M  staged.txt\n M unstaged.txt\n");
+
+  await service.sendAgentMessage(session.sessionId, { message: "Continue." }, { engineId: "opencode" }).catch(() => null);
+
+  assert.equal(await readFile(claudePath, "utf8"), expectedClaude);
+  assert.deepEqual(await person(), before);
+  assert.equal((await git("rev-parse", "HEAD^")).trim(), base);
+  assert.equal((await git("log", "-1", "--format=%s")).trim(), "Refresh Genesis agent integrations and skills");
+  assert.deepEqual((await git("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")).trim().split("\n"), [".claude/settings.json"]);
+  assert.equal(await git("show", "HEAD:.claude/settings.json"), expectedClaude);
+});
+
 test("a Stack skill missing from the project's installed packages leaves chat delivery and preparation recovery available", async (t) => {
   const lock = agentWriteLockHarness();
   const warnings = [];

@@ -103,18 +103,30 @@ const STDIO = new Set(["ignore", "pipe"]);
 const ANSWERS = new Set(["spawn", "spawn-refused", "kill"]);
 const REPORTS = new Set([...ANSWERS, "error", "stdout", "stderr", "input-error", "exit", "close"]);
 
-// Where this process's commands start: its spawner once startCommandSpawner() has run, else the executor in itself.
-let usesSpawner = false;
-// When this process's spawners count as stuck; only tests set another.
-let stuckAfterMs = STUCK_AFTER_MS;
+// The mode, the spawner and the running commands are the process's, not this module copy's. A release bundles this
+// module into more than one file that the editor loads (its server bundle, and Genesis's server, a runtime entry of its
+// own: runtime-package.mjs), each with its own copy; every copy keeps them in this one record, so a command any copy
+// starts goes to the spawner the editor started at boot, and the editor's stop ends it. 26 Dec 2026 (F19): the copy in
+// Genesis's bundle, which Genesis's process starter (genesisProcessStarter.js) uses, kept its own, had never started a
+// spawner, and forked every Git command of every Genesis operation from the editor's main thread (14.2% of a live
+// editor's profile, spawn alone, 9 passes at once; tests/server/genesisRuntimeBundleSpawner.unit.test.js).
+const PROCESS_STATE = Symbol.for("@local/vibe64-execution/commandSpawner");
 /**
- * Every command still running outside Windows, with when it was asked for: the server's stop ends them (endCommands).
- * @type {Set<{ child: CommandChild, ending: boolean, startedAt: number }>}
+ * usesSpawner: where this process's commands start, its spawner once startCommandSpawner() has run, else the executor
+ * in itself. stuckAfterMs: when its spawners count as stuck; only tests set another. liveCommands: every command still
+ * running outside Windows, with when it was asked for, which the server's stop ends (endCommands). current: the spawner
+ * or in-process executor commands go to now.
+ * @type {{ usesSpawner: boolean, stuckAfterMs: number,
+ *   liveCommands: Set<{ child: CommandChild, ending: boolean, startedAt: number }>,
+ *   current: ReturnType<typeof startSpawner> | ReturnType<typeof startInProcess> | null }}
  */
-// readable-check: allow no-process-state - per-process: this process's own running commands, which its stop ends
-const liveCommands = new Set();
-/** @type {ReturnType<typeof startSpawner> | ReturnType<typeof startInProcess> | null} */
-let current = null;
+// readable-check: allow no-process-state - per-process: this process's one spawner and its running commands, which its stop ends, shared by every bundled copy of this module
+const processState = globalThis[PROCESS_STATE] ??= {
+  usesSpawner: false,
+  stuckAfterMs: STUCK_AFTER_MS,
+  liveCommands: new Set(),
+  current: null
+};
 
 /**
  * One finite command. Its events are a ChildProcess's: "spawn", "error" (only while one is listened to), "exit" and
@@ -370,7 +382,7 @@ function startSpawner() {
     send(message, handle);
     if (unanswered === 0) progressAt = performance.now();
     unanswered += 1;
-    watchdog ??= setTimeout(checkStuck, stuckAfterMs).unref();
+    watchdog ??= setTimeout(checkStuck, processState.stuckAfterMs).unref();
   };
   const table = commandTable({ send, request, onBusy: () => hold(true), onIdle: () => hold(false) });
 
@@ -381,17 +393,17 @@ function startSpawner() {
     setImmediate(() => {
       if (unanswered === 0 || failed || stopReason) return;
       const waited = performance.now() - progressAt;
-      if (waited < stuckAfterMs) {
-        watchdog = setTimeout(checkStuck, stuckAfterMs - waited).unref();
+      if (waited < processState.stuckAfterMs) {
+        watchdog = setTimeout(checkStuck, processState.stuckAfterMs - waited).unref();
         return;
       }
-      stop(`did not answer for ${stuckAfterMs} ms and was stopped`);
+      stop(`did not answer for ${processState.stuckAfterMs} ms and was stopped`);
     });
   }
 
   // No command goes to it any more; the next one starts a new spawner.
   function retire() {
-    if (current === table) current = null;
+    if (processState.current === table) processState.current = null;
   }
 
   function stop(reason) {
@@ -471,11 +483,11 @@ function startCommandSpawner({ stuckAfterMs: stuckAfter } = {}) {
     if (!Number.isSafeInteger(stuckAfter) || stuckAfter <= 0) {
       throw invalidCall("ERR_INVALID_ARG_VALUE", "A spawner's stuck delay is a positive whole number of ms.");
     }
-    stuckAfterMs = stuckAfter;
+    processState.stuckAfterMs = stuckAfter;
   }
-  if (usesSpawner && current) return;
-  usesSpawner = true;
-  current = startSpawner();
+  if (processState.usesSpawner && processState.current) return;
+  processState.usesSpawner = true;
+  processState.current = startSpawner();
 }
 
 /**
@@ -527,15 +539,15 @@ function spawnCommand(command, args, options) {
     env: environmentText(env),
     stdio: socket ? ["handle", ...stdio.slice(1)] : [...stdio]
   };
-  if (usesSpawner) startCommandSpawner();
-  else current ??= startInProcess();
+  if (processState.usesSpawner) startCommandSpawner();
+  else processState.current ??= startInProcess();
   const startedAt = Date.now();
   // A connected socket's own handle is what a command's stdin shares, and what the spawner's channel carries.
-  const child = current.start(command, [...args], commandOptions, input, socket?._handle);
+  const child = processState.current.start(command, [...args], commandOptions, input, socket?._handle);
   if (commandOptions.detached) {
     const live = { child, ending: false, startedAt };
-    liveCommands.add(live);
-    child.once("close", () => liveCommands.delete(live));
+    processState.liveCommands.add(live);
+    child.once("close", () => processState.liveCommands.delete(live));
   }
   return child;
 }
@@ -549,7 +561,7 @@ function spawnCommand(command, args, options) {
  * @returns {Promise<{ ended: number, scopeEmpty: boolean }>} `ended` counts the commands no earlier call was ending
  */
 async function endCommands({ startedBefore = Infinity, termTimeoutMs = 100, killTimeoutMs = 100 } = {}) {
-  const ending = [...liveCommands].filter((live) => live.startedAt < startedBefore);
+  const ending = [...processState.liveCommands].filter((live) => live.startedAt < startedBefore);
   const ended = ending.filter((live) => !live.ending).length;
   const drained = await Promise.all(ending.map(async (live) => {
     live.ending = true;

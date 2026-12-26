@@ -4,6 +4,7 @@ import {
   rememberAssistantBeforeChangeover,
   requireCompletedConversationRewind
 } from "./assistantChangeover.js";
+import { commitAgentGuidanceRefresh } from "./agentGuidanceCommit.js";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -92,8 +93,43 @@ function createServiceAssistantPreparation({
   }
 
   /**
+   * Commits what the refresh changed in files Git tracks (commitAgentGuidanceRefresh): Vibe64 decided to write them,
+   * so no uncommitted change is left for the person's passes and checks to refuse. One that cannot be committed stays
+   * as the refresh left it, and the message still goes.
+   */
+  async function commitRefresh(sessionId, projectRoot, changedFiles) {
+    try {
+      const { committed, skipped } = await commitAgentGuidanceRefresh(projectRoot, changedFiles);
+      if (skipped) {
+        logOperationalEvent(logger, "info", {
+          component: "vibe64.agent_skills",
+          event: "vibe64.agent_skills.refresh_commit_skipped",
+          reason: skipped,
+          sessionId
+        }, "The refreshed agent guidance stays uncommitted: the session source cannot take a commit now.");
+      } else if (committed.length) {
+        logOperationalEvent(logger, "info", {
+          component: "vibe64.agent_skills",
+          event: "vibe64.agent_skills.refresh_committed",
+          files: committed.length,
+          sessionId
+        }, "The refreshed agent guidance was committed.");
+      }
+    } catch (error) {
+      logOperationalEvent(logger, "warn", {
+        code: error?.code || error?.name,
+        component: "vibe64.agent_skills",
+        error: String(error?.message || error),
+        event: "vibe64.agent_skills.refresh_commit_failed",
+        sessionId
+      }, "The refreshed agent guidance could not be committed; it stays uncommitted.");
+    }
+  }
+
+  /**
    * Refreshes the project's agent skills and integrations when Genesis reports them missing or outdated. Genesis
    * reports the copies Git ignores (its own, a local cache) apart, as `ignored`, so stale ones are refreshed too.
+   * What it changes in tracked files is committed at once, inside the same project source lock.
    */
   async function refreshAgentGuidance(sessionId, projectRoot) {
     const inspection = await inspectAgentSkills({ projectRoot });
@@ -104,7 +140,9 @@ function createServiceAssistantPreparation({
       async () => {
         const skills = refreshSkills ? await syncGenesisSkills({ projectRoot }) : { changedFiles: [] };
         const integrations = await syncGenesisAgentIntegrations({ projectRoot });
-        return { changedFiles: [...integrations.changedFiles, ...skills.changedFiles] };
+        const changedFiles = [...integrations.changedFiles, ...skills.changedFiles];
+        await commitRefresh(sessionId, projectRoot, changedFiles);
+        return { changedFiles };
       },
       { operation: "sync-agent-skills" }
     );
