@@ -11,6 +11,7 @@ import { createAssistantRoutingPlanFinish } from "./assistantRoutingPlanFinish.j
 import { createAssistantRoutingOutcomes } from "./assistantRoutingOutcomes.js";
 import { createAssistantRoutingPlanQueue, pauseQueueForPlan } from "./assistantRoutingPlanQueue.js";
 import { createMasterPassNextPass } from "./masterPassNextPass.js";
+import { createPassCheckWake } from "./passCheckWake.js";
 import { NO_TURN_SHELL_RUNS } from "./wholeSuiteRuns.js";
 import { NO_CHECK_RUNNER } from "./planItemChecks.js";
 import { createAssistantRoutingGoals } from "./assistantRoutingGoals.js";
@@ -309,6 +310,11 @@ function createAssistantRouting({
     checkRunner,
     continueQueuedStart: (...args) => planQueue.continueQueuedStart(...args),
     masterPassOwedAtTurnEnd: (context) => masterPassNext.owedAtTurnEnd(context),
+    passCheckWake: {
+      waitAtTurnEnd: (context, state) => passCheckWake.waitAtTurnEnd(context, state),
+      owedAtTurnEnd: (context) => passCheckWake.owedAtTurnEnd(context),
+      waiting: (store, sessionId) => passCheckWake.waiting(store, sessionId)
+    },
     passRun: passRuns
   });
   // The session's plan queue at work: the next queued plan starts by itself (assistantRoutingPlanQueue.js).
@@ -335,6 +341,20 @@ function createAssistantRouting({
     requestUnderWay: planQueue.requestUnderWay,
     ownRequest: planQueue.ownRequest,
     refusedStep: (...args) => outcomes.refusedStep(...args),
+    logger
+  });
+  // A pass whose turn waited for fix checks Vibe64 runs is carried on once they have all ended, as the person's message
+  // carries an open pass on (passCheckWake.js).
+  const passCheckWake = createPassCheckWake({
+    records,
+    delivery,
+    routingState,
+    passRun: passRuns,
+    exclusiveAtTurnEnd: outcomes.exclusiveAtTurnEnd,
+    requestUnderWay: planQueue.requestUnderWay,
+    ownRequest: planQueue.ownRequest,
+    refusedStep: (...args) => outcomes.refusedStep(...args),
+    serverRun,
     logger
   });
   const goals = createAssistantRoutingGoals({
@@ -375,6 +395,8 @@ function createAssistantRouting({
     queuePlan: planQueue.queuePlan,
     queueingTurn: planQueue.queueingTurn,
     queueFrom: planQueue.queueFrom,
+    passFixCheckStarted: passCheckWake.started,
+    passFixCheckEnded: passCheckWake.ended,
     close: admission.close
   });
 }

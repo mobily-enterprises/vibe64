@@ -240,7 +240,8 @@ async function startPassRun(passRun, context, start, name, { admitted = null, pr
 }
 
 // What the person's message that carries an open pass on tells its turn first (carriedPassRun), their Resume, and
-// their request for the same pass again while its run is open (startPassRun's `carried`).
+// their request for the same pass again while its run is open (startPassRun's `carried`); Vibe64's own carry-on after
+// the fix checks a turn waited for is checksEndedPassInput's.
 const PERSONS_MESSAGE_FIRST_IN_PASS = "The person's message comes first: answer it or do what it asks, then carry on with the pass.";
 const PERSON_RESUMED_PASS = "The person chose Resume: carry on with the pass.";
 const askedAgain = (title) => `The person asked for ${title} again while its run is open: carry that run on, never start another.`;
@@ -364,4 +365,16 @@ function carriedPassInput({ run, status }, input) {
   return { message: `[Vibe64: ${note}]\n\n${input.message}`, displayMessage: display };
 }
 
-export { carriedPassInput, carriedPassRun, requestedPasses, resumesPassRun, startPassRequest, strayPassRun };
+/**
+ * What Vibe64's own carry-on sends once the fix checks a pass's turn waited for have ended (passCheckWake.js): each
+ * finding's result first, then where the pass got, as the person's Resume says it; the chat shows that it is Vibe64's.
+ * @param {{ run: object, status: object }} carried the pass it carries on (carriedPassRun)
+ * @param {string[]} results one line per check it waited for
+ */
+function checksEndedPassInput({ run, status }, results) {
+  const note = `The fix checks your last turn waited for have finished, so Vibe64 carries the pass on. ${results.join(" ")} ` +
+    passContinueLine(status, run);
+  return { message: `[Vibe64: ${note}]`, displayMessage: `Carry on: the fix checks ${run.title || run.pass} waited for have finished.` };
+}
+
+export { carriedPassInput, carriedPassRun, checksEndedPassInput, requestedPasses, resumesPassRun, startPassRequest, strayPassRun };

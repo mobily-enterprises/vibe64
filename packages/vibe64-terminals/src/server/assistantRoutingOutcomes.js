@@ -52,6 +52,8 @@ const CHECK_INTERRUPTED = "Vibe64 stopped during the final check";
 const LOST_TURN_END = "it runs no turn now, and this turn's end never reached Vibe64";
 // A turn's end waits this long between tries for a lock another operation holds, so the tries never spin.
 const TURN_END_RETRY_MS = 250;
+// A routing that runs no pass's fix checks (a test's own outcomes) records no wait and carries nothing on.
+const NO_PASS_CHECK_WAKE = Object.freeze({ waitAtTurnEnd: async () => {}, owedAtTurnEnd: async () => {}, waiting: async () => false });
 // How long the page's reconcile (`skipWhenBusy`) waits for the session's lock before it leaves the settling to a later
 // reconcile: past a brief holder, never behind a Save, a history retirement or a conversation replacement.
 const SKIPPING_LOCK_WAIT_MS = 500;
@@ -500,6 +502,23 @@ async function settleUnlessIdle({ routingState, records, serverRun, open, exclus
 }
 
 /**
+ * A pass that waited for fix checks, whose request has ended (so reconcile settles nothing of it), is carried on once
+ * they have ended, a check an editor no longer running left behind ending as interrupted (passCheckWake.js): after a
+ * restart, its recovery reconciles the chat for it. Under the chat's lock, given up like reconcile's own when busy.
+ */
+async function wakeWaitingPass({ routingState, admission, open, exclusive, passCheckWake }, sessionId, options) {
+  if (!routingState.allowAuto || admission.isClosing()) return;
+  const unlocked = await open(sessionId, options);
+  if (!await passCheckWake.waiting(unlocked.runtime.store, sessionId)) return;
+  const lockOptions = options.skipWhenBusy === true ? { ...options, lockWaitMs: SKIPPING_LOCK_WAIT_MS } : options;
+  try {
+    await exclusive(sessionId, lockOptions, (context) => passCheckWake.owedAtTurnEnd(context));
+  } catch (error) {
+    if (error?.code !== "vibe64_agent_write_mode_busy") throw error;
+  }
+}
+
+/**
  * What follows a workflow turn: the outcome its agent reports, the next automatic step, and the
  * reconciliation of a request that a restart interrupted.
  * @param {object} dependencies
@@ -527,6 +546,8 @@ async function settleUnlessIdle({ routingState, records, serverRun, open, exclus
  *   a queued plan's first turn once the turn that queued it ends (assistantRoutingPlanQueue.js)
  * @param {(context: object) => Promise<void>} dependencies.masterPassOwedAtTurnEnd the start of a Master pass's next
  *   pass that a request under way owed to its end (masterPassNextPass.js's owedAtTurnEnd)
+ * @param {{ waitAtTurnEnd: Function, owedAtTurnEnd: Function, waiting: Function }} [dependencies.passCheckWake] a pass's wait for the fix
+ *   checks Vibe64 runs, recorded as its turn ends with wait and carried on once they have ended (passCheckWake.js)
  * @param {object} dependencies.passRun Genesis's pass runs (genesisPassRun.js), which a pass request drives
  *   (passRunSteps.js), or NO_PASS_RUNS
  */
@@ -546,6 +567,7 @@ function createAssistantRoutingOutcomes({
   checkRunner = NO_CHECK_RUNNER,
   continueQueuedStart,
   masterPassOwedAtTurnEnd,
+  passCheckWake = NO_PASS_CHECK_WAKE,
   passRun
 }) {
   /**
@@ -896,11 +918,13 @@ function createAssistantRoutingOutcomes({
       // The AI's "wait" ends its request: its reply says what it needs, and the person's next message goes on. Nothing
       // waits for a Continue that would only bring the same answer (whs2, 10 Dec 2026: "Waits for you: changing the
       // plan", Continue, the same reply, again).
+      // A pass's wait for fix checks Vibe64 runs is recorded, and carried on once they have ended (passCheckWake.js).
       if (outcome.decision === "wait") {
         const notice = assistantRoutingOutcomeNotice(state);
         moveRequest(state, "finish");
         await records.save(context, state);
         await records.writeNotice(context, state, notice);
+        await passCheckWake.waitAtTurnEnd(context, state);
         return;
       }
       state.stalledTurns = outcome.progress ? 0 : (state.stalledTurns || 0) + 1;
@@ -962,6 +986,7 @@ function createAssistantRoutingOutcomes({
       if (!admission.isClosing() && !routingState.running.has(records.keyFor(sessionId, context))) {
         owedFinish = await planChecks.owedAtTurnEnd(context);
         await masterPassOwedAtTurnEnd(context);
+        await passCheckWake.owedAtTurnEnd(context);
       }
     });
     // Under the lock, a final check a turn of the person's ran beside starts what it owes (its automatic fix or report
@@ -1101,6 +1126,7 @@ function createAssistantRoutingOutcomes({
       planChecks.startPlanCheck(sessionId, checking);
       planChecks.startPlanCheck(sessionId, begun);
     }
+    if (!outcome) await wakeWaitingPass({ routingState, admission, open, exclusive, passCheckWake }, sessionId, options);
   }
 
   return Object.freeze({

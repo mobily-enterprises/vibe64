@@ -229,6 +229,21 @@ part is done when `vibe64-helper pass status` shows nothing unread, no file
 waiting for you, and every finding proven or dismissed; Vibe64 does steps 4 to
 6.
 
+A fix check can take a while (it may wait for a free test machine), and the
+AI's turn may end waiting for it ("Waiting for: a free test-machine slot for
+the fix checks of findings 30 and 31"). You don't need to send anything: once
+every fix check that turn waited for has finished, passed or failed, Vibe64
+carries the pass on by itself, once. The chat shows **The fix checks Security
+pass waited for have finished: Vibe64 carries it on.**, and the AI's next turn
+is told each finding's result (proven, or why not) with the checks' ids. It
+carries on the same pass run, acting for you as your own message would. Nothing
+is carried on when you sent a message first (yours carried it on), when the
+pass was abandoned or finished, or while another turn runs (it then carries on
+when that turn ends). The wait is kept with the session, so an editor restart
+loses nothing: a fix check the editor was running when it stopped counts as
+finished without a result, and the carry-on tells the AI to run that check
+again. This applies to Main chat's passes.
+
 The same check is available to any AI in the session, outside a pass:
 `vibe64-helper coverage read <files>` says which files its agents read in
 full, partly or not at all, as they are in the working tree or at a commit

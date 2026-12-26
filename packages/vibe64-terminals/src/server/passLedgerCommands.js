@@ -536,6 +536,9 @@ const PASS_COMMAND_TIMEOUT_MS = 120000;
 // A fix check waits for two runs on a test machine: it answers five minutes before an agent command's limit.
 const FIX_CHECK_TIMEOUT_MS = AGENT_SESSION_COMMAND_TIMEOUT_MS - 5 * 60_000;
 
+// Without a record of fix checks (a test's command), nothing is recorded and nothing waits on one.
+const NO_FIX_CHECK_RECORDS = Object.freeze({ started: async () => "", ended: async () => {} });
+
 /** A wait as the person reads it: "2 minutes", "0.2 seconds". */
 const waitWords = (ms) => (ms >= 60000 && ms % 60000 === 0 ? `${ms / 60000} minute${ms === 60000 ? "" : "s"}` : `${ms / 1000} seconds`);
 
@@ -623,10 +626,12 @@ try {
  * @param {import("./types.js").CheckRunner | null} [dependencies.checkRunner] how the host runs checks, for fix check
  * @param {(sourceRoot: string) => Promise<object>} [dependencies.checkStack] the Stack's checks; tests give their own
  * @param {number} [dependencies.browserChecksMs] how long a fix check waits for the runner's runsBrowserChecks()
+ * @param {{ started: Function, ended: Function }} [dependencies.fixChecks] each fix check's start and end, recorded so a
+ *   pass whose turn waited for it is carried on once it ends (passCheckWake.js); none records nothing
  */
 function createAgentPassCommand({
   runInSessionProject, coverageFor, ledgerChanged, passRun = createGenesisPassRun(), checkRunner = NO_CHECK_RUNNER,
-  checkStack, browserChecksMs
+  checkStack, browserChecksMs, fixChecks = NO_FIX_CHECK_RECORDS
 }) {
   /** @param {string} sessionId @param {{ args?: string[] }} input */
   return function managePass(sessionId, input = {}) {
@@ -656,7 +661,16 @@ function createAgentPassCommand({
         const session = { ...bound.descriptor, ...await bound.store.readSession(sessionId), id: sessionId, sessionId };
         const given = { ...(checkStack ? { stack: checkStack } : {}), ...(browserChecksMs ? { browserChecksMs } : {}) };
         const checks = { runner: checkRunner, ...given };
-        result = await checkFix({ ...door, session, checks }, { n: query.n, commit: query.commit.trim() });
+        const input = { n: query.n, commit: query.commit.trim() };
+        // Recorded as it starts and ends, whoever waits for it: its command stops waiting at FIX_CHECK_TIMEOUT_MS.
+        const id = await fixChecks.started(sessionId, bound.store, { ...input, answerByMs: FIX_CHECK_TIMEOUT_MS });
+        try {
+          result = await checkFix({ ...door, session, checks }, input);
+        } catch (error) {
+          await fixChecks.ended(sessionId, bound.store, id, { error });
+          throw error;
+        }
+        await fixChecks.ended(sessionId, bound.store, id, { result });
       } else {
         result = await passRun.fixDismiss(context, { n: query.n, reason: query.reason.trim() });
       }

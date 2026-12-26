@@ -452,6 +452,8 @@ async function planItemCheck(checks, context, session, sessionRoot, item) {
  *   pass-run pages, which the AI's pass commands keep current (a pass run's steps are routing's, passRunSteps.js)
  * @param {import("./types.js").GenesisPassRun} [dependencies.passRun] the door to
  *   Genesis's pass state `vibe64-helper pass` goes through (genesisPassRun.js's, by default); tests give their own
+ * @param {{ started: Function, ended: Function }} [dependencies.passFixChecks] each fix check's start and end, which
+ *   routing records and carries a pass that waited for them on (passCheckWake.js); none records nothing
  */
 function createAgentSessionCommandService({
   listProjectSessions,
@@ -487,7 +489,7 @@ function createAgentSessionCommandService({
   commandTimeoutMs = AGENT_SESSION_COMMAND_TIMEOUT_MS,
   transcriptHomes = { claudeConfigRoot: () => "", codexHome: "" },
   passRunPages = NO_PASS_RUN_PAGES,
-  waitForWorkspaceSetup, passRun
+  waitForWorkspaceSetup, passRun, passFixChecks
 }) {
   const projectBinding = createAgentCommandProjectBinding(project, {
     sessionRequired: ["Vibe64 session command binding is incomplete.", "vibe64_agent_session_command_binding_required"],
@@ -812,7 +814,9 @@ function createAgentSessionCommandService({
   // checks the host's own runs; a change to it updates the session's pass pages (at most every 30 s, never waited on).
   const passChecks = { checkRunner, checkStack: planCheckStack, browserChecksMs: planCheckBrowserChecksMs };
   const ledgerChanged = (change) => passRunPages.refreshSoon(change);
-  const passDoor = { runInSessionProject, coverageFor, ledgerChanged, ...passChecks };
+  const passDoor = {
+    runInSessionProject, coverageFor, ledgerChanged, ...passChecks, ...(passFixChecks ? { fixChecks: passFixChecks } : {})
+  };
   const managePass = createAgentPassCommand(passRun ? { ...passDoor, passRun } : passDoor);
 
   // The engines' hooks: every Read and shell command an agent ran, with what it returned, recorded in the session's read
