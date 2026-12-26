@@ -1,5 +1,5 @@
 // F34, 26 Dec 2026: three commit paths in a session's source gave three answers. The AI's commits named the person who
-// last spoke (the managed Git gateway), the guidance refresh's commit named the editor's account ("v64d_mercmobily via
+// last spoke (the managed Git gateway), the guidance refresh's commit named the editor's account ("<its login> via
 // Vibe64"), and a pass finish's record commit had no identity at all until it was threaded through by hand. The rule now
 // is one: every command the editor starts in a session's source takes the commit identity of the session's durable
 // speaker record, which the work that starts it loaded (Execution's sessionCommitIdentity.js, Terminals'
@@ -106,7 +106,7 @@ before(async () => {
   // The editor's own account has a Git identity of its own, and the repository one more: neither may name a commit.
   for (const name of ["HOME", "XDG_CONFIG_HOME", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "USER", ...IDENTITY_ENV]) saved[name] = process.env[name];
   await writeFile(path.join(home, ".gitconfig"), "[user]\n\tname = Editor Account\n\temail = editor@host.invalid\n");
-  Object.assign(process.env, { HOME: home, XDG_CONFIG_HOME: path.join(home, ".config"), GIT_CONFIG_NOSYSTEM: "1", USER: "v64d_editor" });
+  Object.assign(process.env, { HOME: home, XDG_CONFIG_HOME: path.join(home, ".config"), GIT_CONFIG_NOSYSTEM: "1", USER: "editoracct" });
   for (const name of ["GIT_CONFIG_GLOBAL", ...IDENTITY_ENV]) delete process.env[name];
   git("init", "-q", "-b", "main");
   git("config", "commit.gpgsign", "false");
@@ -284,14 +284,14 @@ const identityOf = (env) => Object.fromEntries(IDENTITY_ENV.map((name) => [name,
 test("a command in a session's source, whatever its mode, never takes the editor account's Git config or login name", async () => {
   const empty = Object.fromEntries(IDENTITY_ENV.map((name) => [name, ""]));
   const ana = { identity: { author: { email: "ana@shop.example", name: "Ana Diaz" }, committer: { email: "ana@shop.example", name: "Ana Diaz" } }, sessionId: "session-1" };
-  const actor = { actor: "daemon", requiresRealUser: false, user: { home: process.env.HOME, username: "v64d_editor" } };
+  const actor = { actor: "daemon", requiresRealUser: false, user: { home: process.env.HOME, username: "editoracct" } };
   const options = (mode, cwd) => ({
     actor,
-    baseEnv: { PATH: process.env.PATH, USER: "v64d_editor" },
+    baseEnv: { PATH: process.env.PATH, USER: "editoracct" },
     request: normalizeVibe64CommandRequest({ actor: "daemon", args: [], command: "bash", cwd, envPolicy: "session", mode })
   });
   for (const mode of ["capture", "pty"]) {
-    // Not the repository's config, not the account's ("Editor Account"), not its login ("v64d_editor via Vibe64").
+    // Not the repository's config, not the account's ("Editor Account"), not its login ("editoracct via Vibe64").
     assert.deepEqual(identityOf(resolveCommandEnv(options(mode, sourceRoot))), empty, `${mode}, sync`);
     assert.deepEqual(identityOf(await resolveCommandEnvAsync(options(mode, sourceRoot))), empty, `${mode}, async`);
     await withSessionCommitIdentity(ana, async () => {
@@ -365,8 +365,8 @@ test("a speaker change is one write of the session's record; the same speaker ag
 
 // Every place in the editor's own code that asks Git for a commit, by what it runs: a commit in a session's source goes
 // through the session's rule (its work carries the speaker record); the rest are outside any session's source, each
-// with the identity it uses and why. A new one fails here until it is placed. (Online's own are listed by Online's
-// commitIdentityPathsRule test: public names nothing of Online's.)
+// with the identity it uses and why. A new one fails here until it is placed. (A host's own commit paths are listed by
+// the host's own rule test: public names none of them.)
 const COMMIT_PATHS = Object.freeze({
   "packages/vibe64-terminals/src/server/agentGuidanceCommit.js": "session source: the guidance refresh, run as the message's work (withMessageSpeaker)",
   "packages/vibe64-terminals/src/server/sessionWorkGit.js": "session source: Save's and Update's virtual commits, through sessionWorkSaveContext's runner (withSessionSpeaker)",
