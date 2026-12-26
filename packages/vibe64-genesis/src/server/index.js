@@ -20,7 +20,7 @@ import {
 } from "./projectContractAttention.js";
 import * as genesisCompiler from "genesis-compiler";
 import { readFileBeneath, readdirBeneath, statBeneath } from "@local/vibe64-execution/server/filesBeneath";
-import { genesisProcessStarter, withGenesisGitRefusals } from "./genesisProcessStarter.js";
+import { checkGenesisGit, genesisProcessStarter, withGenesisGitRefusals } from "./genesisProcessStarter.js";
 import { createVibe64HostContextRegistry } from "./hostContextRegistry.js";
 import { normalizeText } from "./text.js";
 import { GENESIS_PASS_HOST_ENV } from "./passLedgerGuidance.js";
@@ -364,12 +364,44 @@ async function refuseGenesisFilesOutside(projectRoot) {
   }
 }
 
+/**
+ * The options projectRootInspection read as their repository's top (isOwnRepositoryTop) instead of letting Genesis ask
+ * Git where it is, with that real root: the operation still gets the editor's check of the repository that Genesis's
+ * discovery command had before it ran (refuseGenesisDiscoveryRepository), so an operation that starts no other git is
+ * refused where it was. Keyed on the options object itself, which only that one operation receives.
+ * @type {WeakMap<object, string>}
+ */
+const repositoryChecksOwed = new WeakMap();
+
+/**
+ * The editor's check of the repository at `root` (checkGenesisGit, gitRepositoryConfigCheck.js) exactly as
+ * genesisProcessStarter.js runs it before Genesis's discovery (genesis-compiler's gitContext: `rev-parse
+ * --show-toplevel` in the real root, with the options and environment Genesis's runGit gives every git command, the
+ * root trusted as withTrustedGitRepository trusts it), without starting the command: the same config and layout reads,
+ * kept on the same terms, and the same refusal.
+ * @param {string} root the project's real path
+ */
+async function refuseGenesisDiscoveryRepository(root) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+  const args = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", "-c", "core.fsmonitor=false",
+    "-c", `safe.directory=${root}`, "rev-parse", "--show-toplevel"];
+  const gitEnv = {
+    ...env,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
+    LC_ALL: "C"
+  };
+  await checkGenesisGit(args, { cwd: root, env: gitEnv }).checked;
+}
+
 async function runGenesisOperation(operation, options = {}, catalogOptions = {}) {
   const projectRoot = normalizeText(options.projectRoot);
   if (!projectRoot || !path.isAbsolute(projectRoot)) {
     throw new TypeError("Genesis operations require an explicit absolute projectRoot.");
   }
   await refuseGenesisFilesOutside(projectRoot);
+  const owedCheck = repositoryChecksOwed.get(options);
+  if (owedCheck) await refuseGenesisDiscoveryRepository(owedCheck);
   // Each git command Genesis starts is read first (genesisProcessStarter.js); Genesis reads a Git command that failed as
   // an answer (a refused `rev-parse` reads as no commit), so the operation is refused with the first refusal, in its own
   // words. An operation that starts no git starts nothing to check it.
@@ -387,7 +419,12 @@ async function runGenesisOperation(operation, options = {}, catalogOptions = {})
  */
 function runGenesisPass({ projectRoot, args }) {
   Object.assign(process.env, GENESIS_PASS_HOST_ENV);
-  return runGenesisPassCommand({ projectRoot, args, runOperation: runGenesisOperation });
+  // The session's source is read as the folder it is (projectRootInspection), as inspections read it.
+  return runGenesisPassCommand({
+    projectRoot,
+    args,
+    runOperation: async (operation, options) => runGenesisOperation(operation, await projectRootInspection(options))
+  });
 }
 
 // A caller that does not log why Genesis is unavailable.
@@ -460,19 +497,66 @@ async function hasGitEntry(folder) {
   }
 }
 
+// A HEAD Git takes as a repository's: a symbolic ref below refs/, or an object id.
+const GIT_HEAD = /^(?:ref: refs\/\S+|[0-9a-f]{40}|[0-9a-f]{64})\n?$/u;
+// Config that can make Git's work tree another folder than the one holding `.git`, or none, or that this cannot read:
+// a worktree key (core.worktree), a per-worktree config (extensions.worktreeConfig), a bare that is not false, an
+// include. `git init` writes `bare = false`.
+const GIT_CONFIG_MOVES_WORK_TREE =
+  /^[ \t]*(?:worktree|worktreeconfig)[ \t]*=|^[ \t]*bare[ \t]*(?:=(?![ \t]*(?:false|no|off|0)[ \t]*(?:[#;].*)?$)|[#;]|$)|^[ \t]*\[[ \t]*include/imu;
+// The largest repository config read for that; a larger one is unsure.
+const GIT_CONFIG_READ_LIMIT = 1024 * 1024;
+
+/**
+ * Whether Git, discovering the repository from `root` (a real path), would find its `.git` folder and take `root` as
+ * the work tree's top level: `.git` a folder (no link, no `gitdir:` file) with Git's HEAD, objects and refs, and a
+ * config that names no core.worktree, no core.bare and no include. Anything else, or anything unreadable, is unsure.
+ * @param {string} root
+ */
+async function isOwnRepositoryTop(root) {
+  const gitFolder = path.join(root, ".git");
+  try {
+    if (!(await lstat(gitFolder)).isDirectory()) return false;
+    const [head, objects, refs] = await Promise.all(["HEAD", "objects", "refs"].map((name) => lstat(path.join(gitFolder, name))));
+    if (!head.isFile() || !objects.isDirectory() || !refs.isDirectory() || head.size > 1024) return false;
+    if (!GIT_HEAD.test(await readFile(path.join(gitFolder, "HEAD"), "utf8"))) return false;
+    const configFile = path.join(gitFolder, "config");
+    const config = await lstat(configFile).catch((error) => {
+      if (error?.code === "ENOENT") return null;
+      throw error;
+    });
+    if (!config) return true;
+    if (!config.isFile() || config.size > GIT_CONFIG_READ_LIMIT) return false;
+    return !GIT_CONFIG_MOVES_WORK_TREE.test(await readFile(configFile, "utf8"));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Genesis's default rootMode, "repository", reads the top level of the Git worktree around projectRoot
  * (genesis-compiler's inspectionRoot), so a project in a folder of a larger repository would be read as that
  * repository: its Stack, with the project's own paths. Vibe64's projectRoot is the project itself. One inside a
  * worktree that is not its top level (no `.git` of its own, one in a folder above) is read as exactly that folder,
- * Genesis's "directory" mode. A worktree's top level, or a folder in no worktree (which "repository" mode refuses),
- * keeps the caller's mode.
+ * Genesis's "directory" mode. A worktree's top level whose `.git` is its own repository's folder (isOwnRepositoryTop)
+ * is read as that folder too when the caller names no mode: there Git's discovery could only answer the same folder,
+ * and it was the one Git command of most inspections (3.2% of a live editor's main thread with the editor's check
+ * before it, 26 Dec 2026, Preview's and Project settings' polls). The operation still gets that check, without the
+ * command (refuseGenesisDiscoveryRepository), and every Git command it runs is checked as before. Any other top level
+ * (a `.git` file, link or folder Git might not take as this folder's repository), a caller's explicit "repository", or
+ * a folder in no worktree (which "repository" mode refuses) keeps the caller's mode.
  */
 async function projectRootInspection(options) {
   const projectRoot = normalizeText(options.projectRoot);
   if (options.rootMode === "directory" || !path.isAbsolute(projectRoot)) return options;
   const root = await realpath(projectRoot).catch(() => "");
-  if (!root || await hasGitEntry(root)) return options;
+  if (!root) return options;
+  if (await hasGitEntry(root)) {
+    if (options.rootMode !== undefined || !await isOwnRepositoryTop(root)) return options;
+    const inspection = { ...options, rootMode: "directory" };
+    repositoryChecksOwed.set(inspection, root);
+    return inspection;
+  }
   for (let folder = path.dirname(root); ; folder = path.dirname(folder)) {
     if (await hasGitEntry(folder)) return { ...options, rootMode: "directory" };
     if (path.dirname(folder) === folder) return options;

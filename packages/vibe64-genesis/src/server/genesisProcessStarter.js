@@ -54,12 +54,24 @@ async function withGenesisGitRefusals(operation) {
 }
 
 /**
+ * The environment a git command Genesis starts runs with, and the editor's read of its repository before it starts
+ * (gitRepositoryConfigCheck.js), which rejects with the refusal. Every git command Genesis starts gets it
+ * (startEditorGit), and so does the discovery an operation is spared (index.js's refuseGenesisDiscoveryRepository).
+ * @param {string[]} args @param {{ cwd: string, env: object }} options
+ * @returns {{ env: Record<string, string>, checked: Promise<void> }}
+ */
+function checkGenesisGit(args, { cwd, env: commandEnv }) {
+  const env = editorGitProgramsOffEnv({ ...commandEnv, ...operationGitEnv.getStore() });
+  return { env, checked: refuseEditorGitRepositoryConfig({ request: { args, command: "git", cwd, purpose: "source" } }, env) };
+}
+
+/**
  * Starts a git command once its repository passed the read: the handle answers at once, as Genesis expects, and a
  * refused command reports the refusal as a command that could not start ("error", then "close").
  * @param {string} command @param {string[]} args @param {{ cwd: string, env: object, stdio: string[], input?: unknown }} options
  */
 function startEditorGit(command, args, options) {
-  const env = editorGitProgramsOffEnv({ ...options.env, ...operationGitEnv.getStore() });
+  const { env, checked } = checkGenesisGit(args, options);
   const handle = new EventEmitter();
   let child = null;
   let ended = false;
@@ -76,7 +88,7 @@ function startEditorGit(command, args, options) {
     if (error && handle.listenerCount("error") > 0) handle.emit("error", error);
     handle.emit("close", signal ? null : 1, signal);
   };
-  refuseEditorGitRepositoryConfig({ request: { args, command: "git", cwd: options.cwd, purpose: "source" } }, env).then(() => {
+  checked.then(() => {
     if (stopSignal) {
       notStarted(null, stopSignal);
       return;
@@ -106,4 +118,4 @@ function genesisProcessStarter(command, args, options) {
   return spawnCommand(command, args, options);
 }
 
-export { genesisProcessStarter, withGenesisGitEnv, withGenesisGitRefusals };
+export { checkGenesisGit, genesisProcessStarter, withGenesisGitEnv, withGenesisGitRefusals };

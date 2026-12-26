@@ -185,6 +185,8 @@ test("public inspections batch related sections without changing identity, block
     assert.equal(originalSetup.resourceEstimates.status, "unconfigured");
     const spawn = childProcess.spawn;
     let discoveries = 0;
+    // Counted in "repository" mode, where Genesis asks Git where the work tree is once an operation (a repository's own
+    // top is read as its folder otherwise, with no discovery: genesisOperationGitStarts.unit.test.js).
     // Genesis's own discovery (`rev-parse --show-toplevel`), not the layout read the editor's Git rules run before each of
     // Genesis's git commands (gitRepositoryLayout.js, which also prints --git-common-dir; genesisProcessStarter.js).
     const mocked = t.mock.method(childProcess, "spawn", function (command, args, ...rest) {
@@ -195,13 +197,13 @@ test("public inspections batch related sections without changing identity, block
     t.after(() => { mocked.mock.restore(); syncBuiltinESMExports(); });
     const source = `${stack}\n## Resource estimates\n\n${[...appLines, ...setupLines].join("\n")}\n`;
     await writeFile(stackPath, source);
-    const outputs = await inspectVibe64Outputs({ projectRoot });
+    const outputs = await inspectVibe64Outputs({ projectRoot, rootMode: "repository" });
     assert.equal(discoveries, 2, "one Stack discovery plus the separate environment inspection");
     discoveries = 0;
-    const setup = await inspectVibe64WorkspaceSetup({ projectRoot });
+    const setup = await inspectVibe64WorkspaceSetup({ projectRoot, rootMode: "repository" });
     assert.equal(discoveries, 1);
     discoveries = 0;
-    const estimates = await inspectVibe64ResourceEstimates({ projectRoot });
+    const estimates = await inspectVibe64ResourceEstimates({ projectRoot, rootMode: "repository" });
     assert.equal(discoveries, 1);
     assert.equal(outputs.status, "ready");
     assert.equal(setup.status, "ready");
