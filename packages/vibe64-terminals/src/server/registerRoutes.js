@@ -40,6 +40,7 @@ import {
   ACTION_READ_PASSES,
   ACTION_CHANGE_PASS_RECOMMENDATION,
   ACTION_DECIDE_PASS_FILES,
+  ACTION_ABANDON_PASS_RUN,
   ACTION_READ_AGENT_TERMINAL,
   ACTION_READ_AGENT_TERMINAL_CONTROL,
   ACTION_READ_GLOBAL_TERMINAL,
@@ -51,7 +52,6 @@ import {
   ACTION_READ_WORK_PLAN,
   ACTION_RECORD_PREVIEW_DIAGNOSTIC,
   ACTION_RESTORE_WORK_PLAN,
-  ACTION_RETRY_MASTER_PASS_RECORD,
   ACTION_READ_COVERAGE,
   ACTION_SELECT_PREVIEW_IDENTITY,
   ACTION_START_AGENT_TERMINAL,
@@ -236,6 +236,11 @@ function registerRoutes(http, { attachmentMaxBytes, fastify, localhostCheckBypas
     buildInput: (request) => withoutVibe64User(bodyWithSessionId(request)),
     summary: "The person's own Leave out or Add of files of the session's running pass."
   });
+  routes.actionRoute("POST", "/sessions/:sessionId/passes/abandon", {
+    actionId: ACTION_ABANDON_PASS_RUN,
+    buildInput: (request) => withoutVibe64User(bodyWithSessionId(request)),
+    summary: "The person's own Abandon of the session's running pass: it ends with nothing recorded."
+  });
 
   routes.actionRoute("GET", "/sessions/:sessionId/work-plan", {
     actionId: ACTION_READ_WORK_PLAN,
@@ -273,11 +278,6 @@ function registerRoutes(http, { attachmentMaxBytes, fastify, localhostCheckBypas
     actionId: ACTION_READ_COVERAGE,
     buildInput: (request) => ({ ...requestQuery(request), ...sessionInput(request) }),
     summary: "Which files the session's agents read in full, partly or not at all, at a commit or in the working tree."
-  });
-  routes.actionRoute("POST", "/sessions/:sessionId/master-pass/record-retry", {
-    actionId: ACTION_RETRY_MASTER_PASS_RECORD,
-    buildInput: (request) => sessionInput(request),
-    summary: "Record again in its passes what the session's ended Master pass did, after Genesis failed to."
   });
 
   routes.actionRoute("POST", "/sessions/:sessionId/agent-session", {

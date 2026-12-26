@@ -1,231 +1,517 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { appendPassTicks, createPassLedger, readPassLedger } from "../../packages/vibe64-terminals/src/server/passLedger.js";
-import {
-  addToPass, createAgentPassCommand, leaveOutOfPass, passCommandSource, passStatus, tickPass
-} from "../../packages/vibe64-terminals/src/server/passLedgerCommands.js";
+import { createGenesisPassRun } from "../../packages/vibe64-terminals/src/server/genesisPassRun.js";
+import { createAgentPassCommand, passCommandSource } from "../../packages/vibe64-terminals/src/server/passLedgerCommands.js";
+import { makePassRepo, standInRunGenesis } from "../fixtures/genesisPassStandIn.js";
 
-// 24 Dec 2026: a tick asks read coverage about the files it names, unticked, and appends one line for each the editor
-// saw received whole; it never checks the whole plan again (plan commands took 80 s and more while they did). Status
-// reads the ledger alone, and the person (or the AI for them) adds a file or leaves one out as one more line.
-const START = "2026-12-24T09:00:00.000Z";
-const RUN = { pass: "review", request: "Review the whole app.", run: "first", base: "a".repeat(40), start: START };
-const at = (second) => `2026-12-24T10:00:${String(second).padStart(2, "0")}.000Z`;
+// 26 Dec 2026: passes came out of plans, and Genesis owns a pass's state. `vibe64-helper pass` is the AI's door to it,
+// through the adapter (genesisPassRun.js, a fake here): a tick submits only the files Vibe64's read tracker saw read
+// whole, always as host:vibe64; nothing the AI sends is recorded as the person's; the later steps are Vibe64's; a fix
+// check's red and green are Vibe64's own runs on the host's check runner; Genesis's refusals reach the AI as they are.
+const STARTED = "2026-12-26T09:00:00.000Z";
+const RUN = { schema: "genesis.pass.v1", runId: "review-20261226T090000Z", pass: "review", title: "Review", scope: { kind: "whole" },
+  startCommit: "a".repeat(40), startedAt: STARTED, request: "Review the whole app.", queueId: null };
+const at = (second) => `2026-12-26T10:00:${String(second).padStart(2, "0")}.000Z`;
 const whole = (total, second, agent = "helper") => ({ start: 1, end: total, total, at: at(second), agent, transcript: `${agent}.jsonl` });
+// The adapter's refusal: a 409 with Genesis's PASS_ code and message, its whole answer as details.
+const refusal = (code, message) => Object.assign(new Error(message), { code, statusCode: 409, details: { ok: false, code, message } });
 
-async function fixture(t, lines, { run = RUN } = {}) {
-  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-pass-tick-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const sessionRoot = path.join(root, "session");
-  const sourceRoot = path.join(root, "source");
+/**
+ * Genesis's pass state as the adapter answers it, in memory: the open run, its unread lines (a path, or `{ path, info }`
+ * for a since-run's ranges), its findings, and every call with its context and input. `refuse` makes a method refuse.
+ */
+function fakePassRun({ run = RUN, unread = [], findings = [], refuse = {} } = {}) {
+  const calls = [];
+  const state = { unread: [...unread], ticked: [], findings: [...findings] };
+  const pathOf = (line) => (typeof line === "string" ? line : line.path);
+  const ledger = new Set(unread.map(pathOf));
+  const call = (method, context, input) => {
+    calls.push({ method, context, input });
+    if (refuse[method]) throw refuse[method];
+  };
+  const passRun = {
+    async status(context, input = {}) {
+      call("status", context, input);
+      if (!run) return { run: null, queue: null };
+      return { run, step: { n: 2, of: 6, name: "Read every file" }, steps: [], findings: state.findings, queue: null,
+        ledger: { total: state.unread.length + state.ticked.length, ticked: state.ticked.length, leftOut: [], waiting: [],
+          unread: state.unread.slice(0, 50), unreadCount: state.unread.length } };
+    },
+    async tick(context, input) {
+      call("tick", context, input);
+      // Genesis refuses a tick naming a file off the ledger, naming each, before it writes anything.
+      const off = input.files.filter((file) => !ledger.has(file));
+      if (off.length) throw Object.assign(refusal("PASS_NOT_IN_LEDGER", `${off.join(", ")} not on the ledger.`), { details: { paths: off } });
+      const ticked = input.files.filter((file) => !state.ticked.includes(file));
+      state.ticked.push(...ticked);
+      state.unread = state.unread.filter((line) => !input.files.includes(pathOf(line)));
+      return { ticked, already: input.files.filter((file) => !ticked.includes(file)), unread: state.unread.length };
+    },
+    async add(context, input) {
+      call("add", context, input);
+      return { added: input.files, already: [], unread: state.unread.length };
+    },
+    async leaveOut(context, input) {
+      call("leaveOut", context, input);
+      return { leftOut: [], waiting: input.files, already: [], unread: state.unread.length };
+    },
+    async fixAdd(context, input) {
+      call("fixAdd", context, input);
+      return { n: state.findings.length + 1 };
+    },
+    // Genesis answers a fix check or dismissal with the finding as it now is.
+    async fixCheck(context, input) {
+      call("fixCheck", context, input);
+      const finding = state.findings.find((entry) => entry.n === input.n);
+      return { ...finding, state: "proven", proof: { commit: input.commit, red: input.red, green: input.green, by: "host:vibe64" } };
+    },
+    async fixDismiss(context, input) {
+      call("fixDismiss", context, input);
+      return { ...state.findings.find((entry) => entry.n === input.n), state: "dismissed", reason: input.reason };
+    }
+  };
+  return { passRun, calls, state, refuse, of: (method) => calls.filter((entry) => entry.method === method).map((entry) => entry.input) };
+}
+
+async function fixture(t, genesis = {}) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-pass-door-"));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
+  // A managed session's source, as a fix check's session names it.
+  const sourceRoot = path.join(root, "sessions", "active", "session-1", "source");
   await mkdir(sourceRoot, { recursive: true });
-  const store = { paths: () => ({ sessionRoot, conversationsRoot: path.join(sessionRoot, "conversations") }) };
-  const context = { runtime: { store }, session: { sessionId: "session-1" } };
-  const planFolder = path.join(sessionRoot, "plans");
-  await createPassLedger(planFolder, run, lines);
-  // The session's read coverage as a pass asks it: each query's files, and its window, kept.
+  const store = {
+    paths: () => ({ sessionRoot: path.join(root, "session"), conversationsRoot: path.join(root, "session", "conversations") }),
+    readSession: async () => ({ metadata: { source_path: sourceRoot, source_path_authority: "managed_session_source", source_kind: "session_clone" } })
+  };
+  // The session's read coverage as a tick asks it: each query's files, and its window, kept.
   const reads = new Map();
   const queries = [];
+  const listed = [];
   const coverage = {
     async readsOf({ files, since }) {
       queries.push({ files: [...files], since });
       return { files: new Map(files.filter((file) => reads.has(file)).map((file) => [file, reads.get(file)])), unmeasured: [] };
+    },
+    // Every file some read reached in the window, as the read index lists them.
+    async filesRead({ since }) {
+      listed.push(since);
+      return [...reads.keys()];
     }
   };
-  const ticksText = () => readFile(path.join(planFolder, "passes", run.pass, "ticks.tsv"), "utf8");
-  const ledgerText = () => readFile(path.join(planFolder, "passes", run.pass, "ledger.tsv"), "utf8");
-  return { root, sourceRoot, store, context, planFolder, reads, queries, coverage, ticksText, ledgerText };
+  const fake = fakePassRun(genesis);
+  const changes = [];
+  const counted = { coverage: 0 };
+  const command = (extra = {}) => createAgentPassCommand({
+    runInSessionProject: (_sessionId, operation) => operation({ store, sourceRoot, descriptor: {} }),
+    coverageFor: async () => {
+      counted.coverage += 1;
+      return coverage;
+    },
+    ledgerChanged: (change) => changes.push(change),
+    passRun: fake.passRun,
+    ...extra
+  });
+  return { root, sourceRoot, store, reads, queries, listed, fake, changes, counted, run: (args, extra) => command(extra)("session-1", { args }) };
 }
 
-test("a tick asks coverage only about the named unticked files, once, and appends one line for each read whole", async (t) => {
-  const f = await fixture(t, [
-    { path: "src/a.js" }, { path: "src/b.js" }, { path: "src/c.js" }, { path: "src/d.js" },
-    { path: "src/ranged.js", info: "3-5,20-25" }, { path: "src/short.js", info: "3-5" },
-    { path: "package-lock.json", state: "left-out", info: "lockfile" }
-  ]);
-  await appendPassTicks(f.planFolder, "review", [{ path: "src/c.js", at: at(1), agent: "main", transcript: "main.jsonl" }]);
+test("a tick submits to Genesis only the named files read whole since the run started, always as host:vibe64", async (t) => {
+  const f = await fixture(t, { unread: ["src/a.js", "src/b.js", "src/c.js"] });
   f.reads.set("src/a.js", [whole(40, 5)]);
   f.reads.set("src/b.js", [{ ...whole(40, 6), end: 20 }]);
-  f.reads.set("src/c.js", [whole(10, 7)]);
-  f.reads.set("src/d.js", [whole(12, 8)]);
-  // A ranged line is read once its ranges are; a read that covers only some of them is not enough.
-  f.reads.set("src/ranged.js", [{ ...whole(30, 9), end: 10 }, { ...whole(30, 10, "other"), start: 18, end: 26 }]);
-  f.reads.set("src/short.js", [{ ...whole(30, 11), start: 6, end: 30 }]);
 
-  const result = await tickPass(f.context, f.coverage, {
-    files: ["src/a.js", "./src/b.js", "src/c.js", "src/ranged.js", "src/short.js", "package-lock.json", "src/elsewhere.js", "src/a.js"]
-  });
-  // One query, of the named unticked listed files only, since the pass started.
-  assert.deepEqual(f.queries, [{ files: ["src/a.js", "src/b.js", "src/ranged.js", "src/short.js"], since: { time: START } }]);
-  assert.deepEqual(result.ticked, ["src/a.js", "src/ranged.js"]);
-  assert.deepEqual(result.stillUnread, { count: 2, paths: ["src/b.js", "src/short.js"] });
-  assert.deepEqual([result.alreadyRead, result.leftOut, result.notListed], [["src/c.js"], ["package-lock.json"], ["src/elsewhere.js"]]);
-  assert.deepEqual(result.counts, { read: 3, unread: 3, leftOut: 1, waiting: 0, total: 7 });
-  // The earlier tick, then one line per newly read file, with the read's time, agent and transcript.
-  assert.deepEqual((await f.ticksText()).split("\n").filter(Boolean), [
-    `src/c.js\t${at(1)}\tmain\tmain.jsonl`,
-    `src/a.js\t${at(5)}\thelper\thelper.jsonl`,
-    `src/ranged.js\t${at(10)}\tother\tother.jsonl`
-  ]);
+  const ticked = await f.run(["tick", "src/a.js", "./src/b.js", "src/a.js"]);
+  assert.deepEqual(f.queries, [{ files: ["src/a.js", "src/b.js"], since: { time: STARTED } }]);
+  assert.deepEqual(f.fake.of("tick"), [{ files: ["src/a.js"], by: "host:vibe64" }]);
+  assert.equal(ticked.text, "The review pass: ticked 1 of the 2 files asked about: src/a.js\nNot read whole yet: src/b.js\nUnread now: 2.");
+  // Every call carries the session's context: its store, its id and its source.
+  const [{ context }] = f.fake.calls;
+  assert.deepEqual(context, { runtime: { store: f.store }, session: { sessionId: "session-1" }, sourceRoot: f.sourceRoot });
+  assert.equal(f.changes.length, 1);
 
-  // Ticked files are never asked about again; nothing newly read appends nothing.
-  f.queries.length = 0;
-  const again = await tickPass(f.context, f.coverage, { pass: "review", files: ["src/a.js", "src/b.js"] });
-  assert.deepEqual(f.queries.map((query) => query.files), [["src/b.js"]]);
-  assert.deepEqual([again.ticked, again.alreadyRead], [[], ["src/a.js"]]);
-  assert.equal((await f.ticksText()).split("\n").filter(Boolean).length, 3);
+  // Nothing read whole: Genesis is never asked to tick, and nothing changed.
+  await f.run(["tick", "src/b.js", "src/c.js"]);
+  assert.equal(f.fake.of("tick").length, 1);
+  assert.equal(f.changes.length, 1);
+
+  // A path outside the source is refused before anything is asked.
+  await assert.rejects(f.run(["tick", "../secret.txt"]), { code: "vibe64_pass_command_path_invalid" });
+  await assert.rejects(f.run(["tick", "/etc/passwd"]), { code: "vibe64_pass_command_path_invalid" });
 });
 
-test("a tick with no files sweeps every unread line in batches of 300, and the latest pass is the default", async (t) => {
+test("a tick of 700 named files asks coverage in batches of 300", async (t) => {
   const files = Array.from({ length: 700 }, (_, index) => `src/f${String(index).padStart(3, "0")}.js`);
-  const f = await fixture(t, [...files.map((file) => ({ path: file })), { path: "src/skip.png", state: "left-out", info: "binary" }]);
-  await createPassLedger(f.planFolder, { ...RUN, pass: "data", start: "2026-12-20T09:00:00.000Z" }, [{ path: "old.js" }]);
+  const f = await fixture(t, { unread: files });
   const read = files.filter((_, index) => index % 7 === 0);
   for (const file of read) f.reads.set(file, [whole(20, 3)]);
-  // Already ticked before the sweep: never asked about.
-  await appendPassTicks(f.planFolder, "review", [{ path: files[1], at: at(2), agent: "main", transcript: "main.jsonl" }]);
-
-  const result = await tickPass(f.context, f.coverage, {});
-  assert.equal(result.pass, "review");
-  assert.deepEqual(f.queries.map((query) => query.files.length), [300, 300, 99]);
-  assert.ok(!f.queries.some((query) => query.files.includes(files[1]) || query.files.includes("src/skip.png")));
-  assert.equal(result.ticked.length, read.length);
-  assert.equal((await f.ticksText()).split("\n").filter(Boolean).length, read.length + 1);
-  assert.deepEqual(result.counts, { read: read.length + 1, unread: 700 - read.length - 1, leftOut: 1, waiting: 0, total: 701 });
-  assert.equal(result.stillUnread.count, 700 - read.length - 1);
-  assert.equal(result.stillUnread.paths.length, 50);
+  const result = await f.run(["tick", ...files]);
+  assert.deepEqual(f.queries.map((query) => query.files.length), [300, 300, 100]);
+  assert.deepEqual(f.fake.of("tick").flatMap((input) => input.files), read);
+  assert.ok(f.fake.of("tick").every((input) => input.by === "host:vibe64"));
+  assert.equal(result.pass.ticked.length, read.length);
 });
 
-test("status counts come from the ledger alone, with up to 50 unread paths", async (t) => {
+test("a tick with no files ticks every file read whole since the run started, then the unread lines status lists", async (t) => {
   const files = Array.from({ length: 120 }, (_, index) => `src/s${String(index).padStart(3, "0")}.js`);
-  const f = await fixture(t, [...files.map((file) => ({ path: file })), { path: "dist/app.js", state: "left-out", info: "generated" }]);
-  await appendPassTicks(f.planFolder, "review", files.slice(0, 20).map((file) => ({ path: file, at: at(4), agent: "main" })));
-  const status = await passStatus(f.context, {});
-  assert.deepEqual({ ...status, unread: status.unread.length }, {
-    pass: "review", request: RUN.request, run: "first", start: START, counts: { read: 20, unread: 100, leftOut: 1, waiting: 0, total: 121 }, unread: 50, waiting: []
-  });
-  assert.deepEqual(status.unread.slice(0, 2), ["src/s020.js", "src/s021.js"]);
-  await assert.rejects(passStatus(f.context, { pass: "speed" }), { code: "vibe64_pass_ledger_missing" });
+  // A since-run's ranged line is read once its ranges are; a bare path needs the whole file.
+  const f = await fixture(t, { unread: [{ path: "src/ranged.js", info: "3-5" }, { path: "src/short.js", info: "3-5" }, ...files] });
+  f.reads.set("src/ranged.js", [{ ...whole(30, 9), start: 2, end: 6 }]);
+  f.reads.set("src/short.js", [{ ...whole(30, 9), start: 6, end: 30 }]);
+  for (const file of files.slice(0, 100)) f.reads.set(file, [whole(10, 4)]);
+  // Read whole, but off the ledger: Genesis refuses it by name, and the rest of its batch is ticked.
+  f.reads.set("docs/notes.md", [whole(5, 4)]);
+  const result = await f.run(["tick"]);
+  assert.deepEqual(f.listed, [{ time: STARTED }], "read coverage lists the files read since the run started, once");
+  const submitted = f.fake.of("tick").map((input) => input.files);
+  assert.deepEqual(submitted, [[...files.slice(0, 100), "docs/notes.md"], files.slice(0, 100), ["src/ranged.js"]]);
+  assert.ok(f.fake.of("tick").every((input) => input.by === "host:vibe64"));
+  // The status the tick starts with, and one after the sweep, which lists every unread line left.
+  assert.equal(f.fake.of("status").length, 2);
+  assert.deepEqual(result.pass.notRead, ["src/short.js", ...files.slice(100)]);
+  assert.match(result.text, /^The review pass: ticked 101 of the 122 files asked about: /u);
+  assert.match(result.text, /\nUnread now: 21\.$/u);
+
+  // A sweep that sees fewer unread files than Genesis counts says so.
+  const many = Array.from({ length: 80 }, (_, index) => `lib/m${String(index).padStart(2, "0")}.js`);
+  const g = await fixture(t, { unread: many });
+  const swept = await g.run(["tick"]);
+  assert.equal(g.fake.of("tick").length, 0);
+  assert.equal(g.fake.of("status").length, 1, "nothing ticked: status is not asked again");
+  assert.equal(swept.pass.unlisted, 30);
+  assert.match(swept.text, /\n30 more unread files status doesn't list yet: read them, then tick again\.$/u);
 });
 
-test("add appends an unticked line for each existing file not listed yet, and names the others", async (t) => {
-  const f = await fixture(t, [{ path: "src/a.js" }]);
-  await mkdir(path.join(f.sourceRoot, "src", "folder"), { recursive: true });
+// 26 Dec 2026: a tick with no files paged Genesis's status, which lists 50 unread lines and hashes the whole source each
+// time, so a 5,726-file pass took about 115 statuses, past the command's 120 s. The statuses a tick asks no longer grow
+// with the files read.
+test("a tick with no files asks Genesis's status as often for 3,000 files read as for 300", async (t) => {
+  const asked = {};
+  for (const size of [300, 3000]) {
+    const files = Array.from({ length: size }, (_, index) => `src/n${String(index).padStart(4, "0")}.js`);
+    const f = await fixture(t, { unread: files });
+    for (const file of files) f.reads.set(file, [whole(12, 4)]);
+    const result = await f.run(["tick"]);
+    assert.equal(result.pass.ticked.length, size);
+    assert.equal(result.pass.unread, 0);
+    asked[size] = { statuses: f.fake.of("status").length, ticks: f.fake.of("tick").length };
+    t.diagnostic(`${size} files read: ${asked[size].statuses} statuses, ${asked[size].ticks} ticks`);
+  }
+  assert.equal(asked[3000].statuses, asked[300].statuses, "the statuses do not grow with the files");
+  assert.ok(asked[3000].statuses <= 2, `at most the starting status and one after: ${asked[3000].statuses}`);
+  assert.ok(asked[3000].ticks <= 2, `the files go to Genesis in big batches: ${asked[3000].ticks}`);
+});
+
+// 24 Dec 2026, security pass: `--person` wrote "(the person)" on the ledger the person reads, so the AI could close a
+// pass over unread files in the person's name. Nothing the AI sends records a change as the person's own, and the
+// pass's later steps are Vibe64's.
+test("the AI's command never sends --by, --person or run results, and refuses what Vibe64 or the person drives", async (t) => {
+  const f = await fixture(t, { unread: ["src/a.js"] });
+  for (const args of [
+    ["tick", "--by", "person", "src/a.js"], ["leave-out", "src/a.js", "--reason", "x", "--by=person"], ["add", "--person", "src/a.js"],
+    ["leave-out", "--person", "--reason", "x", "src/a.js"]
+  ]) {
+    await assert.rejects(f.run(args), { code: "vibe64_pass_command_by_refused" }, args.join(" "));
+  }
+  for (const args of [["fix", "check", "1", "--commit", "abc", "--red-exit", "1"], ["fix", "check", "1", "--commit", "abc", "--command", "true"]]) {
+    await assert.rejects(f.run(args), { code: "vibe64_pass_command_results_refused" }, args.join(" "));
+  }
+  await assert.rejects(f.run(["status", "--state-dir", "/tmp/x"]), { code: "vibe64_pass_command_state_refused" });
+  const why = { abandon: /only the person can, with Abandon in the chat's Passes/u, start: /it starts a pass's run itself/u };
+  for (const operation of ["start", "step", "review", "verify", "finish", "abandon", "queue"]) {
+    await assert.rejects(f.run([operation, "review", "--whole"]), (error) => {
+      assert.equal(error.code, "vibe64_pass_command_vibe64_runs_it", operation);
+      assert.match(error.message, why[operation] || /Vibe64 runs it itself/u);
+      return true;
+    });
+  }
+  assert.deepEqual(f.fake.calls, [], "nothing refused reached Genesis");
+
+  // add and leave-out go as host:vibe64, so a leave-out waits for the person.
+  await mkdir(path.join(f.sourceRoot, "src"), { recursive: true });
   await writeFile(path.join(f.sourceRoot, "src", "a.js"), "a\n");
-  await writeFile(path.join(f.sourceRoot, "src", "new.js"), "new\n");
-  const result = await addToPass(f.context, {
-    files: ["src/new.js", "src/a.js", "src/missing.js", "src/folder", "src/new.js"], by: "the person", sourceRoot: f.sourceRoot
-  });
-  assert.deepEqual(result, { pass: "review", added: ["src/new.js"], listed: ["src/a.js"], missing: ["src/missing.js", "src/folder"],
-    counts: { read: 0, unread: 2, leftOut: 0, waiting: 0, total: 2 } });
-  assert.equal(await f.ledgerText(), "src/a.js\tunread\t\nsrc/new.js\tunread\tadded by the person\n");
-  const ledger = await readPassLedger(f.planFolder, "review");
-  assert.deepEqual(ledger.unreadPaths, ["src/a.js", "src/new.js"]);
-  // A path outside the source is refused before anything is read.
-  await assert.rejects(addToPass(f.context, { files: ["../secret.txt"], by: "the AI", sourceRoot: f.sourceRoot }),
-    { code: "vibe64_pass_command_path_invalid" });
-  await assert.rejects(addToPass(f.context, { files: ["/etc/passwd"], by: "the AI", sourceRoot: f.sourceRoot }),
-    { code: "vibe64_pass_command_path_invalid" });
+  await f.run(["add", "src/a.js"]);
+  const left = await f.run(["leave-out", "src/a.js", "--reason", "vendored"]);
+  assert.deepEqual(f.fake.of("add"), [{ files: ["src/a.js"], by: "host:vibe64" }]);
+  assert.deepEqual(f.fake.of("leaveOut"), [{ files: ["src/a.js"], reason: "vendored", by: "host:vibe64" }]);
+  assert.equal(left.text, "Left out, waiting for the person: src/a.js\n" +
+    "These wait for the person: the pass can't finish until they Leave out or Add each in the chat's Passes. Tell them.");
 });
 
-test("add puts a left-out file back on the ledger, unread, and never a file reached through a link or one with no lines", async (t) => {
-  const f = await fixture(t, [{ path: "src/a.js" }, { path: "dist/app.js", state: "left-out", info: "generated" }]);
-  await mkdir(path.join(f.sourceRoot, "dist"), { recursive: true });
-  await writeFile(path.join(f.sourceRoot, "dist", "app.js"), "bundled();\n");
+// `pass status -- --root-mode=directory --project-root=/` made the status operand Genesis's options, pointing Genesis
+// at another root (security pass, 26 Dec 2026): an operand that starts with a dash is refused before Genesis runs.
+test("status refuses an operand that starts with a dash, after -- too, before Genesis runs", async (t) => {
+  const f = await fixture(t, { unread: ["src/a.js"] });
+  for (const args of [
+    ["status", "--", "--root-mode=directory"], ["status", "--", "--project-root=/"], ["status", "--", "-x"], ["status", "--", "--"]
+  ]) {
+    await assert.rejects(f.run(args), { code: "vibe64_pass_command_pass_invalid" }, args.join(" "));
+  }
+  assert.deepEqual(f.fake.calls, [], "nothing refused reached Genesis");
+  await f.run(["status", "--", "review"]);
+  assert.deepEqual(f.fake.of("status"), [{ pass: "review" }]);
+});
+
+test("add sends only files of the source with lines to read, reached through no link", async (t) => {
+  const f = await fixture(t);
+  await mkdir(path.join(f.sourceRoot, "src", "folder"), { recursive: true });
+  await writeFile(path.join(f.sourceRoot, "src", "new.js"), "new\n");
   await writeFile(path.join(f.sourceRoot, "empty.js"), "");
   const outside = path.join(f.root, "outside");
   await mkdir(outside);
   await writeFile(path.join(outside, "secret.txt"), "secret\n");
   await symlink(outside, path.join(f.sourceRoot, "linked"));
-
-  // The start said it left dist/app.js out, and the person wants it read after all.
-  const result = await addToPass(f.context, { files: ["dist/app.js", "linked/secret.txt", "empty.js"], by: "the person", sourceRoot: f.sourceRoot });
-  assert.deepEqual(result, { pass: "review", added: ["dist/app.js"], listed: [], missing: ["linked/secret.txt", "empty.js"],
-    counts: { read: 0, unread: 2, leftOut: 0, waiting: 0, total: 2 } });
-  assert.deepEqual((await readPassLedger(f.planFolder, "review")).files.get("dist/app.js"),
-    { state: "unread", info: "added by the person", tick: null });
+  const added = await f.run(["add", "src/new.js", "src/missing.js", "src/folder", "linked/secret.txt", "empty.js"]);
+  assert.deepEqual(f.fake.of("add"), [{ files: ["src/new.js"], by: "host:vibe64" }]);
+  assert.equal(added.text, "Added: src/new.js\nNot a file of the source with lines to read: src/missing.js, src/folder, linked/secret.txt, empty.js");
+  // None readable: Genesis is never asked.
+  await f.run(["add", "empty.js"]);
+  assert.equal(f.fake.of("add").length, 1);
 });
 
-test("leave-out appends a left-out line with the reason and who left it out, for listed unread files only, waiting for the person", async (t) => {
-  const f = await fixture(t, [{ path: "src/a.js" }, { path: "src/b.js" }, { path: "data/seed.json" }]);
-  await appendPassTicks(f.planFolder, "review", [{ path: "src/a.js", at: at(1), agent: "main" }]);
-  const result = await leaveOutOfPass(f.context, { files: ["data/seed.json", "src/a.js", "src/other.js"], reason: "seed data", by: "the person" });
-  assert.deepEqual(result, { pass: "review", leftOut: ["data/seed.json"], read: ["src/a.js"], alreadyLeftOut: [], notListed: ["src/other.js"],
-    counts: { read: 1, unread: 1, leftOut: 0, waiting: 1, total: 3 } });
-  const again = await leaveOutOfPass(f.context, { files: ["data/seed.json"], reason: "still seed data", by: "the AI" });
-  assert.deepEqual([again.leftOut, again.alreadyLeftOut], [[], ["data/seed.json"]]);
-  assert.match(await f.ledgerText(), /\ndata\/seed\.json\tleft-out\tseed data \(the person\)\n$/u);
-  assert.deepEqual((await readPassLedger(f.planFolder, "review")).files.get("data/seed.json"), { state: "left-out", info: "seed data (the person)", tick: null });
-  await assert.rejects(leaveOutOfPass(f.context, { files: ["src/b.js"], reason: " ", by: "the AI" }), { code: "vibe64_pass_command_reason_required" });
-});
+test("status, fix add and fix dismiss go to Genesis as the contract has them, and usage refusals name what they take", async (t) => {
+  const f = await fixture(t, { unread: ["src/a.js"], findings: [{ n: 1, summary: "A blank name is accepted", tests: ["tests/form.test.js"], state: "open" }] });
 
-// 24 Dec 2026, security pass: the command line is the AI's, and `--person` wrote "(the person)" on the ledger the
-// person reads, so the AI could close a pass over unread files in the person's name. Its changes are the AI's, with
-// --person saying it acted at the person's word, and nothing it sends records one as the person's own.
-test("vibe64-helper pass never records the AI's change as the person's, --person or not", async (t) => {
-  const f = await fixture(t, [{ path: "src/a.js" }, { path: "src/b.js" }, { path: "src/c.js" }]);
-  await writeFile(path.join(f.sourceRoot, "added.md"), "# Added\n");
-  const command = createAgentPassCommand({
-    runInSessionProject: (_sessionId, operation) => operation({ store: f.store, sourceRoot: f.sourceRoot }),
-    coverageFor: async () => f.coverage,
-    ledgerChanged: () => {}
-  });
-  await command("session-1", { args: ["leave-out", "--person", "--reason", "not needed", "src/a.js"] });
-  await command("session-1", { args: ["leave-out", "--reason", "not needed (the person)", "--person", "src/b.js"] });
-  await command("session-1", { args: ["add", "--person", "added.md"] });
-  const ledger = await readPassLedger(f.planFolder, "review");
-  assert.deepEqual([ledger.files.get("src/a.js").info, ledger.files.get("src/b.js").info, ledger.files.get("added.md").info],
-    ["not needed (the AI, at the person's word)", "not needed (the person) (the AI, at the person's word)", "added by the AI, at the person's word"]);
-  assert.doesNotMatch(await f.ledgerText(), /\(the person\)\n|added by the person\n/u);
-});
+  const status = await f.run(["status", "review"]);
+  assert.deepEqual(f.fake.of("status").at(-1), { pass: "review" });
+  assert.equal(status.text, "The Review pass over every file, Step 2 of 6: Read every file.\nLedger: 1 file, ticked 0, unread 1, left out 0.\n" +
+    "Unread: src/a.js\nFinding 1 (open): A blank name is accepted; tests: tests/form.test.js");
+  const changesBefore = f.changes.length;
+  await f.run(["status"]);
+  assert.equal(f.changes.length, changesBefore, "status changes nothing");
+  assert.equal(f.counted.coverage, 0, "only a tick asks read coverage");
 
-test("vibe64-helper pass runs through the session control: status never reaches coverage, refusals name the usage", async (t) => {
-  const f = await fixture(t, [{ path: "src/a.js" }, { path: "src/b.js" }]);
-  // The ledger's files are the source's: one missing from it would be left out as deleted.
-  await mkdir(path.join(f.sourceRoot, "src"), { recursive: true });
-  for (const file of ["src/a.js", "src/b.js"]) await writeFile(path.join(f.sourceRoot, file), "a\nb\nc\nd\n");
-  await writeFile(path.join(f.sourceRoot, "added.md"), "# Added\n");
-  f.reads.set("src/a.js", [whole(4, 5)]);
-  let coverageAsked = 0;
-  const command = createAgentPassCommand({
-    runInSessionProject: (_sessionId, operation) => operation({ store: f.store, sourceRoot: f.sourceRoot }),
-    coverageFor: async () => {
-      coverageAsked += 1;
-      return f.coverage;
-    },
-    // The session's pass pages follow the ledger (passRunPage.unit.test.js proves when): nothing to update here.
-    ledgerChanged: () => {}
-  });
-  const status = await command("session-1", { args: ["status"] });
-  assert.equal(coverageAsked, 0);
-  assert.match(status.text, /^The review pass: read 0 of 2, unread 2\.\nUnread: src\/a\.js, src\/b\.js$/u);
-  const ticked = await command("session-1", { args: ["tick", "--pass", "review", "src/a.js"] });
-  assert.equal(coverageAsked, 1);
-  assert.match(ticked.text, /^The review pass: read 1 of 2, unread 1\.\nTicked 1 of the 1 file asked about: src\/a\.js$/u);
-  const added = await command("session-1", { args: ["add", "--person", "added.md"] });
-  assert.match(added.text, /^The review pass: read 1 of 3, unread 2\.\nAdded: added\.md$/u);
-  const left = await command("session-1", { args: ["leave-out", "src/b.js", "--reason", "vendored"] });
-  // A file the AI leaves out waits for the person, and the answer tells the AI to say so (the owner's decision 34).
-  assert.equal(left.text, "The review pass: read 1 of 2, unread 1, left out by the AI and waiting for the person 1.\n" +
-    "Left out, waiting for the person: src/b.js\n" +
-    "These wait for the person: the pass can't complete until they Leave out or Add each in the chat's Passes. Tell them.");
-  const waiting = await command("session-1", { args: ["status"] });
-  assert.match(waiting.text, /\nWaiting for the person: src\/b\.js\nThese wait for the person: /u);
-  assert.match(await f.ledgerText(), /\tadded by the AI, at the person's word\nsrc\/b\.js\tleft-out\tvendored \(the AI\)\n$/u);
-  for (const [args, code] of [[["frobnicate"], "vibe64_pass_command_operation_invalid"], [["leave-out", "src/b.js"], "vibe64_pass_command_reason_required"],
-    [["add"], "vibe64_pass_command_files_required"], [["status", "src/a.js"], "vibe64_pass_command_files_unread"],
-    [["tick", "--verbose"], "vibe64_pass_command_option_unknown"], [["tick", "--pass"], "vibe64_pass_command_option_value_missing"]]) {
-    await assert.rejects(command("session-1", { args }), { code }, args.join(" "));
+  const added = await f.run(["fix", "add", "A blank name is accepted", "--test", "tests/form.test.js", "tests/name.test.js", "--file", "src/form.js"]);
+  assert.deepEqual(f.fake.of("fixAdd"), [{ summary: "A blank name is accepted", tests: ["tests/form.test.js", "tests/name.test.js"], files: ["src/form.js"] }]);
+  assert.match(added.text, /^Finding 2 added\. .*pass fix check 2 --commit <sha>\.$/u);
+  const dismissed = await f.run(["fix", "dismiss", "1", "--reason", "Not a defect: the form allows it on purpose."]);
+  assert.equal(dismissed.text, "Finding 1 dismissed: Not a defect: the form allows it on purpose.");
+  assert.deepEqual(f.fake.of("fixDismiss"), [{ n: 1, reason: "Not a defect: the form allows it on purpose." }]);
+
+  for (const [args, code] of [
+    [["frobnicate"], "vibe64_pass_command_operation_invalid"], [["fix", "frob"], "vibe64_pass_command_fix_operation_invalid"],
+    [["status", "a", "b"], "vibe64_pass_command_files_unread"], [["status", "--whole"], "vibe64_pass_command_option_unknown"],
+    [["leave-out", "src/a.js"], "vibe64_pass_command_reason_required"], [["add"], "vibe64_pass_command_files_required"],
+    [["tick", "--verbose"], "vibe64_pass_command_option_unknown"], [["leave-out", "src/a.js", "--reason"], "vibe64_pass_command_option_value_missing"],
+    [["fix", "add", "--test", "t.js"], "vibe64_pass_command_summary_required"], [["fix", "add", "summary"], "vibe64_pass_command_tests_required"],
+    [["fix", "check", "one", "--commit", "abc"], "vibe64_pass_command_finding_required"], [["fix", "check", "1"], "vibe64_pass_command_commit_required"],
+    [["fix", "dismiss", "1"], "vibe64_pass_command_reason_required"]
+  ]) {
+    await assert.rejects(f.run(args), { code }, args.join(" "));
   }
+  const command = createAgentPassCommand({
+    runInSessionProject: (_id, operation) => operation({ store: f.store, sourceRoot: f.sourceRoot }), coverageFor: async () => null,
+    ledgerChanged: () => {}, passRun: f.fake.passRun
+  });
   await assert.rejects(command("session-1", { args: ["status"], extra: true }), { code: "vibe64_command_input_unread" });
+});
 
-  // The generated vibe64-pass posts to the pass route and prints the answer's text; a refusal of its input adds the usage.
-  const answers = { status: await command("session-1", { args: ["status"] }) };
+test("Genesis's refusals reach the AI with their PASS_ code and message", async (t) => {
+  const f = await fixture(t, {
+    unread: ["src/a.js"],
+    refuse: { tick: refusal("PASS_NOT_IN_LEDGER", "src/a.js is not on the review pass's ledger."), fixDismiss: refusal("PASS_FINDING_UNKNOWN", "This run has no finding 9.") }
+  });
+  f.reads.set("src/a.js", [whole(4, 1)]);
+  await assert.rejects(f.run(["tick", "src/a.js"]), { code: "PASS_NOT_IN_LEDGER", statusCode: 409, message: "src/a.js is not on the review pass's ledger." });
+  await assert.rejects(f.run(["fix", "dismiss", "9", "--reason", "gone"]), { code: "PASS_FINDING_UNKNOWN", statusCode: 409, message: "This run has no finding 9." });
+  assert.equal(f.changes.length, 0, "a refusal changes nothing");
+  // No open run: a tick says how to open one.
+  const none = await fixture(t, { run: null });
+  await assert.rejects(none.run(["tick"]), { code: "vibe64_pass_run_none" });
+  assert.equal((await none.run(["status"])).text, "No pass is running in this session.");
+});
+
+const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd, encoding: "utf8" }).trim();
+const STACK = { verification: [{ label: "unit", argv: ["node", "--test"] }], testFiles: [], scripts: {}, browserSuites: [] };
+
+/**
+ * A check runner that passes once form.js, in the folder it runs in, says required; each run's folder, side and command
+ * kept, with what that folder holds of tests/form.test.js and whether it holds the untracked src/scratch.js.
+ */
+function formRunner() {
+  const runs = [];
+  return {
+    runs,
+    async runNamedFiles({ argv, cwd, red, files }) {
+      const form = await readFile(path.join(cwd, "src", "form.js"), "utf8");
+      const tests = await readFile(path.join(cwd, "tests", "form.test.js"), "utf8").catch(() => null);
+      const scratch = await readFile(path.join(cwd, "src", "scratch.js")).then(() => true, () => false);
+      runs.push({ cwd, red, files, form, argv, tests, scratch });
+      const passes = form.includes("required");
+      return { command: [...argv, ...files].join(" "), counts: { pass: passes ? 1 : 0, fail: passes ? 0 : 1 }, exit: passes ? 0 : 1, runId: red ? "red-7" : "green-7" };
+    },
+    async runWhole() {
+      return { command: "verify", counts: { pass: 1, fail: 0 }, exit: 0, runId: "whole" };
+    }
+  };
+}
+
+/**
+ * A session's source with commits as `steps` make them, each `{ files: { path: text }, message }`, and its commits in
+ * order.
+ */
+async function commits(f, steps) {
+  git(f.sourceRoot, "init", "-q");
+  const made = [];
+  for (const { files, message } of steps) {
+    for (const [file, text] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(f.sourceRoot, file)), { recursive: true });
+      await writeFile(path.join(f.sourceRoot, file), text);
+    }
+    git(f.sourceRoot, "add", "-A");
+    git(f.sourceRoot, "commit", "-qm", message);
+    made.push(git(f.sourceRoot, "rev-parse", "HEAD"));
+  }
+  return made;
+}
+
+const BLANK_NAME = { n: 1, summary: "A blank name is accepted", tests: ["tests/form.test.js"], state: "open" };
+const worktrees = (root) => git(root, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).length;
+
+test("fix check runs the finding's tests green on a worktree of the fix and red on its parent, and gives Genesis both", async (t) => {
+  const run = { ...RUN };
+  const f = await fixture(t, { run, findings: [BLANK_NAME] });
+  const [parent, fix] = await commits(f, [
+    { message: "Before the fix", files: { "src/form.js": "export const form = { name: 'optional' };\n", "tests/form.test.js": "// a blank name is refused\n" } },
+    { message: "Refuse a blank name", files: { "src/form.js": "export const form = { name: 'required' };\n" } }
+  ]);
+  run.startCommit = parent;
+  // An untracked file of the session's tree is not the fix's: it reaches neither run.
+  await writeFile(path.join(f.sourceRoot, "src", "scratch.js"), "// not committed\n");
+  const runner = formRunner();
+  const checks = { checkRunner: runner, checkStack: async () => STACK };
+
+  const checked = await f.run(["fix", "check", "1", "--commit", fix.slice(0, 10)], checks);
+  // Green on a worktree of the fix first, then red on a worktree of its parent; both beside the source, removed after.
+  assert.deepEqual(runner.runs.map(({ red, files, form, scratch }) => ({ red, files, form: form.includes("required"), scratch })), [
+    { red: false, files: ["tests/form.test.js"], form: true, scratch: false },
+    { red: true, files: ["tests/form.test.js"], form: false, scratch: false }
+  ]);
+  for (const ran of runner.runs) assert.notEqual(ran.cwd, f.sourceRoot);
+  assert.equal(worktrees(f.sourceRoot), 1);
+  assert.deepEqual(f.fake.of("fixCheck"), [{ n: 1, commit: fix, red: { exit: 1, ref: "red-7" }, green: { exit: 0, ref: "green-7" } }]);
+  assert.equal(checked.text, `Finding 1 at ${fix.slice(0, 12)}: proven. Before the fix (on ${parent.slice(0, 12)}) its tests exited 1 (red-7); at it, 0 (green-7).`);
+  assert.equal(f.changes.length, 1);
+
+  // Genesis judges the evidence: its refusal passes through as it is.
+  f.fake.refuse.fixCheck = refusal("PASS_FIX_NOT_RED", "Finding 1's tests pass before the fix too.");
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", fix], { ...checks, checkRunner: formRunner() }),
+    { code: "PASS_FIX_NOT_RED", statusCode: 409, message: "Finding 1's tests pass before the fix too." });
+  assert.equal(f.changes.length, 1, "a refusal changes nothing");
+});
+
+test("fix check counts a test file the fix itself adds as failing before it, laying the fix's own test files on its parent", async (t) => {
+  const finding = { ...BLANK_NAME, tests: ["tests/form.test.js", "tests/name.test.js"] };
+  const run = { ...RUN };
+  const f = await fixture(t, { run, findings: [finding] });
+  const [start, parent, fix] = await commits(f, [
+    { message: "Start", files: { "src/form.js": "export const form = {};\n" } },
+    { message: "Before the fix", files: { "src/form.js": "export const form = { name: 'optional' };\n", "tests/form.test.js": "// old\n" } },
+    { message: "Refuse a blank name", files: {
+      "src/form.js": "export const form = { name: 'required' };\n", "tests/form.test.js": "// at the fix\n", "tests/name.test.js": "// new\n"
+    } }
+  ]);
+  run.startCommit = start;
+  const runner = formRunner();
+  const checked = await f.run(["fix", "check", "1", "--commit", fix], { checkRunner: runner, checkStack: async () => STACK });
+  // The red run gets the fix's tests/form.test.js; tests/name.test.js, which the fix adds, fails there without a run.
+  assert.deepEqual(runner.runs.map(({ red, files, tests }) => ({ red, files, tests })), [
+    { red: false, files: ["tests/form.test.js", "tests/name.test.js"], tests: "// at the fix\n" },
+    { red: true, files: ["tests/form.test.js"], tests: "// at the fix\n" }
+  ]);
+  assert.deepEqual(f.fake.of("fixCheck"), [{ n: 1, commit: fix, red: { exit: 1, ref: `red-7 new-on-${parent.slice(0, 12)}:tests/name.test.js` }, green: { exit: 0, ref: "green-7" } }]);
+  assert.match(checked.text, /: proven\./u);
+});
+
+test("fix check refuses a commit from before the run, or tests the fix doesn't hold: the session's tree proves nothing (scenario A)", async (t) => {
+  const finding = { ...BLANK_NAME, tests: ["tests/new.test.js"] };
+  const run = { ...RUN };
+  const f = await fixture(t, { run, findings: [finding] });
+  // An old commit made the change before the run began; the run starts at a later commit.
+  const [, old, start] = await commits(f, [
+    { message: "Start", files: { "src/form.js": "export const form = { name: 'optional' };\n" } },
+    { message: "Refuse a blank name, long ago", files: { "src/form.js": "export const form = { name: 'required' };\n" } },
+    { message: "The run starts here", files: { "README.md": "shop\n" } }
+  ]);
+  run.startCommit = start;
+  // A new test, never committed: on the session's tree it passes, and it is new on any base.
+  await mkdir(path.join(f.sourceRoot, "tests"), { recursive: true });
+  await writeFile(path.join(f.sourceRoot, "tests", "new.test.js"), "// passes anywhere\n");
+  const runner = formRunner();
+  const checks = { checkRunner: runner, checkStack: async () => STACK };
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", old], checks), { code: "vibe64_pass_fix_commit_outside_run" });
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", start], checks), { code: "vibe64_pass_fix_commit_outside_run" });
+  // A commit of the run that doesn't hold the test.
+  await writeFile(path.join(f.sourceRoot, "src", "form.js"), "export const form = { name: 'required', trimmed: true };\n");
+  git(f.sourceRoot, "commit", "-qam", "A later change");
+  const later = git(f.sourceRoot, "rev-parse", "HEAD");
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", later], checks),
+    { code: "vibe64_pass_fix_tests_missing", message: new RegExp(`^${later.slice(0, 12)} doesn't hold tests/new\\.test\\.js`, "u") });
+  // A run that recorded no start commit proves nothing either.
+  delete run.startCommit;
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", later], checks), { code: "vibe64_pass_fix_commit_outside_run" });
+  assert.deepEqual(runner.runs, []);
+  assert.equal(f.fake.of("fixCheck").length, 0);
+});
+
+test("fix check refuses while tracked files are changed, and routes both runs by the fix's own Stack (scenario B)", async (t) => {
+  const run = { ...RUN };
+  const f = await fixture(t, { run, findings: [BLANK_NAME] });
+  const stackOf = (argv) => `${JSON.stringify({ ...STACK, verification: [{ label: "unit", argv }] })}\n`;
+  const [parent, fix] = await commits(f, [
+    { message: "Before the fix", files: {
+      "src/form.js": "export const form = { name: 'optional' };\n", "tests/form.test.js": "// a blank name is refused\n",
+      "genesis/stack.md": stackOf(["node", "--test"])
+    } },
+    { message: "Refuse a blank name", files: { "src/form.js": "export const form = { name: 'required' };\n" } },
+    { message: "A later Stack", files: { "genesis/stack.md": stackOf(["node", "--test", "--later"]) } }
+  ]);
+  run.startCommit = parent;
+  // The Stack as each run's folder holds it.
+  const checkStack = async (root) => JSON.parse(await readFile(path.join(root, "genesis", "stack.md"), "utf8"));
+  // An uncommitted Stack whose command runs differently in each folder: refused, nothing runs.
+  await writeFile(path.join(f.sourceRoot, "genesis", "stack.md"), stackOf(["sh", "-c", "test -f src/marker"]));
+  const refusedRunner = formRunner();
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", fix], { checkRunner: refusedRunner, checkStack }),
+    { code: "vibe64_pass_fix_tree_dirty", message: /genesis\/stack\.md/u });
+  assert.deepEqual(refusedRunner.runs, []);
+  // A staged change is a change too.
+  git(f.sourceRoot, "add", "genesis/stack.md");
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", fix], { checkRunner: refusedRunner, checkStack }), { code: "vibe64_pass_fix_tree_dirty" });
+  git(f.sourceRoot, "reset", "-q", "--hard");
+
+  const runner = formRunner();
+  await f.run(["fix", "check", "1", "--commit", fix], { checkRunner: runner, checkStack });
+  // Both run as the fix's Stack declares, never the later one the session's tree holds.
+  assert.deepEqual(runner.runs.map(({ red, argv }) => ({ red, argv })), [{ red: false, argv: ["node", "--test"] }, { red: true, argv: ["node", "--test"] }]);
+  assert.equal(f.fake.of("fixCheck").length, 1);
+  assert.equal(worktrees(f.sourceRoot), 1);
+});
+
+test("fix check refuses with no evidence sent: tests failing at the fix, an unknown commit or finding, no check runner", async (t) => {
+  const run = { ...RUN };
+  const f = await fixture(t, { run, findings: [BLANK_NAME] });
+  const [start, head] = await commits(f, [
+    { message: "Start", files: { "src/form.js": "export const form = {};\n", "tests/form.test.js": "// a blank name is refused\n" } },
+    { message: "Not the fix", files: { "src/form.js": "export const form = { name: 'optional' };\n" } }
+  ]);
+  run.startCommit = start;
+  const runner = formRunner();
+  const checks = { checkRunner: runner, checkStack: async () => STACK };
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", head], checks), { code: "vibe64_pass_fix_not_green" });
+  assert.deepEqual(runner.runs.map((run) => run.red), [false], "no red run after a failing green one");
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", "f".repeat(40)], checks), { code: "vibe64_pass_command_commit_unknown" });
+  await assert.rejects(f.run(["fix", "check", "2", "--commit", head], checks), { code: "vibe64_pass_finding_missing" });
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", head], { checkStack: async () => STACK }), { code: "vibe64_pass_fix_check_unrun" });
+  assert.equal(f.fake.of("fixCheck").length, 0);
+});
+
+test("the generated vibe64-pass prints the answer, exits 2 on a refusal (with the usage for its own), and waits longer for a fix check", async (t) => {
+  const f = await fixture(t, { unread: ["src/a.js"] });
+  const answers = { status: await f.run(["status"]) };
   const socketPath = path.join(f.root, "control.sock");
   const paths = [];
   const server = http.createServer((request, response) => {
@@ -233,18 +519,24 @@ test("vibe64-helper pass runs through the session control: status never reaches 
     request.setEncoding("utf8").on("data", (chunk) => { body += chunk; });
     request.on("end", () => {
       paths.push(request.url);
-      const answer = JSON.parse(body).args[0] === "status" ? answers.status
-        : { ok: false, error: "frobnicate is not a pass operation.", code: "vibe64_pass_command_operation_invalid" };
-      response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(answer));
+      const [operation] = JSON.parse(body).args;
+      // Vibe64's own refusals answer 409 (fix check's, its finding or commit) or carry a vibe64_pass_ code; a failure
+      // answers 500.
+      const [status, answer] = operation === "status" ? [200, answers.status]
+        : operation === "tick" ? [200, { ok: false, error: "src/x.js is not on the review pass's ledger.", code: "PASS_NOT_IN_LEDGER" }]
+          : operation === "fix" ? [409, { ok: false, error: "The review pass has no finding 9: pass status lists them.", code: "vibe64_pass_finding_missing" }]
+            : operation === "add" ? [409, { ok: false, error: "No pass is running in this session.", code: "vibe64_pass_run_none" }]
+              : operation === "leave-out" ? [409, { ok: false, error: "Refused.", code: "vibe64_some_other_refusal" }]
+                : operation === "tick-crash" ? [500, { ok: false, error: "genesis pass tick failed (exit 1)", code: "vibe64_genesis_pass_failed" }]
+                  : [200, { ok: false, error: "frobnicate is not a pass operation.", code: "vibe64_pass_command_operation_invalid" }];
+      response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(answer));
     });
   });
   await new Promise((resolve) => { server.listen(socketPath, resolve); });
   t.after(() => new Promise((resolve) => { server.close(resolve); }));
-  const helper = path.join(f.root, "vibe64-pass.mjs");
-  await writeFile(helper, passCommandSource("VIBE64_TEST_PASS_CONTROL", ""));
-  const env = { PATH: process.env.PATH,
-    VIBE64_TEST_PASS_CONTROL: JSON.stringify({ socketPath, token: "token-1", sessionId: "session-1", generationId: "generation-1" }) };
-  const run = (args) => new Promise((resolve, reject) => {
+  const control = (socket) => ({ PATH: process.env.PATH,
+    VIBE64_TEST_PASS_CONTROL: JSON.stringify({ socketPath: socket, token: "token-1", sessionId: "session-1", generationId: "generation-1" }) });
+  const run = (helper, args, env) => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [helper, ...args], { cwd: f.root, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
@@ -253,28 +545,72 @@ test("vibe64-helper pass runs through the session control: status never reaches 
     child.once("error", reject);
     child.once("close", (exitCode) => resolve({ exitCode, stdout, stderr }));
   });
-  assert.deepEqual(await run(["status"]), { exitCode: 0, stdout: `${answers.status.text}\n`, stderr: "" });
-  const refused = await run(["frobnicate"]);
+  const helper = path.join(f.root, "vibe64-pass.mjs");
+  await writeFile(helper, passCommandSource("VIBE64_TEST_PASS_CONTROL", ""));
+  assert.deepEqual(await run(helper, ["status"], control(socketPath)), { exitCode: 0, stdout: `${answers.status.text}\n`, stderr: "" });
+  assert.deepEqual(await run(helper, ["tick", "src/x.js"], control(socketPath)),
+    { exitCode: 2, stdout: "", stderr: "src/x.js is not on the review pass's ledger.\n" });
+  const refused = await run(helper, ["frobnicate"], control(socketPath));
   assert.equal(refused.exitCode, 2);
-  assert.match(refused.stderr, /^frobnicate is not a pass operation\.\n\nUsage: vibe64-helper pass /u);
-  assert.deepEqual(paths, ["/agent-session-command/pass", "/agent-session-command/pass"]);
+  assert.match(refused.stderr, /^frobnicate is not a pass operation\.\n\nUsage \(the AI's commands\):\n/u);
+  assert.match(refused.stderr, /Vibe64 starts the run and runs its later steps itself \(start, step, review, verify, finish\): you never run them\./u);
+  // Every refusal exits 2, Vibe64's own as Genesis's (a 4xx answer, or a vibe64_pass_ code); a failure exits 1.
+  for (const [args, exitCode, said] of [
+    [["fix", "check", "9", "--commit", "abc"], 2, "The review pass has no finding 9: pass status lists them.\n"],
+    [["add", "src/a.js"], 2, "No pass is running in this session.\n"],
+    [["leave-out", "src/a.js", "--reason", "x"], 2, "Refused.\n"],
+    [["tick-crash"], 1, "genesis pass tick failed (exit 1)\n"]
+  ]) {
+    assert.deepEqual(await run(helper, args, control(socketPath)), { exitCode, stdout: "", stderr: said }, args.join(" "));
+  }
+  assert.deepEqual(paths, Array(7).fill("/agent-session-command/pass"));
 
-  // A session that never answers: the command gives up, and says the work may be done, what to read and what to do next.
+  // A session that never answers: the command gives up, saying the work may be done and what to do next; a fix check
+  // waits for its own, longer time.
   const silentSocketPath = path.join(f.root, "silent.sock");
   const silent = http.createServer(() => {});
   await new Promise((resolve) => { silent.listen(silentSocketPath, resolve); });
   t.after(() => new Promise((resolve) => { silent.close(resolve); silent.closeAllConnections(); }));
   const impatient = path.join(f.root, "vibe64-pass-impatient.mjs");
-  await writeFile(impatient, passCommandSource("VIBE64_TEST_PASS_CONTROL", "", { timeoutMs: 200 }));
-  const silentEnv = { ...env, VIBE64_TEST_PASS_CONTROL: JSON.stringify({ socketPath: silentSocketPath, token: "token-1", sessionId: "session-1", generationId: "generation-1" }) };
-  const timedOut = await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [impatient, "tick"], { cwd: f.root, env: silentEnv, stdio: ["ignore", "pipe", "pipe"] });
-    let stderr = "";
-    child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
-    child.once("error", reject);
-    child.once("close", (exitCode) => resolve({ exitCode, stderr }));
-  });
+  await writeFile(impatient, passCommandSource("VIBE64_TEST_PASS_CONTROL", "", { timeoutMs: 200, fixCheckTimeoutMs: 400 }));
+  const timedOut = await run(impatient, ["tick"], control(silentSocketPath));
   assert.equal(timedOut.exitCode, 1);
-  assert.match(timedOut.stderr, /didn't answer in 0\.2 seconds; it may still be running\./u);
-  assert.match(timedOut.stderr, /Run vibe64-helper pass status to see what was ticked, then tick again/u);
+  assert.match(timedOut.stderr, /didn't answer in 0\.2 seconds; it may still be running\. Run vibe64-helper pass status to see what was ticked/u);
+  const fixLate = await run(impatient, ["fix", "check", "1", "--commit", "abc"], control(silentSocketPath));
+  assert.equal(fixLate.exitCode, 1);
+  assert.match(fixLate.stderr, /^The fix check didn't answer in 0\.4 seconds; its runs may still be going on/u);
+});
+
+test("through the adapter and Genesis's stand-in, the AI's tick records only the file read whole, as host:vibe64, in Vibe64's state", async (t) => {
+  const repo = await makePassRepo({ "src/a.js": "export const a = 1;\n", "src/b.js": "export const b = 2;\n" });
+  t.after(() => repo.cleanup());
+  const sessionRoot = path.join(repo.root, "..", "session");
+  const store = { paths: () => ({ sessionRoot, conversationsRoot: path.join(sessionRoot, "conversations") }) };
+  const passRun = createGenesisPassRun({ runGenesis: standInRunGenesis });
+  const reads = new Map();
+  const command = createAgentPassCommand({
+    runInSessionProject: (_sessionId, operation) => operation({ store, sourceRoot: repo.root, descriptor: {} }),
+    coverageFor: async () => ({
+      readsOf: async ({ files }) => ({ files: new Map(files.filter((file) => reads.has(file)).map((file) => [file, reads.get(file)])), unmeasured: [] })
+    }),
+    ledgerChanged: () => {},
+    passRun
+  });
+  const run = (args) => command("session-1", { args });
+  // Vibe64 starts the run itself, never the AI's command.
+  await passRun.start({ runtime: { store }, session: { sessionId: "session-1" }, sourceRoot: repo.root },
+    { pass: "review", scope: { kind: "whole" }, request: "Review the whole app." });
+  reads.set("src/a.js", [{ start: 1, end: 1, total: 1, at: new Date(Date.now() + 1000).toISOString(), agent: "helper", transcript: "helper.jsonl" }]);
+  const ticked = await run(["tick", "src/a.js", "src/b.js"]);
+  assert.deepEqual(ticked.pass.ticked, ["src/a.js"]);
+  assert.deepEqual(ticked.pass.notRead, ["src/b.js"]);
+  // The state is in the editor's private folder, never the source, and its one tick is Vibe64's.
+  const stateDir = passRun.stateDir({ runtime: { store }, session: { sessionId: "session-1" } });
+  assert.ok(!stateDir.startsWith(repo.root));
+  const ticks = (await readFile(path.join(stateDir, "review", "run", "ticks.tsv"), "utf8")).split("\n").filter(Boolean).map((line) => line.split("\t"));
+  assert.deepEqual(ticks.map(([file, , by]) => [file, by]), [["src/a.js", "host:vibe64"]]);
+  // Genesis's own refusal reaches the AI with its code: a path not on the ledger.
+  reads.set("src/c.js", [{ start: 1, end: 1, total: 1, at: new Date(Date.now() + 1000).toISOString(), agent: "helper", transcript: "helper.jsonl" }]);
+  await assert.rejects(run(["tick", "src/c.js"]), (error) => error.code.startsWith("PASS_") && error.statusCode === 409);
+  assert.match((await run(["status"])).text, /^The Review pass over every file, Step 2 of 6: /u);
 });

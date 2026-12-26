@@ -1,22 +1,20 @@
 // Genesis's pass list (genesis.passes.v1) as genesis-compiler lists it for a project where no pass
 // has completed and whose own Genesis runs them all, for the server, client and browser tests that
 // stand in for Genesis: each pass offers one run, the whole app (read in full: since 1.10.63 its request is the pass's own, with no
-// "deeply"), sized in the project's own files and
-// lines, with its requests over the changes since a base commit (sinceBase), but for the passes that run only
+// "deeply"), unsized (from 1.11.0 a listing costs the same whatever the project's size; Vibe64 counts a pass's files
+// itself, projectPasses.js), with its requests over the changes since a base commit (sinceBase), but for the passes that run only
 // when a person names them: the Visual identity and the UI masterclass pass; and the Master pass, which runs
 // the others in its order. Once a pass has completed, Genesis also offers its since-last run (passRuns below).
-// genesisPasses.integration.test.js checks them against the installed Genesis, sizes aside, or, for a Genesis
+// genesisPasses.integration.test.js checks them against the installed Genesis, or, for a Genesis
 // up to 1.10.41, against EARLIER_GENESIS_IDENTITY_PASS and EARLIER_GENESIS_MASTER_PASS; the Master pass's order is
 // the installed Genesis's own there, and here only a stand-in's.
-const SIZE = Object.freeze({ files: 212, lines: 18450 });
-const sized = (label) => `${label} (212 files, 18,450 lines)`;
 const sinceBase = (title) => Object.freeze({
   request: `${title}: the changes since base commit {base}, judged against the whole app.`,
   deep: `${title}: the changes since commit {base}, judged against the whole app.`
 });
 /**
  * A pass's runs as Genesis lists them from 1.10.50 (passRuns in its src/index/prompt.js), every run reading every file:
- * the whole app deeply, sized, and, given `since`, the changes since the commit that marks the pass's last record (from
+ * the whole app deeply, unsized, and, given `since`, the changes since the commit that marks the pass's last record (from
  * 1.10.51 the commit carrying it, or the one its --at repair names), deeply, carrying that commit (Genesis offers it only
  * while the commit is in HEAD's history). Vibe64 counts the
  * files changed since `commit`. genesisPasses.integration.test.js checks both against the installed Genesis.
@@ -24,7 +22,7 @@ const sinceBase = (title) => Object.freeze({
  * @param {{ commit: string, commitsSince: number } | null} [since]
  */
 const deepPassRuns = (pass, since = null) => Object.freeze([
-  Object.freeze({ id: "whole", label: sized("Whole app"), request: pass.request, ...SIZE }),
+  Object.freeze({ id: "whole", label: "Whole app", request: pass.request }),
   ...(since ? [Object.freeze({
     id: "since-last",
     label: `Since last completed (${since.commit}, ${since.commitsSince} ${since.commitsSince === 1 ? "commit" : "commits"})`,
@@ -148,7 +146,7 @@ const GENESIS_UI_MASTERCLASS_PASS = Object.freeze({
 const GENESIS_MASTER_PASS = Object.freeze({
   id: "master-pass",
   title: "Master pass",
-  description: "Runs every pass, one after another, or the passes you choose, committing each, and asks you before one whole test suite run at the end.",
+  description: "Runs every pass, one after another, but those that run only when named, or the passes you choose, committing each, and asks you before one whole test suite run at the end.",
   request: "Master pass the whole app.",
   skill: "genesis-master-pass",
   lastRun: null,
@@ -158,10 +156,9 @@ const GENESIS_MASTER_PASS = Object.freeze({
   onlyWhenNamed: Object.freeze(["identity-pass", "ui-masterclass-pass"]),
   runs: Object.freeze([Object.freeze({
     id: "whole",
-    label: sized("Whole app"),
+    label: "Whole app",
     request: "Master pass the whole app.",
-    selectedRequest: "Master pass ({passes}) the whole app.",
-    ...SIZE
+    selectedRequest: "Master pass ({passes}) the whole app."
   })])
 });
 

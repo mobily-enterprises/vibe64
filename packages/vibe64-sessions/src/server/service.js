@@ -15,7 +15,7 @@ import { createSessionWorkOperations } from "./sessionWorkOperations.js";
 import { createSessionWorkRecovery } from "./sessionWorkRecovery.js";
 import { createSessionWorkspaceSetup } from "./sessionWorkspaceSetup.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
-import { sessionMasterPassRunning } from "@local/vibe64-terminals/server/sessionRecords";
+import { sessionPassRunOpen } from "@local/vibe64-terminals/server/sessionRecords";
 
 const LISTED_CONFLICTS = 5;
 
@@ -74,6 +74,9 @@ function automaticUpdateStopped(update) {
  * @param {WorkspaceSetupRunner} dependencies.setupRunner
  * @param {SourceEditorService} dependencies.sourceEditor
  * @param {TerminalsService} dependencies.terminals
+ * @param {(runtime: object, session: object) => Promise<{ title: string, autoSave: boolean } | null>}
+ *   [dependencies.passRunOpen] the pass run Genesis's status shows open in a session (Terminals' sessionPassRunOpen
+ *   unless a test stands in)
  */
 function createService({
   actions,
@@ -90,7 +93,8 @@ function createService({
   sessionPresence,
   setupRunner,
   sourceEditor,
-  terminals
+  terminals,
+  passRunOpen = sessionPassRunOpen
 }) {
   const workOperations = createSessionWorkOperations();
   const workspaceSetup = createSessionWorkspaceSetup({
@@ -120,7 +124,7 @@ function createService({
   });
   const work = createSessionWork({
     logger,
-    masterPassRunning: sessionMasterPassRunning,
+    passRunOpen,
     project,
     publishSessionChanged,
     recovery,

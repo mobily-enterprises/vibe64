@@ -4125,6 +4125,105 @@ release before back after it: it does not start (the ledger is newer, or
 records the upgrade begun). Focused evidence: `trustedStateMoves.unit.test.js`,
 `passLedgerPersonDecisions.unit.test.js` and `stateUpgrades.unit.test.js`.
 
+## Pass runs out of plans (`20261226-pass-runs`)
+
+Passes come out of plans: Genesis owns a pass's procedure and its state, one
+run in the folder Vibe64 names (the Genesis-Vibe64 pass contract), and Vibe64
+names its ledgers' folder in the editor's private state, `passes/` of
+Terminals' `passLedgerDirectory` (the Genesis adapter's `stateDir`). Genesis
+keeps a pass's open run in `<state dir>/<pass>/run/` and each ended run in
+`<state dir>/<pass>/done/<runId>/`, so the ledgers `passLedger.js` kept
+directly in `<state dir>/<pass>/` until this release move one level down. The
+owner is Terminals' `passRunUpgrade.js`, supplied by the candidate CLI; the
+script refuses to run without it.
+
+For each active and closing session, its Main chat's and each routed
+conversation's ledgers (as `20261225-pass-ledgers-private` left them):
+
+- An open ledger (`pass.json`, no `ended.json`) of a pass this Vibe64's
+  Genesis has (Genesis's own answer, `genesisHasPass`: a run of any other
+  pass is one no Genesis command could end) becomes its open run in `run/`.
+  Its ledger is written again from each path's state, never copied: Genesis
+  reads every line, so a line a crash cut short or one in no state it knows
+  would stay a path nothing settles, and a cut tail would glue Genesis's next
+  line to it. One line per path, its last whole line winning; each left-out
+  line that neither a declared rule nor the person settled (the AI's own
+  leave-out, which waited for the person) is `waiting`, the contract's state
+  for it. Each tick becomes `path\tat\thost:vibe64\t<blob>`: every tick was
+  the editor's, from its read tracker, and the blob is the file's as the
+  session's source has it now (`git hash-object --stdin-paths`, which writes
+  nothing), so no file the run read counts as changed; a closing session's
+  source is not read and its ticks keep no blob. `steps.jsonl` gets
+  `started`, and `read` (at the last tick) when every line is ticked or left
+  out and none waits. No `findings.jsonl` is written: the contract reads none
+  as zero findings. `run.json` (schema `genesis.pass.v1`, Terminals'
+  `genesisPassSchemas.js`) is written last, from `pass.json`: runId
+  `<pass>-<UTC start>`, Genesis 1.10.67's title (the pass id for a pass it
+  doesn't name), scope whole, or since the ledger's `since`, which is the
+  pass's own since-last commit (`passLedgerStart.js`), so its finish still
+  records; `startCommit` the ledger's base, its start and request, `queueId`
+  null unless its Master pass becomes a queue (below). The ledger's old
+  files, `pass.json` and `plan.json` are removed.
+- The chat's pass started last (counting every ledger: one converted by an
+  earlier apply, one left alone, one converted now) is the one its plan and
+  its routing request were working. When that is a ledger converted now:
+  - the chat's routing request (Main chat's `assistant_routing_request`, a
+    routed chat's in its record's `routingMetadata`, schema 8) drives its run:
+    its `passRun` is `{ pass, title, runId, startCommit, queueId, master }` and
+    its task the pass, so the person's next message carries the run on
+    (Terminals' `carriedPassRun`), as a pass request's does; its plan's part
+    goes (`workPlan` null, `planInvolved` and `reviewsPlan` false, no
+    `planReview`, `checkAfterAnswer` or `planVerification`), and a request
+    still open ends as its plan does (`planEnd`). A chat with no request, or
+    one this release can't read, is warned about: its run stays open;
+  - a request that was a Master pass's (task `master-pass`) whose run-log
+    status (`genesis.pass-run.v1`, which Genesis writes whole in the session
+    source's Git folder, `genesis/passes/master-pass.json`) is still running
+    this pass becomes Genesis's queue, `queue.json` in the
+    chat's ledgers' folder (`genesis.pass-queue.v1`): the log's request, scope
+    `since-last` when a pass ran since a commit and else `whole`, verify
+    `end`, and an item per pass in the log's order: a settled one finished,
+    its `recordCommit` the commit it had seen through, a skipped one
+    abandoned, the converted one running with its runId, the rest queued;
+    the run's `queueId` and the request's `passRun.queueId` name it, and
+    `master` is true. A Master pass whose log can't be read (a closing
+    session's, none logged, not running this pass, or a queue already there)
+    is carried as the pass alone, with a warning naming the session;
+  - the plan bound to it (the current plan its `plan.json` names, or any
+    current plan without one) is archived: its pair is kept in the archive,
+    and its current record and the current plan's records (mark, item checks,
+    state, queued origin, first page) are removed, so nothing asks Genesis to
+    record the pass. The plan's items are not converted to findings: the plan
+    stays readable in Plan history.
+- An ended ledger (`ended.json`) moves whole to `done/<runId>/`, by rename:
+  first set aside beside it as `.moving-<runId>`, then into place.
+
+Every changed file is backed up and published by the verified backup
+publisher, `run.json` last. The upgrade names its inputs (each converting
+chat's records, ledgers and plans), so an apply publishes what its check
+prepared while nothing it read has changed; the sources it reads (the ticked
+files' blobs, a Master pass's run log) are outside the state, and every writer
+is stopped. The moves to `done/` are renames after the publication. A ledger
+in a state it can't take (a link, a special file or a file with a second name,
+a `pass.json` that is no pass's record, a pass Genesis has none such of, a
+missing ledger file) stays as it is, with a warning naming the session; a
+current plan record or document it can't read stops the upgrade before
+anything is written. A converted run (its `run.json` in `run/`) is never
+touched again, so a retry finishes the rest and a second run changes nothing.
+It changes no file of a session's source and makes no record commit.
+
+Cost: per session a listing of its ledgers' folder and its conversations';
+per open ledger its `pass.json` (read once), `ledger.tsv` and `ticks.tsv`
+(about 1 MB for 6,000 files), one `lstat` and one `git hash-object` read of
+each ticked file, and for the chat's bound ledger its plan's pair record and
+document, its routing request and, for a Master pass, its run log; never
+another plan, a transcript or an archive. Measured
+(`passRunsUpgrade.unit.test.js`): 300 sessions with 9 GiB of plans and
+transcripts and a 4 GiB archive read under 1 MiB more than a small workspace.
+Run it as the OS user that owns the state, with Vibe64 and every session
+process stopped. Focused evidence: `passRunsUpgrade.unit.test.js` and
+`stateUpgrades.unit.test.js`.
+
 ## Auto plan handoff (no upgrade; no longer written or read since 22 Dec 2026)
 
 The saved Auto request (`assistant_routing_request`, schema version 8) could hold

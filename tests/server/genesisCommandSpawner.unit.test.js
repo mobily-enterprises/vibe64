@@ -24,6 +24,7 @@ import {
   listGenesisPasses,
   listGenesisStackPieces
 } from "../../packages/vibe64-genesis/src/server/index.js";
+import { recordPassDone } from "genesis-compiler";
 import { recordChildProcessStarts } from "./childProcessStarts.js";
 
 test("in an editor that has started its spawner, a session page's Genesis inspections start none of their commands in the editor", { skip: process.platform === "win32" }, async (t) => {
@@ -37,6 +38,11 @@ test("in an editor that has started its spawner, a session page's Genesis inspec
   await addGenesisStack({ projectRoot, pieces: ["nodejs"] });
   await git(["add", "-A"]);
   await git(["-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--quiet", "-m", "A Genesis project"]);
+  // A recorded Quality pass, committed alone, so its since-last run is read from Git's history.
+  await git(["config", "user.name", "Test"]);
+  await git(["config", "user.email", "test@example.test"]);
+  // Genesis's own record of a finished Quality pass, in a commit of its own, as a pass run's finish writes it.
+  const { committed: commit } = await recordPassDone({ projectRoot, passes: ["quality-pass"], commitRecord: true });
 
   const recorded = recordChildProcessStarts();
   const answers = {};
@@ -54,7 +60,9 @@ test("in an editor that has started its spawner, a session page's Genesis inspec
   assert.deepEqual(recorded.starts, []);
   // Each answer is Genesis's own, read through the Git commands the spawner started.
   assert.ok(answers.passes.passes.length > 0);
-  assert.ok(answers.passes.passes[0].runs.some(({ files }) => files > 0), "the deep run is sized from Git's file list");
+  // From Genesis 1.11.0 a whole run is unsized; the since-last run's commit and count come from Git's history.
+  const since = answers.passes.passes.find(({ id }) => id === "quality-pass").runs.find(({ id }) => id === "since-last");
+  assert.ok(since && commit.startsWith(since.commit) && since.commitsSince === 0, "the since-last run is read from Git's history");
   assert.deepEqual(answers.environment.components, ["nodejs"]);
   assert.equal(answers.format.status, "current");
   assert.ok(answers.pieces.some(({ id }) => id === "nodejs"));

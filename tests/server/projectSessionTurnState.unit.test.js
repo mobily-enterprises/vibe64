@@ -10,6 +10,9 @@ import { createWritesWhileAssistantWorks } from "../../packages/vibe64-terminals
 import { createAgentCommandRepeats } from "../../packages/vibe64-terminals/src/server/agentCommandRepeats.js";
 import { createPassRunPages } from "../../packages/vibe64-terminals/src/server/passRunPage.js";
 
+// No pass run is open: Genesis's pass status (genesisPassRun.js) answers none, and the real Genesis is never run here.
+const NO_PASS_RUN = Object.freeze({ status: async () => ({ run: null, queue: null }) });
+
 // 24 Dec 2026 (security pass, G24): one editor serves every project, and a session's id (its start time) is unique only
 // within its project. Editor-wide maps kept by session id alone let one project's session wait for, interrupt or lose
 // the state of another project's session of the same id. Each test acts in project-a's session and expects project-b's
@@ -85,6 +88,7 @@ test("one project's pass-run page update never holds back another project's sess
     return stores.get(slug);
   };
   const pages = createPassRunPages({
+    passRun: NO_PASS_RUN,
     readPages: () => ({
       publishPage: async (input) => ({ ok: true, page: { id: "page-1", title: input.title, version: 1 } }),
       readPage: async () => ({ ok: true, page: { id: "page-1", version: 1, archived: false } })

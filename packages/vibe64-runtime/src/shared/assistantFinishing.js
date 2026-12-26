@@ -170,7 +170,7 @@ const PLAN_ITEM_COVERAGE = "- N: <each part of the item's wording> → <the test
 // How the plan's Review and Deslop ends.
 const PLAN_STEP_ENDINGS = "Never end with partial, for later, not run here or worth knowing: when you run out of room, report continue and carry on in your next turn; a check that can't run here is made to run or becomes a question (for example: these browser tests run only in CI; accept CI as their proof?); a broken setup is a blocker question. Explain every failure; never call one pre-existing or environmental: a missing tool or an environment's refusal is a defect to fix, reported with what is missing. Never detach a check to outlive the session. An answer becomes a rule written into Plan or Progress, never a footnote. " + PLAN_LEFTOVERS_RULE + " When Progress records that the person said to pick your recommendation, pick it for every question, record each choice in Progress with the time, and never wait.";
 
-// What every plan review reads, checks, keeps ticked, records and asks, inside a Master pass or not.
+// What every plan review reads, checks, keeps ticked, records and asks.
 const PLAN_REVIEW_READS = "Read the whole Plan and Progress (vibe64-helper plan read --all and both its files), including the complete technical implementation plan, and follow the rules and choices recorded there.";
 const PLAN_REVIEW_VERIFIES = "Verify EVERY checklist item against the code as it is now, not only the open ones: marks and earlier records do not establish completion. Check each against my request, accepted steering and the evidence, inspect the implementation, fix what you find within the plan's scope, each fix proven by a test that failed first, and run the focused tests for what changed.";
 const PLAN_REVIEW_TICKS = "Every item reached this turn proven (- [x]): its recorded check passed, or its Checked line says how it was proven by hand. Keep a full tick only where your review confirms it, and move unsupported or regressed ones back to - [~] or - [ ]; a full tick you give again needs that same proof, which Vibe64 checks.";
@@ -209,38 +209,37 @@ const planReviewInstructions = (fullTestSuite) => [
 ].join(" ");
 
 /**
- * What a pass plan's Review and Deslop tells its agent inside a running Master pass: one review of the plan's changes,
- * diff by diff, as the request at the end of the message says (Genesis's own review of a pass run's changes), and no
- * Deslop. The chat's "Run full test suite after plan" decides the plan's final check, as for any plan; the Master
- * pass's work is saved at its end, so this turn hears nothing of a save; it commits its own fixes, as the pass's deep
- * run does, so nothing is left uncommitted for that save.
+ * What a pass run's Review and Deslop tells its agent (passes out of plans, 26 Dec 2026): the one Senior turn Vibe64
+ * sends once the run is read and its findings proven, over the run's own changes (every commit since it started), as
+ * Genesis's two requests at the end of the message ask. A defect it finds is a finding like any other, proven on a
+ * test machine; its report of complete is the run's `reviewed` step, after which Vibe64 runs the Stack's whole
+ * Verification on a test machine as the run's final check, has Genesis record the pass and saves the work.
+ * @param {string} title the pass's title
  */
-const masterPassReviewInstructions = (fullTestSuite) => [
-  "The plan's review: its implementing turn reported every item proven, and this one Senior turn is the plan's last step inside the Master pass. It makes the one review of the plan's changes that the request at the end of this message asks for, and completes the plan.",
-  PLAN_REVIEW_READS,
-  "Review: go through the plan's changes diff by diff, against Plan and Progress: that they make sense and do what each item says. " + PLAN_REVIEW_VERIFIES,
-  "Run no whole-project checks, such as one whole run of the test suite: run the focused tests for what you changed. " +
-    (fullTestSuite ? "Vibe64 runs them once after this turn, as the plan's final check, so never run or ask about them yourself"
-      : `${PLAN_NO_FULL_TEST_SUITE} Never run or ask about them yourself`) +
-    ". An item that asks for them is not proven by focused tests, so never tick it on them: rewrite it with the plan helper, as a plan change within the agreed outcome, into what this review can prove (the focused tests for the plan's changes pass), and report continue with the returned revisions.",
-  PLAN_REVIEW_TICKS + " Record in Progress, under Review, one line saying what it fixed and proved.",
-  PLAN_REVIEW_COVERAGE,
-  `End one of three ways. Done: every item is - [x]; fix whatever Progress still holds that this session can fix, complete the plan with the plan helper, and report complete with the returned revisions. Your final reply is then the plan's one closing message: what the review fixed and proved, from Progress; ${PLAN_CLOSING_REST} Needs you: numbered questions, each with a recommended answer, in your final reply and in Progress; report wait. Rework, or new items the plan gained: move them back to - [ ] or - [~], update the Technical details and Progress, and report handoff; the implementation goes on, and its next finished report starts a fresh review.`,
-  PLAN_STEP_ENDINGS,
-  PLAN_REVIEW_UNPROVABLE,
-  "Commit your own fixes as this pass's deep run says, in small commits; leave none uncommitted. Never push or deploy.",
-  "This turn reviews the plan's changes only: run no other pass, and no Deslop. Do not ask for permission merely to verify or complete verified work."
+const passReviewInstructions = (title) => [
+  `${title}'s Review and Deslop: the run read every file on its ledger and proved or dismissed each finding, and this one Senior turn is its step 4 of 6. It reviews the run's own changes, every commit since the run started, and then deslops them, as Genesis's two requests at the end of this message ask.`,
+  "Review: check that each change makes sense, does what its finding says, and is proven by its test. Each defect you find is a finding like any other: record it with vibe64-helper pass fix add, write its test and see it fail, fix it in a commit of its own, and have it proven with vibe64-helper pass fix check.",
+  "Deslop: then simplify the same changes without changing what they do (repeated helpers, unclear code, code that ignores the project's patterns), keeping every test's assertions as they are; a real defect you find is a finding of its own.",
+  "Commit your own changes in small commits and leave none uncommitted; never push or deploy. Run no whole-project checks, such as one whole run of the test suite: run the focused tests for what you changed. Vibe64 runs the Stack's whole Verification on a test machine after this turn, as the run's final check, so never run or ask about it yourself.",
+  "End one of three ways. Done: every finding is proven or dismissed (vibe64-helper pass status); report complete, and your final reply says what the review and the deslop fixed and proved. Vibe64 then records the review, runs the final check, has Genesis record the pass and saves the work. Needs you: numbered questions, each with a recommended answer, in your final reply; report wait. Rework: report handoff; the pass's implementation goes on, and its next finished report starts a fresh Review and Deslop.",
+  "This turn reviews this run's changes only: run no other pass, and make no plan. Do not ask for permission merely to verify or complete verified work."
 ].join(" ");
 
 /**
- * The plan's Review and Deslop message, with Genesis's requests for the two runs as its last paragraphs; inside a
- * running Master pass (`masterPass`), its one review request last (masterPassReviewInstructions).
- * @param {{ review?: string, deslop?: string, fullTestSuite?: boolean, masterPass?: boolean }} requests Genesis's
- *   request for each run over the plan's changes, the chat's "Run full test suite after plan" switch, and whether a
- *   Master pass is running
+ * A pass run's Review and Deslop message (passReviewInstructions), with Genesis's requests for the two runs over the
+ * run's changes as its last paragraphs.
+ * @param {{ title: string, review?: string, deslop?: string }} requests
  */
-function assistantPlanReviewMessage({ review = "", deslop = "", fullTestSuite = true, masterPass = false } = {}) {
-  if (masterPass) return [masterPassReviewInstructions(fullTestSuite), review].filter(Boolean).join("\n\n");
+function assistantPassReviewMessage({ title, review = "", deslop = "" }) {
+  return [passReviewInstructions(title), review, deslop].filter(Boolean).join("\n\n");
+}
+
+/**
+ * The plan's Review and Deslop message, with Genesis's requests for the two runs as its last paragraphs.
+ * @param {{ review?: string, deslop?: string, fullTestSuite?: boolean }} requests Genesis's request for each run over the
+ *   plan's changes, and the chat's "Run full test suite after plan" switch
+ */
+function assistantPlanReviewMessage({ review = "", deslop = "", fullTestSuite = true } = {}) {
   return [planReviewInstructions(fullTestSuite), review, deslop].filter(Boolean).join("\n\n");
 }
 
@@ -257,6 +256,7 @@ export {
   PLAN_REVIEW_PASSES,
   PLAN_REVIEW_PASS_TITLES,
   assistantAutoSaveNotice,
+  assistantPassReviewMessage,
   assistantPlanReviewMessage,
   assistantWorkflowEnding,
   passRunsOnlyWhenNamed,

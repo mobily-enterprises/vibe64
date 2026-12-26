@@ -8,29 +8,28 @@
 // Resume. The plans read are Main chat's and each open temporary chat's, whose work is in the same source that Save
 // saves. The person's own Save, and a save they confirm, stays theirs to choose. Nothing here is a state of its own: it
 // reads each plan's one record (shared/planState.js planRunState), as everything that shows a plan does, and a plan's own
-// pass archives it, which ends the wait. 22 Dec 2026: while the session's Master pass request runs, every save the
-// person didn't choose waits too, since its passes keep commit ids a save would rewrite; Vibe64 saves its work once, when
-// the request ends (assistantRoutingPlanFinish.js masterPassEnded), only when the chat that runs it has Automatically save
-// changes on, as Save's own refusal says (sessionMasterPassRunning's `autoSave`).
+// pass archives it, which ends the wait. 22 Dec 2026: while the session's Master pass request ran, every save the
+// person didn't choose waited too, since its passes keep commit ids a save would rewrite. 26 Dec 2026 (passes come out
+// of plans): a pass request runs no plan, and that hold is a pass run's: while Genesis's status shows a run open in the
+// session (masterPassRecord.js createSessionPassRunOpen, whose `autoSave` says whether Main chat saves automatically),
+// every save the person didn't choose waits; each pass's own save runs once Genesis has closed its run
+// (assistantRoutingPlanFinish.js finishPass).
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
-import { ASSISTANT_ROUTING_METADATA } from "@local/vibe64-runtime/shared/assistantRouting";
 import { readPlanState } from "./assistantWorkPlan.js";
-import { STATE_KEY } from "./assistantRoutingRequests.js";
-import { sessionMasterPassRunning } from "./serviceSessionRecords.js";
+import { createSessionPassRunOpen, sessionPassRunOpen } from "./masterPassRecord.js";
 import { planRunState } from "../shared/planState.js";
 
 /** The plan's run states (planRunState) that hold saves the person didn't choose. */
 const HOLDING_STATES = Object.freeze(["checking", "waiting", "paused"]);
 const SAVED_AFTER_CHECK = "its work is saved once its final check passes.";
-const MASTER_PASS_WAITING = "Automatic save waits: the Master pass is running.";
-/** The Master pass's hold, by whether its end saves its work: the switch of the chat that runs it. */
-const masterPassWait = (autoSave) => ({
-  state: "master-pass",
-  plan: "the Master pass",
+/** An open pass run's hold, by whether its finish saves its work: Main chat's Automatically save changes switch. */
+const passRunWait = ({ title, autoSave }) => ({
+  state: "pass-run",
+  plan: `${title}'s open run`,
   notice: autoSave
-    ? `${MASTER_PASS_WAITING} Vibe64 saves its work once, when it ends.`
-    : `${MASTER_PASS_WAITING} Its chat's Automatically save changes is off, so nothing saves its work when it ends: ` +
-      "choose Save once it ends."
+    ? `Automatic save waits: ${title}'s run is open. Vibe64 saves its work once, when it finishes.`
+    : `Automatic save waits: ${title}'s run is open. Automatically save changes is off, so nothing saves its work when ` +
+      "it finishes: choose Save once it finishes."
 });
 
 /**
@@ -68,37 +67,25 @@ async function openTemporaryChats(store, sessionId) {
 }
 
 /**
- * Whether saves the person didn't choose wait for a plan in the session: its run state ("checking", "waiting" or
- * "paused"), which plan ("the plan", Main chat's, or `the plan in the chat "<title>"`) and the chat's notice; null when
- * they may run. A running Master pass request ("master-pass", in the asking chat or a temporary chat) comes first, then
- * Main chat's plan, whichever chat asks: automatic save saves the whole session. An ended Master pass's own save
- * (`masterPass`, its request) skips only its own pass plan: the plan of the chat that ran it (`routingConversationId`, or
- * Main chat's) whose record names that request (`masterPass`, which startPassPlan records). Its end (a Stop mid pass,
- * say) left that plan waiting, and nothing would save the Master pass's work later. A plan of the person's, left waiting
- * or paused before the Master pass started, still holds the save, also once the person paused or resumed it while the
- * Master pass ran, which moves a record's `at` (the Master pass's review, 23 Dec 2026). A record naming no Master pass is
- * the person's, a pass plan's record made before 23 Dec 2026 included: a Master pass running across that release whose
- * pass plan the earlier release started ends with its save waiting, as the chat says, until that plan is done or the
- * person saves; telling that record from the person's by its `at` would save the person's plan unchecked again.
- * @param {{ runtime: { store: object }, session: { sessionId: string }, routingConversationId?: string }} context
- * @param {{ masterPass?: { messageId?: string } | null }} [options]
- * @returns {Promise<{ state: "checking" | "waiting" | "paused" | "master-pass", plan: string, notice: string } | null>}
+ * Whether saves the person didn't choose wait for a pass run or a plan in the session: what holds them ("pass-run", or
+ * the plan's run state, "checking", "waiting" or "paused"), what it is (`<title>'s open run`, "the plan", Main chat's,
+ * or `the plan in the chat "<title>"`) and the chat's notice; null when they may run. A pass run Genesis's status shows
+ * open comes first, then Main chat's plan, whichever chat asks: automatic save saves the whole session.
+ * @param {{ runtime: { store: object }, session: { sessionId: string, metadata?: Record<string, string> } }} context the
+ *   session as its record reads (its metadata names its source and Main chat's switch)
+ * @param {{ passRun?: { stateDir: Function, status: Function } }} [options] the routing's pass runs, which say whether a
+ *   run is open; Genesis's own (genesisPassRun.js) by default
+ * @returns {Promise<{ state: "checking" | "waiting" | "paused" | "pass-run", plan: string, notice: string } | null>}
  */
-async function automaticSaveWait({ runtime, session, routingConversationId = "" }, { masterPass = null } = {}) {
+async function automaticSaveWait({ runtime, session }, { passRun } = {}) {
   const { sessionId } = session;
-  const metadata = {};
-  for (const name of [STATE_KEY, ASSISTANT_ROUTING_METADATA]) metadata[name] = await runtime.store.readMetadataValue(sessionId, name);
-  const masterPassRunning = await sessionMasterPassRunning(runtime, { sessionId, metadata });
-  if (masterPassRunning) return masterPassWait(masterPassRunning.autoSave);
-  // The ended Master pass's own pass plan: in its chat, its record naming the request.
-  const own = (conversationId, record) => Boolean(masterPass?.messageId) && conversationId === routingConversationId &&
-    record?.masterPass === masterPass.messageId;
+  const open = await (passRun ? createSessionPassRunOpen({ passRun }) : sessionPassRunOpen)(runtime, session);
+  if (open) return passRunWait(open);
   const main = await readPlanState({ runtime, session: { sessionId } });
-  const mainState = own("", main) ? "" : planRunState(main);
+  const mainState = planRunState(main);
   if (HOLDING_STATES.includes(mainState)) return { state: mainState, plan: "the plan", notice: mainNotice(mainState, main) };
   for (const chat of await openTemporaryChats(runtime.store, sessionId)) {
-    const record = await readPlanState({ runtime, session: { sessionId }, routingConversationId: chat.conversationId });
-    const state = own(chat.conversationId, record) ? "" : planRunState(record);
+    const state = planRunState(await readPlanState({ runtime, session: { sessionId }, routingConversationId: chat.conversationId }));
     if (!HOLDING_STATES.includes(state)) continue;
     const plan = `the plan in the chat "${chat.title}"`;
     return { state, plan, notice: `Automatic save waits: ${plan} ${CHAT_PLAN_NOW[state]}. Automatic save runs again once that plan is Done.` };

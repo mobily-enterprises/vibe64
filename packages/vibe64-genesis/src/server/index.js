@@ -23,7 +23,7 @@ import { readFileBeneath, readdirBeneath, statBeneath } from "@local/vibe64-exec
 import { genesisProcessStarter, withGenesisGitRefusals } from "./genesisProcessStarter.js";
 import { createVibe64HostContextRegistry } from "./hostContextRegistry.js";
 import { normalizeText } from "./text.js";
-import { withPassLedger } from "./passLedgerGuidance.js";
+import { GENESIS_PASS_HOST_ENV } from "./passLedgerGuidance.js";
 
 import {
   VIBE64_APPLICATION_DEPLOYMENT_CONTRACT, VIBE64_APPLICATION_DEPLOYMENT_SECTION, VIBE64_APPLICATION_DEPLOYMENT_V1_CONTRACT,
@@ -117,7 +117,6 @@ const {
   listStackPieces,
   listTemplates,
   parserEnvironment: genesisParserEnvironment,
-  recordPassDone,
   setCollaboration,
   setEngineeringProfile,
   syncAgentIntegrations,
@@ -782,27 +781,6 @@ async function inspectGenesisPassRun({ projectRoot, run = "master-pass" }) {
   return result;
 }
 
-/**
- * Declares finished the pass or passes a completed plan ran, as Vibe64 does when it archives the plan: Genesis's
- * `passes done <pass> --commit` for the pass a plan's ledger names, or `passes done --request <the plan's request>
- * --commit`, where Genesis alone decides from the request which passes it ran. Genesis records them in the project's
- * pass record and commits the record files alone ("Pass finished: ..."), with the Git it is run with. `recorded` names
- * the passes it recorded, none for a request that is no pass run (Genesis's `not-a-pass`), which changes nothing, and
- * `commit` is the record's commit, or null then.
- * Run where listGenesisPasses runs Genesis: this Vibe64's own, over the session's source.
- * @param {{ projectRoot: string, pass?: string, request?: string }} options pass, or else request
- * @returns {Promise<{ recorded: string[], commit: string | null }>}
- */
-async function recordGenesisPassFinished({ projectRoot, pass = "", request = "" }) {
-  const ran = pass ? { passes: [pass] } : { request };
-  const result = await runGenesisOperation(recordPassDone, { projectRoot, ...ran, commitRecord: true });
-  if (result?.status === "not-a-pass") return { recorded: [], commit: null };
-  if (result?.status !== "recorded" || !Array.isArray(result.recorded) || !normalizeText(result.committed)) {
-    throw new Error("Genesis did not say which passes it recorded as finished, or in which commit.");
-  }
-  return { recorded: result.recorded, commit: normalizeText(result.committed) };
-}
-
 async function inspectGenesisProjectFormat(options = {}) {
   const result = await inspectGenesis(inspectProjectFormat, options);
   if (!normalizeText(result?.status)) {
@@ -950,6 +928,9 @@ async function renderGenesisPrompt({
   projectRoot,
   timeoutMs = GENESIS_USER_PATH_TIMEOUT_MS
 }) {
+  // A pass's prompt is Genesis's own, composed for this host: Genesis reads the host's variables from this process's
+  // environment, and they never vary, so setting them again changes nothing.
+  Object.assign(process.env, GENESIS_PASS_HOST_ENV);
   const requestedTask = genesisPromptTask(action);
   const request = genesisPromptRequest(input, action);
   const generate = (promptTask) => runGenesisOperation(generatePrompt, {
@@ -994,13 +975,13 @@ async function renderGenesisPrompt({
       warnings: result.warnings
     },
     originalPrompt: request,
-    // A pass's DEEP RUN works with the ledger Vibe64 keeps beside its plan (passLedgerGuidance.js).
-    prompt: withPassLedger(result.prompt, { pass: effectiveTask }),
+    prompt: result.prompt,
     promptId: normalizeText(action.promptId || action.id) || effectiveTask
   };
 }
 
 export {
+  GENESIS_PASS_HOST_ENV,
   GENESIS_STACK_PATH,
   GENESIS_STACK_SECTION_AMBIGUOUS,
   VIBE64_CHECKED_STACK_SECTIONS,
@@ -1056,7 +1037,6 @@ export {
   inspectGenesisPassRun,
   listGenesisProjectChanges,
   listGenesisProjectTests,
-  recordGenesisPassFinished,
   listGenesisStackPieces,
   listGenesisTemplates,
   inspectGenesisStackComponents,

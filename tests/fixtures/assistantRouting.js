@@ -17,6 +17,7 @@ import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { flushSessionTimeline } from "@local/vibe64-core/server/sessionTimeline";
 import { ASSISTANT_FINISHING_DEFAULTS } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { GENESIS_MASTER_PASS, GENESIS_PASSES } from "./genesisPasses.js";
+import { createFakeGenesisPassRun } from "../server/fakeGenesisPassRun.js";
 import { createAgentSessionCommandService } from "../../packages/vibe64-terminals/src/server/agentSessionCommand.js";
 import { timelineTrigger } from "../../packages/vibe64-terminals/src/server/sessionTurnTimeline.js";
 
@@ -109,13 +110,12 @@ async function fixture(t, preferences = { mode: "auto" }, {
   checkRunner = PASSING_CHECK_RUNNER,
   // The note to the session a queued plan came from (projectPlanQueue.js's noteQueuedPlanToSender): none by default.
   noteQueuedPlanSender,
-  // What declares finished the pass an archived plan ran (serviceSessionWork.js's finishArchivedPlan): routing's own
-  // default, which records nothing, unless a test watches it.
-  finishPlanPass,
-  // Genesis's record of an ended Master pass (masterPassRecord.js): none by default.
-  finishMasterPass,
-  // Genesis's Master pass run status in the session's source (masterPassNextPass.js): none logged by default.
-  inspectMasterPass = async () => ({ state: "none" })
+  // Genesis's pass runs (genesisPassRun.js's adapter): a stand-in (fakeGenesisPassRun.js) knowing Genesis's pass titles
+  // and Master pass order, unless a test gives its own; null for a routing with none.
+  passRun = createFakeGenesisPassRun({ titles: Object.fromEntries(GENESIS_PASSES.map(({ id, title }) => [id, title])),
+    masterOrder: GENESIS_MASTER_PASS.passes }),
+  // The session's pass-run pages after a pass run's step (passRunPage.js's passPlanChanged): none by default.
+  passRunChanged
 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-routing-lifecycle-"));
   // A routed delivery that fails or is refused records a line on the session's timeline, which appends it inside this
@@ -266,9 +266,8 @@ async function fixture(t, preferences = { mode: "auto" }, {
   const routingOptions = { systemRoot: root, allowAuto, serverRun, agent, exclusive, logger: silentLogger, onPlanCompleted, prepareSelection: async () => {},
     ...(turnShellRuns ? { turnShellRuns } : {}),
     ...(noteQueuedPlanSender ? { noteQueuedPlanSender } : {}),
-    ...(finishPlanPass ? { finishPlanPass } : {}),
-    ...(finishMasterPass ? { finishMasterPass } : {}),
-    inspectMasterPass,
+    ...(passRun ? { passRun } : {}),
+    ...(passRunChanged ? { passRunChanged } : {}),
     checkRunner,
     writesWhileAssistantWorks: writes,
     listPasses: async (options) => {
@@ -302,7 +301,7 @@ async function fixture(t, preferences = { mode: "auto" }, {
     } };
   const service = createAssistantRouting(routingOptions);
   return { service, context, metadata, agent, router, sends, events, notices, catalog, catalogs, connections, assignments, configuration,
-    interrupts, discards, receipts, genesis, passReads, source: sourceRepository, conversations,
+    interrupts, discards, receipts, genesis, passReads, source: sourceRepository, conversations, passRun,
     // Another operation (such as a sibling chat's slow startup) holds the agent-write lock until released.
     // The next native dispatch waits, inside the write lock, until released.
     holdDispatch() {

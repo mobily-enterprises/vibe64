@@ -2,7 +2,7 @@ import { assistantGoalIsActive } from "@local/vibe64-runtime/shared/assistantRou
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { plannedRestart } from "@local/vibe64-core/server/plannedRestart";
 import { trimSentenceEnd as trimEnd } from "../shared/turnInterruptionText.js";
-import { CONVERSATION_BUSY, read, activeMessage, endWithPlan, waitInMasterPass, worksPlan } from "./assistantRoutingRequests.js";
+import { CONVERSATION_BUSY, read, activeMessage, endWithPlan, worksPlan } from "./assistantRoutingRequests.js";
 import { planWaiting } from "../shared/planState.js";
 import { REQUEST_ENDED, moveRequest } from "@local/vibe64-runtime/shared/assistantRequestState";
 import {
@@ -15,6 +15,7 @@ import {
   resumeNoteForAi,
   turnEnding
 } from "./turnInterruptions.js";
+import { passContinueLine, passRunOf } from "./passRequests.js";
 
 /** @typedef {import("./types.js").AssistantRoutingRecords} AssistantRoutingRecords */
 /** @typedef {import("./types.js").AssistantRoutingDelivery} AssistantRoutingDelivery */
@@ -41,20 +42,31 @@ const notResumed = (error) => `Vibe64 could not resume this turn after the resta
  *   earlier run sent is told apart, with how that run ended.
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger Where each interrupted turn's
  *   outcome is recorded.
+ * @param {object} dependencies.passRun Genesis's pass runs (genesisPassRun.js), or NO_PASS_RUNS: a pass request's resumed
+ *   turn hears where its run got
  */
-function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfterWrites, serverRun, logger }) {
+function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfterWrites, serverRun, logger, passRun }) {
+  /**
+   * A pass request's resumed turn hears its run's step from Genesis's status (26 Dec 2026): "Continue Security pass:
+   * step 3 of 6 (vibe64-helper pass status)." A status that can't be read names the command alone. "" for any other.
+   */
+  async function passResumeLine(context, state) {
+    const run = passRunOf(state);
+    if (!run) return "";
+    return passContinueLine(await passRun.status(context, { pass: run.pass }).catch(() => null), run);
+  }
+
   /**
    * The plan side of a turn Vibe64 did not resume (its engine stopped it, its resume was refused, or recovery could not
    * settle it): a request that works the plan (worksPlan) leaves the plan waiting for the person, still on
-   * (records.waitForPerson, shared/planState.js), and ends, with nothing prepared, in the phase it was in; a running
-   * Master pass waits with its plan instead, as the plan checks' waitWithRequest leaves it, and the person's reply carries
-   * both on. Returns whether it did; a request not on a running plan ends as a chat request.
+   * (records.waitForPerson, shared/planState.js), and ends, with nothing prepared, in the phase it was in. Returns
+   * whether it did; a request not on a running plan ends as a chat request.
    * @param {{ summary: string, message: string }} ended the wait's short words (its `why`) and its message
    */
   async function planWaits(context, state, { summary, message }) {
     const waiting = planWaiting({ kind: "interrupted", why: summary, message });
     if (!await worksPlan(context, state) || !await records.waitForPerson(context, waiting)) return false;
-    if (!waitInMasterPass(state)) endWithPlan(state);
+    endWithPlan(state);
     return true;
   }
 
@@ -98,9 +110,9 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
 
   /**
    * The request's interrupted turn, not resumed: its red entry says what ended it and that it was not resumed. A plan's
-   * turn leaves the plan waiting for the person, still on, with what stopped it (planWaits), as their Stop does; a
-   * running Master pass waits with it (waitInMasterPass), and so does one with no plan yet, its error saying what stopped
-   * it, as a stall or a refused step leaves it. Any other request ends, its error saying the same in one plain message.
+   * turn leaves the plan waiting for the person, still on, with what stopped it (planWaits), as their Stop does. Any
+   * other request ends, its error saying the same in one plain message; a pass request's run stays open in Genesis, and
+   * the person's next message carries it on (passRequestAdmission.js carriedPassRun).
    * Either way the person's next message goes on, and nothing is scheduled.
    * Item 17 (live, 24 Dec 2026, the owner: a plan is never left working with no turn running and nothing on its way):
    * a plan's turn that had reported continue, then stopped by its engine ("The signed-in Claude account changed"), left
@@ -112,8 +124,7 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
     const { outcome, error, summary } = interruptionStop(interruption);
     state.interruptions = recordInterruption(state.interruptions, interruption, false).history;
     if (!await planWaits(context, state, { summary, message: error })) {
-      // A running Master pass with no plan yet waits too, as a stall or a refused step leaves it (waitInMasterPass).
-      if (!waitInMasterPass(state)) moveRequest(state, "reply");
+      moveRequest(state, "reply");
       state.error = error;
     }
     await records.save(context, state);
@@ -135,7 +146,9 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
     if (!unsent) {
       const restarted = await plannedRestart().resumeNote({ sessionId });
       const helpers = helpersRunningLine(interruption.backgroundItems);
-      const resumeNote = restarted ? `[${restarted}${helpers ? ` ${helpers}` : ""}]` : resumeNoteForAi(interruption);
+      const note = restarted ? `[${restarted}${helpers ? ` ${helpers}` : ""}]` : resumeNoteForAi(interruption);
+      const passLine = await passResumeLine(context, state);
+      const resumeNote = passLine ? `${note}\n\n[Vibe64: ${passLine}]` : note;
       await records.prepareFollowup(context, state, state.stage ?? null, { resumeNote });
     }
     moveRequest(state, "resume");
@@ -152,10 +165,8 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
       if (entry) entry.resumedAt = null;
       const summary = "the turn could not be resumed after the restart";
       if (CONVERSATION_BUSY.includes(error.code) || !await planWaits(context, state, { summary, message: notResumed(error.message) })) {
-        if (!waitInMasterPass(state)) {
-          moveRequest(state, "refuse");
-          state.delivery = state.attemptedMessageId ? "uncertain" : state.followup ? "pending" : "failed";
-        }
+        moveRequest(state, "refuse");
+        state.delivery = state.attemptedMessageId ? "uncertain" : state.followup ? "pending" : "failed";
         state.error = notResumed(error.message);
       }
       await records.save(context, state);
@@ -252,7 +263,7 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
   /**
    * Stops a turn restart recovery could not settle: its request ends with why (what was left being sent keeps its
    * delivery, so an uncertain one is checked, never sent twice), a request that carries the plan leaves the plan
-   * waiting for the person instead (planWaits), and a running Master pass waits for them with it (waitInMasterPass).
+   * waiting for the person instead (planWaits).
    */
   async function stopRequest(sessionId, context, state, error) {
     const ended = await serverRun.endOf(state.serverRunId || "");
@@ -262,14 +273,10 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
     };
     const summary = "the turn could not be resumed after the restart";
     if (!await planWaits(context, state, { summary, message: notResumed(error) })) {
-      // A running Master pass with no plan yet waits too, as stopTurn and resumeTurn leave it (waitInMasterPass); review
-      // of item 17, 24 Dec 2026: this stop ended the whole Master pass mid-run.
-      if (!waitInMasterPass(state)) {
-        if (["routing", "sending"].includes(state.delivery)) {
-          state.delivery = state.attemptedMessageId ? "uncertain" : state.followup ? "pending" : "failed";
-        }
-        moveRequest(state, "refuse");
+      if (["routing", "sending"].includes(state.delivery)) {
+        state.delivery = state.attemptedMessageId ? "uncertain" : state.followup ? "pending" : "failed";
       }
+      moveRequest(state, "refuse");
       state.error = notResumed(error);
     }
     state.recoveryStopped = state.serverRunId || "";

@@ -15,6 +15,9 @@ import { GENESIS_MASTER_PASS, GENESIS_PASSES } from "../fixtures/genesisPasses.j
 import { createProjectPasses } from "../../packages/vibe64-terminals/src/server/projectPasses.js";
 import { createSessionWork } from "../../packages/vibe64-sessions/src/server/sessionWork.js";
 
+// No pass run is open: Genesis's pass status (genesisPassRun.js) answers none, and the real Genesis is never run here.
+const NO_PASS_RUN = Object.freeze({ status: async () => ({ run: null, queue: null }) });
+
 const execFileAsync = promisify(execFile);
 // Git reads no configuration of the machine, only the repository's own.
 const GIT_ENV = Object.freeze({ PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
@@ -39,6 +42,7 @@ test("20 Passes page reads make one Genesis listing; a new commit or pass record
   await git("commit", "-q", "-m", "The app");
   let listings = 0;
   const passes = createProjectPasses({
+    passRun: NO_PASS_RUN,
     sessionContext: async (sessionId) => ({
       runtime: { stateRoot: path.join(root, "state") },
       session: { sessionId, metadata: { source_path: source, source_path_authority: "managed_session_source", source_kind: "session_clone" } }

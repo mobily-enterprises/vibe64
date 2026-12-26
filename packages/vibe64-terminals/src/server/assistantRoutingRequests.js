@@ -15,7 +15,7 @@ import { ASSISTANT_FINISHING_DEFAULTS } from "@local/vibe64-runtime/shared/assis
 import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { REQUEST_OPEN, decidedStep, moveRequest } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { readPlanState } from "./assistantWorkPlan.js";
-import { runningMasterPass } from "./masterPassRecord.js";
+import { isPassRequest } from "./passRequests.js";
 
 /** @typedef {import("@local/vibe64-runtime/server/types").Vibe64SessionStore} Vibe64SessionStore */
 
@@ -180,12 +180,13 @@ const usesWorkPlan = state => state.planInvolved === true;
  * its own. A plan
  * waiting for the person has no request working it. Checking, the request that runs the check is (an AI
  * turn's, or the one the host's check started under); a message beside the host's check is a request of its own, and
- * Stop stops the check (records.checkRunning).
+ * Stop stops the check (records.checkRunning). A pass request never works the plan.
  * @param {object} context the chat's context: its plan is the chat's
  * @param {object | null} request the saved routing request
  */
 async function worksPlan(context, request) {
-  if (!request) return false;
+  // A pass request runs no plan (passes out of plans, 26 Dec 2026), whatever the plan's record says.
+  if (!request || isPassRequest(request)) return false;
   const record = await readPlanState(context).catch(() => null);
   if (!record || record.waiting) return false;
   if (record.phase === "checking") return assistantRunsWholeChecks(request) || request.planVerification?.status === "running";
@@ -218,26 +219,6 @@ const noticeKey = (request) => request.turnId || request.messageId;
 function endWithPlan(request) {
   moveRequest(request, "planEnd");
   for (const field of STEP_FIELDS) delete request[field];
-}
-/**
- * A running Master pass that waits for the person (its AI asked, waited or stalled, its plan waits, or its next pass
- * couldn't start) stays the open Master pass request: nothing records or saves it before its end, Save and Update stay
- * held, and the person's own reply carries it on (assistantRoutingAdmission.js carryMasterPass). Its step's fields go,
- * as endWithPlan clears them, and it asks the person (awaitingAnswer). A step or reply whose delivery was refused is
- * settled here: "uncertain" where its message may have left (Check delivery never sends it twice), otherwise
- * "accepted", the Master pass's own turn its delivery still. A Master pass review, 23 Dec 2026 (F1): a reply that
- * JSKIT refused as conversation_busy, before it was sent, was left "sending", and the next status check's reconcile
- * read it as preparation interrupted, refused it and ended the whole Master pass. Changes the request in place; its
- * caller saves it.
- * @param {object} request the saved routing request
- * @returns {boolean} whether it was a running Master pass, now waiting
- */
-function waitInMasterPass(request) {
-  if (!runningMasterPass(request) || request.stopped) return false;
-  for (const field of STEP_FIELDS) delete request[field];
-  request.awaitingAnswer = true;
-  if (request.delivery !== "accepted") request.delivery = request.attemptedMessageId ? "uncertain" : "accepted";
-  return true;
 }
 function failure(message, code) {
   return new AppError(409, message, { code });
@@ -298,17 +279,23 @@ function savesAutomatically(metadata) {
     return false;
   }
 }
+// How a pass request's run finishes (passes out of plans, 26 Dec 2026), after the workflow's own outcome rules, which it
+// overrides where they speak of a plan: a Save during the run would rebase the commits its steps are recorded at.
+const PASS_OUTCOME = "This request runs a Genesis pass, with no plan: its run's steps are Genesis's (vibe64-helper pass status). " +
+  "Report complete once every ledger file is read and every finding proven or dismissed; Vibe64 refuses it before, " +
+  "naming what is missing. Vibe64 then runs the run's Review and Deslop as its own turn, its final check on a test " +
+  "machine, has Genesis record the pass and saves the work: never run vibe64-helper session save during the pass.";
 /**
  * The workflow outcome instructions a routed turn opens with (assistantRoutingDelivery.js), or "" for a turn that gets
  * none: a request that asks only for a reply, and the plan's final check run by the AI, whose request carries its own.
- * The chat's "Save changes" switch shapes the text.
+ * The chat's "Save changes" switch shapes the text. A pass request's end with them how its run finishes (PASS_OUTCOME).
  * @param {object} request the routing request
  * @param {Record<string, string>} metadata the chat's metadata
  */
 function routingOutcomeInstructions(request, metadata) {
-  return !assistantRunsWholeChecks(request) && request.workflow
-    ? assistantWorkflowInstructions(request, { autoSave: savesAutomatically(metadata) })
-    : "";
+  if (assistantRunsWholeChecks(request) || !request.workflow) return "";
+  const instructions = assistantWorkflowInstructions(request, { autoSave: savesAutomatically(metadata) });
+  return isPassRequest(request) ? `${instructions}\n${PASS_OUTCOME}` : instructions;
 }
 /**
  * What an engine steers back into a running turn once it has compacted that turn's context (JSKIT's afterCompaction;
@@ -466,6 +453,5 @@ export {
   typedOutsidePlan,
   worksInParallel,
   usesWorkPlan,
-  waitInMasterPass,
   withSelection
 };

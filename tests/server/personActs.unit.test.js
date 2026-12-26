@@ -1,7 +1,8 @@
 // The acts only the person does (the owner, 22 Dec 2026): Save, publish to Staging, publish the packages and deploy to
 // Production, each done by the person's own typed yes to the AI's question, as them; never by Colleague (in-app or MCP),
 // another session, an automation or the AI itself. Accepting a deep run's part as it is went with the parts (24 Dec 2026):
-// a pass's files are on its ledger, and one the person wants out the AI leaves out for them (`pass leave-out --person`).
+// a pass's files are on its ledger, and one the person wants out the AI leaves out (`pass leave-out`), which then waits
+// for the person's own Leave out (26 Dec 2026: no `--person` of the AI's).
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -74,7 +75,8 @@ test("an accept question or answer is no act: accept is a yes to nothing", () =>
   }
   assert.deepEqual(personActsAnswered("[1] Accept these parts as they are? “A”, “B” Generated.", "Yes"), []);
   assert.doesNotMatch(PERSON_ACTS_INSTRUCTION, /Accept “|as it is|as they are|part's title/u);
-  assert.match(PERSON_ACTS_INSTRUCTION, /`vibe64-helper pass leave-out --person --reason '<why>' <file>`, then tell them it waits for their Leave out in the chat's Passes/u);
+  assert.match(PERSON_ACTS_INSTRUCTION, /`vibe64-helper pass leave-out <file> --reason '<why>'`, then tell them it waits for their own Leave out in the chat's Passes/u);
+  assert.doesNotMatch(PERSON_ACTS_INSTRUCTION, /--person/u);
 });
 
 test("the person's “accept part 3 as it is” goes to the AI as their own words, with no act and no note", async () => {

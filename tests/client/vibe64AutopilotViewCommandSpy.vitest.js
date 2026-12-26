@@ -1146,7 +1146,7 @@ describe("Vibe64 direct session view", () => {
     expect(runtimeHost).not.toContain(":rewind-to-step=");
     expect(runtimeHost).not.toContain(":actions=");
     expect(runtimeHostComposable).toContain(
-      "return conversationRuntime.value?.sendAgentMessage(input) ?? false;"
+      "return conversationRuntime.value?.sendAgentMessage(input, ...options) ?? false;"
     );
     expect(conversationRuntimeComposable).toContain(
       'void mounted.refresh({ reason: "agent-message-accepted" }).catch(() => {});'
@@ -1234,16 +1234,14 @@ it("opens native plan history from its system-message link without treating it a
   } finally { f.app.unmount(); }
 });
 
-it("records an ended Master pass again from its note's Retry link, without treating it as source or changing chat", () => {
+// The Master pass record's Retry link is gone (26 Dec 2026): an old note's link emits nothing.
+it("an old note's Master pass record Retry link emits nothing", () => {
   const f = mountMainConversationLog();
   try {
     const preventDefault = vi.fn();
-    const original = [...f.props.turns];
     f.state.adapter.value.actions.openLink({ href: "#vibe64-master-pass-record-retry", event: { preventDefault } });
-    expect(preventDefault).toHaveBeenCalledOnce();
-    expect(f.emit).toHaveBeenCalledWith("retry-master-pass-record");
-    expect(f.emit).not.toHaveBeenCalledWith("open-source-file", expect.anything());
-    expect(f.props.turns).toEqual(original);
+    expect(preventDefault).not.toHaveBeenCalled();
+    expect(f.emit).not.toHaveBeenCalledWith("retry-master-pass-record");
   } finally { f.app.unmount(); }
 });
 

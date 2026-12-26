@@ -7,10 +7,9 @@ import {
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
-  PLAN_STATE_CHANGED, dropsPlanState, manageWorkPlan, planDirectory, readPlanState, readWorkPlan, recordPrintedFirstPage
+  PLAN_STATE_CHANGED, dropsPlanState, manageWorkPlan, readPlanState, readWorkPlan, recordPrintedFirstPage
 } from "./assistantWorkPlan.js";
 import { workPlanStep } from "../shared/assistantWorkPlan.js";
-import { openPassCounts } from "./passLedgerDone.js";
 import { coverageCommandSource, createAgentCoverageCommand } from "./readCoverage/agentCoverageCommand.js";
 import { createAgentPassCommand, passCommandSource } from "./passLedgerCommands.js";
 import { recordSessionHookEvent, sessionReadCoverage } from "./readCoverage/sessionReadCoverage.js";
@@ -61,6 +60,7 @@ import { writeExecutableFileIfChanged } from "./writeExecutableFileIfChanged.js"
 import {
   AGENT_SESSION_COMMAND_CONTRACT_VERSION,
   AGENT_SESSION_COMMAND_TIMEOUT_MS,
+  commandAgentId,
   commandRunnerSource,
   commandRunsHostPath,
   commandSocketHostPath,
@@ -86,7 +86,6 @@ import {
 } from "./agentSessionCommandRun.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { assistantPlanRole, readOnlyPlanRefusal } from "./assistantRoutingRequests.js";
-import { runningMasterPass } from "./masterPassRecord.js";
 import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
 import { requestIsOpen } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { openRequestPerson, readSessionRequest } from "./sessionRequestPerson.js";
@@ -219,21 +218,6 @@ async function closeEndedCommand({ endExecution, logger }, executionId, exitCode
 function agentCommandResult(execution, exitCode, output) {
   const ok = exitCode === 0;
   return { execution, exitCode, ok, output, stderr: ok ? "" : output, stdout: ok ? output : "" };
-}
-
-/**
- * A pass's plan change updates the session's pass-run pages, when it has any, at most every 30 s; a Master pass
- * request's first one publishes its page, and the chat shows the link. Never fails, and never waited on: the session's
- * source is read here too (`sourceRoot`), so a record that can't be read fails nothing.
- * @param {() => Promise<string>} sourceRoot the session's source
- */
-async function followPassPlan({ passRunPages, notePassRunPage, logger }, sessionId, sourceRoot, request) {
-  try {
-    const page = await passRunPages.passPlanChanged({ sessionId, sourceRoot: await sourceRoot(), request });
-    if (page) await notePassRunPage(sessionId, page);
-  } catch (error) {
-    logger.warn({ sessionId, error: error?.message }, "The Master pass page's link could not join the chat.");
-  }
 }
 
 /** An agent command's end in the operational log. */
@@ -373,13 +357,12 @@ async function runningTurnPlan({ startPlan, queuePlan, queuePlanInSession }, ses
  * Starts a Genesis pass's plan as its plan new makes it, so the plan is Building and its first built tick is saved
  * (refuseUnstartedBuild). A start the routing refuses leaves the plan ready, is logged, and is returned for the plan
  * new's answer, so the AI hears it at once rather than at its first tick (23 Dec 2026: it was swallowed). Null once
- * started. A running Master pass's pass plan names the Master pass's request on its record (`masterPass`), so that
- * request's end saves it and no other plan unchecked (automaticSaveWait.js).
+ * started.
  */
 async function startPassPlan({ logger, startPlan }, sessionId, request) {
   try {
     const turn = { messageId: request?.messageId, turnId: request?.turnId };
-    await startPlan(sessionId, { ...turn, masterPass: runningMasterPass(request) }, { vibe64User: request?.submittedBy || null });
+    await startPlan(sessionId, turn, { vibe64User: request?.submittedBy || null });
     return null;
   } catch (error) {
     logger.warn({ sessionId, code: error?.code || "", error: error?.message }, "A pass's plan did not start automatically.");
@@ -418,18 +401,6 @@ async function planItemCheck(checks, context, session, sessionRoot, item) {
   return { ok: true, ...checked };
 }
 
-/**
- * Whether a plan command changes a pass's plan, whose session's pass-run pages then follow it: a plan new or write while
- * the session has an open pass ledger (passLedgerDone.js), or inside a running Master pass, whose first pass plan
- * publishes its page before any ledger starts. 24 Dec 2026: a pass's plan has no `Deep run:` line to key on any more.
- * @param {object} context the plan's context
- * @param {object} input the plan command's
- * @param {object | null} request the session's routing request
- */
-async function passPlanChange(context, input, request) {
-  if (!["new", "write"].includes(input.operation)) return false;
-  return Boolean(runningMasterPass(request)) || Boolean(await openPassCounts(planDirectory(context)).catch(() => null));
-}
 
 /**
  * @param {object} dependencies
@@ -464,7 +435,7 @@ async function passPlanChange(context, input, request) {
  * @param {() => readonly import("./types.js").HelperCommandGroup[]} [dependencies.readHelperCommandGroups] the
  *   vibe64-helper groups the session command serves, as they are at each call: services, those other packages
  *   registered, and a host's own
- * @param {import("./types.js").CheckRunner | null} [dependencies.checkRunner] how the host runs checks, for plan check
+ * @param {import("./types.js").CheckRunner | null} [dependencies.checkRunner] how the host runs checks, for plan check and pass fix check
  * @param {(sourceRoot: string) => Promise<object>} [dependencies.planCheckStack] the Stack's checks; tests give their own
  * @param {(signal: AbortSignal) => Promise<unknown>} [dependencies.planCheckAnswerBy] when plan check answers that its
  *   item's check goes on (planCheckRuns.js); tests give their own
@@ -478,9 +449,9 @@ async function passPlanChange(context, input, request) {
  * @param {object} [dependencies.databaseServerScan] tests' own /proc, cgroup root and interval for the database server watch
  * @param {number} [dependencies.commandTimeoutMs] an agent command's limit; tests give a shorter one
  * @param {ReturnType<typeof import("./passRunPage.js").createPassRunPages>} [dependencies.passRunPages] the session's
- *   pass-run pages, which a pass's plan change keeps current
- * @param {(sessionId: string, page: object) => Promise<unknown>} dependencies.notePassRunPage shows a Master pass's
- *   new page's link in the chat (routing's noteMasterPassPage)
+ *   pass-run pages, which the AI's pass commands keep current (a pass run's steps are routing's, passRunSteps.js)
+ * @param {import("./types.js").GenesisPassRun} [dependencies.passRun] the door to
+ *   Genesis's pass state `vibe64-helper pass` goes through (genesisPassRun.js's, by default); tests give their own
  */
 function createAgentSessionCommandService({
   listProjectSessions,
@@ -516,8 +487,7 @@ function createAgentSessionCommandService({
   commandTimeoutMs = AGENT_SESSION_COMMAND_TIMEOUT_MS,
   transcriptHomes = { claudeConfigRoot: () => "", codexHome: "" },
   passRunPages = NO_PASS_RUN_PAGES,
-  notePassRunPage,
-  waitForWorkspaceSetup
+  waitForWorkspaceSetup, passRun
 }) {
   const projectBinding = createAgentCommandProjectBinding(project, {
     sessionRequired: ["Vibe64 session command binding is incomplete.", "vibe64_agent_session_command_binding_required"],
@@ -752,7 +722,7 @@ function createAgentSessionCommandService({
 
   async function runPlanCommand(sessionId, input, stages) {
     const startedAtMs = now();
-    return runInSessionProject(sessionId, async ({ binding, store, descriptor, sourceRoot: source }) => {
+    return runInSessionProject(sessionId, async ({ binding, store, descriptor }) => {
       // The session's binding, store and records, then the chat's request.
       stages.add("session", now() - startedAtMs);
       const request = JSON.parse(await stages.time("session", () => store.readMetadataValue(sessionId, "assistant_routing_request")) || "null");
@@ -781,24 +751,15 @@ function createAgentSessionCommandService({
       // a turn now hears to run plan start at its first tick, so its plan is Building from then, as the backstop had it.
       if (operation === "write" && ["senior", "junior"].includes(role)) await refuseUnstartedBuild(context, input);
       if (operation === "complete" && role === "review") await refuseStaleCompletion(context);
-      // Inside a running Master pass the next pass's plan new replaces a completed plan whose archive had not run yet,
-      // archiving it with no question: Vibe64 archives a completed plan anyway (finishPlan).
-      const replacesCompleted = operation === "new" && runningMasterPass(request) &&
-        (await readWorkPlan(context).catch(() => null))?.status === "completed";
       let result;
       try {
         // The AI's change records the session's source as it is now: the plan view counts the files changed since.
-        result = await manageWorkPlan(context, replacesCompleted ? { ...input, archiveCurrent: true } : input, role, {
-          sourceState: () => sessionSourceState(store, sessionId, descriptor), sourceRoot: source, agent: true, stages
+        result = await manageWorkPlan(context, input, role, {
+          sourceState: () => sessionSourceState(store, sessionId, descriptor), agent: true, stages
         });
       } catch (error) {
         // A turn whose role only ticks hears which turn it is and how the person gets the change.
         throw error?.code === "vibe64_work_plan_read_only" ? readOnlyPlanRefusal(request) : error;
-      }
-      if (await passPlanChange(context, input, request)) {
-        const sourceRoot = async () =>
-          sessionSourcePath({ ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId });
-        void followPassPlan({ passRunPages, notePassRunPage, logger }, sessionId, sourceRoot, request);
       }
       // A new plan's changes start at the session's HEAD now, whatever an earlier plan recorded (E71, 8 Dec 2026: a base
       // from 29 Nov stayed a new plan's after 258 saved commits came in by Update, and its Review read them all); a plan
@@ -847,11 +808,12 @@ function createAgentSessionCommandService({
   });
   // vibe64-helper coverage: what the session's agents received, judged by read coverage.
   const readSessionCoverage = createAgentCoverageCommand({ runInSessionProject, coverageFor });
-  // vibe64-helper pass: a pass's ledger beside the plan, ticked by the reads read coverage saw; a change to it updates the
-  // session's pass pages, as a plan change does (at most every 30 s, never waited on).
-  const managePass = createAgentPassCommand({
-    runInSessionProject, coverageFor, ledgerChanged: (change) => passRunPages.refreshSoon(change)
-  });
+  // vibe64-helper pass: the AI's door to Genesis's pass state, its ticks only the reads read coverage saw and its fix
+  // checks the host's own runs; a change to it updates the session's pass pages (at most every 30 s, never waited on).
+  const passChecks = { checkRunner, checkStack: planCheckStack, browserChecksMs: planCheckBrowserChecksMs };
+  const ledgerChanged = (change) => passRunPages.refreshSoon(change);
+  const passDoor = { runInSessionProject, coverageFor, ledgerChanged, ...passChecks };
+  const managePass = createAgentPassCommand(passRun ? { ...passDoor, passRun } : passDoor);
 
   // The engines' hooks: every Read and shell command an agent ran, with what it returned, recorded in the session's read
   // log as what it proves (readCoverage/readCoverageHooks.js).
@@ -979,7 +941,8 @@ function createAgentSessionCommandService({
   async function run(input = {}, { projectSlug = "" } = {}) {
     const startedAtMs = Date.now();
     const sessionId = toText(input.sessionId);
-    const counted = repeats.begin(sessionId, input.commandBase64, projectSlug);
+    // A helper's runs count apart from the Main agent's, by the agent id its command names (none: the Main agent's).
+    const counted = repeats.begin(sessionId, input.commandBase64, projectSlug, commandAgentId(input.agentId));
     const tracked = sessionRuns.track(sessionId, input.signal, projectSlug);
     let result;
     try {
@@ -1143,6 +1106,5 @@ async function prepareAgentSessionCommand({
 
 export {
   createAgentSessionCommandService,
-  passPlanChange,
   prepareAgentSessionCommand
 };

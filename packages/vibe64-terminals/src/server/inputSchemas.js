@@ -313,6 +313,11 @@ const passFilesDecisionInputValidator = validator({
   decision: { type: "string", enum: ["leave-out", "add"], required: true },
   files: { ...attachmentIdsField, required: true }
 });
+// The person's Abandon in Passes: the running pass's id, as Genesis names its passes (genesisPassRun.js).
+const passRunAbandonInputValidator = validator({
+  sessionId: sessionIdField,
+  pass: { ...requiredText, pattern: /^[a-z][a-z0-9-]{0,40}$/u }
+});
 const outputStatusInputValidator = validator({
   sessionId: sessionIdField,
   editorOrigin: optionalText,
@@ -361,6 +366,7 @@ function terminalControlActionInputValidator(global, control) {
 export {
   passRecommendationInputValidator,
   passFilesDecisionInputValidator,
+  passRunAbandonInputValidator,
   previewDiagnosticInputValidator,
   previewDiagnosticActionInputValidator,
   workPlanReadInputValidator,

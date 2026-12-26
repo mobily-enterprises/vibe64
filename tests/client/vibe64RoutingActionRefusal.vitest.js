@@ -153,15 +153,9 @@ it("the next step's Stop is the composer's own Stop while an answer runs, else t
   expect(feedback.report).toHaveBeenCalledWith(expect.objectContaining({ message: "It did not stop. Try Stop again.", channel: "snackbar" }));
 });
 
-it("Retry of an ended Master pass's record posts to the session's route, and a refusal shows beside the chat", async () => {
+// Passes came out of plans (26 Dec 2026): Genesis records each pass at its finish, so the chat's Retry of an ended
+// Master pass's record, whose server side was gone and threw, is gone too.
+it("offers no Retry of an ended Master pass's record", async () => {
   const chat = await mountChat({ sessionId: ref("shop-session") });
-  chat.props.sessionsApiPath = "/api/vibe64/sessions";
-  httpRequest.mockResolvedValueOnce({ ok: true, recorded: ["review"] });
-  await chat.state().retryMasterPassRecord();
-  expect(httpRequest).toHaveBeenLastCalledWith("/api/vibe64/sessions/shop-session/master-pass/record-retry", { method: "POST", body: {} });
-  expect(chat.state().routingActionError).toBe("");
-  httpRequest.mockResolvedValueOnce({ ok: false, error: "The Master pass's record is being made now." });
-  await chat.state().retryMasterPassRecord();
-  expect(chat.state().routingActionError).toBe("The Master pass's record is being made now.");
-  expect(feedback.report).toHaveBeenCalledWith(expect.objectContaining({ message: "The Master pass's record is being made now.", severity: "error" }));
+  expect(chat.state().retryMasterPassRecord).toBeUndefined();
 });

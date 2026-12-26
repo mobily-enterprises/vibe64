@@ -5,16 +5,16 @@ import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { manageWorkPlan, planDirectory } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
-import { createPassLedger } from "../../packages/vibe64-terminals/src/server/passLedger.js";
-import { tickPass } from "../../packages/vibe64-terminals/src/server/passLedgerCommands.js";
+import { manageWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { createAgentPassCommand } from "../../packages/vibe64-terminals/src/server/passLedgerCommands.js";
 import { createReadCoverage } from "../../packages/vibe64-terminals/src/server/readCoverage/readCoverage.js";
 import { createTurnShellRuns } from "../../packages/vibe64-terminals/src/server/wholeSuiteRuns.js";
 
 // 23 Dec 2026: plan commands of Security passes with 19 and 24 helper readers timed out, and a Security pass has 120 to
-// 150. Since 24 Dec a pass's files are a ledger beside its plan: a plan read reads no transcript at all, and a tick and
-// an outcome's look for whole-suite runs go on from where the last read stopped, so after a small append each reads
-// only the new bytes, at 15 helpers as at 150 (tens of megabytes of transcripts).
+// 150. Since 24 Dec a plan read reads no transcript at all, and since 26 Dec a pass's state is Genesis's (a fake of the
+// adapter here): a tick, which asks the read tracker before it submits anything, and an outcome's look for whole-suite
+// runs go on from where the last read stopped, so after a small append each reads only the new bytes, at 15 helpers as
+// at 150 (tens of megabytes of transcripts).
 const REQUEST = "Review the whole app.";
 const PLAN = [
   "# Review",
@@ -70,7 +70,29 @@ async function readAndRunSuite(transcript, file) {
   return Buffer.byteLength(text);
 }
 
-/** A session's pass with `helpers` readers' transcripts: its plan made, its ledger listing the source, swept once. */
+/**
+ * Genesis's open run as the adapter answers it, with the source's two files unread until ticked; each tick submitted kept.
+ * @param {string[]} files
+ */
+function genesisRun(files) {
+  const unread = [...files];
+  const ticks = [];
+  return {
+    ticks,
+    async status() {
+      return { run: { pass: "review", title: "Review", scope: { kind: "whole" }, startedAt: PASS_START, request: REQUEST },
+        step: { n: 2, of: 6, name: "read" }, findings: [], ledger: { total: files.length, ticked: files.length - unread.length,
+          leftOut: [], waiting: [], unread: [...unread], unreadCount: unread.length } };
+    },
+    async tick(_context, input) {
+      ticks.push(input);
+      for (const file of input.files) unread.splice(unread.indexOf(file), 1);
+      return { ticked: input.files, already: [], unread: unread.length };
+    }
+  };
+}
+
+/** A session's pass with `helpers` readers' transcripts: its plan made, its run's ledger listing the source, swept once. */
 async function passRun(t, helpers) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-plan-transcripts-"));
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
@@ -89,9 +111,8 @@ async function passRun(t, helpers) {
   for (const [index, file] of helperFiles.entries()) await writeFile(file, helperTranscript(index, HELPER_BYTES));
   const transcripts = { main: [main], helpers: helperFiles, unmeasured: [] };
   const sessionRoot = path.join(root, "session");
-  const context = { session: { sessionId: "transcripts-session" }, runtime: { store: {
-    paths: () => ({ sessionRoot, conversationsRoot: path.join(sessionRoot, "conversations") })
-  } } };
+  const store = { paths: () => ({ sessionRoot, conversationsRoot: path.join(sessionRoot, "conversations") }) };
+  const context = { session: { sessionId: "transcripts-session" }, runtime: { store } };
   const coverage = createReadCoverage({ sourceRoot: source, connectedRoots: [], transcripts: async () => transcripts,
     stateDirectory: path.join(sessionRoot, "plans", "read-coverage"), resolveTurn: async () => null });
   // The turn started before any helper: an outcome looks for whole-suite runs in every helper's transcript.
@@ -102,16 +123,23 @@ async function passRun(t, helpers) {
   const turnStart = { [main]: { offset: 0 } };
   counted.root = transcriptsRoot;
   await manageWorkPlan(context, { operation: "new", text: PLAN }, "senior");
-  await createPassLedger(planDirectory(context), { pass: "review", request: REQUEST, run: "first", base: "a".repeat(40), start: PASS_START },
-    [{ path: "README.md" }, { path: "src/index.js" }]);
-  // The first sweep reads every transcript whole, as the pass's first tick does.
-  assert.deepEqual((await tickPass(context, coverage)).ticked, []);
+  const genesis = genesisRun(["README.md", "src/index.js"]);
+  const pass = createAgentPassCommand({
+    runInSessionProject: (_sessionId, operation) => operation({ store, sourceRoot: source }),
+    coverageFor: async () => coverage,
+    ledgerChanged: () => {},
+    passRun: genesis
+  });
+  const tick = async (files = []) => (await pass("transcripts-session", { args: ["tick", ...files] })).pass;
+  // The first sweep reads every transcript whole, as the pass's first tick does, and submits nothing.
+  assert.deepEqual((await tick()).ticked, []);
+  assert.deepEqual(genesis.ticks, []);
   assert.deepEqual(await shellRuns.wholeSuiteRuns(context, turnStart), []);
   /** A tick of the readme, a plan read and an outcome's look for whole-suite runs, after helper 0 read the readme. */
   const afterRead = async () => {
     const appended = await readAndRunSuite(helperFiles[0], path.join(source, "README.md"));
     counted.bytes = 0;
-    const tick = await tickPass(context, coverage, { files: ["README.md"] });
+    const ticked = await tick(["README.md"]);
     const tickBytes = counted.bytes;
     const page = await manageWorkPlan(context, { operation: "read" }, "junior", { agent: true });
     const readBytes = counted.bytes - tickBytes;
@@ -120,9 +148,9 @@ async function passRun(t, helpers) {
     const writeBytes = counted.bytes - tickBytes - readBytes;
     const before = counted.bytes;
     const runs = await shellRuns.wholeSuiteRuns(context, turnStart);
-    return { appended, tick, pass: page.pass, tickBytes, readBytes, writeBytes, outcomeBytes: counted.bytes - before, runs };
+    return { appended, tick: ticked, tickBytes, readBytes, writeBytes, outcomeBytes: counted.bytes - before, runs };
   };
-  return { afterRead, helperFiles };
+  return { afterRead, helperFiles, genesis };
 }
 
 test("after a small append, a tick and an outcome read only the new bytes and a plan read or write none, at 15 helpers as at 150", async (t) => {
@@ -133,7 +161,7 @@ test("after a small append, a tick and an outcome read only the new bytes and a 
     assert.ok(helpers < 150 || total > 25 * 1024 * 1024, `150 helpers' transcripts hold tens of megabytes (${total} bytes)`);
     const after = await run.afterRead();
     assert.deepEqual(after.tick.ticked, ["README.md"], "the helper's read of the readme ticks it");
-    assert.deepEqual(after.pass, { id: "review", read: 1, unread: 1, leftOut: 0, waiting: 0 }, "the plan read answers the ledger's counts");
+    assert.deepEqual(run.genesis.ticks, [{ files: ["README.md"], by: "host:vibe64" }], "only the readme goes to Genesis, as Vibe64's");
     assert.deepEqual(after.runs, ["npm run verify"], "the outcome finds the helper's whole-suite run");
     assert.equal(after.tickBytes, after.appended, `${helpers} helpers: the tick read only the appended bytes`);
     assert.deepEqual([after.readBytes, after.writeBytes], [0, 0], `${helpers} helpers: a plan read and write read no transcript`);

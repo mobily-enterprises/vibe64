@@ -1,7 +1,7 @@
 // Busy sessions at a real size, for editorLoad.unit.test.js and jskitHistoryReadCost.unit.test.js: each session's source
 // (one commit of SOURCE_FILES files), its Main chat's native Claude Code conversation (a main transcript and 2,000 helper
 // transcripts, about 400 MB together), its read coverage as the editor left it (200,000 reads, every transcript's cursor
-// at its end), its plan with 300 archived plans, and its pass's ledger over the source. Everything is written as
+// at its end) and its plan with 300 archived plans. Everything is written as
 // repeated blocks: one session is built, and every other one copies its native files, so a run makes them in seconds.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -15,8 +15,6 @@ const MAIN_BYTES = 100 * 1024 * 1024;
 const STORED_READS = 200_000;
 const ARCHIVED_PLANS = 300;
 const LINES = 8;
-const PASS = "review";
-const REQUEST = "Review the whole app.";
 const AT = "2026-12-24T09:00:00.000Z";
 
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
@@ -194,12 +192,11 @@ async function writeCoverageIndex(directory, source, transcripts) {
 }
 
 /**
- * Writes `count` busy sessions under `root`, the first one's native files copied for the others. `startLedger` (this
- * tree's startPassLedger, or null on a release without pass ledgers) starts each session's pass; `newPlan` makes its
- * current plan.
+ * Writes `count` busy sessions under `root`, the first one's native files copied for the others; `newPlan` makes each
+ * one's current plan.
  * @returns {Promise<{ configRoot: string, sessions: object[], nativeBytes: number, nativeFiles: number }>}
  */
-async function writeBusySessions(root, count, { startLedger, newPlan }) {
+async function writeBusySessions(root, count, { newPlan }) {
   const configRoot = path.join(await realpath(root), "claude");
   const sessions = [];
   let first = null;
@@ -235,10 +232,6 @@ async function writeBusySessions(root, count, { startLedger, newPlan }) {
       paths: () => ({ sessionRoot, conversationsRoot: path.join(sessionRoot, "conversations") }), readMetadataValue: async () => ""
     } } };
     await newPlan(context);
-    if (startLedger) {
-      await startLedger(context, { pass: PASS, request: REQUEST, listPasses: async () => ({ passes: [{ id: PASS, runs: [{ request: REQUEST }] }] }),
-        listTests: async () => ({ files: [] }) });
-    }
     sessions.push({ sessionId, source, sessionRoot, conversationId, main, subagents, metadata });
   }
   const names = await readdir(path.dirname(first.main), { recursive: true });
@@ -246,6 +239,6 @@ async function writeBusySessions(root, count, { startLedger, newPlan }) {
 }
 
 export {
-  ARCHIVED_PLANS, HELPER_FILES, LINES, MAIN_BYTES, PASS, REQUEST, SOURCE_FILES, STORED_READS,
+  ARCHIVED_PLANS, HELPER_FILES, LINES, MAIN_BYTES, SOURCE_FILES, STORED_READS,
   appendMainTurn, claudeProjectFolder, fileText, helperId, readEntry, readHookEvent, sourceName, writeBusySessions, writeMainTranscript
 };

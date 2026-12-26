@@ -370,8 +370,9 @@ function useVibe64SessionRuntimeHost(props, emit) {
     }
   }
 
-  function sendAgentMessage(input = {}) {
-    return conversationRuntime.value?.sendAgentMessage(input) ?? false;
+  // The send's own options, such as resolveWhenHeld, go on as given.
+  function sendAgentMessage(input = {}, ...options) {
+    return conversationRuntime.value?.sendAgentMessage(input, ...options) ?? false;
   }
 
   async function retryWorkspaceSetup() {

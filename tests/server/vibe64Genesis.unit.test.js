@@ -211,16 +211,18 @@ test("the Genesis hook shim trusts only the registered provider session worktree
       PATH: `${bin}${path.delimiter}${process.env.PATH}`,
       GENESIS_HOST_CONTEXT_RESOLVER_DATA: JSON.stringify({ registryPath })
     };
+    // The session hook, which reads the project through Git: from Genesis 1.11.0 the turn hook composes only the host's
+    // context and reads nothing of the project, so it never meets an untrusted worktree.
     const run = (target = projectRoot, options = {}) => execFileAsync(process.execPath, [
-      shim, "hook", "turn", "--project-root", target
+      shim, "hook", "session", "--project-root", target
     ], { cwd: projectRoot, env, ...options });
-    // A trusted worktree is served: the hook ends cleanly and silently (its turn hook has no guidance to add to a fresh
-    // project), where an untrusted one has the refusal on stderr below.
+    // A trusted worktree is served: the hook ends cleanly with the project's session guidance, where an untrusted one
+    // has the refusal on stderr below.
     const trusted = async (result) => {
       const { stderr, stdout } = await result;
       assert.doesNotMatch(stderr, /GIT_REPOSITORY_UNTRUSTED|The Genesis hook failed/u);
       assert.equal(stderr, "", "the hook ran to its end with nothing to report");
-      assert.equal(stdout, "", "a turn of a trusted worktree that has nothing to add prints no guidance");
+      assert.notEqual(stdout.trim(), "", "a session of a trusted worktree gets the project's guidance");
     };
     await trusted(run());
     const nativeEnv = { ...env };

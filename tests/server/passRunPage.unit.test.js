@@ -4,12 +4,8 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { passPlanChange } from "../../packages/vibe64-terminals/src/server/agentSessionCommand.js";
 import { createAssistantRoutingPlanFinish } from "../../packages/vibe64-terminals/src/server/assistantRoutingPlanFinish.js";
-import { planDirectory } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { masterPassPageNote } from "../../packages/vibe64-terminals/src/server/masterPassRecord.js";
-import { appendPassTicks, createPassLedger } from "../../packages/vibe64-terminals/src/server/passLedger.js";
-import { createAgentPassCommand, leaveOutOfPass } from "../../packages/vibe64-terminals/src/server/passLedgerCommands.js";
 import {
   ANNOUNCED_METADATA,
   createPassesCommandGroup,
@@ -18,8 +14,9 @@ import {
   REFRESH_MIN_INTERVAL_MS
 } from "../../packages/vibe64-terminals/src/server/passRunPage.js";
 
-// `vibe64-helper passes page`: the session's pass or Master pass as a page everyone on the project can open, from the
-// pass ledgers beside the session's plan, Genesis's pass record and Genesis's run status (genesis.pass-run.v1). The
+// `vibe64-helper passes page`: the session's pass or Master pass as a page everyone on the project can open, from
+// Genesis's pass status of the session's open pass run (genesisPassRun.js), Genesis's pass record and Genesis's run
+// status (genesis.pass-run.v1). The
 // command publishes it once, then replaces its data; a pass's plan change updates each page that exists, with its own
 // run, at most every 30 seconds (a change inside them is sent once they pass), and never fails its caller. What the data
 // holds, and how the page draws it, passRunPageView.unit.test.js and passRunPageLayout.unit.test.js prove.
@@ -36,7 +33,6 @@ const STATUS = {
   changes: []
 };
 
-// With a session root, the session's store keeps its plans there, as a session's does.
 // Genesis's pass listing: Review recorded done at its commit.
 const LISTING = { passes: [{ id: "review", title: "Review", lastRun: "2026-12-18T09:00:00Z", runs: [{ id: "since-last", commit: "a".repeat(40) }] }] };
 
@@ -50,12 +46,14 @@ const SESSION_METADATA = Object.freeze({
   connected_copies: copyRecord(LIBRARY_COPY)
 });
 
-function world({ status = STATUS, failInspect = false, failListing = false, sessionRoot = null } = {}) {
+function world({ status = STATUS, failInspect = false, failListing = false, passStatus = () => ({ run: null, queue: null }) } = {}) {
   let clock = Date.parse("2026-12-18T10:00:00Z");
   const metadata = new Map();
   const calls = [];
   const warnings = [];
   const scheduled = [];
+  // Each pass status the page asked Genesis for, through the adapter: its input and the context it was asked in.
+  const statusAsked = [];
   let published = 0;
   // Each page's current version, as the pages service keeps it: every write adds one. An archived page stays readable.
   const versions = new Map([["page-1", 1], ["page-2", 1]]);
@@ -91,8 +89,14 @@ function world({ status = STATUS, failInspect = false, failListing = false, sess
     readSessionSourceDescriptor: async () => ({}),
     readSession: async () => session,
     readMetadataValue: async (_sessionId, key) => metadata.get(key) || "",
-    writeMetadataValue: async (_sessionId, key, value) => metadata.set(key, value),
-    ...(sessionRoot ? { paths: () => ({ sessionRoot, conversationsRoot: path.join(sessionRoot, "conversations") }) } : {})
+    writeMetadataValue: async (_sessionId, key, value) => metadata.set(key, value)
+  };
+  // The session's pass runs as the adapter answers them (genesisPassRun.js): passStatus answers each status asked.
+  const passRun = {
+    status: async (context, input) => {
+      statusAsked.push({ input, context });
+      return passStatus(input);
+    }
   };
   const passRunPages = createPassRunPages({
     readPages: () => pages,
@@ -106,13 +110,15 @@ function world({ status = STATUS, failInspect = false, failListing = false, sess
       if (failListing) throw new Error("Genesis can't list the passes.");
       return LISTING;
     },
+    passRun,
     storeFor: async () => store,
     pageAuthor: async () => ({ id: "alice", name: "Alice" }),
     logger: { warn: (details, message) => warnings.push(message) },
     now: () => clock,
     schedule: (run, ms) => scheduled.push({ run, ms })
   });
-  return { passRunPages, store, session, calls, metadata, warnings, scheduled, versions, archived, advance: (ms) => { clock += ms; } };
+  return { passRunPages, store, session, calls, statusAsked, metadata, warnings, scheduled, versions, archived,
+    advance: (ms) => { clock += ms; } };
 }
 
 const decoded = (base64) => JSON.parse(Buffer.from(base64, "base64").toString("utf8"));
@@ -200,8 +206,8 @@ test("a plan change inside the 30 seconds reaches the page once they pass, sent 
 });
 
 // The owner's case (a workspace's Master pass, release 60): nothing published the run's page and the AI hand-built one. Now a
-// Master pass needs no command: its first pass plan publishes the page, and the chat shows its link (24 Dec 2026: keyed
-// on a running Master pass or an open pass ledger, agentSessionCommand.js passPlanChange, no longer a `Deep run:` line).
+// Master pass needs no command: its first pass run's step publishes the page, and the chat shows its link (26 Dec 2026:
+// a step Vibe64 writes in a pass run, assistantRouting.js passRunUpdated, no longer a plan change).
 const MASTER_PASS = { task: "master-pass", messageId: "m1", status: "working" };
 
 test("a Master pass's first pass plan publishes its page once; later plans and other requests only update pages", async () => {
@@ -223,24 +229,6 @@ test("a Master pass's first pass plan publishes its page once; later plans and o
   assert.equal(w.metadata.get(ANNOUNCED_METADATA), "m3");
 });
 
-// Which plan changes the pages follow: a plan new or write while the session's pass ledger is open, or inside a running
-// Master pass (its first pass plan, before any ledger), whatever the plan's text says; a read, or a plan of no pass, none.
-test("the pass pages follow a plan new or write while a pass ledger is open or a Master pass runs, never a Deep run: line", async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-pass-plan-change-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const context = { session: { sessionId: "s1" }, runtime: { store: {
-    paths: () => ({ sessionRoot: path.join(root, "s1"), conversationsRoot: path.join(root, "s1", "conversations") })
-  } } };
-  const write = { operation: "write", text: "# Review\n\nDeep run: Review the whole app.\n\n- [ ] 1. Read\n" };
-  assert.equal(await passPlanChange(context, write, null), false, "a `Deep run:` line alone is no pass");
-  assert.equal(await passPlanChange(context, { operation: "new", text: "# Review\n" }, MASTER_PASS), true, "a running Master pass");
-  assert.equal(await passPlanChange(context, { operation: "read" }, MASTER_PASS), false, "a read changes nothing");
-  await createPassLedger(planDirectory(context), { pass: "review", request: "Review the whole app.", run: "first", base: "a".repeat(40),
-    start: "2026-12-24T09:00:00.000Z" }, [{ path: "src/a.js" }]);
-  assert.equal(await passPlanChange(context, { operation: "write", text: "# Review\n" }, null), true, "an open pass ledger");
-  assert.equal(await passPlanChange(context, { operation: "progress-write", progressText: "# Progress\n" }, null), false);
-});
-
 test("a Master pass page that can't be published is logged and never fails the plan change", async () => {
   const w = world({ failInspect: true });
   assert.equal(await w.passRunPages.passPlanChanged({ sessionId: "s1", sourceRoot: "/source", request: MASTER_PASS }), null);
@@ -250,21 +238,26 @@ test("a Master pass page that can't be published is logged and never fails the p
 
 test("the Master pass page's link joins the chat of the Master pass request, and of no other", async () => {
   const notices = [];
-  // The session's saved routing request, as routing keeps it (schema version 8).
-  let state = { ...MASTER_PASS, schemaVersion: 8, delivery: "accepted" };
+  // The session's saved routing request, as routing keeps it (schema version 8): a pass request driving a run of the
+  // Master pass's queue (passes out of plans, 26 Dec 2026: no request keeps the task "master-pass" any more).
+  const passRun = { pass: "security-pass", title: "Security pass", runId: "r1", startCommit: "a", queueId: "queue-1", master: true };
+  let state = { messageId: "m1", status: "working", task: "security-pass", passRun, schemaVersion: 8, delivery: "accepted" };
   const planFinish = createAssistantRoutingPlanFinish({
     records: { writeNotice: async (_context, _state, notice) => notices.push(notice) },
-    publish: async () => {}, onPlanCompleted: () => "", finishPlanPass: async () => null, finishMasterPass: async () => null,
+    publish: async () => {}, onPlanCompleted: () => "",
     logger: { warn: () => {} }
   });
   const context = { session: { sessionId: "s1" }, runtime: { store: { readMetadataValue: async () => JSON.stringify(state) } } };
   const page = { id: "page-1", title: "Passes: Master pass", link: "/app/project/shop/pages/page-1" };
   await planFinish.masterPassPageShown(context, page);
   assert.equal(notices.length, 1);
-  assert.match(notices[0].text, /^Master pass started\. Its live page, which Vibe64 keeps current from the pass ledgers and Genesis's records: \[Passes: Master pass\]\(\/app\/project\/shop\/pages\/page-1\)$/u);
-  state = { ...state, task: "review" };
+  assert.match(notices[0].text, /^Master pass started\. Its live page, which Vibe64 keeps current from Genesis's pass runs \(their status and queue\): \[Passes: Master pass\]\(\/app\/project\/shop\/pages\/page-1\)$/u);
+  state = { ...state, task: "review", passRun: undefined };
   await planFinish.masterPassPageShown(context, page);
   assert.equal(notices.length, 1, "a request that replaced the Master pass shows no link");
+  // The request being admitted, which started the Master pass's queue, is not saved yet: its chat shows the link.
+  await planFinish.masterPassPageShown(context, page, { messageId: "m2", status: "working" });
+  assert.equal(notices.length, 2, "the request being admitted gets the link");
 });
 
 // A page whose layout someone changed keeps it, and gets only the page's data, whose fields changed on 24 Dec 2026
@@ -354,32 +347,33 @@ test("a refresh of several pages keeps every run's record", async () => {
   assert.deepEqual([record(w).version, record(w, "review").version], [2, 2]);
 });
 
-// The data a page is sent (passRunPage.js passRunPageData) from the session's own ledgers and Genesis's records, and
-// nothing else of the run status: no request, catch-up rounds, changes or run log.
-const SECURITY_FIRST = { pass: "security-pass", request: "Security pass the whole app.", run: "first", since: null, base: "c".repeat(40),
-  start: "2026-12-18T09:30:00.000Z" };
+// The data a page is sent (passRunPage.js passRunPageData) from Genesis's pass status of the session's open run and
+// Genesis's records, and nothing else of the run status: no request, catch-up rounds, changes or run log.
+const SECURITY_START = "2026-12-18T09:30:00.000Z";
 const SECURITY_RUNNING = {
   ...STATUS,
   startedAt: "2026-12-18T08:00:00.000Z",
   step: { pass: "security-pass", kind: "full", round: null },
-  passes: [...STATUS.passes, { id: "security-pass", title: "Security pass", state: "running", runs: [{ kind: "full", endedAt: null, findings: 4, fixes: 1 }], questions: [] }],
+  passes: [...STATUS.passes, { id: "security-pass", title: "Security pass", state: "running", runs: [{ kind: "full", endedAt: null, findings: 40, fixes: 10 }], questions: [] }],
   catchUps: [{ after: "review", round: 1, passes: ["review"] }],
   changes: [{ commit: { short: "c0ffee1" }, subject: "A fix", pass: "review" }]
 };
-const planFolderOf = (w) => path.join(w.store.paths().sessionRoot, "plans");
+/** Genesis's status of an open Security pass run (genesis.pass.v1) with the counts given. */
+const securityStatus = ({ ticked = 1, unreadCount = 1, waiting = [], step = { n: 2, of: 6, name: "read" },
+  findings = [{ n: 1, state: "proven" }, { n: 2, state: "open" }] } = {}) => ({
+  run: { schema: "genesis.pass.v1", runId: "security-pass-20261218T093000Z", pass: "security-pass", title: "Security pass",
+    scope: { kind: "whole" }, startCommit: "c".repeat(40), startedAt: SECURITY_START, request: "Security pass the whole app.", queueId: null },
+  step,
+  steps: [],
+  ledger: { total: ticked + unreadCount + waiting.length + 1, ticked, leftOut: [{ path: "package-lock.json", reason: "lockfile" }], waiting, unread: [], unreadCount },
+  findings,
+  queue: null
+});
+// Genesis answers status for the pass named, or with none named the open run; a pass with no open run answers none.
+const openSecurityRun = (status) => (input) => (!input.pass || input.pass === "security-pass" ? status : { run: null, queue: null });
 
-/** A session whose plan folder holds the pass ledgers given, each `{ run, lines }`; removed after the test. */
-async function sessionWithLedgers(t, ledgers, options = {}) {
-  const sessionRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-pass-run-ledgers-"));
-  t.after(() => rm(sessionRoot, { recursive: true, force: true }));
-  const w = world({ sessionRoot, status: SECURITY_RUNNING, ...options });
-  for (const ledger of ledgers) await createPassLedger(planFolderOf(w), ledger.run, ledger.lines);
-  return w;
-}
-
-test("a page's data is each pass's state and the running pass's ledger counts, read from the session's ledgers and Genesis", async (t) => {
-  const w = await sessionWithLedgers(t, [{ run: SECURITY_FIRST, lines: [{ path: "src/a.js" }, { path: "src/b.js" }, { path: "yarn.lock", state: "left-out", info: "lockfile" }] }]);
-  await appendPassTicks(planFolderOf(w), "security-pass", [{ path: "src/a.js", at: "2026-12-18T09:45:00.000Z", agent: "helper", transcript: "h.jsonl" }]);
+test("a page's data is each pass's state and the running pass's step and counts, from Genesis's pass status", async () => {
+  const w = world({ status: SECURITY_RUNNING, passStatus: openSecurityRun(securityStatus()) });
   await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
   assert.deepEqual(lastData(w), {
     run: "master-pass",
@@ -388,19 +382,27 @@ test("a page's data is each pass's state and the running pass's ledger counts, r
       { id: "review", title: "Review", state: "done", commit: "aaaaaaa", doneAt: "2026-12-18T09:00:00Z" },
       { id: "security-pass", title: "Security pass", state: "running", commit: null, doneAt: null }
     ],
-    running: { id: "security-pass", title: "Security pass", number: 2, of: 2, unit: "files", ticked: 1, total: 2, waiting: 0, findings: 4, fixes: 1,
-      start: SECURITY_FIRST.start, lastTickAt: "2026-12-18T09:45:00.000Z" },
+    running: { id: "security-pass", title: "Security pass", number: 2, of: 2, step: { n: 2, of: 6, name: "read" },
+      ticked: 1, total: 2, waiting: 0, findings: 2, fixes: 1, start: SECURITY_START },
     generatedAt: "2026-12-18T10:00:00.000Z"
   });
+  // The Master pass's page asks for the session's open run, in the session's source and with its store.
+  assert.deepEqual(w.statusAsked.map(({ input }) => input), [{}]);
+  const { context } = w.statusAsked[0];
+  assert.deepEqual([context.session, context.sourceRoot, context.runtime.store], [{ sessionId: "s1" }, "/source", w.store]);
   // Genesis lists the session's source with its connected copy, as every listing of a session's passes does.
   assert.deepEqual(w.calls.find(([kind]) => kind === "list")[1],
     { projectRoot: SESSION_SOURCE, connectedRoots: [LIBRARY_COPY], rootMode: "directory" });
-  // A single pass's page shows its own ledger; a pass without one runs nothing, and the page is sent.
+  // A single pass's page asks for that pass's own run; a pass without one runs nothing, and the page is sent.
   await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source", run: "security-pass" });
-  assert.deepEqual([lastData(w).passes.length, lastData(w).running.ticked], [1, 1]);
+  assert.deepEqual([lastData(w).passes.length, lastData(w).running.ticked, w.statusAsked.at(-1).input], [1, 1, { pass: "security-pass" }]);
   await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source", run: "data-pass" });
   assert.deepEqual([lastData(w).passes, lastData(w).running, w.warnings],
     [[{ id: "data-pass", title: "data-pass", state: "not-started", commit: null, doneAt: null }], null, []]);
+  // A status that names another pass than the page's is no run of that pass.
+  const other = world({ passStatus: () => securityStatus() });
+  await other.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source", run: "data-pass" });
+  assert.equal(lastData(other).running, null);
 });
 
 // Genesis's pass listing sizes every pass's runs by walking the source (about 200 ms on this repository's 6,000 files,
@@ -443,70 +445,31 @@ test("a send asks Genesis for its pass listing again only once HEAD or a pass-re
   assert.equal(bare.calls.filter(([kind]) => kind === "list").length, 2);
 });
 
-test("a listing Genesis can't give, or ledgers that can't be read, leave the page sent without them", async (t) => {
-  const w = await sessionWithLedgers(t, [], { failListing: true });
+test("a listing Genesis can't give, or a pass status it can't answer, leave the page sent without them", async () => {
+  const w = world({ status: SECURITY_RUNNING, failListing: true, passStatus: () => ({ run: null, queue: null }) });
   await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
   assert.deepEqual([lastData(w).passes.map((pass) => pass.state), lastData(w).running], [["not-started", "not-started"], null]);
-  const bare = world({ status: SECURITY_RUNNING });
-  await bare.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
-  assert.deepEqual([lastData(bare).passes[0].state, lastData(bare).running, bare.warnings], ["done", null, []]);
+  const failing = world({ status: SECURITY_RUNNING, passStatus: () => {
+    throw Object.assign(new Error("genesis pass status failed"), { code: "vibe64_genesis_pass_failed", statusCode: 500 });
+  } });
+  await failing.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
+  assert.deepEqual([lastData(failing).passes[0].state, lastData(failing).running, failing.warnings], ["done", null, []]);
 });
 
-test("after a tick or a file left out, the next send shows the running pass's new counts, and what waits for the person", async (t) => {
-  const w = await sessionWithLedgers(t, [{ run: SECURITY_FIRST, lines: [{ path: "src/a.js" }, { path: "src/b.js" }] }]);
+test("after a tick, a leave-out or a step, the next send shows the running pass's new step and counts, and what waits", async () => {
+  let current = securityStatus({ ticked: 0, unreadCount: 2, findings: [] });
+  const w = world({ status: SECURITY_RUNNING, passStatus: (input) => openSecurityRun(current)(input) });
   const counts = async () => {
     await w.passRunPages.publish({ sessionId: "s1", sourceRoot: "/source" });
-    const { ticked, total, waiting, lastTickAt } = lastData(w).running;
-    return { ticked, total, waiting, lastTickAt };
+    const { step, ticked, total, waiting, findings, fixes } = lastData(w).running;
+    return { step: step.n, ticked, total, waiting, findings, fixes };
   };
-  assert.deepEqual(await counts(), { ticked: 0, total: 2, waiting: 0, lastTickAt: null });
-  await appendPassTicks(planFolderOf(w), "security-pass", [{ path: "src/a.js", at: "2026-12-18T09:50:00.000Z", agent: "helper" }]);
-  assert.deepEqual(await counts(), { ticked: 1, total: 2, waiting: 0, lastTickAt: "2026-12-18T09:50:00.000Z" });
-  const context = { runtime: { store: w.store }, session: { sessionId: "s1" } };
-  // The AI's leave-out, at the person's word or not, waits for the person's own decision in Passes.
-  await leaveOutOfPass(context, { files: ["src/b.js"], reason: "generated", by: "the AI, at the person's word" });
-  assert.deepEqual(await counts(), { ticked: 1, total: 1, waiting: 1, lastTickAt: "2026-12-18T09:50:00.000Z" });
-});
-
-// Live: a tick, add or leave-out that appends to a ledger updates the session's pass pages as a plan change does
-// (refreshSoon: at most every 30 s), once per command whatever it appended; one that appends nothing, and status, don't.
-test("a tick, add or leave-out that appends updates the pass pages once per command; one that appends nothing doesn't", async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-pass-run-live-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const sourceRoot = path.join(root, "source");
-  await mkdir(sourceRoot, { recursive: true });
-  await writeFile(path.join(sourceRoot, "added.md"), "added\n");
-  await writeFile(path.join(sourceRoot, "later.md"), "later\n");
-  // The ledger's files are in the source, so no status or tick leaves them out as deleted.
-  await mkdir(path.join(sourceRoot, "src"), { recursive: true });
-  for (const name of ["a.js", "b.js", "c.js"]) await writeFile(path.join(sourceRoot, "src", name), `${name}\n`);
-  const store = { paths: () => ({ sessionRoot: path.join(root, "session"), conversationsRoot: path.join(root, "session", "conversations") }) };
-  await createPassLedger(path.join(root, "session", "plans"), SECURITY_FIRST, [{ path: "src/a.js" }, { path: "src/b.js" }, { path: "src/c.js" }]);
-  const whole = { start: 1, end: 10, total: 10, at: "2026-12-23T09:00:00.000Z", agent: "helper", transcript: "helper.jsonl" };
-  const coverage = { readsOf: async ({ files }) => ({ files: new Map(files.filter((file) => file !== "src/c.js").map((file) => [file, [whole]])), unmeasured: [] }) };
-  const changes = [];
-  const command = createAgentPassCommand({
-    runInSessionProject: (_sessionId, operation) => operation({ store, sourceRoot }),
-    coverageFor: async () => coverage,
-    ledgerChanged: (change) => changes.push(change)
-  });
-  await command("s1", { args: ["status"] });
-  assert.equal(changes.length, 0, "status reads the ledger alone");
-  await command("s1", { args: ["tick"] });
-  assert.deepEqual(changes, [{ sessionId: "s1", sourceRoot }], "two files ticked, one update");
-  await command("s1", { args: ["tick", "src/a.js", "src/c.js"] });
-  assert.equal(changes.length, 1, "a tick that ticks nothing updates nothing");
-  await command("s1", { args: ["add", "--person", "added.md"] });
-  await command("s1", { args: ["add", "added.md"] });
-  assert.equal(changes.length, 2, "an add that adds nothing updates nothing");
-  await command("s1", { args: ["leave-out", "--reason", "generated", "src/c.js", "added.md"] });
-  await command("s1", { args: ["leave-out", "--reason", "generated", "src/c.js"] });
-  assert.equal(changes.length, 3, "a leave-out that leaves nothing out updates nothing");
-  // A command whose page update fails, or never answers, still answers: the update is never waited on.
-  const failing = createAgentPassCommand({
-    runInSessionProject: (_sessionId, operation) => operation({ store, sourceRoot }),
-    coverageFor: async () => coverage,
-    ledgerChanged: () => new Promise(() => {})
-  });
-  assert.equal((await failing("s1", { args: ["add", "--person", "later.md"] })).ok, true);
+  assert.deepEqual(await counts(), { step: 2, ticked: 0, total: 2, waiting: 0, findings: 0, fixes: 0 });
+  current = securityStatus({ ticked: 1, unreadCount: 1, findings: [] });
+  assert.deepEqual(await counts(), { step: 2, ticked: 1, total: 2, waiting: 0, findings: 0, fixes: 0 });
+  // The AI's leave-out waits for the person's own decision in Passes: no longer to read, and counted as waiting.
+  current = securityStatus({ ticked: 1, unreadCount: 0, waiting: [{ path: "src/b.js", reason: "generated" }], findings: [] });
+  assert.deepEqual(await counts(), { step: 2, ticked: 1, total: 1, waiting: 1, findings: 0, fixes: 0 });
+  current = securityStatus({ ticked: 2, unreadCount: 0, step: { n: 3, of: 6, name: "fixed" }, findings: [{ n: 1, state: "proven" }] });
+  assert.deepEqual(await counts(), { step: 3, ticked: 2, total: 2, waiting: 0, findings: 1, fixes: 1 });
 });

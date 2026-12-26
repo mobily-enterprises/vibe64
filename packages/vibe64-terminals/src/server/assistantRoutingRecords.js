@@ -9,7 +9,7 @@ import {
   assistantRunsPlanReview,
   assistantWorkflowMessageIds
 } from "@local/vibe64-runtime/shared/assistantRouting";
-import { assistantPlanReviewMessage } from "@local/vibe64-runtime/shared/assistantFinishing";
+import { assistantPassReviewMessage, assistantPlanReviewMessage } from "@local/vibe64-runtime/shared/assistantFinishing";
 import {
   QUEUED_START_STAGE,
   STATE_KEY,
@@ -26,7 +26,8 @@ import { planReviewSent, rememberPlanReviewSent } from "./afterPlanBase.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
 import { planRunState } from "../shared/planState.js";
 import { conversationActorMetadata } from "./conversationActor.js";
-import { endedMasterPass, runningMasterPass } from "./masterPassRecord.js";
+import { passRunOf } from "./passRequests.js";
+import { readPassCheck, writePassCheck } from "./passCheckState.js";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
@@ -41,15 +42,12 @@ import { endedMasterPass, runningMasterPass } from "./masterPassRecord.js";
  * @param {PublishSessionChanged} dependencies.publish
  * @param {typeof import("@local/vibe64-genesis/server").listGenesisPasses} dependencies.listPasses The passes Genesis
  *   offers for the session's source, read when the plan's Review and Deslop is prepared, for Genesis's two requests.
- * @param {(context: object, state: object) => Promise<unknown>} dependencies.onMasterPassEnded has an ended Master pass's
- *   work recorded in its passes; started, never waited for, once the request is saved as ended
  */
 function createAssistantRoutingRecords({
   routingState,
   agent,
   publish,
-  listPasses,
-  onMasterPassEnded
+  listPasses
 }) {
   function mark(messageId, stage) {
     const timing = routingState.timings.get(messageId);
@@ -71,15 +69,13 @@ function createAssistantRoutingRecords({
     await saved(context, state, written?.revision);
   }
   /**
-   * What follows every write of the request: the chat hears of it, and however a Master pass ends (finished, stopped,
-   * cancelled, failed, archived, replaced), what it did is recorded in its passes, started here, where every end is
-   * saved, and never waited for, since the record takes the project's source lock. A write made under the session's own
-   * lock (Cancel's, Stop's without the agent-write lock) calls it once that lock is let go.
+   * What follows every write of the request: the chat hears of it. A write made under the session's own lock (Cancel's,
+   * Stop's without the agent-write lock) calls it once that lock is let go. Since 26 Dec 2026 no end of a request records
+   * a Master pass: Genesis's last finish of its queue does.
    * @param {number} [revision] The session revision that holds the saved request.
    */
   async function saved(context, state, revision) {
     await announce(context, state, revision);
-    if (endedMasterPass(state)) void onMasterPassEnded(context, state);
   }
   /**
    * A save changes only the request, which its change carries. In the main chat, with the session revision that
@@ -155,12 +151,42 @@ function createAssistantRoutingRecords({
    */
   async function waitForPerson(context, waiting) {
     const current = await readPlanState(context).catch(() => null);
-    if (!current || current.waiting) return false;
+    // With no plan running, a pass's final check running now waits the same way (26 Dec 2026: a pass runs with no plan,
+    // assistantRoutingPlanChecks.js). The person's Stop of a check asks the check's owner (passFinalCheck.js's
+    // ownerNow), which is the pass's while it is Checking, even beside a paused plan.
+    if (!current) return (await readPassCheck(context).catch(() => null))?.phase === "checking" && waitPassForPerson(context, waiting);
+    if (current.waiting) return false;
+    stopCheck(context);
+    // The running check's part goes with it: `waiting` keeps the part it waits on.
+    await changePlanRecord(context, current, ({ part: _part, ...record }) => ({ ...record, waiting }));
+    return true;
+  }
+  /** The session's final check running now, if any, stops (its runner's signal aborts) and is forgotten. */
+  function stopCheck(context) {
     const key = keyFor(context.session.sessionId, context);
     runningChecks.get(key)?.abort();
     runningChecks.delete(key);
-    // The running check's part goes with it: `waiting` keeps the part it waits on.
-    await changePlanRecord(context, current, ({ part: _part, ...record }) => ({ ...record, waiting }));
+  }
+  /**
+   * The pass's check record (passCheckState.js) is now `record`, timed, or none (null).
+   * @param {object} context
+   * @param {object | null} record
+   */
+  async function recordPassCheck(context, record) {
+    await writePassCheck(context, record ? { ...record, at: new Date().toISOString() } : null);
+  }
+  /**
+   * The pass's final check waits for the person (`waiting`, from planWaiting), as a plan's does (waitForPerson): its
+   * check still running stops, and a record already waiting keeps its first reason; no record, nothing waits.
+   * @returns {Promise<boolean>} whether this recorded it
+   */
+  async function waitPassForPerson(context, waiting) {
+    const current = await readPassCheck(context).catch(() => null);
+    if (!current || current.waiting) return false;
+    stopCheck(context);
+    // A finish its passed check owed (owed: "finish") goes too: a check that waits for the person finishes nothing.
+    const { at: _at, part: _part, owed: _owed, ...record } = current;
+    await recordPassCheck(context, { ...record, waiting });
     return true;
   }
   /**
@@ -311,8 +337,10 @@ function createAssistantRoutingRecords({
     const notBuilding = stage !== "review" && !queued && (plan || await readWorkPlan(context).catch(() => null))?.status === "active" &&
       !["working", "waiting", "checking"].includes(planRunState(await readPlanState(context).catch(() => null)));
     let displayMessage = notBuilding ? "Continue the request." : "Continue implementation.";
+    const passRun = passRunOf(state);
     if (stage === "review") {
-      displayMessage = planReview ? "Senior reviews and deslops the plan's changes." : `Continue ${assistantModeLabel(state.resolvedMode)} review.`;
+      displayMessage = planReview ? `Senior reviews and deslops ${passRun ? `${passRun.title}'s` : "the plan's"} changes.`
+        : `Continue ${assistantModeLabel(state.resolvedMode)} review.`;
     }
     let lead = notBuilding
       ? "Continue the person's request from its current state, as they asked it; preserve completed work and do not reduce scope. " +
@@ -328,7 +356,7 @@ function createAssistantRoutingRecords({
     let message = planReview ? "" : [lead, ...told].join("\n\n");
     if (reviewContinues) {
       // The person's messages that joined between its turns (joinPlan) still reach it.
-      const goOn = runningMasterPass(state) ? "Continue the plan's review from where it stopped." : "Continue the plan's Review and Deslop from where it stopped.";
+      const goOn = `Continue ${passRun ? `${passRun.title}'s` : "the plan's"} Review and Deslop from where it stopped.`;
       message = state.steering?.length ? `${steeringLine(state.steering)}\n\n${goOn}` : goOn;
     } else if (planReview) {
       message = [...told, await planReviewMessage(context, state)].join("\n\n");
@@ -351,24 +379,43 @@ function createAssistantRoutingRecords({
    * plan's changes as its last paragraphs. A pass Genesis can't run here is named, and the turn does that part itself;
    * a plan with no recorded starting commit gets neither request, never a whole-app run, and the turn says so.
    * It promises the plan's final check only while the chat's "Run full test suite after plan" switch is on. The review
-   * is recorded as sent (rememberPlanReviewSent). Inside a running Master pass it is one review of the plan's changes,
-   * diff by diff, with no Deslop and nothing about saving (planReviewRequests).
+   * is recorded as sent (rememberPlanReviewSent). A pass request's is its run's own (passReviewMessage).
    * @param {object} context
    * @param {object} state the routing request
    */
   async function planReviewMessage(context, state) {
     await rememberPlanReviewSent(context.runtime.store, context.session);
-    const masterPass = runningMasterPass(state);
+    const passRun = passRunOf(state);
+    if (passRun) return passReviewMessage(context, passRun);
     let requests;
     try {
-      requests = await planReviewRequests(context.session, listPasses, { masterPass });
+      requests = await planReviewRequests(context.session, listPasses);
     } catch (error) {
       requests = { review: "", deslop: "", problems: [`Genesis's passes could not be read: ${error.message}`] };
     }
     const problems = requests.problems.length
-      ? `[Vibe64: ${requests.problems.join(" ")} ${masterPass ? "Review" : "Review and deslop"} the plan's changes yourself as this message says.]\n\n` : "";
+      ? `[Vibe64: ${requests.problems.join(" ")} Review and deslop the plan's changes yourself as this message says.]\n\n` : "";
     const fullTestSuite = runsFullTestSuite(context.session.metadata);
-    return problems + assistantPlanReviewMessage({ ...requests, masterPass, fullTestSuite });
+    return problems + assistantPlanReviewMessage({ ...requests, fullTestSuite });
+  }
+
+  /**
+   * A pass run's Review and Deslop message (passes out of plans, 26 Dec 2026): Genesis's requests for Review and Deslop
+   * over the run's own changes, from the commit it started at (`startCommit`), as its last paragraphs. A pass Genesis
+   * can't run here is named, and the turn does that part itself.
+   * @param {object} context
+   * @param {{ title: string, startCommit: string }} passRun the request's run (passRequests.js)
+   */
+  async function passReviewMessage(context, passRun) {
+    let requests;
+    try {
+      requests = await planReviewRequests(context.session, listPasses, { since: passRun.startCommit });
+    } catch (error) {
+      requests = { review: "", deslop: "", problems: [`Genesis's passes could not be read: ${error.message}`] };
+    }
+    const problems = requests.problems.length
+      ? `[Vibe64: ${requests.problems.join(" ")} Review and deslop the run's changes since ${passRun.startCommit} yourself as this message says.]\n\n` : "";
+    return problems + assistantPassReviewMessage({ ...requests, title: passRun.title });
   }
 
   return Object.freeze({
@@ -385,6 +432,8 @@ function createAssistantRoutingRecords({
     recordPlanState,
     recordPhase,
     waitForPerson,
+    recordPassCheck,
+    waitPassForPerson,
     replaceOutsideWait,
     // readable-check: allow setter-seam - not a slot: setPlanOn writes the person's on/off flag to the plan's record; it fills no slot.
     setPlanOn,

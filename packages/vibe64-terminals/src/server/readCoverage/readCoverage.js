@@ -684,6 +684,27 @@ function createReadCoverage({
     });
   }
 
+  /**
+   * The source's files some read reached in a window, by name from the source's root, as the index holds them after
+   * reading what is new into it: the files a consumer then asks readsOf about, when it has no list of its own (a pass's
+   * tick with no files named, passLedgerCommands.js, which would otherwise page Genesis's unread list 50 at a time).
+   * @param {{ since?: { marker: string } | { time: string } | { turn: string } }} query
+   * @returns {Promise<string[]>}
+   */
+  async function filesRead({ since = null } = {}) {
+    const { test } = await windowTest(since);
+    return indexQueue.run(stateDirectory, async () => {
+      const { index } = await refresh();
+      const counted = countedIn(index, test);
+      const names = [];
+      for (const [file, reads] of readsByFile(index)) {
+        const name = nameOf(sourceRoot, file);
+        if (name && !name.startsWith("../") && name !== ".." && !path.isAbsolute(name) && reads.some(counted)) names.push(name);
+      }
+      return names;
+    });
+  }
+
   /** A marker for where every transcript ends now: a later query since it counts only the reads after it. */
   function mark() {
     return indexQueue.run(stateDirectory, async () => encodeMarker((await refresh()).index));
@@ -692,6 +713,7 @@ function createReadCoverage({
   return Object.freeze({
     read,
     readsOf,
+    filesRead,
     mark
   });
 }

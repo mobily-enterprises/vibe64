@@ -977,10 +977,10 @@ tool), and only that and the ledger's declared rules (`LEFT_OUT_RULES`) settle a
 carries the open ledger's counts, and its plan completes only once nothing on it is unread or waiting. No plan command gates or recounts a
 pass's reads (24 Dec 2026: the deep-run gate that did took 80 s and more and is gone).
 Owns the Master pass's request (task `master-pass`: Colleague's `genesisTask`, Passes' Run with every pass selected, or
-a typed "Master pass", which admission sends as Genesis's run request). While it runs, also while it waits for the
-person, whose reply carries it on (`waitInMasterPass`, `carryMasterPass`), Save and Update are held (`sessionMasterPassRunning`
-in `serviceSessionRecords.js`; the hold is described whole in Save work's `program/source/save-work.md`) and automatic
-save waits (`automaticSaveWait.js`); each pass plan ends with one review that commits its own fixes, and nothing records
+a typed "Master pass", which admission sends as Genesis's run request). While a pass run is open, as Genesis's status
+says, the AI's Save and Update are held (`sessionPassRunOpen` in `serviceSessionRecords.js`, from `masterPassRecord.js`;
+the hold is described whole in Save work's `program/source/save-work.md`) and automatic save waits
+(`automaticSaveWait.js`), and the person's message or Resume carries the open run on (`carriedPassRun`); each pass plan ends with one review that commits its own fixes, and nothing records
 or saves a pass plan on its own. However the request ends (finished, stopped, cancelled, failed, its plan archived, a
 new request replacing it), it has Genesis record each pass that settled at the commit it had seen through, by the same
 record commit, only from a run log that names that request (`masterPassRecord.js`, `finishEndedMasterPass`), with the
@@ -1302,11 +1302,9 @@ Genesis owns the portable explanation grammar, explicit directory ownership, Pro
 Its agent specs (`./server/agentSpecs`) print each section's grammar from the
 parsers' own entry tables for `vibe64 spec`.
 It is Vibe64's one reader of Genesis's passes and their committed record of runs
-(`listGenesisPasses`), and its one way to have that record written
-(`recordGenesisPassFinished`, Genesis's `passes done <pass> --commit`, or
-`passes done --request <request> --commit` for an ended Master pass): when
-Vibe64 archives a completed plan with a pass ledger, Genesis records that
-ledger's pass and commits that record alone. It also reads, for a pass's next
+(`listGenesisPasses`); since 26 Dec 2026 that record is written only by
+Genesis's own `pass finish`, which Vibe64 runs through its pass-run adapter
+(Terminals' `genesisPassRun.js`). It also reads, for a pass's next
 run since a commit, Genesis's changed ranges with their context, the files
 deleted since and whether the run falls back to the whole app
 (`listGenesisProjectChanges`, `inspect changes`), and a pass or Master pass's

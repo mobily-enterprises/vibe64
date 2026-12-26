@@ -67,6 +67,21 @@ test("Codex rewrites every Bash tool command through the session-owned command w
   assert.doesNotMatch(rewritten, /Reconnect the assistant/u);
 });
 
+// The defect pass (26 Dec 2026): the repeated-command count told five helpers' single runs of one command apart from
+// one agent's five runs only when the command names its agent. Claude Code's hook input names a subagent (agent_id,
+// only inside one); the wrapped command carries it as VIBE64_AGENT_ID, and only when it has an id's shape.
+test("A Claude Code subagent's command carries its agent id to the wrapper; an id of any other shape is left out", () => {
+  const command = "cat -n 'a b.js'";
+  const wrapped = (input) => runHook({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, ...input })
+    .hookSpecificOutput.updatedInput.command;
+  assert.equal(wrapped({ agent_id: "a6eb3230850845f03" }), `VIBE64_AGENT_ID=a6eb3230850845f03 "$VIBE64_WRAPPER" 'cat -n '"'"'a b.js'"'"''`);
+  // The Main agent's command, and one whose id is not an id, keep the plain shape.
+  for (const agentId of [undefined, "", "a b", "x;id", "$(id)", "a".repeat(65), 7, { id: "a1" }]) {
+    assert.equal(wrapped({ agent_id: agentId }), `"$VIBE64_WRAPPER" 'cat -n '"'"'a b.js'"'"''`, String(agentId));
+  }
+  assert.equal(wrapped({ agent_id: "a".repeat(64) }), `VIBE64_AGENT_ID=${"a".repeat(64)} "$VIBE64_WRAPPER" 'cat -n '"'"'a b.js'"'"''`);
+});
+
 test("Codex denies a Bash tool call without command text", () => {
   const output = runHook({
     hook_event_name: "PreToolUse",

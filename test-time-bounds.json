@@ -74,6 +74,11 @@
       "reason": "123 to 462 s on 2-CPU test machines (25 Dec 2026, checks a4884f20, f84f5615, 4f7f16de, d2e62f13, c1d8639c, f37490b5; 123 to 145 s since read coverage's sweep on a fast disk): it writes 10 busy sessions of about 470 MB each (18 s on a fast disk, 361 s on a slow one) and runs a 2-session and a 10-session editor, each over a 25 s window and its drain."
     },
     "tests/server/editorSecurityHeaders.unit.test.js": 85000,
+    "tests/server/genesisPassRunReal.unit.test.js": {
+      "ms": 45000,
+      "measuredMs": 14400,
+      "reason": "14.4 s on a 2-CPU test machine (26 Dec 2026, check ae71bada), from 4 to 9 s (fee42228, e56facb3) after the host-mode prompt and empty-ledger tests: a Genesis init, two prompt renders and about 40 real `genesis pass` runs (Node and Git each), in order over one repository."
+    },
     "tests/server/gitTurnCheckpoint.unit.test.js": 30000,
     "tests/server/helperCommandGroups.unit.test.js": 25000,
     "tests/server/jskitHistoryReadCost.unit.test.js": {

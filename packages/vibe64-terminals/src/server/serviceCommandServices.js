@@ -81,9 +81,9 @@ function createRoutedTurnWakes({ logger, sessionAccess, authorize, noteMainChat,
  * @param {PublishAgentSessionChanged} dependencies.publishAgentSessionChanged
  * @param {TerminalSessionChangedPublishers} dependencies.publishSessionChanged
  * @param {AssistantRouting["recordOutcome"]} dependencies.recordWorkflowOutcome
- * @param {() => Pick<AssistantRouting, "startPlan" | "queuePlan" | "queueingTurn" | "queueFrom" |
- *   "noteMasterPassPage">} dependencies.routingHandoffs routing's plan start, plan
- *   queue (here and in another session) and a Master pass page's chat note, read when the plan command uses them:
+ * @param {() => Pick<AssistantRouting, "startPlan" | "queuePlan" | "queueingTurn" | "queueFrom">}
+ *   dependencies.routingHandoffs routing's plan start and plan queue (here and in another session), read when the plan
+ *   command uses them:
  *   routing is built after the command services
  * @param {RunVibe64Command} dependencies.runCodexGitGatewayCommand
  * @param {SavedEnvValueLinks} dependencies.savedEnvValueLinks
@@ -316,7 +316,6 @@ function createServiceCommandServices({
       checkTurn: (sessionId, turn, options) => routingHandoffs().queueingTurn(sessionId, turn, options),
       queueInto: (sessionId, entry, options) => routingHandoffs().queueFrom(sessionId, entry, options)
     }),
-    notePassRunPage: (sessionId, page) => routingHandoffs().noteMasterPassPage(sessionId, page),
     // vibe64-helper's services group; then its own groups other packages registered (registerBuiltInHelperCommandGroup),
     // read at each call, since they register after the terminals service is made; then the host's own groups.
     readHelperCommandGroups: () => [

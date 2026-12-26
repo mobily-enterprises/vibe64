@@ -25,8 +25,9 @@ plan's Review and Deslop is not a pass](#a-plans-review-and-deslop-is-not-a-pass
 Every pass you start is an ordinary request of its own, and a plan has no list
 of passes. A pass never joins a plan that is being built: started between that
 plan's turns it is refused until the plan is paused or ends. A Genesis pass
-then makes and builds its own plan (see below), and a Master pass one plan per
-pass (see [A Master pass](#a-master-pass)).
+makes no plan: Genesis keeps its state and its six steps (see [A pass reads
+every file in full](#a-pass-reads-every-file-in-full)), and a Master pass runs
+its passes one after another (see [A Master pass](#a-master-pass)).
 
 ## Open the Passes list
 
@@ -60,6 +61,14 @@ passed: Dec 12, 9:05 AM · 4 commits since**, or **No passing run recorded**
 when Vibe64 has no record of it), with its own **Run** (see [The full test
 suite reminder](#the-full-test-suite-reminder)).
 
+While a pass runs in the session, a row at the top of the list names it and
+the step it is at, as Genesis counts its six steps: **Security pass**, **Step
+2 of 6: Read**. The steps are **Started**, **Read** (every file read or left
+out), **Fixed** (every finding proven fixed or dismissed), **Reviewed** (its
+Review and Deslop), **Verified** (the project's Verification passed) and
+**Finished** (Genesis recorded it). The row has no buttons: it only says where
+the pass is.
+
 ## Run passes
 
 Select passes as you select emails: tick a pass, or click anywhere on its line.
@@ -74,7 +83,9 @@ Select **Run**. A small dialog asks what the run covers:
 
 - **Since it last ran**, chosen already: each pass covers the changes since
   the saved commit that carries its last record in this project, judged
-  against the whole app. A pass that has
+  against the whole app: Vibe64 starts it since that record (Genesis's
+  since-last), never since another commit, whose run would finish without a
+  record. A pass that has
   never completed here covers the full codebase, and the dialog says so: **It
   has never run here, so this covers the full codebase.** for one pass, or names
   the ones that never ran when you selected several (**None of them has run
@@ -82,9 +93,9 @@ Select **Run**. A small dialog asks what the run covers:
   record names no saved commit in the app's history covers the full codebase
   too, and the dialog says **Vibe64 can't tell what changed since it last ran,
   so this covers the full codebase.**, or names it when you selected several.
-- **Read every file again**: sends the pass's whole-app request and has the AI
-  start its file list with every file of the app, as it is now, even for a pass
-  done before: the project's own code and screens in every part of it, never
+- **Read every file again**: sends the pass's whole-app request, and Vibe64
+  starts the pass over the whole app, so its file list holds every file of the
+  app, as it is now, even for a pass done before: the project's own code and screens in every part of it, never
   generated, vendored or dependency files (see [A pass reads every file in
   full](#a-pass-reads-every-file-in-full)).
 
@@ -112,24 +123,20 @@ covered.
 
 A pass runs as a request of its own on your **Senior** model (a **Custom**
 chat's on its Custom model); it doesn't change your chat mode. A Genesis pass
-makes and builds its own plan, its files kept in a ledger beside it (see [A
-pass reads every file in full](#a-pass-reads-every-file-in-full)), working on the chat's plan
-as Senior does: when the chat already has an open plan, the AI asks you
-whether to replace it, or queues its plan after it, as for any new plan. Its
-first built tick needs no **Implement plan**; if Vibe64 can't start its plan,
-the AI hears why at once. It
-commits its own work as Genesis says, in small commits of one item or concern
-each, and leaves none of it uncommitted; it never pushes or deploys.
-**Deslop** and the **UI pass** you type in main chat (below) make no plan; run
-from **Passes**, they make and build their run's plan, as any pass does.
-Either way they commit nothing. Save their work as usual, or let **Automatically save
-changes** save it once the work is finished.
+makes no plan and leaves the chat's plan as it is: Vibe64 starts the pass in
+Genesis, which keeps its files, findings and steps (see [A pass reads every
+file in full](#a-pass-reads-every-file-in-full)), and the pass's first turn
+tells the AI so. The AI commits its own work as it goes, in small commits of
+one finding or concern each, and leaves none of it uncommitted; it never pushes
+or deploys. **Deslop** and the **UI pass** you type in main chat (below) work
+on your own changes and commit nothing: save their work as usual, or let
+**Automatically save changes** save it once the work is finished.
 
 You can also type a pass in main chat: **Deslop**, or **UI pass: the bookings
 pages**, runs as that pass's own request on Senior, and a message such as
 **Run the Security and Data passes** is an ordinary request the AI carries out
-with Genesis's passes, making and changing a plan for them in any chat mode,
-**Custom** included (a mode only chooses the model). Typing **Master pass**
+with Genesis's passes, in any chat mode, **Custom** included (a mode only
+chooses the model); they make no plan. Typing **Master pass**
 starts Genesis's Master pass (see [A Master pass](#a-master-pass)). **Visual identity**
 and the **UI masterclass pass** run only when you name them, such as **Run the
 Visual identity**. A message steered into a running turn is a steer, never a
@@ -139,9 +146,9 @@ In a lesson or **Fix it with AI**, typing **Deslop** or **UI pass** works on
 your own changes for the current task, in its own turn.
 
 Only a run of a pass over the full codebase or since its last run counts as
-the pass, once its plan is finished (see [When a pass is
-finished](#when-a-pass-is-finished)); a pass over a section of the app is not
-recorded as the pass.
+the pass, once it is finished (see [When a pass is
+finished](#when-a-pass-is-finished)); a pass over a section of the app, or
+since a commit you name, finishes without being recorded as the pass.
 
 **Run** is unavailable while:
 
@@ -157,27 +164,38 @@ the chat is free.
 ## A pass reads every file in full
 
 A pass, which you ask for in the chat (for example **Run every pass**, or
-**Review the whole app**), works through the whole app, or the changes since a
-commit you name, file by file. Vibe64 keeps the pass's files in a **ledger**
-beside its plan, one line a file, so the plan holds only the work: the
-readers' batches, what they found and the fixes, with no list of files, no
-parts and no `Deep run:` line.
+**Review the whole app**), works through the whole app, or the changes since
+it last ran, file by file. It runs in no plan: Genesis keeps its state (its
+list of files, a **ledger** of one line a file, its findings and its steps) in
+a folder of the editor's own that no AI can write, and the AI reaches it only
+through `vibe64-helper pass`.
 
-The AI starts the ledger first (`vibe64-helper pass start`). It lists every
-file of the session's source, from Git, and leaves out, each with its reason,
-what no one reads line by line: links, files deleted in the session, lockfiles,
-Genesis's own files, binary and empty files, the files the project marks
-generated or vendored (`linguist-generated` or `linguist-vendored` in its
-`.gitattributes`, as GitHub reads them: for example
-`src/catalogue/settled.js linguist-generated` or `third_party/** linguist-vendored`),
-and, for a Review, the project's declared test files, which the Test pass
-judges. The AI tells you at once how many files it reads and what it left out
-and why, and starts without waiting for you: what it leaves out by these
-rules needs nobody, so a pass never stalls waiting for you over them. To add
-a file, just say so at any time: the AI puts it on the ledger, a file it left
-out too (`vibe64-helper pass add`). A file you don't want read you leave out
-yourself, in **Passes** ([Leave a file out](#leave-a-file-out)); a file the AI
-leaves out on its own waits there for you.
+A pass runs in six steps, and `vibe64-helper pass status` names the one it is
+at (**Step 2 of 6: Read**, say):
+
+1. **Started**: Vibe64 starts the pass, and Genesis lists its files.
+2. **Read**: every file on the ledger is read whole and ticked, or left out,
+   with none waiting for you. The AI does this.
+3. **Fixed**: every finding is proven, or dismissed with its reason. The AI
+   does this.
+4. **Reviewed**: Vibe64 sends the Review and Deslop of the pass's changes,
+   since the commit it started from; what it finds goes back to step 3.
+5. **Verified**: Vibe64 runs the project's Verification on test machines.
+6. **Finished**: Vibe64 has Genesis record the pass (see [When a pass is
+   finished](#when-a-pass-is-finished)), then saves.
+
+Each step needs the one before it, and a commit after the review or the final
+check takes the pass back to that step.
+
+When the pass starts, Genesis lists every file of the session's source and
+leaves out, each with its reason, what no one reads line by line, as its own
+scope rules say: links, generated files and build output, vendored and
+dependency folders, lockfiles, binary files and Genesis's own files. What it
+leaves out by these rules needs nobody, so a pass never stalls waiting for you
+over them. To add a file, just say so at any time: the AI puts it on the
+ledger, a file left out too (`vibe64-helper pass add`). A file you don't want
+read you leave out yourself, in **Passes** ([Leave a file out](#leave-a-file-out));
+a file the AI leaves out waits there for you.
 
 The AI gives the files to helper agents in batches by directory order, about
 6,500 lines a batch; a file longer than that, or one a reader couldn't finish,
@@ -186,20 +204,26 @@ only what to read and what to report. After each batch the AI runs
 `vibe64-helper pass tick`, and a file is ticked only when Vibe64 saw an agent
 of this session (the AI or any of its helpers) receive it **whole** since the
 pass started, never from what they report: Read to the last line, or commands
-such as `cat`, `nl -ba` or `sed -n` whose output is every line of it, ranges
+such as `cat`, `nl -ba` or `sed -n` whose output is every line of it (one
+by one, or in a `for` loop over the files' names), ranges
 joining up across agents. Searches (`grep`, `rg`), `head`, `tail` and output
 cut short never count. A read counts against the file as it was then, and a
 tick is never undone: the pass's own fixes never send a file back to be read.
 Vibe64 measures Claude Code and Codex; with OpenCode it can't measure reads,
 so it ticks nothing and says so.
 
-A batch's item on the plan has no test of its own: once its files are
-ticked, the AI marks it proven by hand, its **Checked** line saying its files
-are ticked on the pass's ledger. Each finding becomes a fix item on the plan
-with its test, and the plan's **Review and Deslop** checks the fixes' changes
-once. The pass is done when
-`vibe64-helper pass status` shows nothing unread, no file the AI left out is
-waiting for you, and every fix is proven.
+Each finding is a fix the AI commits with the test that proves it, then names
+to Vibe64 (`vibe64-helper pass fix add`, then `vibe64-helper pass fix check`
+with the fix's commit). Vibe64 runs that test on a test machine: it must fail
+on the commit before the fix, with the fix's tests laid on it, and pass at the
+fix, both run as the fix's own Stack declares. Only then is the finding
+proven, and the AI never reports those results itself. Only commits count:
+the check is refused while a tracked file has uncommitted changes, when the
+commit doesn't hold the finding's tests, and when it isn't one of the pass's
+own commits (made after the pass started). A finding that needs no change is dismissed with its reason. The AI's
+part is done when `vibe64-helper pass status` shows nothing unread, no file
+waiting for you, and every finding proven or dismissed; Vibe64 does steps 4 to
+6.
 
 The same check is available to any AI in the session, outside a pass:
 `vibe64-helper coverage read <files>` says which files its agents read in
@@ -208,10 +232,10 @@ full, partly or not at all, as they are in the working tree or at a commit
 reads. It sees only this session's recorded conversations: reads in another
 session, or in a conversation an AI tool no longer keeps, are not counted.
 
-A pass done before reads only what changed since its done commit, the commit
-Genesis recorded its last completed run at, whatever the request says: run
-alone or as one pass of a Master pass, and also when you chose **The full
-codebase**. Only a pass never done here reads every file. Genesis lists each
+A pass run since it last ran reads only what changed since its done commit,
+the commit Genesis recorded its last completed run at, run alone or as one
+pass of a Master pass. Only a pass never done here, or one run with **Read
+every file again**, reads every file. Genesis lists each
 changed piece of a file with ten lines around it, and its ledger line names
 those pieces, which count once every line of them was read. A file new since
 that commit is read whole, and a file deleted since is dropped. When the
@@ -221,7 +245,7 @@ commit (it was rewritten), or the pass's record names none, the run reads every
 file, and its start says why.
 
 A Master pass has a live page from the start, without asking: as soon as its
-first pass writes its plan, Vibe64 publishes **Passes: Master pass**, a page
+first pass starts, Vibe64 publishes **Passes: Master pass**, a page
 everyone on the project can open, and the chat shows **Master pass started**
 with its link. The page shows only where the run stands:
 
@@ -229,8 +253,9 @@ with its link. The page shows only where the run stands:
   running it says **2 of 5 passes done**, or **All 5 passes done** at the end.
 - Summary tiles: passes done and, when the run records them, the running
   pass's **Findings found** and **Fixed**.
-- **Running now**: one bar of the running pass's files read of those to read,
-  **1,234 of 2,000 files read** (files left out don't count).
+- **Running now**: the running pass's step under its name, **Step 2 of 6:
+  Read** (the same as in **Passes**), and one bar of its files read of those
+  to read, **1,234 of 2,000 files read** (files left out don't count).
   When files the AI left out wait for you, a red pill says how many and where
   to decide them: **2 files the AI left out wait for you: Leave out or Add each
   in the session's chat, under Passes**. The page itself has no buttons: it
@@ -247,7 +272,7 @@ with its link. The page shows only where the run stands:
   09:40**). In a Master pass run again, a pass shows **Not started** until it
   runs again in this run.
 
-Vibe64 updates it as the run's plans change and as files are ticked read,
+Vibe64 updates it as the run's passes move from step to step and as files are ticked read,
 added or left out, at most every 30 seconds (a change made sooner shows once the 30 seconds pass);
 no AI turn is spent keeping it current. A later Master pass in the same session
 uses the same page, and the chat shows its link again. It is in **Pages** like
@@ -270,44 +295,37 @@ and when its last file was read, or **Security pass is done** with its commit
 and date. A pass run on its own, outside a Master pass, records no findings,
 so its page shows no findings tiles.
 
-To see where a pass stands, ask the AI: `vibe64-helper pass status` gives the
-ledger's counts (read, unread, left out, and left out by the AI and waiting for
-you) and the first unread and waiting files, and each plan read the AI makes
-carries the same counts. The pass's page shows how many
-files are read of those to read (above). The plan itself shows no file counts: since 24 Dec 2026 a plan has no
-parts, so its view has no **Deep run** panel, and Vibe64 never recounts a
-pass's reads when the plan is opened, read or changed. The pass's plan can't
-complete while its ledger has an unread file: the AI is told which (up to 20,
-with the count) and has them read. Nor can it complete while a file the AI left
-out waits for you: the AI is told which, and tells you to decide them in
-**Passes**. A file the session's own change deleted after the ledger listed it
-can't be read, so it is never unread and waits for no one: `vibe64-helper pass
-tick`, `pass status` and the plan's complete leave it out as deleted, and say
-so.
+To see where a pass stands, ask the AI: `vibe64-helper pass status` gives its
+step (**Step 2 of 6: Read**, say), the ledger's counts (read, unread, left out,
+and left out by the AI and waiting for you), the first unread and waiting
+files, and its findings. The pass's page shows how many files are read of
+those to read (above). A pass can't get past its Read step while its ledger
+has an unread file, nor while a file the AI left out waits for you: the AI is
+told which, and tells you to decide them in **Passes**. A file the session's
+own change deleted after the ledger listed it can't be read, so it is never
+unread and waits for no one: `vibe64-helper pass tick` and `pass status` leave
+it out as deleted, and say so.
 
 ### Leave a file out
 
 A pass has no parts, so nothing is accepted "as it is": its files are on its
 ledger. Only you settle a file left out of a pass, with **Leave out** in the
-chat's **Passes**; the files a pass leaves out by its rules when it starts
-(links, deleted files, lockfiles, Genesis's own files, binary and empty files,
-files the project marks generated or vendored, and a Review's declared test
-files) need nobody.
+chat's **Passes**; the files a pass leaves out by Genesis's rules when it
+starts need nobody.
 
 To leave a file out (a huge data file, say), tell the AI, with your reason. It
-runs `vibe64-helper pass leave-out --reason <why> <file>`, recorded as **the
-AI, at the person's word** with `--person` when it says you asked, or as **the
-AI** when it leaves one out on its own.
-Either way the file then **waits for you**: Vibe64 has no way to tell that you
-asked for it, so the pass's plan can't complete until you decide it, and the
-AI is told to tell you. While files wait, the **Passes** button in the chat
+runs `vibe64-helper pass leave-out <file> --reason <why>`, recorded as the
+AI's, whether you asked or it left the file out on its own. Either way the
+file then **waits for you**: Vibe64 has no way to tell that you asked for it,
+so the pass can't get past its Read step until you decide it, and the AI is
+told to tell you. While files wait, the **Passes** button in the chat
 shows a red dot. Open **Passes**: above the passes, a block names the pass and
 how many files the AI left out wait for you (**Security pass: 2 files the AI
 left out wait for you**), each file with the AI's reason and two buttons:
 
 - **Leave out** keeps the file out of the pass, recorded as yours (**left out
   (the person, on the pass's page)**). Once no file is unread or waiting, the
-  pass's plan completes.
+  pass goes on past its Read step.
 - **Add** puts the file back on the ledger, unread, recorded as **added by the
   person, on the pass's page**, and the AI has it read.
 
@@ -324,56 +342,36 @@ is never dropped.
 
 ## When a pass is finished
 
-A pass run works through its scope as a plan (see [A pass reads every file
-in full](#a-pass-reads-every-file-in-full)), and the pass is finished when
-that plan is archived completed: Vibe64 archives it once its final check
-passes (with **Run full test suite after plan** off, once the project's quick
-check passes where the host has one, or as soon as its Review and Deslop
-completes it where it has none), or you archive it yourself once it is completed, for
-example after its final check failed and you decide the work is done
-(Colleague can do that archive for you, at your word). The AI in the chat never finishes
-a pass: no step of a pass asks it to record one, and its own archive of a plan
-records nothing. Inside a Master pass a pass plan's archive records nothing
-either: the Master pass's end records its passes (see [A Master
-pass](#a-master-pass)).
+A pass is finished at its sixth step, which only Vibe64 takes: once the
+pass's Review and Deslop (step 4) and its final check, the project's
+Verification on test machines (step 5), have passed on the pass's last commit,
+Vibe64 has Genesis finish it (see [A pass reads every file in
+full](#a-pass-reads-every-file-in-full)). The AI in the chat never finishes a
+pass. Genesis refuses to finish while a step is missing, a file is unread or
+waits for you, a finding is open or the work is uncommitted, whatever the
+pass's size.
 
-In the same step that archives the plan, Vibe64 has Genesis record the pass of
-the plan's ledger; a plan without one ran no pass (its words never name one).
-Genesis records the pass in the project's own files and
-commits that change alone, in the session, with the line **Pass finished:
-Security pass at 1a2b3c4** (the pass, and the commit it was finished at). When
-the AI recorded a commit message for the work as it stands (see [The commit
-message](github-work.md#the-commit-message)), that message becomes the record
-commit's message, with Genesis's line as its last paragraph, and is used up;
-otherwise the line alone is the message. The
-chat's **Completed plan archived** note, or the notice of your own archive,
-adds **Pass finished: Genesis recorded it in a commit of its own, and Save
-keeps the pass's work, ending with that record, as a commit of its own on
-main.** If Genesis can't record it, the note says why instead. A plan with no
-pass ledger makes no commit, and no plan is ever recorded twice.
+Genesis records the pass in the project's own files and commits that change
+alone, in the session, with the line **Pass finished: Security pass at
+1a2b3c4** (the pass, and the commit it was finished at). Then Vibe64 saves it
+(see [Save keeps the pass's work as a commit of its own](#save-keeps-the-passs-work-as-a-commit-of-its-own)).
+If Genesis can't record it, the chat says why. Only a run over the full
+codebase or since it last ran is recorded: a run over a section, or since a
+commit you name, finishes without a record. No pass is ever recorded twice.
 
-A plan that ends before it completes (you archive it while it is being built,
-or while it waits for you or is paused there) records nothing, and saving
-partway through a pass records nothing either: a Save while the pass's plan is
-still being built, checking, waiting for you or paused saves the work so far, as any Save does, and the pass stays unfinished.
+A pass that stops before its sixth step records nothing, and saving partway
+through records nothing either: a Save mid pass saves the work so far, as any
+Save does, and the pass stays where it was, at its step.
 
-A Master pass is different: however it ends (it finishes, you stop it, it
-fails, its plan is archived unfinished, or a new request replaces it), Vibe64
-has Genesis record what it did in each pass that had settled, at the commit
-that pass had seen through, in a record commit of its own that Save keeps; the
-passes that had not settled keep their earlier records. The chat says which
-passes were recorded. Stopping a Master pass, or cancelling it, records it and,
-when its chat's **Automatically save changes** is on, saves its work once, as
-its finishing does; with it off, nothing saves it: choose **Save** once it has
-ended. If the Master pass logged no run, or its log is another run's, nothing
-is recorded and the chat says why, and its work is still saved (with the switch
-on). If Genesis can't record it, the note says why and offers **Retry**:
-nothing is saved until **Retry** records it, then saves.
+Inside a Master pass each pass is recorded at its own finish too, its final
+check runs once, at the end (the passes before the last finish without one),
+and its last pass's finish also records the Master pass; Save waits for the
+Master pass's end (see [A Master pass](#a-master-pass)).
 
 ### A Master pass
 
 A Master pass runs Genesis's passes one after another in one request, each as
-its own plan. There are three ways to start one:
+its own pass run, from Genesis's queue. There are three ways to start one:
 
 - In **Passes**, select every pass (the bar's tick) and choose **Run**. When
   Genesis's Master pass can run here and so can every pass in its order, the
@@ -407,37 +405,29 @@ Vibe64 follows it while it runs:
   **Automatically save changes** is off, the refusal ends instead with **Its
   chat's Automatically save changes is off, so nothing saves its work then:
   choose Save once it ends.** Automatic save waits too, saying so.
-- **One review per pass.** A pass plan's last step is one review of that
-  plan's changes, diff by diff, since the commit it started from, in Genesis's
-  own words: no Deslop, and nothing about saving; it commits its own fixes, as
-  the pass does. Its final check follows the chat's **Run full test suite
-  after plan**, as for any plan. A completed pass plan records no pass and
-  saves nothing: Genesis records the Master pass's passes at its end.
-- **The next pass starts by itself.** A completed pass plan doesn't end the
-  request: Vibe64 archives it and the Master pass goes on with its next pass,
-  whose plan replaces the completed one, without your OK. The request ends
-  when Genesis's Master pass says it has ended. When a pass of a Master pass
-  that is still running ran in another request (you typed **start the next
-  pass**, say, after the Master pass's request had ended), its completed plan
-  is saved and its pass recorded as any pass's is; then, once Genesis's
-  Master pass run shows that pass settled and another still to do, the chat
-  shows **Starting the Master pass's next pass: <pass>.** and the Master
-  pass's own request starts that pass, with no message of yours. If a request
-  of yours is under way then, the next pass starts once it ends. Nothing starts
-  when the Master pass was stopped, waits for you, the save didn't run, or no
-  pass is left.
+- **One review per pass, one final check.** Each pass's Review and Deslop
+  (its step 4) reviews that pass's changes, diff by diff, since the commit it
+  started from; it commits its own fixes, as the pass does. The final check
+  runs once, at the Master pass's end. Each pass is recorded at its own
+  finish, and nothing is saved before the end.
+- **The next pass starts by itself.** A finished pass doesn't end the
+  request: Genesis's queue starts the next pass, and Vibe64 sends its first
+  turn, without your OK. The request ends when the queue has no pass left. If
+  a request of yours is under way then, the next pass starts once it ends.
+  Nothing starts when the Master pass was stopped, waits for you, or no pass is
+  left.
 - **A question keeps it running.** When the AI asks you something, waits or
-  stalls, a pass plan waits for you (a failed final check, say), or the AI's
+  stalls, a pass waits for you (a failed final check, say), or the AI's
   turn is stopped and not resumed (a usage limit, the AI account changing, a
   crash), the Master pass waits for you: nothing is recorded or saved, and Save and Update stay
-  held. When a pass plan's final check fails or can't run, the AI's turn that
+  held. When the final check fails or can't run, the AI's turn that
   explains it is told to wait, its question going to you; if it says the work
   is complete or hands it on anyway, that still counts as a wait, so the
   Master pass never ends there. Your reply carries the Master pass on, your
   words first. Until you
   reply, a pass, **Implement plan**, a message with attachments, and a message
   from Colleague or another session are refused, saying so. The waiting card
-  says why it waits. A pass plan that waits for anything but your answer
+  says why it waits. A pass that waits for anything but your answer
   shows its own line (for example **Waiting for you: the final check was
   stopped**) with **Retry**, which goes on as a reply would. A wait that
   went wrong (two turns made no progress, or its next pass or step couldn't
@@ -457,10 +447,8 @@ Vibe64 follows it while it runs:
   first when main has newer saved work), when **Automatically save changes** is
   on, also when nothing could be recorded because it logged no run of its own.
   If Genesis couldn't record them, nothing is saved: **Retry** records them and
-  then saves. That save looks past only the Master pass's own pass plan (a
-  Stop mid pass can leave one waiting); a plan of yours made before the Master
-  pass started and still waiting or paused holds it, and the save waits,
-  saying so.
+  then saves. A plan of yours made before the Master pass started and still
+  waiting or paused holds it, and the save waits, saying so.
 
 ### Save keeps the pass's work as a commit of its own
 
@@ -475,8 +463,8 @@ comes before the mark, whenever you save; **Last:** and the files changed since,
 in this list, count from that commit. A session saving to a pull request's
 branch gets the same commits there.
 
-Work the pass left uncommitted when its plan was archived comes after the
-record, so the pass's next run since its last one reads it again.
+A pass leaves nothing uncommitted: Genesis refuses to finish it while any of
+its work is.
 
 **Update this session** keeps the boundary too, so automatic save, which runs
 Update first when main has newer saved work, keeps it as well. Update brings
@@ -504,9 +492,9 @@ about recording them, and nothing in Passes marks a pass done. A pass's mark
 (**Last:** on its line, and the files changed since) moves only when a run of the
 pass itself is finished (see [When a pass is finished](#when-a-pass-is-finished)):
 run from this list, from a suggestion, or when you ask for it in the chat.
-To have Review or Deslop count after a plan, run that pass. Inside a Master
-pass, a pass plan's last step is one review of its changes and no Deslop (see
-[A Master pass](#a-master-pass)).
+To have Review or Deslop count after a plan, run that pass. A pass's own
+Review and Deslop (its step 4) is part of that pass and never counts as a
+**Review** or **Deslop** pass either.
 
 A resumed or retried Review and Deslop (after a restart, **Continue**,
 **Retry**, or its own report that it goes on) hears only to continue from
@@ -606,7 +594,7 @@ any other message.
 Colleague can explain the passes, selecting and running them, a
 plan's steps and its Review and Deslop (which never counts as a pass), how a
 a pass's ledger is ticked, how a Master pass holds Save and Update, and how suggestions work, the Full test suite reminder included. Leaving a file out of a pass stays yours: ask the AI in the chat. At your word it can archive a completed plan, as the plan viewer's
-**Archive** does, which finishes the pass that plan ran. It
+**Archive** does; that never finishes a pass. It
 can start passes for you by sending them to main chat, one or several with a
 run, each as a request of its own. It never carries on, pauses or resumes a
 plan: a plan waiting for you goes on with your own next message, and a paused

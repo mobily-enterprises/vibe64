@@ -20,7 +20,7 @@ import { createMainChatNote } from "../../packages/vibe64-terminals/src/server/m
 import { createServiceCommandServices } from "../../packages/vibe64-terminals/src/server/serviceCommandServices.js";
 import { createServiceHostSlots } from "../../packages/vibe64-terminals/src/server/serviceHostSlots.js";
 import { createServiceSessionAccess } from "../../packages/vibe64-terminals/src/server/serviceSessionAccess.js";
-import { sessionMasterPassRunning } from "../../packages/vibe64-terminals/src/server/serviceSessionRecords.js";
+import { sessionPassRunOpen } from "../../packages/vibe64-terminals/src/server/serviceSessionRecords.js";
 import { createServiceSessionWork } from "../../packages/vibe64-terminals/src/server/serviceSessionWork.js";
 import { createServiceSessionWorkInspection } from "../../packages/vibe64-terminals/src/server/serviceSessionWorkInspection.js";
 import { createServiceState } from "../../packages/vibe64-terminals/src/server/serviceState.js";
@@ -186,7 +186,7 @@ async function twoSessions(t, { first = "alpha", logger = silentLogger, sessionA
   const workspaceSetup = { prepareUpdatedWorkspace: async () => {} };
   const repositoryUpdates = createSessionRepositoryUpdates({ project, publishSessionChanged: async () => {}, terminals, workOperations });
   const work = createSessionWork({
-    masterPassRunning: sessionMasterPassRunning,
+    passRunOpen: sessionPassRunOpen,
     project,
     publishSessionChanged: async () => {},
     recovery: createSessionWorkRecovery({ terminals, workOperations, workspaceSetup }),

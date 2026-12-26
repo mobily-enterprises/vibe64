@@ -33,17 +33,18 @@ function catalogue(terminals, projectContext, { resolveUser, authorizeProject } 
 
 // The owner, 13 Dec 2026: a plan's Review and Deslop never count as a pass, so no route or action marks a pass done; a
 // pass's mark moves only when the pass itself runs. The person's Leave out and Add of a running pass's files settle its
-// ledger, never mark it done (passLedgerPerson.js).
-test("no route or action marks a pass done: the passes have their list, a suggestion's Later and Dismiss, and Leave out and Add", async () => {
+// ledger, and their Abandon ends its run unrecorded: neither marks it done (passLedgerPerson.js).
+test("no route or action marks a pass done: the passes have their list, a suggestion's Later and Dismiss, Leave out and Add, and Abandon", async () => {
   await withRouteProject(async ({ apiRouteBase, projectContext }) => {
     const app = testRouteApp();
     registerRoutes(app.http, { localhostCheckBypassed: true, fastify: { get() {} }, projectContext, terminals: {} });
     assert.equal(findRegisteredRoute(app, { method: "POST", path: `${apiRouteBase}/vibe64/sessions/:sessionId/passes/done` }), null);
     assert.deepEqual(app.registeredRoutes.filter(({ path: route }) => route.includes("/passes")).map(({ method, path: route }) => `${method} ${route}`),
       [`GET ${apiRouteBase}/vibe64/sessions/:sessionId/passes`, `POST ${apiRouteBase}/vibe64/sessions/:sessionId/passes/recommendation`,
-        `POST ${apiRouteBase}/vibe64/sessions/:sessionId/passes/ledger`]);
+        `POST ${apiRouteBase}/vibe64/sessions/:sessionId/passes/ledger`, `POST ${apiRouteBase}/vibe64/sessions/:sessionId/passes/abandon`]);
     assert.deepEqual(createTerminalActions({ terminals: {} }).map(({ id }) => id).filter((id) => /\.pass/u.test(id)),
-      ["vibe64.terminals.passes.read", "vibe64.terminals.pass-recommendation.change", "vibe64.terminals.pass-files.decide"]);
+      ["vibe64.terminals.passes.read", "vibe64.terminals.pass-recommendation.change", "vibe64.terminals.pass-files.decide",
+        "vibe64.terminals.pass-run.abandon"]);
   });
 });
 
@@ -76,7 +77,6 @@ test("terminal and output HTTP operations share validated actions and fresh auth
       ["GET", "/sessions/:sessionId/read-coverage", "read-coverage.read", "readSessionReadCoverage", { files: "src/*.js", at: "HEAD" }],
       ["POST", "/sessions/:sessionId/agent-session", "agent-session.prepare", "prepareAgentSession", { onScreen: true }],
       // Only the person's Retry records an ended Master pass again: not an assistant tool.
-      ["POST", "/sessions/:sessionId/master-pass/record-retry", "master-pass.record-retry", "retrySessionMasterPassRecord", {}],
       // A temporary conversation's own operations. The route names the conversation; create and turn have route tests of their own.
       ["GET", "/sessions/:sessionId/temporary-conversations", "temporary-conversation.list", "listTemporaryConversations", {}],
       ["GET", "/sessions/:sessionId/temporary-conversations/:conversationId", "temporary-conversation.read", "readTemporaryConversation", { messageLimit: 5 }],
@@ -121,9 +121,9 @@ test("terminal and output HTTP operations share validated actions and fresh auth
       "agent-terminal.control.key", "agent-terminal.control.snapshot", "agent-terminal.control.text", "agent-terminal.read",
       "agent-terminal.start", "global-terminal.close", "global-terminal.control.check-text", "global-terminal.control.key",
       "global-terminal.control.snapshot", "global-terminal.control.text", "global-terminal.read", "global-terminal.start",
-      "global-terminal.status", "main-goal.block", "main-goal.pause", "main-goal.resume", "master-pass.record-retry", "output-result.read",
+      "global-terminal.status", "main-goal.block", "main-goal.pause", "main-goal.resume", "output-result.read",
       "output-target.open", "output-target.start", "output-target.stop", "output-terminal.close",
-      "output-terminal.read", "outputs.read", "pass-files.decide", "pass-recommendation.change", "passes.read", "preview-diagnostics.record", "preview-identity.select",
+      "output-terminal.read", "outputs.read", "pass-files.decide", "pass-recommendation.change", "pass-run.abandon", "passes.read", "preview-diagnostics.record", "preview-identity.select",
       "project-runtime.close", "project-runtime.open", "prompt-hints.cancel", "prompt-hints.generate", "read-coverage.read",
       "temporary-conversation.create", "temporary-conversation.delete", "temporary-conversation.list", "temporary-conversation.read",
       "temporary-conversation.stop", "temporary-conversation.turn.start", "temporary-conversation.update",

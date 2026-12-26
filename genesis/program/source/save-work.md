@@ -42,35 +42,26 @@ a running Save or Update and before a stored failure. Save and Update are held
 with that reason as their hint. The AI task host re-reads the session's work
 when such a task starts or ends.
 
-While a Master pass request runs in the session (`runningMasterPass`, read
-through the injected `masterPassRunning`, Terminals' `sessionMasterPassRunning`
-in `serviceSessionRecords.js`: Main chat's request, or a temporary chat's in its
-own record, `temporaryChatRunsMasterPass`), `saveSessionWork` and
-`updateSessionWork` refuse with `vibe64_master_pass_running`
-(`refuseDuringMasterPass` in `sessionResults.js`): its passes keep commit ids a
-Save or Update would rewrite. The refusal says what happens at its end, from
-the Automatically save changes switch of the chat that runs it
-(`sessionMasterPassRunning` answers `{ autoSave }`): with it on, Vibe64 saves
-its work then; with it off, the person saves it with Save once it ends. It
-stays running, and both stay held, while it waits for the person, until their
-reply carries it on or their Stop ends it. One check covers the buttons, the
-actions and the AI's `session save` and `update`; the AI's Save and Update
-answers are both `held`, telling it not to run them again, and pass the
-refusal's own words through (`agentSessionSave.js`, `agentSessionUpdate.js`).
-Automatic save waits too (`automaticSaveWait.js`, whose `master-pass` wait
-comes first), and, when that chat's Automatically save changes is on, Vibe64
-saves the Master pass's work once when it ends, however it ends (finished,
-stopped, cancelled, failed or replaced), after Genesis recorded its passes, or
-after a refused record (no run log, or another run's); a failed record saves
-nothing until its Retry records, then saves (Direct chat). That end save
-(`automaticSaveWait`'s `masterPass`) skips only the Master pass's own pass
-plan: the plan of the chat that ran it whose record names that request
-(`record.masterPass`, the request's `messageId`, which `startPassPlan`
-records), which a Stop mid pass can leave waiting. A plan whose record names no
-Master pass is the person's, also once the person paused or resumed it while
-the Master pass ran (which moves its `at`), and so is a pass plan's record made
-before 23 Dec 2026: left waiting or paused, it still holds the save, which then
-waits with its notice, saying so.
+While a pass run is open in the session, as Genesis's status says it
+(`createSessionPassRunOpen` in `masterPassRecord.js`, read through the injected
+`passRunOpen`, Terminals' `sessionPassRunOpen` in `serviceSessionRecords.js`:
+`genesis pass status` with no pass, asked only when the session keeps a pass
+state folder; only Main chat runs passes), the AI's own `saveSessionWork` and
+`updateSessionWork` (`requestedByAgent`) refuse with `vibe64_pass_run_open`
+(`refuseDuringPassRun` in `sessionResults.js`): the run's steps keep commit ids
+a Save or Update would rewrite. The refusal names the pass and says what
+happens at its finish, from Main chat's Automatically save changes switch: with
+it on, Vibe64 saves its work then; with it off, the person saves it with Save.
+The AI's Save and Update answers are both `held`, telling it not to run them
+again, and pass the refusal's own words through (`agentSessionSave.js`,
+`agentSessionUpdate.js`). Automatic save waits too (`automaticSaveWait.js`,
+whose `pass-run` wait comes first, read with the routing's own pass runs). The
+person's own Save and Update are theirs to choose and never held: a run Stop
+left open would otherwise hold them for good. Vibe64's own save after a pass's
+finish (`assistantRoutingPlanFinish.js` `finishPass`, then `saveFinished`) runs
+once Genesis has closed the run, so nothing holds it, and a queue's next pass
+starts only once that save saved it (with Automatically save changes off, or a
+save that didn't run or waited, the chat says the next pass doesn't start).
 
 **Repository needs help** comes from one shared reading of the stored Save and
 Update records, `sessionWorkProblem()` in the terminals package's shared code: a
@@ -442,13 +433,17 @@ environment naming `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`,
 naming an include, or a config file that is a link, not a regular file, over
 64 KiB or unreadable; the checks above run on a reused answer too;
 a change to the source or a copy from the temporary folder is refused
-(`vibe64_codex_git_command_place_mixed`); when Git finds a work tree there
-whose index and HEAD are the source's or a copy's (a linked worktree of it, or
-a `.git` file leading to its Git folder), the refusal says so and names a
-repository of its own (`git clone --shared --no-checkout`) instead of advising
-`git -C` into the source, which would change the session's own index
-(`borrowedRepositoryFailure`; Genesis 1.10.66's `genesis break run` made its
-copy as such a worktree on 23 Dec 2026), and anything outside the session
+(`vibe64_codex_git_command_place_mixed`), except in a linked worktree the
+source or a copy made there with `git worktree add` (its Git folder that
+repository's `.git/worktrees/<name>`, naming this work tree back), which is
+that repository's own: a write touching nothing but it runs by that
+repository's rules, as if run there (`ownLinkedWorktree`; Genesis's
+`genesis break run` makes its copy so, refused on 23 and 26 Dec 2026); when Git
+finds a work tree there that borrows a Git folder no worktree of it made (its
+own through a `.git` file, or another worktree's), the refusal says so and
+names a repository of its own (`git clone --shared --no-checkout`) instead of
+advising `git -C` into the source, which would change the session's own index
+(`borrowedRepositoryFailure`), and anything outside the session
 (another session or project, a shared temporary folder) is refused with a
 message naming the session's temporary folder
 (`vibe64_codex_git_command_place_invalid`, or
@@ -1036,9 +1031,9 @@ are the update check made afterwards. `agentSessionUpdateAnswer`
 still runs), `conflict` (the repository, its folder, files, saved and base
 commits and review id, with the repair steps and the `--resolved` run, which
 passes `reviewedConflictId` as **Review resolved conflicts** does), `held` for
-`vibe64_master_pass_running` (a running Master pass holds Update as it holds
-Save: Update's own reason, which says whether the Master pass's end saves the
-work, with the next step not to run Update again while it runs), or `failed`
+`vibe64_pass_run_open` (an open pass run holds the AI's Update as it holds its
+Save: Update's own reason, which says whether the pass's finish saves the work,
+with the next step not to run Update again while the run is open), or `failed`
 for every other refusal or failure: Update's own message, whose code it keeps,
 with one next step (run it again in a moment when something else was running,
 fix a cause in this session's files, or tell the person), so the terminals list
@@ -1157,9 +1152,9 @@ version, then the next steps: re-read regenerated files, run Update when the
 session is not on the saved version, and tell the other sessions with
 `message-project`), `nothing_to_save`, `update_first` for
 `vibe64_session_save_update_required` (run Update, then save again), `held` for
-`vibe64_master_pass_running` ("Not saved:" and Save's own reason, which says
-whether the Master pass's end saves the work, with the next step not to run Save
-again while the Master pass runs), or `failed`
+`vibe64_pass_run_open` ("Not saved:" and Save's own reason, which says whether
+the pass's finish saves the work, with the next step not to run Save again
+while the pass's run is open), or `failed`
 with Save's own message and code and one next step. It runs no pass. The command
 exits 0 only when Save saved and allows 30 minutes. Sources:
 `tests/server/agentSessionSave.unit.test.js` and

@@ -298,6 +298,8 @@ it("several selected passes run one after another in Genesis's order; the dialog
   await menu.runChosen();
   expect(send).toHaveBeenLastCalledWith({ message: "Run Quality pass, User experience pass and Deslop since their last completed run.",
     passes: ["quality-pass", "ux-pass", "deslop"], passRun: "since-last", submissionKind: "send" });
+  // Passes out of plans, 26 Dec 2026: several passes are one Run, one message; the server queues them.
+  expect(send).toHaveBeenCalledTimes(1);
   expect([menu.opened, menu.choosing, menu.selected]).toEqual([false, false, []]);
   menu.selected = ["deslop", "review", "quality-pass"];
   menu.openRun();
@@ -330,6 +332,7 @@ it("every pass selected runs as Genesis's Master pass: Run sends its request wit
   expect(menu.sinceLastNote).toBe("It has never run here, so this covers the full codebase.");
   await menu.runChosen();
   expect(send).toHaveBeenLastCalledWith({ message: "Master pass the whole app.", genesisTask: "master-pass", passRun: "whole", submissionKind: "send" });
+  expect(send, "the Master pass is one Run, one message").toHaveBeenCalledTimes(1);
   expect([menu.opened, menu.choosing, menu.selected]).toEqual([false, false, []]);
   // Since its last completed run, once it has one.
   mocks.resource.data.value.master = { ...GENESIS_MASTER_PASS, lastRun: new Date().toISOString(), runs: [...GENESIS_MASTER_PASS.runs, since] };
@@ -619,16 +622,29 @@ it("a suggestion left open counts its days on as they pass, without a new read",
 it("the running pass's files the AI left out wait in Passes for the person's own Leave out or Add", async () => {
   mocks.resource.data.value = { ...mocks.resource.data.value, ledger: {
     pass: "security-pass",
-    counts: { read: 3, unread: 0, leftOut: 1, waiting: 2, total: 6 },
-    waiting: [{ path: "vendor/big.js", info: "vendored (the AI)" }, { path: "notes.md", info: "notes (the AI, at the person's word)" }]
+    // The server's ledger as Genesis's pass status gives it (26 Dec 2026): counts, the step, findings, and each waiting
+    // file with the reason it was asked out for.
+    counts: { total: 6, ticked: 3, leftOut: 1, waiting: 2, unread: 0 },
+    step: { n: 1, of: 6, name: "started" },
+    findings: { total: 0, open: 0, proven: 0, dismissed: 0 },
+    waiting: [{ path: "vendor/big.js", reason: "vendored (the AI)" }, { path: "notes.md", reason: "notes (the AI, at the person's word)" }]
   } };
   const { state, send } = passes();
   const menu = mount(Vibe64PassesMenu, { passes: state });
   expect(menu.waiting.map(({ path: file }) => file)).toEqual(["vendor/big.js", "notes.md"]);
   expect(menu.waitingCount).toBe(2);
   expect(menu.waitingTitle).toBe("Security pass: 2 files the AI left out wait for you");
+  // Each waiting file shows its path and the reason it waits.
+  const rendered = renderedMenu(state);
+  await nextTick();
+  const row = (file) => rendered.text(rendered.find((node) => node.props.class === "vibe64-passes__line vibe64-passes__waiting-file" &&
+    rendered.text(node).startsWith(file)));
+  expect(row("vendor/big.js")).toMatch(/^vendor\/big\.js\s*vendored \(the AI\)\s*Leave out/u);
+  expect(row("notes.md")).toMatch(/^notes\.md\s*notes \(the AI, at the person's word\)\s*Leave out/u);
 
-  await state.decideFiles(["vendor/big.js"], "leave-out");
+  // The server answers a decision with { decision, changed, ledger }; Passes reads the list again.
+  mocks.resource.save.mockResolvedValueOnce({ decision: "leave-out", changed: ["vendor/big.js"], ledger: null });
+  expect(await state.decideFiles(["vendor/big.js"], "leave-out")).toBe(true);
   expect(mocks.resource.save).toHaveBeenLastCalledWith({ pass: "security-pass", decision: "leave-out", files: ["vendor/big.js"] },
     { path: "/api/sessions/session-1/passes/ledger", method: "POST" });
   await state.decideFiles(["vendor/big.js", "notes.md"], "add");
@@ -645,4 +661,88 @@ it("the running pass's files the AI left out wait in Passes for the person's own
   expect([menu.waiting, menu.waitingCount]).toEqual([[], 0]);
   expect(await state.decideFiles(["notes.md"], "leave-out")).toBe(false);
   expect(mocks.resource.save).toHaveBeenCalledTimes(3);
+});
+
+// Passes out of plans, 26 Dec 2026: a running pass's progress is Genesis's own step, which the server sends from Genesis's
+// pass status (Step N of 6, named by its marker); no plan or plan item count says where it is.
+it("the running pass shows Genesis's step from the server's status: Step N of 6 and the marker's name", () => {
+  const running = (step) => ({ pass: "data-pass", counts: { total: 4, ticked: 4, leftOut: 0, waiting: 0, unread: 0 }, step,
+    findings: { total: 1, open: 0, proven: 1, dismissed: 0 }, waiting: [] });
+  mocks.resource.data.value = { ...mocks.resource.data.value, ledger: running({ n: 3, of: 6, name: "fixed" }) };
+  const { state } = passes();
+  const menu = mount(Vibe64PassesMenu, { passes: state });
+  expect([menu.runningTitle, menu.runningStep]).toEqual(["Data pass", "Step 3 of 6: Fixed"]);
+  const shown = (step) => {
+    mocks.resource.data.value = { ...mocks.resource.data.value, ledger: running(step) };
+    return menu.runningStep;
+  };
+  expect(shown({ n: 2, of: 6, name: "read" })).toBe("Step 2 of 6: Read");
+  expect(shown({ n: 6, of: 6, name: "finished" })).toBe("Step 6 of 6: Finished");
+  // A step Genesis names that this release doesn't know shows as Genesis names it; a status without a step shows none.
+  expect(shown({ n: 4, of: 7, name: "checked twice" })).toBe("Step 4 of 7: Checked twice");
+  expect(shown(undefined)).toBe("");
+  expect(shown({ n: 0, of: 6, name: "read" })).toBe("");
+  mocks.resource.data.value = { ...mocks.resource.data.value, ledger: null };
+  expect([menu.runningTitle, menu.runningStep]).toEqual(["", ""]);
+});
+
+// 26 Dec 2026: only the person stops a pass (the AI's `pass abandon` refuses, naming this): the running pass's row has
+// Abandon, which asks first and sends their own request to the session's passes; nothing is sent to the chat.
+it("the running pass's Abandon asks first, then sends the person's own Abandon of that pass and reads Passes again", async () => {
+  mocks.resource.data.value = { ...mocks.resource.data.value, ledger: {
+    pass: "security-pass", counts: { total: 6, ticked: 3, leftOut: 0, waiting: 0, unread: 3 },
+    step: { n: 2, of: 6, name: "read" }, findings: { total: 0, open: 0, proven: 0, dismissed: 0 }, waiting: []
+  } };
+  const { state, send } = passes();
+  const menu = renderedMenu(state);
+  await nextTick();
+  const row = menu.find((node) => node.props.class === "vibe64-passes__line vibe64-passes__running");
+  expect(menu.text(row)).toMatch(/^Security pass\s*Step 2 of 6: Read\s*Abandon$/u);
+  const button = menu.find((node) => node.props["aria-label"] === "Abandon Security pass");
+  expect(button.props.color).toBe("error");
+  const dialog = () => menu.find((node) => node.props.role === "dialog" && node.props["aria-label"] === "Abandon Security pass?");
+  expect(menu.text(dialog())).toBe("");
+  button.props.onClick();
+  await nextTick();
+  expect(menu.text(dialog())).toContain("isn't recorded as done");
+  expect(mocks.resource.save).not.toHaveBeenCalled();
+
+  // Cancel sends nothing; the dialog's Abandon sends it, and closes once it is done.
+  const all = (node) => [node, ...node.children.flatMap(all)];
+  const inDialog = (label) => all(dialog()).find((node) => node.tag === "div" && menu.text(node) === label && node.props.onClick);
+  inDialog("Cancel").props.onClick();
+  await nextTick();
+  expect(menu.text(dialog())).toBe("");
+  button.props.onClick();
+  await nextTick();
+  const confirm = () => inDialog("Abandon");
+  expect(confirm().props.color).toBe("error");
+  mocks.resource.save.mockResolvedValueOnce({ ok: false, error: "That pass is not running in this session any more." });
+  confirm().props.onClick();
+  await vi.waitFor(() => expect(menu.text(dialog())).toContain("That pass is not running in this session any more."));
+  mocks.resource.save.mockResolvedValueOnce({ ok: true, abandoned: "security-pass", ledger: null });
+  confirm().props.onClick();
+  await vi.waitFor(() => expect(menu.text(dialog())).toBe(""));
+  expect(mocks.resource.save.mock.calls).toEqual([
+    [{ pass: "security-pass" }, { path: "/api/sessions/session-1/passes/abandon", method: "POST" }],
+    [{ pass: "security-pass" }, { path: "/api/sessions/session-1/passes/abandon", method: "POST" }]
+  ]);
+  expect(mocks.resource.reload).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
+
+  // With no pass running there is no row and nothing to abandon.
+  mocks.resource.data.value = { ...mocks.resource.data.value, ledger: null };
+  await nextTick();
+  expect(menu.find((node) => node.props.class === "vibe64-passes__line vibe64-passes__running")).toBeUndefined();
+  expect(await state.abandon()).toBe(false);
+  expect(mocks.resource.save).toHaveBeenCalledTimes(2);
+});
+
+// The owner, 26 Dec 2026: passes come out of plans, and Passes says nothing of plans: the menu names none, and the
+// composable only carries the chat's plan Pause and Resume (an ordinary plan's, never a pass's).
+it("Passes' own words never mention a plan", () => {
+  const read = (file) => readFileSync(fileURLToPath(new URL(file, import.meta.url)), "utf8");
+  expect(read("../../src/components/studio/vibe64-session/Vibe64PassesMenu.vue")).not.toMatch(/plan/iu);
+  const planLines = read("../../src/composables/useVibe64Passes.js").split("\n").filter((line) => /plan/iu.test(line));
+  expect(planLines.filter((line) => !/Pause|Resume|pause|resume/u.test(line))).toEqual([]);
 });

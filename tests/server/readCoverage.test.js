@@ -318,6 +318,42 @@ test("a shell read with relative paths after a cd counts each file in the direct
   ]);
 });
 
+// 26 Dec 2026: a pass's ledger never ticked eight files an agent had printed whole through a loop variable, and it read
+// them again one by one. A `for` loop over literal names reads each one its variable takes, quoted or not, with a step
+// in its body that prints something else (a `printf` header, a `wc -l`) beside it; a loop over anything that cannot be
+// worked out for certain (a substitution, a variable set elsewhere, a glob that matches nothing) reads nothing.
+test("a for loop over literal names counts each file its variable prints, and anything it cannot work out none", async (t) => {
+  const f = await fixture(t);
+  const numbered = (text) => text.replace(/\n$/u, "").split("\n").map((line, index) => `${String(index + 1).padStart(6)}\t${line}`).join("\n");
+  const files = {
+    "loop/a.js": "export const a = 1;\n", "loop/b.js": "const b = 2;\nexport { b };\n", "loop/c.js": "c\n", "loop/d.js": "d\ndd\n",
+    "loop/e.js": "e one\n", "loop/g.js": "g one\ng two\n", "loop/sub.js": "sub\n", "loop/env.js": "env\n",
+    "loop/q.js": "q\n", "loop/r.js": "r\n", "loop/moved.js": "moved\n"
+  };
+  for (const [name, text] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(f.source, name)), { recursive: true });
+    await writeFile(path.join(f.source, name), text);
+  }
+  await f.bash("for f in loop/a.js loop/b.js; do sed -n '1,400p' \"$f\"; done", `${files["loop/a.js"]}${files["loop/b.js"]}`);
+  await f.bash("for f in loop/c.js loop/d.js; do cat $f; done", `${files["loop/c.js"]}${files["loop/d.js"]}`);
+  await f.bash("for f in loop/e.js loop/g.js; do printf '== %s\\n' \"$f\"; wc -l \"$f\"; cat -n \"$f\"; done",
+    `== loop/e.js\n1 loop/e.js\n${numbered(files["loop/e.js"])}\n== loop/g.js\n2 loop/g.js\n${numbered(files["loop/g.js"])}\n`);
+  // What the loop takes cannot be worked out: its files are none, whatever the output shows.
+  await f.bash("for f in $(ls loop/sub.js); do cat \"$f\"; done", files["loop/sub.js"]);
+  await f.bash("for f in $NAMES; do cat \"$f\"; done", files["loop/env.js"]);
+  await f.bash("for f in loop/*.none; do cat \"$f\"; done", files["loop/env.js"]);
+  // A body that sets the variable again prints another file: the one the loop named is not in the output, so it is none.
+  await f.bash("for f in loop/q.js; do f=loop/r.js; cat \"$f\"; done", files["loop/r.js"]);
+  // A body whose `cd` cannot be worked out reads nothing.
+  await f.bash("for f in moved.js; do cd \"$(echo loop)\"; cat \"$f\"; done", files["loop/moved.js"]);
+  const result = byPath(await f.coverage.read({ files: Object.keys(files) }));
+  assert.deepEqual(Object.keys(files).map((name) => [name, result[name].status]), [
+    ["loop/a.js", "full"], ["loop/b.js", "full"], ["loop/c.js", "full"], ["loop/d.js", "full"],
+    ["loop/e.js", "full"], ["loop/g.js", "full"], ["loop/sub.js", "none"], ["loop/env.js", "none"],
+    ["loop/q.js", "none"], ["loop/r.js", "none"], ["loop/moved.js", "none"]
+  ]);
+});
+
 // 12 Dec 2026: a deep run's every `plan read` failed with "Maximum call stack size exceeded" once an agent had printed a
 // log of 200,000 lines whole: each line of a shell read went into one call as a spread argument.
 test("a shell read of a file of hundreds of thousands of lines counts it, line for line", async (t) => {

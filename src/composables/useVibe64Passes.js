@@ -23,10 +23,12 @@ import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
  */
 
 /**
- * The session's running pass as Passes shows it: its id, its ledger's counts, and the files its AI left out on its own,
- * which wait for the person's Leave out or Add (each with the AI's reason); null while no pass runs.
- * @typedef {{ pass: string, counts: { read: number, unread: number, leftOut: number, waiting: number, total: number },
- *   waiting: { path: string, info: string }[] }} Vibe64PassLedger
+ * The session's running pass as Passes shows it, from Genesis's pass status: its id, its counts, Genesis's step (Step n
+ * of 6, named by its marker: started, read, fixed, reviewed, verified, finished), its findings, and the files its AI
+ * left out on its own, which wait for the person's Leave out or Add (each with the AI's reason); null while no pass runs.
+ * @typedef {{ pass: string, counts: { total: number, ticked: number, leftOut: number, waiting: number, unread: number },
+ *   step?: { n: number, of: number, name: string }, findings?: { total: number, open: number, proven: number,
+ *   dismissed: number }, waiting: { path: string, reason: string }[] }} Vibe64PassLedger
  */
 
 /**
@@ -64,6 +66,17 @@ const titleList = (titles) => titles.length < 2 ? titles.join("") : `${titles.sl
  */
 const counted = (count, noun) => `${count.toLocaleString()} ${count === 1 ? noun : `${noun}s`}`;
 
+/**
+ * Genesis's step of a running pass in words, "Step 2 of 6: Read" (26 Dec 2026, Genesis's pass status): the marker's name
+ * as Genesis gives it, so one this release doesn't know still reads; empty without a whole step.
+ * @param {{ n?: number, of?: number, name?: string } | null | undefined} step
+ */
+function stepLabel(step) {
+  const name = typeof step?.name === "string" ? step.name.trim() : "";
+  if (!name || !Number.isSafeInteger(step.n) || !Number.isSafeInteger(step.of) || step.n < 1 || step.n > step.of) return "";
+  return `Step ${step.n} of ${step.of}: ${name[0].toUpperCase()}${name.slice(1)}`;
+}
+
 // When a pass last completed, or the full test suite last passed, in the person's own clock: date and time, so two runs
 // the same day read apart.
 const RUN_TIME_FORMAT = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -79,11 +92,11 @@ const seriesMessage = (titles, runId) => `Run ${titleList(titles)} ${SERIES_WORD
 
 /**
  * The chat's Passes: the passes Genesis offers with their runs, the one the server's rule suggests now, the
- * suggestion's Later and Dismiss, and the running pass's files its AI left out, with the person's own Leave out and Add
- * (the one way such a file is settled: no AI does it). Nothing here marks a pass done: a pass's last completed run moves only when the pass
- * itself runs, never for a plan's Review and Deslop. Run and a series of ticked passes each send the person's own message,
- * a request of its own that never joins a plan; so does the full test suite's Run, which the server may suggest in place
- * of a pass; the plan's Pause and Resume act on the plan alone.
+ * suggestion's Later and Dismiss, and the running pass's step and files its AI left out, with the person's own Leave out
+ * and Add (the one way such a file is settled: no AI does it) and Abandon (the one way a pass is stopped). Nothing here marks a pass done: a pass's last completed run
+ * moves only when Genesis finishes the pass. Run and a series of ticked passes each send the person's own message, one
+ * request (several passes too: the server queues them); so does the full test suite's Run, which the server may suggest
+ * in place of a pass. The chat's plan Pause and Resume ride along here and act on the plan alone.
  * Nothing here ever runs a pass by itself.
  * @param {{
  *   session: import("vue").MaybeRefOrGetter<object | null>,
@@ -146,9 +159,9 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   const error = ref("");
 
   /**
-   * Sends one Passes message as the person's own: it shows in the chat, Stop pauses the pass it
-   * runs, and Main chat refuses it while a turn or goal is running, except the plan's Pause and Resume, which act on the
-   * plan whatever runs (the server's controlPlan). starting holds key meanwhile.
+   * Sends one Passes message as the person's own: it shows in the chat, Stop pauses the pass it runs, and Main chat
+   * refuses it while a turn or goal is running, except the plan's Pause and Resume (the server's controlPlan), which
+   * act whatever runs. starting holds key meanwhile.
    * @param {string} key
    * @param {object} input
    * @param {string} failed what the error says when the server gives no reason
@@ -199,28 +212,27 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   }
 
   /**
-   * The person's Pause (15 Dec 2026): the plan is off. The AI's running turn, or a running final check, finishes, and
-   * nothing of the plan starts after it; the chat's messages are ordinary chat until Resume. It writes no message.
+   * The person's Pause of the plan (15 Dec 2026): the AI's running turn, or a running final check, finishes, and nothing
+   * of it starts after it; the chat's messages are ordinary chat until Resume. It writes no message.
    */
   function planPause() {
     return sendPasses("plan:pause", { message: "Pause", planAction: "pause" }, "The plan could not be paused.");
   }
 
   /**
-   * The person's Resume: the plan is on again. With nothing of it running it goes on with its next step (its turn, its
-   * Review and Deslop or its final check); a plan that waits for the person shows why again, and their next message
-   * carries it on.
+   * The person's Resume of the plan: with nothing of it running it goes on with its next step (its turn, its Review and
+   * Deslop or its final check); one that waits for the person shows why again, and their next message carries it on.
    */
   function planResume() {
     return sendPasses("plan:resume", { message: "Resume", planAction: "resume" }, "The plan could not be resumed.");
   }
 
   /**
-   * One change to the list, saved through the session's passes and read again: Later or Dismiss, or the person's Leave
-   * out or Add of a running pass's files. changing holds key meanwhile, and nothing else changes the list until it
-   * settles.
+   * One change to the list, saved through the session's passes and read again: Later or Dismiss, the person's Leave
+   * out or Add of a running pass's files, or their Abandon of the running pass. changing holds key meanwhile, and nothing
+   * else changes the list until it settles.
    * @param {string} key
-   * @param {"recommendation" | "ledger"} route
+   * @param {"recommendation" | "ledger" | "abandon"} route
    * @param {object} body
    * @param {string} failed what the error says when the server gives no reason
    */
@@ -263,6 +275,16 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
     return changePasses(key, "ledger", { pass: running.pass, decision, files }, failed);
   }
 
+  /**
+   * The person's own Abandon of the running pass (only they stop a pass: no AI can): Genesis ends its run, recording no
+   * pass, and what it changed stays. changing holds `abandon` meanwhile.
+   */
+  function abandon() {
+    const running = ledger.value;
+    if (!running) return Promise.resolve(false);
+    return changePasses("abandon", "abandon", { pass: running.pass }, "The pass could not be abandoned.");
+  }
+
   return {
     passes,
     unavailable,
@@ -272,6 +294,7 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
     fullTestSuite,
     ledger,
     decideFiles,
+    abandon,
     loading: resource.isLoading,
     loadError: resource.loadError,
     starting,
@@ -288,4 +311,4 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   };
 }
 
-export { FULL_TEST_SUITE_ID, counted, runKey, runTime, scopeRun, seriesMessage, titleList, useVibe64Passes };
+export { FULL_TEST_SUITE_ID, counted, runKey, runTime, scopeRun, seriesMessage, stepLabel, titleList, useVibe64Passes };

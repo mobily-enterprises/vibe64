@@ -51,6 +51,11 @@ const VIBE64_AGENT_SESSION_COMMAND_SESSION_ID_ENV = "VIBE64_AGENT_SESSION_COMMAN
 const VIBE64_AGENT_SESSION_COMMAND_SOCKET_ENV = "VIBE64_AGENT_SESSION_COMMAND_SOCKET";
 const VIBE64_AGENT_SESSION_COMMAND_TOKEN_ENV = "VIBE64_AGENT_SESSION_COMMAND_TOKEN";
 const VIBE64_WRAPPER_ENV = "VIBE64_WRAPPER";
+// The helper agent a wrapped command comes from, set only by the PreToolUse hook (agentSessionCommandHook.js) from its
+// engine's own id: the run's agentId, which only the repeated-command count reads (agentCommandRepeats.js). It never
+// decides access, a token or a read, and an id of another shape is the Main agent's.
+const AGENT_ID_ENV = "VIBE64_AGENT_ID";
+const AGENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/u;
 const VIBE64_AGENT_SESSION_RUN_COMMAND_ENV = "VIBE64_AGENT_SESSION_RUN_COMMAND_BASE64";
 const VIBE64_AGENT_SESSION_RUN_OUTPUT_ENV = "VIBE64_AGENT_SESSION_RUN_OUTPUT_PATH";
 const VIBE64_AGENT_SESSION_RUN_RESULT_ENV = "VIBE64_AGENT_SESSION_RUN_RESULT_PATH";
@@ -75,6 +80,7 @@ const AGENT_SESSION_CONTROL_ENV_NAMES = new Set([
   VIBE64_AGENT_SESSION_COMMAND_SOCKET_ENV,
   VIBE64_AGENT_SESSION_COMMAND_TOKEN_ENV,
   VIBE64_WRAPPER_ENV,
+  AGENT_ID_ENV,
   "VIBE64_EXECUTION_ID"
 ]);
 const AGENT_SESSION_DESKTOP_BUS_ENV_NAMES = new Set([
@@ -149,6 +155,7 @@ const token = String(process.env.${VIBE64_AGENT_SESSION_COMMAND_TOKEN_ENV} || ""
 const generationId = String(process.env.${VIBE64_AGENT_SESSION_COMMAND_GENERATION_ENV} || "").trim();
 const version = String(process.env.${VIBE64_AGENT_SESSION_COMMAND_CONTRACT_VERSION_ENV} || "").trim();
 const command = String(process.argv[2] || "");
+const agentId = String(process.env.${AGENT_ID_ENV} || "");
 
 function fail(message, code = 1) {
   process.stderr.write(String(message || "Vibe64 session command failed.") + "\\n");
@@ -189,6 +196,7 @@ if (version !== expectedVersion) fail("vibe64_agent_control_unavailable: Session
 if (!command || process.argv.length !== 3) fail("Vibe64 session command input is invalid.", 2);
 
 const responseText = await requestSocket({
+  ...(${AGENT_ID_PATTERN}.test(agentId) ? { agentId } : {}),
   commandBase64: Buffer.from(command, "utf8").toString("base64url"),
   cwd: process.cwd(),
   env: process.env,
@@ -394,6 +402,9 @@ function sanitizedCommandEnvironment(value = {}) {
     .map(([name, item]) => [name, String(item ?? "")]));
 }
 
+/** The run's agent, when it has an id's shape (AGENT_ID_PATTERN), else "": the Main agent. @param {unknown} value */
+const commandAgentId = (value) => typeof value === "string" && AGENT_ID_PATTERN.test(value) ? value : "";
+
 function decodedCommand(value = "") {
   const normalized = toText(value);
   if (!normalized || !/^[A-Za-z0-9_-]+$/u.test(normalized)) {
@@ -580,6 +591,7 @@ export {
   commandSocketHostPath,
   createCommandRun,
   databaseServerInCommandNotice,
+  commandAgentId,
   commandWrapperSource,
   decodedCommand,
   readBoundedFile,

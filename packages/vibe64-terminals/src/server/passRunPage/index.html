@@ -40,7 +40,7 @@
 </main>
 <script src="view.js"></script>
 <script>
-  // Draws what view.js makes of data.json, and again each minute, so the time since the last file read moves on while
+  // Draws what view.js makes of data.json, and again each minute, so the time since the pass started moves on while
   // the page is open; a page that can't read its data says so.
   const element = (tag, attributes = {}, ...children) => {
     const node = document.createElement(tag);
@@ -68,6 +68,7 @@
     // A part the view leaves out is null, which replaceChildren would draw as the word "null": element() drops it.
     document.querySelector("#running-card").replaceChildren(...(view.progress ? [
       element("div", { class: "v64-card-head" }, element("span", { class: "v64-card-title" }, view.runningTitle), pill({ status: "running", label: "Running" })),
+      view.step ? element("p", { class: "v64-card-meta" }, view.step) : null,
       element("div", { class: `v64-progress v64-progress--${view.progress.percent === 100 ? "done" : "running"} bar`, role: "progressbar",
         "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(view.progress.percent), "aria-label": view.progress.label },
       element("i", { style: `width: ${view.progress.percent}%` })),

@@ -1,4 +1,5 @@
 import path from "node:path";
+import { createGenesisPassRun } from "./genesisPassRun.js";
 import { GENESIS_USER_PATH_TIMEOUT_MS, inspectGenesisSkills } from "@local/vibe64-genesis/server";
 import { createCodexProviderConnectionStore } from "@local/vibe64-core/server/codexProviderConnections";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
@@ -254,18 +255,13 @@ function agentAttachmentSurface(agentConversations) {
 }
 
 /**
- * How a session's passes are declared finished, for the routing and the person's own archive: a completed plan's pass
- * once Vibe64 archives it, however a Master pass request ends what it did, and the person's Retry of a Master pass's
- * record that failed. sessionWork is made after the routing, so it is read at each call.
- * @param {() => { finishArchivedPlan: Function, finishEndedMasterPass: Function }} sessionWork
- * @param {{ retryMasterPassRecord: Function } | null} [routing]
+ * What the routing's pass requests run on (passes out of plans, 26 Dec 2026): Genesis's pass runs, through its own CLI
+ * (genesisPassRun.js), and the session's pass-run pages, which follow each step of a pass run Vibe64 writes. The
+ * command services are made before the routing.
+ * @param {{ passRunPages: { passPlanChanged: Function } }} commands
  */
-function passFinishing(sessionWork, routing = null) {
-  return {
-    finishPlanPass: (context, archivedPlan) => sessionWork().finishArchivedPlan(context, archivedPlan),
-    finishMasterPass: (context, masterPass) => sessionWork().finishEndedMasterPass(context, masterPass),
-    ...(routing ? { retryMasterPassRecord: routing.retryMasterPassRecord } : {})
-  };
+function passRunning(commands) {
+  return { passRun: createGenesisPassRun(), passRunChanged: (change) => commands.passRunPages.passPlanChanged(change) };
 }
 
 /**
@@ -499,6 +495,7 @@ function createService({
     turnShellRuns: createTurnShellRuns(transcriptHomes),
     checkRunner,
     noteQueuedPlanSender,
+    ...passRunning(commands),
     logger,
     agent: sessionAgent,
     exclusive: async (sessionId, options, operation) => {
@@ -532,7 +529,6 @@ function createService({
     // The Save owner supplies what follows a completed plan (automatic save).
     // readable-check: allow optional-call - cycle: vibe64.sessions requires vibe64.terminals
     onPlanCompleted: (sessionId, input) => state.slots.planCompleted?.(sessionId, input) || "",
-    ...passFinishing(() => sessionWork),
     // The sessions owner chooses the AI of a session that has none, at its first message, as it does a new session's.
     // readable-check: allow optional-call - cycle: vibe64.sessions requires vibe64.terminals
     resolveSessionStart: async (input, options) => await state.slots.sessionStart?.(input, options) || null,
@@ -655,7 +651,6 @@ function createService({
     sessionAttachments,
     workspaceSetup,
     planEnded: assistantRouting.planEnded,
-    ...passFinishing(() => sessionWork, assistantRouting),
     settleGoal: goals.applyAgentGoalReadResult,
     planQueue: { removeQueued: assistantRouting.removeQueued, resumeQueue: assistantRouting.resumeQueue },
     noteQueuedPlanSender
@@ -828,10 +823,9 @@ function createService({
     updateCanonicalAgentGoal: goals.updateCanonicalAgentGoal,
     readAgentPlanUsage: assistant.readAgentPlanUsage,
     readProblemReportSession: createProblemReportSessionReader({ sessionAccess, projectRuntime }).read,
-    // readSessionPasses, changePassRecommendation and decidePassFiles
+    // readSessionPasses, changePassRecommendation, decidePassFiles and abandonPassRun
     ...passes,
     ...workPlanSurface(agentConversations),
-    retrySessionMasterPassRecord: agentConversations.retrySessionMasterPassRecord,
     readSessionReadCoverage: agentConversations.readSessionReadCoverage,
     ensureAgentSession,
     prepareAgentSession: createHeldAgentSessionPreparation({ ensureAgentSession, putFirst, logger }),

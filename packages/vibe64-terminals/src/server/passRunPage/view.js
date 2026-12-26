@@ -1,10 +1,10 @@
 // What the pass-run page shows of its data.json (passRunPage.js passRunPageData), and nothing else (the owner's request,
 // 24 Dec 2026): which pass runs (pass N of M, by name), each pass's state (done with its commit and date, running, not
-// started), and for the running pass its bar of files (or changed ranges) read of those to read, its findings found and
-// fixed where the run records them, and the time since its last file was read, flagged in words after 3 hours with
-// none while files are still unread, and how many files the AI left out wait for the person, who decides each in the
-// session chat's Passes (this page has no buttons). The time since is the reader's own clock (`now`), so it moves on while nobody
-// reads a file and the page gets no new data. Plain words and numbers only: index.html draws them.
+// started), and for the running pass its step (N of 6), its bar of files read of those to read, its findings found and
+// fixed, the time since it started while no file is read yet, flagged in words after 3 hours, and how many files wait
+// for the person, who decides each in the session chat's Passes (this page has no buttons). The time since is the
+// reader's own clock (`now`), so it moves on while the page gets no new data. Plain words and numbers only: index.html
+// draws them.
 // The page loads this file beside index.html; tests run it in a sandbox and read globalThis.passRunView.
 (function definePassRunView(scope) {
   const STALLED_MS = 3 * 60 * 60 * 1000;
@@ -18,18 +18,28 @@
   };
 
   /**
-   * When the running pass last read a file, in words, and whether 3 hours passed with none while files are unread
-   * (counted from its start before its first tick); null without a time to count from.
+   * Genesis's step as words, "Step 2 of 6: Read", the marker's name as Genesis gives it, so a marker this page doesn't
+   * know still reads; null without a whole step.
+   * @param {{ n?: number, of?: number, name?: string } | null | undefined} step
+   */
+  function stepOf(step) {
+    const name = typeof step?.name === "string" ? step.name.trim() : "";
+    if (!name || !Number.isSafeInteger(step.n) || !Number.isSafeInteger(step.of) || step.n < 1 || step.n > step.of) return null;
+    return `Step ${step.n} of ${step.of}: ${name[0].toUpperCase()}${name.slice(1)}`;
+  }
+
+  /**
+   * Whether the running pass has read every file, or, with none read yet, the time since it started, flagged once 3
+   * hours pass; null once it reads files, or without a start to count from.
    * @param {object} running the data's running pass @param {number} now the reader's clock
    */
   function lastReadOf(running, now) {
-    if (running.ticked >= running.total) return { stalled: false, text: running.unit === "ranges" ? "Every changed range read" : "Every file read" };
-    const since = Date.parse(running.lastTickAt || running.start);
-    if (Number.isNaN(since)) return null;
+    if (running.ticked >= running.total) return { stalled: false, text: "Every file read" };
+    const since = Date.parse(running.start);
+    if (running.ticked > 0 || Number.isNaN(since)) return null;
     const quiet = now - since;
     if (quiet >= STALLED_MS) return { stalled: true, text: `No file read for ${duration(quiet)}` };
-    if (!running.lastTickAt) return { stalled: false, text: `No file read yet, ${duration(quiet)} since the pass started` };
-    return { stalled: false, text: quiet < MINUTE_MS ? "Last file read just now" : `Last file read ${duration(quiet)} ago` };
+    return { stalled: false, text: `No file read yet, ${duration(quiet)} since the pass started` };
   }
 
   /**
@@ -51,7 +61,6 @@
     else if (master) headline = doneCount === passes.length ? `All ${passes.length} passes done` : `${doneCount} of ${passes.length} passes done`;
     else headline = doneCount ? `${title} is done` : `${title} has not started`;
 
-    const ranges = running?.unit === "ranges";
     // A bar never reads 100% while something is still unread.
     const percent = !running ? 0 : running.ticked >= running.total ? 100 : Math.min(99, Math.round((100 * running.ticked) / running.total));
     // The share read is the running card's bar alone, so no tile repeats it.
@@ -67,7 +76,8 @@
       headline,
       tiles,
       runningTitle: running ? String(running.title) : "",
-      progress: running ? { percent, label: `${number(running.ticked)} of ${number(running.total)} ${ranges ? "changed ranges" : "files"} read` } : null,
+      step: running ? stepOf(running.step) : null,
+      progress: running ? { percent, label: `${number(running.ticked)} of ${number(running.total)} files read` } : null,
       lastRead: running ? lastReadOf(running, now) : null,
       waiting: running && isCount(running.waiting) && running.waiting > 0
         ? `${number(running.waiting)} ${running.waiting === 1 ? "file the AI left out waits" : "files the AI left out wait"} for you: ` +

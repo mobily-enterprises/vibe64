@@ -948,13 +948,14 @@ test("with automatic save off, finished work is not saved", async t => {
   assert.doesNotMatch(f.sends[0].input.message, /saved automatically/);
 });
 
-test("Deslop typed in Main chat runs as a request of its own, never a plan, and generated Junior work reviews no plan", async t => {
+// A typed Deslop is a pass request (passes out of plans, 26 Dec 2026): its own Genesis run, its turn an implementation
+// of it, with no plan; where its turn's end goes is the pass's own (passDriver.unit.test.js).
+test("Deslop typed in Main chat runs as a pass request of its own, never a plan, and generated Junior work reviews no plan", async t => {
   const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
   await f.service.send("session-1", { ...request, messageId: "deslop", message: "Deslop" }, f.context);
-  assert.deepEqual([f.state().task, f.state().stage, f.state().resolvedMode], ["deslop", null, "senior"]);
+  assert.deepEqual([f.state().task, f.state().stage, f.state().resolvedMode], ["deslop", "implementation", "senior"]);
+  assert.deepEqual([f.state().passRun.pass, f.state().planInvolved, f.state().workPlan], ["deslop", false, null]);
   assert.equal(await readWorkPlan(f.context), null, "no plan is made for it");
-  await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.equal(f.sends.length, 1, "nothing follows it");
   await f.service.send("session-1", { ...request, messageId: "generated" }, { ...f.context, purpose: "junior" });
   assert.equal(f.state().workflow, false); assert.equal(f.state().reviewsPlan, false);
 });

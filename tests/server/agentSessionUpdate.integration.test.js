@@ -10,7 +10,6 @@ import { createSessionWork } from "../../packages/vibe64-sessions/src/server/ses
 import { createSessionWorkOperations } from "../../packages/vibe64-sessions/src/server/sessionWorkOperations.js";
 import { createMainChatNote, MAIN_CHAT_NOTE_METADATA_KEY } from "../../packages/vibe64-terminals/src/server/mainChatNote.js";
 import { createServiceCommandServices } from "../../packages/vibe64-terminals/src/server/serviceCommandServices.js";
-import { sessionMasterPassRunning } from "../../packages/vibe64-terminals/src/server/serviceSessionRecords.js";
 import { createServiceHostSlots } from "../../packages/vibe64-terminals/src/server/serviceHostSlots.js";
 import { createServiceSessionAccess } from "../../packages/vibe64-terminals/src/server/serviceSessionAccess.js";
 import { createServiceState } from "../../packages/vibe64-terminals/src/server/serviceState.js";
@@ -76,8 +75,10 @@ async function updatableSession(t) {
     },
     sessionAgent: { sessionState: async () => ({ turn: { active: turn.active } }) }
   });
+  // The pass run Genesis's status shows open in the session, as a test sets it.
+  const passRun = { open: null };
   const work = createSessionWork({
-    masterPassRunning: sessionMasterPassRunning,
+    passRunOpen: async () => passRun.open,
     project: { createRuntimeWithoutSource: async () => service.runtime },
     publishSessionChanged: async () => {},
     recovery: {},
@@ -116,6 +117,7 @@ async function updatableSession(t) {
     helper: await sessionHelper(t, agentSessionCommand, f.session),
     library,
     own: service.own,
+    passRun,
     runtime: service.runtime,
     steers,
     turn
@@ -220,21 +222,20 @@ test("the AI's own turn runs session update and gets its answer while the turn s
   assert.equal(released.acquired, true, "Update released the session's agent-write lock");
 });
 
-// The catch-up review (23 Dec 2026): the answer said Vibe64 saves at the Master pass's end with Automatically save changes
-// off, when nothing saves then. Update's own reason says which, and the next step promises no save of its own.
-test("session update while a Master pass runs prints Update's own reason, saying whether its end saves, with no retry", async (t) => {
+// 26 Dec 2026 (H4): while a pass run is open (Genesis's status), the AI's Update is held, as the Master pass request's
+// hold did, and its answer says whether the pass's finish saves (the catch-up review, 23 Dec 2026: it promised a save
+// with Automatically save changes off, when nothing saves then), with no retry.
+test("session update while a pass run is open prints Update's own reason, saying whether its finish saves, with no retry", async (t) => {
   const s = await updatableSession(t);
   const ownSaved = await pushPeer(s.own, "peer.txt", "peer\n");
   const before = await git(s.f.session.sourcePath, ["rev-parse", "HEAD"]);
-  s.f.session.metadata.assistant_routing_request = JSON.stringify({
-    messageId: "m1", status: "working", submittedBy: PERSON, task: "master-pass"
-  });
-  const hold = "A Master pass is running in this session. Its passes keep commit ids that a Save or Update would " +
-    "rewrite, so Save and Update wait until it ends";
+  s.passRun.open = { pass: "security-pass", title: "Security pass", autoSave: false };
+  const hold = "Security pass's run is open in this session. Its steps keep commit ids that a Save or Update would " +
+    "rewrite, so the AI's Save and Update wait until it finishes";
   const expected = (message) => ({
-    code: "vibe64_master_pass_running",
+    code: "vibe64_pass_run_open",
     message,
-    next: "Update waits for the Master pass's end: don't run vibe64-helper session update again while it runs.",
+    next: "Update waits for the pass's run to finish: don't run vibe64-helper session update again while it is open.",
     status: "held"
   });
 
@@ -242,10 +243,10 @@ test("session update while a Master pass runs prints Update's own reason, saying
 
   assert.equal(held.code, 1);
   const { code, message, next, status } = JSON.parse(held.stdout);
-  assert.deepEqual({ code, message, next, status }, expected(`${hold}. Its chat's Automatically save changes is off, so ` +
-    "nothing saves its work then: choose Save once it ends."));
+  assert.deepEqual({ code, message, next, status }, expected(`${hold}. Automatically save changes is off, so ` +
+    "nothing saves its work then: the person chooses Save once it finishes."));
   assert.doesNotMatch(next, /again in a moment/u);
-  s.f.session.metadata.assistant_routing = JSON.stringify({ mode: "senior", autoSave: true });
+  s.passRun.open = { ...s.passRun.open, autoSave: true };
   const heldSaving = JSON.parse((await s.helper(["update", "--json"])).stdout);
   assert.deepEqual({ code: heldSaving.code, message: heldSaving.message, next: heldSaving.next, status: heldSaving.status },
     expected(`${hold}; Vibe64 saves its work then.`));

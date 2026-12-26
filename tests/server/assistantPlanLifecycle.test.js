@@ -902,7 +902,6 @@ test("every guidance that asks for the whole Plan and Progress names vibe64-help
     "plan guidance": workPlanInstructions(),
     "a queued plan's start": QUEUED_START_INSTRUCTIONS,
     "the plan's Review and Deslop": assistantPlanReviewMessage(),
-    "the Master pass's review": assistantPlanReviewMessage({ masterPass: true }),
     "the workflow": assistantWorkflowInstructions({ stage: "implementation", status: "working" })
   };
   for (const [name, text] of Object.entries(guidance)) {

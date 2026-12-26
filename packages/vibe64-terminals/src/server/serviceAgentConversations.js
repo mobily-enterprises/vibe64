@@ -7,7 +7,6 @@ import { personName } from "./assistantRoutingPlanQueue.js";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { sessionReadCoverage } from "./readCoverage/sessionReadCoverage.js";
 import { rememberAfterPlanBase } from "./afterPlanBase.js";
-import { passFinishedNote } from "./assistantRoutingPlanFinish.js";
 import { planChangesSinceMark } from "./planSourceChanges.js";
 import {
   assistantRoutingGoalFromMetadata,
@@ -110,11 +109,6 @@ function refuseCurrent(inventory, ids) {
  * @param {WorkspaceSetupRunner} dependencies.workspaceSetup
  * @param {(context: object) => Promise<void>} dependencies.planEnded Ends the request waiting at one of the
  *   archived plan's steps, under the lock the archive holds (assistantRoutingPlanPasses.js).
- * @param {(context: object, archivedPlan: object) => Promise<{ commit: string | null, error?: string } | null>}
- *   dependencies.finishPlanPass Declares finished the pass a completed plan the person archives ran, if it ran one
- *   (serviceSessionWork.js's finishArchivedPlan).
- * @param {(context: object) => Promise<object>} dependencies.retryMasterPassRecord records again in its passes what
- *   the session's ended Master pass did, after Genesis failed (assistantRoutingPlanFinish.js).
  * @param {(sessionId: string, context: object, result: object) => Promise<object>} dependencies.settleGoal Brings the
  *   session's routed goal pin to what a read of its native goal says (serviceGoals.js's applyAgentGoalReadResult).
  * @param {Parameters<typeof createServiceWorkPlanQueue>[0]["planQueue"]} dependencies.planQueue Main chat's plan queue
@@ -133,8 +127,6 @@ function createServiceAgentConversations({
   sessionAttachments,
   workspaceSetup,
   planEnded,
-  retryMasterPassRecord,
-  finishPlanPass,
   settleGoal,
   planQueue,
   noteQueuedPlanSender = doNothing
@@ -160,9 +152,8 @@ function createServiceAgentConversations({
             expectedRevision: input.expectedRevision,
             expectedProgressRevision: input.expectedProgressRevision
           }, "user");
-      // A completed plan the person closes is finished: the pass it ran, if any, is recorded in a commit of its own.
+      // A plan the person closes records no pass: since passes came out of plans (26 Dec 2026) a plan runs none.
       if (!restoring) {
-        result.notice += passFinishedNote(await finishPlanPass({ ...context, vibe64User: input.vibe64User || null }, archivedPlan));
         // Archiving by hand neither starts nor pauses the plan queue: the person starts its next plan deliberately. A
         // queue that can't be read names no next plan, and the archive stands.
         const { head: next } = await queueHead(context).catch(() => ({ head: null }));
@@ -584,15 +575,6 @@ function createServiceAgentConversations({
     return context.runtime.store.paths(context.sessionId || context.session.sessionId);
   }
 
-  /** The person's Retry of an ended Master pass's record in its passes, which Genesis failed to make. */
-  function retrySessionMasterPassRecord(sessionId) {
-    return vibe64Result(async () => {
-      const context = await assistantContext.assistantSessionOptions(sessionId);
-      const finish = await retryMasterPassRecord(context);
-      return { ok: true, sessionId, recorded: finish.recorded, commit: finish.commit, note: finish.note };
-    });
-  }
-
   function archiveSessionWorkPlan(sessionId, input) {
     return changeSessionWorkPlan(sessionId, "archive", input);
   }
@@ -703,7 +685,6 @@ function createServiceAgentConversations({
     replaceAgentConversation,
     resolveEphemeralAgentExecutionProfile,
     restoreSessionWorkPlan,
-    retrySessionMasterPassRecord,
     readSessionReadCoverage,
     retireAgentConversationHistory,
     runDetachedAgentChatTurn,

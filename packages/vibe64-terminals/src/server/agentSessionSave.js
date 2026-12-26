@@ -39,7 +39,7 @@ const PLAN_WAITS = {
 };
 const SAVE_UPDATE_REQUIRED = "vibe64_session_save_update_required";
 const SAVE_NO_CHANGES = "vibe64_session_save_no_changes";
-const MASTER_PASS_RUNNING = "vibe64_master_pass_running";
+const PASS_RUN_OPEN = "vibe64_pass_run_open";
 // Save's own message says why; the AI needs no list of its codes to act on it.
 const FAILED_NEXT = `Read what it says. If something else is running, run ${SAVE_COMMAND} again in a moment. ` +
   "If the cause is in this session's files, fix it and run it again. Otherwise tell the person what it says.";
@@ -82,7 +82,7 @@ const CHAT_KIND_REFUSALS = {
  * Waiting for you or Paused. A temporary chat, an AI task or Fix it with AI at work alone ran the command itself; at
  * work beside the main chat, nothing tells which chat ran it.
  * @param {{ session: { agentRuns?: object[], metadata?: Record<string, string> }, conversations: object[],
- *   planWait?: { state: "checking" | "waiting" | "paused" | "master-pass", plan: string } | null }} input the session as its records
+ *   planWait?: { state: "checking" | "waiting" | "paused" | "pass-run", plan: string } | null }} input the session as its records
  *   read now, its temporary chat and AI task records, and whether automatic saves wait for its plan (automaticSaveWait)
  */
 function agentSessionSaveRefusal({ session, conversations, planWait = null }) {
@@ -133,8 +133,8 @@ function agentSessionSaveRefusal({ session, conversations, planWait = null }) {
         "the person's own yes saves it."
     );
   }
-  // A running Master pass's hold is Save's own refusal (vibe64_master_pass_running), which the answer passes through.
-  if (planWait && planWait.state !== "master-pass") {
+  // An open pass run's hold is Save's own refusal (vibe64_pass_run_open), which the answer passes through.
+  if (planWait && planWait.state !== "pass-run") {
     return refusal("vibe64_agent_session_save_plan_unchecked", ...PLAN_WAITS[planWait.state](planWait.plan));
   }
   return null;
@@ -196,8 +196,9 @@ function afterSaveSteps(saved) {
 
 /**
  * The answer to `vibe64-helper session save`, from Save's own result: what it saved and what follows, or why it did
- * not save and what to do next. Nothing to save says so plainly, an Update needed first names the Update, and a running
- * Master pass holds it until its end, saying whether that end saves; every other refusal or failure is Save's own message.
+ * not save and what to do next. Nothing to save says so plainly, an Update needed first names the Update, and an open
+ * pass run holds it until it finishes, saying whether its finish saves; every other refusal or failure is Save's own
+ * message.
  * @param {object} result what the session's Save returned
  */
 function agentSessionSaveAnswer(result) {
@@ -212,14 +213,14 @@ function agentSessionSaveAnswer(result) {
         next: "Nothing to do: their saved versions already hold this work."
       };
     }
-    if (code === MASTER_PASS_RUNNING) {
+    if (code === PASS_RUN_OPEN) {
       return {
         ok: false,
         status: "held",
         code,
         message: `Not saved: ${normalizeText(result.error)}`,
-        // Save's own reason says whether the Master pass's end saves the work (its chat's Automatically save changes).
-        next: `Don't run ${SAVE_COMMAND} again while the Master pass runs.`
+        // Save's own reason says whether the pass's finish saves the work (Main chat's Automatically save changes).
+        next: `Don't run ${SAVE_COMMAND} again while the pass's run is open: Vibe64 saves a pass's work after its finish.`
       };
     }
     return {
@@ -252,10 +253,11 @@ function agentSessionSaveAnswer(result) {
  * @param {{ readSession: Function, listSessionConversations: Function, paths: Function }} input.store the session's store
  */
 async function runAgentSessionSave({ actor, saveSessionWork, sessionId, store }) {
-  const [session, conversations, planWait] = await Promise.all([
-    store.readSession(sessionId),
+  const session = await store.readSession(sessionId);
+  // The session's record names its source, where Genesis says whether a pass run is open (automaticSaveWait).
+  const [conversations, planWait] = await Promise.all([
     store.listSessionConversations(sessionId),
-    automaticSaveWait({ runtime: { store }, session: { sessionId } })
+    automaticSaveWait({ runtime: { store }, session: { ...session, sessionId } })
   ]);
   const refused = agentSessionSaveRefusal({ session, conversations, planWait });
   if (refused) return refused;

@@ -28,6 +28,7 @@ import {
   readCoverageInputValidator,
   passRecommendationInputValidator,
   passFilesDecisionInputValidator,
+  passRunAbandonInputValidator,
   outputStatusInputValidator,
   outputResultInputValidator,
   agentGoalInputValidator,
@@ -71,6 +72,7 @@ const ACTION_READ_AGENT_PLAN_USAGE = "vibe64.terminals.agent-plan-usage.read";
 const ACTION_READ_PASSES = "vibe64.terminals.passes.read";
 const ACTION_CHANGE_PASS_RECOMMENDATION = "vibe64.terminals.pass-recommendation.change";
 const ACTION_DECIDE_PASS_FILES = "vibe64.terminals.pass-files.decide";
+const ACTION_ABANDON_PASS_RUN = "vibe64.terminals.pass-run.abandon";
 const ACTION_READ_WORK_PLAN = "vibe64.terminals.work-plan.read";
 const ACTION_ARCHIVE_WORK_PLAN = "vibe64.terminals.work-plan.archive";
 const ACTION_RESTORE_WORK_PLAN = "vibe64.terminals.work-plan.restore";
@@ -78,7 +80,6 @@ const ACTION_READ_WORK_PLAN_QUEUE = "vibe64.terminals.work-plan-queue.read";
 const ACTION_MOVE_QUEUED_PLAN = "vibe64.terminals.work-plan-queue.move";
 const ACTION_REMOVE_QUEUED_PLAN = "vibe64.terminals.work-plan-queue.remove";
 const ACTION_RESUME_WORK_PLAN_QUEUE = "vibe64.terminals.work-plan-queue.resume";
-const ACTION_RETRY_MASTER_PASS_RECORD = "vibe64.terminals.master-pass.record-retry";
 const ACTION_READ_COVERAGE = "vibe64.terminals.read-coverage.read";
 const ACTION_PREPARE_AGENT_SESSION = "vibe64.terminals.agent-session.prepare";
 const ACTION_READ_AGENT_ATTACHMENT = "vibe64.terminals.agent-attachment.read";
@@ -285,6 +286,15 @@ function createTerminalActions({ terminals }) {
       extensions: { ...NOT_A_TOOL, vibe64: { ...PROJECT_OPERATION, ...PERSON_ACT } },
       execute: (input) => terminals.decidePassFiles(input.sessionId, input)
     }),
+    // The person's Abandon of the running pass in Passes: a person's act too, so only the person stops a pass (the AI's
+    // `vibe64-helper pass abandon` refuses, saying so).
+    Object.freeze({
+      ...VIBE64_COMMAND,
+      id: ACTION_ABANDON_PASS_RUN,
+      input: passRunAbandonInputValidator,
+      extensions: { ...NOT_A_TOOL, vibe64: { ...PROJECT_OPERATION, ...PERSON_ACT } },
+      execute: (input) => terminals.abandonPassRun(input.sessionId, input)
+    }),
     Object.freeze({
       ...VIBE64_QUERY,
       id: ACTION_READ_WORK_PLAN,
@@ -354,14 +364,6 @@ function createTerminalActions({ terminals }) {
       input: readCoverageInputValidator,
       extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
       execute: (input) => terminals.readSessionReadCoverage(input.sessionId, input)
-    }),
-    // The person's Retry of an ended Master pass's record in its passes: no assistant has this tool.
-    Object.freeze({
-      ...VIBE64_COMMAND,
-      id: ACTION_RETRY_MASTER_PASS_RECORD,
-      input: sessionInputValidator,
-      extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
-      execute: (input) => terminals.retrySessionMasterPassRecord(input.sessionId)
     }),
     Object.freeze({
       ...VIBE64_COMMAND,
@@ -683,6 +685,7 @@ export {
   ACTION_READ_PASSES,
   ACTION_CHANGE_PASS_RECOMMENDATION,
   ACTION_DECIDE_PASS_FILES,
+  ACTION_ABANDON_PASS_RUN,
   ACTION_READ_AGENT_TERMINAL,
   ACTION_READ_AGENT_TERMINAL_CONTROL,
   ACTION_READ_CANONICAL_AGENT_GOAL,
@@ -696,7 +699,6 @@ export {
   ACTION_READ_WORK_PLAN,
   ACTION_RECORD_PREVIEW_DIAGNOSTIC,
   ACTION_RESTORE_WORK_PLAN,
-  ACTION_RETRY_MASTER_PASS_RECORD,
   ACTION_READ_COVERAGE,
   ACTION_SELECT_PREVIEW_IDENTITY,
   ACTION_START_AGENT_TERMINAL,

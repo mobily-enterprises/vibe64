@@ -107,26 +107,30 @@ async function refuseDuringRepositoryAiTask(runtime, sessionId, aiTaskId = "") {
   if (running) throw vibe64Error(running.message, "vibe64_ai_task_active");
 }
 
-const MASTER_PASS_HOLD = "A Master pass is running in this session. Its passes keep commit ids that a Save or Update " +
-  "would rewrite, so Save and Update wait until it ends";
-// What happens at its end: Vibe64 saves its work only when the chat that runs it has Automatically save changes on.
-const MASTER_PASS_RUNNING = `${MASTER_PASS_HOLD}; Vibe64 saves its work then.`;
-const MASTER_PASS_RUNNING_UNSAVED = `${MASTER_PASS_HOLD}. Its chat's Automatically save changes is off, so nothing saves ` +
-  "its work then: choose Save once it ends.";
+const PASS_RUN_HOLD = (title) => `${title}'s run is open in this session. Its steps keep commit ids that a Save or ` +
+  "Update would rewrite, so the AI's Save and Update wait until it finishes";
+// What happens at its end: Vibe64 saves its work only when Main chat has Automatically save changes on.
+const PASS_RUN_OPEN = (title) => `${PASS_RUN_HOLD(title)}; Vibe64 saves its work then.`;
+const PASS_RUN_OPEN_UNSAVED = (title) => `${PASS_RUN_HOLD(title)}. Automatically save changes is off, so nothing saves ` +
+  "its work then: the person chooses Save once it finishes.";
 
 /**
- * Save and Update wait while a Master pass runs in the session: they would rewrite the commits its passes keep. The
- * refusal says whether its end saves the work (the catch-up review, 23 Dec 2026: it promised a save with Automatically
- * save changes off, when nothing saves then).
- * @param {(runtime: object, session: object) => Promise<{ autoSave?: boolean } | null>} masterPassRunning the Master
- *   pass the session's records say runs in one of its chats, with whether that chat saves automatically, or null
+ * The AI's own Save and Update (`requestedByAgent`) wait while a pass run is open in the session, as Genesis's status
+ * says: they would rewrite the commits its steps are recorded at. The refusal says whether its finish saves the work
+ * (the catch-up review, 23 Dec 2026: the Master pass's hold promised a save with Automatically save changes off, when
+ * nothing saves then). The person's own Save and Update stay theirs to choose (masterPassRecord.js).
+ * @param {(runtime: object, session: object) => Promise<{ title?: string, autoSave?: boolean } | null>} passRunOpen the
+ *   pass run open in the session, with whether Main chat saves automatically, or null
  * @param {{ store: object }} runtime
  * @param {object} session the session as its records read now
+ * @param {{ requestedByAgent?: boolean }} input the Save or Update asked for
  */
-async function refuseDuringMasterPass(masterPassRunning, runtime, session) {
-  const running = await masterPassRunning(runtime, session);
-  if (!running) return;
-  throw vibe64Error(running.autoSave === true ? MASTER_PASS_RUNNING : MASTER_PASS_RUNNING_UNSAVED, "vibe64_master_pass_running");
+async function refuseDuringPassRun(passRunOpen, runtime, session, input) {
+  if (input?.requestedByAgent !== true) return;
+  const open = await passRunOpen(runtime, session);
+  if (!open) return;
+  const title = open.title || "A pass";
+  throw vibe64Error(open.autoSave === true ? PASS_RUN_OPEN(title) : PASS_RUN_OPEN_UNSAVED(title), "vibe64_pass_run_open");
 }
 
 /**
@@ -145,7 +149,7 @@ async function runningRepositoryAiTask(runtime, sessionId, aiTaskId = "") {
 export {
   publicSession,
   publicSessionSummary,
-  refuseDuringMasterPass,
+  refuseDuringPassRun,
   refuseDuringRepositoryAiTask,
   runningRepositoryAiTask,
   sessionResult

@@ -424,6 +424,15 @@ describe("mounted Main host", () => {
     } finally { f.app.unmount(); }
   });
 
+  it("hands the runtime a send's own options, such as answering once the server holds the message", async () => {
+    const f = mountedHostFixture();
+    try {
+      const input = { message: "Quality pass the whole app.", genesisTask: "quality-pass", passRun: "whole" };
+      await f.host.sendAgentMessage(input, { resolveWhenHeld: true });
+      expect(f.send).toHaveBeenCalledExactlyOnceWith(input, { resolveWhenHeld: true });
+    } finally { f.app.unmount(); }
+  });
+
   // The session toolbar pulses while the agent works; a message on its way, a page load or a Save is not the agent
   // working.
   it("reports the agent thinking only for real agent work, never for a send, a page load or a Save", async () => {

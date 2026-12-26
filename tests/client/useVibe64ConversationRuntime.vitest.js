@@ -952,4 +952,44 @@ describe("a Main chat message the server holds while its delivery waits", () => 
     expect(message.error).toMatch(/lost contact with the editor/u);
     expect(sends()).toHaveLength(1);
   });
+
+  // 26 Dec 2026: a pass's Run dialog stayed open, its Run pending, for about ten seconds after the server took the
+  // pass, while the page followed the held message until the assistant's turn started. A send that asks for it answers
+  // once the server holds the message; the chat still shows it pending and follows its delivery to the end.
+  it("answers a send that asks for it as soon as the server holds the message, and the chat follows its delivery on", async () => {
+    const f = fixture(); const runtime = f.runtime.value;
+    const sent = [];
+    let arrived = false;
+    mocks.request.mockImplementation(async (url, { body }) => {
+      if (SENT.test(url)) {
+        sent.push(body.messageId);
+        return { ok: true, delivered: false, status: "queued", messageId: body.messageId, waitingFor: "assistant" };
+      }
+      if (/\/deliveries\/[^/]+\/inspect$/u.test(url)) {
+        return arrived ? { status: "accepted", messageId: sent[0] } : { status: "pending", messageId: sent[0], waitingFor: "assistant" };
+      }
+      return { ok: true };
+    });
+    let answer = null;
+    void runtime.sendAgentMessage({ message: "Quality pass the whole app.", genesisTask: "quality-pass",
+      passRun: "whole", submissionKind: "send" }, { resolveWhenHeld: true }).then((value) => { answer = value; });
+    await vi.waitFor(() => expect(answer).not.toBeNull(), { timeout: 1_000 });
+    expect(answer).toMatchObject({ ok: true, status: "queued", messageId: sent[0] });
+    expect(sent).toHaveLength(1);
+    expect(runtime.delivery.find(sent[0])).toMatchObject({ status: "pending", waiting: "Waiting for the assistant to start" });
+    arrived = true;
+    await settle(() => ended(runtime, sent[0]));
+    expect(runtime.delivery.find(sent[0])?.status).toBe("accepted");
+    expect(sends()).toHaveLength(1);
+  });
+
+  it("still refuses a send that asks to be answered when held, with the server's refusal, when the server refuses it at once", async () => {
+    const f = fixture(); const runtime = f.runtime.value;
+    mocks.request.mockImplementation(async (url) => (SENT.test(url)
+      ? { ok: false, code: "vibe64_pass_unavailable", error: "Quality pass can't run in this project." } : { ok: true }));
+    await expect(runtime.sendAgentMessage({ message: "Quality pass the whole app.", genesisTask: "quality-pass",
+      passRun: "whole", submissionKind: "send" }, { resolveWhenHeld: true }))
+      .rejects.toMatchObject({ message: "Quality pass can't run in this project." });
+    expect(sends()).toHaveLength(1);
+  });
 });

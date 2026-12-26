@@ -407,20 +407,20 @@ test("Save's own refusals come back with their next step: nothing to save, Updat
   assert.deepEqual([unreached.code, unreached.stdout, unreached.stderr.trim()], [1, "", "The active Vibe64 session source is unavailable."]);
 });
 
-test("session save while a Master pass runs prints Save's own reason and says to leave the save to its end", async (t) => {
-  const message = "A Master pass is running in this session. Its passes keep commit ids that a Save or Update would " +
-    "rewrite, so Save and Update wait until it ends; Vibe64 saves its work then.";
-  const held = { ok: false, code: "vibe64_master_pass_running", error: message };
+test("session save while a pass run is open prints Save's own reason and says to leave the save to its finish", async (t) => {
+  const message = "Security pass's run is open in this session. Its steps keep commit ids that a Save or Update would " +
+    "rewrite, so the AI's Save and Update wait until it finishes; Vibe64 saves its work then.";
+  const held = { ok: false, code: "vibe64_pass_run_open", error: message };
   const f = await scriptedSave(t, { results: [held, held] });
-  // Save's own reason says whether the Master pass's end saves (it does not with Automatically save changes off), so the
+  // Save's own reason says whether the pass's finish saves (it does not with Automatically save changes off), so the
   // next step promises no save of its own (the catch-up review, 23 Dec 2026).
-  const next = "Don't run vibe64-helper session save again while the Master pass runs.";
+  const next = "Don't run vibe64-helper session save again while the pass's run is open: Vibe64 saves a pass's work after its finish.";
 
   const json = await f.helper(["save", "--json"]);
   assert.equal(json.code, 1);
   const { code, message: said, next: step, status } = JSON.parse(json.stdout);
   assert.deepEqual({ code, message: said, next: step, status },
-    { code: "vibe64_master_pass_running", message: `Not saved: ${message}`, next, status: "held" });
+    { code: "vibe64_pass_run_open", message: `Not saved: ${message}`, next, status: "held" });
   const plain = await f.helper(["save"]);
   assert.equal(plain.code, 1);
   assert.ok(`${plain.stdout}${plain.stderr}`.includes(`Not saved: ${message}`), plain.stdout + plain.stderr);

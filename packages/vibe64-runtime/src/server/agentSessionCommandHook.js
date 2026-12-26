@@ -7,6 +7,10 @@ import process from "node:process";
 
 const INPUT_MAX_BYTES = 2 * 1024 * 1024;
 const WRAPPER_ENV_NAME = "VIBE64_WRAPPER";
+// The helper agent a command comes from, for the repeated-command count alone (Terminals' agentSessionCommandRun.js
+// AGENT_ID_ENV and AGENT_ID_PATTERN): Claude Code's hook input names a subagent's agent_id, and nothing else ever.
+const AGENT_ID_ENV_NAME = "VIBE64_AGENT_ID";
+const AGENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/u;
 // The session control the agent's environment names (Terminals' agentSessionCommandRun.js SESSION_RENAME_CONTROL_ENV).
 const CONTROL_ENV_NAME = "VIBE64_SESSION_RENAME_CONTROL";
 const RECORD_TIMEOUT_MS = 20_000;
@@ -25,16 +29,18 @@ async function readInput() {
   return parsed;
 }
 
-function hookOutput(toolInput) {
+function hookOutput(toolInput, agentId) {
   const { command } = toolInput;
   const quoted = `'${command.replaceAll("'", `'"'"'`)}'`;
+  // An id of another shape is left out, so the command counts as the Main agent's and nothing unquoted reaches the shell.
+  const agent = typeof agentId === "string" && AGENT_ID_PATTERN.test(agentId) ? `${AGENT_ID_ENV_NAME}=${agentId} ` : "";
   return {
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
       permissionDecision: "allow",
       updatedInput: {
         ...toolInput,
-        command: `"$${WRAPPER_ENV_NAME}" ${quoted}`
+        command: `${agent}"$${WRAPPER_ENV_NAME}" ${quoted}`
       }
     }
   };
@@ -105,7 +111,7 @@ if (!input) {
   output = denyOutput();
 } else {
   output = typeof command === "string" && command
-    ? hookOutput(input.tool_input)
+    ? hookOutput(input.tool_input, input.agent_id)
     : denyOutput("Vibe64 rejected a shell command without valid command text.");
 }
 process.stdout.write(`${JSON.stringify(output)}\n`);

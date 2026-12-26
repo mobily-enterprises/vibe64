@@ -1,4 +1,4 @@
-// 20261224-pass-ledgers: a running pass moves once from its deep-run plan to its ledger (passLedger.js). Until 24 Dec
+// 20261224-pass-ledgers: a running pass moves once from its deep-run plan to its ledger (oldLedgerFiles below). Until 24 Dec
 // 2026 a pass's plan listed its files itself: a `Deep run:` line naming the run's request, and parts, checklist items
 // with a `Files:` line, which a gate rechecked at every plan command (80 s and more on 23 Dec). Now the plan holds only
 // the work and a ledger beside it lists the files (the owner's design, 24 Dec 2026). The sessions in a pass then kept
@@ -16,8 +16,10 @@
 // person accepted as it was (deep-run.json's `accepted`) is left out with their reason. The upgrade calls no Genesis:
 // the standalone upgrade command is bundled without it (stateUpgrades.unit.test.js's packaged CLI), and both lists are
 // what the run itself already read. A closing or archived session's plan never runs again, so it is left as it is. The
-// plan no longer has a `Deep run:` line once moved, so a second run changes nothing.
-import { lstat, mkdtemp, readdir, readFile } from "node:fs/promises";
+// plan no longer has a `Deep run:` line once moved, so a second run changes nothing. The ledger it writes is in the
+// format Vibe64's own pass ledgers had from 24 to 26 Dec 2026, before Genesis took over a pass's state: this published
+// upgrade keeps that format's writing to itself, frozen, and no runtime code reads it.
+import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { listProjectRuntimeRoots } from "@local/vibe64-core/server/projectState";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
@@ -27,7 +29,6 @@ import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionSt
 import { isValidVibe64SessionId } from "@local/vibe64-runtime/server/sessionRecordRules";
 import { isRecord } from "@jskit-ai/kernel/shared/support/normalize";
 import { PLAN_LIMIT } from "./assistantWorkPlanFiles.js";
-import { appendPassTicks, createPassLedger, passLedgerFolder } from "./passLedger.js";
 import { ledgerRangesText } from "./passLedgerReads.js";
 import { sourceGit } from "./readCoverage/sourceGit.js";
 
@@ -60,10 +61,13 @@ const RECORD_LIMIT = 1024 * 1024;
 const HAND_LEDGER_LIMIT = 64 * 1024 * 1024;
 // A temporary chat's folder name, as assistantWorkPlan.js's workPlanPath accepts it.
 const CONVERSATION_ID = /^[a-zA-Z0-9_-]{1,128}$/u;
+// The old ledger's folder beside the plan and its three files, the record last: a folder with it held a whole ledger.
+const PASSES = "passes";
 const LEDGER_FILES = Object.freeze(["ledger.tsv", "ticks.tsv", "pass.json"]);
+const OLD_ESCAPES = Object.freeze({ "\\": "\\\\", "\t": "\\t", "\n": "\\n", "\r": "\\r" });
 // A since run's inventory entry (deepRunInventory.js's rangeEntry): `path:start-end`.
 const RANGE_ENTRY = /^(.+):(\d+)-(\d+)$/u;
-// The reason a listed file the source no longer has is left out, as a pass's start names it (passLedgerStart.js).
+// The reason a listed file the source no longer has is left out: the old ledger's rule key, settled without the person.
 const DELETED = "deleted";
 // Files whose existence is checked at once.
 const LSTAT_BATCH = 64;
@@ -409,19 +413,42 @@ async function deepRunRecord(plansRoot) {
   }
 }
 
+/**
+ * The old format's three files for one pass (Terminals' passLedger.js until 26 Dec 2026, frozen here for this upgrade):
+ * `ledger.tsv` one `path\tstate\tinfo` line per file, `ticks.tsv` one `path\tat\tagent\ttranscript` line per tick of a
+ * listed unread file (each once), `pass.json` the run's record; every field escaped (`\\`, `\t`, `\n`, `\r`).
+ * @param {{ pass: string, request: string, run: "first"|"since", base: string, since: string|null, start: string }} run
+ * @param {Array<{ path: string, state: "unread"|"left-out", info: string }>} listed
+ * @param {Array<{ path: string, at: string, agent?: string }>} ticks
+ * @returns {{ contents: Record<string, string>, ticked: number }}
+ */
+function oldLedgerFiles(run, listed, ticks) {
+  const lineOf = (fields) => fields.map((value) => String(value ?? "").replace(/[\\\t\n\r]/gu, (character) => OLD_ESCAPES[character])).join("\t") + "\n";
+  const unread = new Set(listed.filter((line) => line.state === "unread").map((line) => line.path));
+  const tickLines = ticks.filter((tick) => unread.delete(tick.path)).map((tick) => lineOf([tick.path, tick.at, tick.agent || "", ""]));
+  const record = { schemaVersion: 1, pass: run.pass, request: String(run.request || ""), run: run.run, base: run.base, since: run.since || null, start: run.start };
+  return {
+    contents: {
+      "ledger.tsv": listed.map((line) => lineOf([line.path, line.state, line.info])).join(""),
+      "ticks.tsv": tickLines.join(""),
+      "pass.json": JSON.stringify(record) + "\n"
+    },
+    ticked: tickLines.length
+  };
+}
+
 const exists = (filePath) => lstat(filePath).then(() => true, (error) => error.code === "ENOENT" ? false : Promise.reject(error));
 
 /**
- * One plan folder's changes when its current plan is an active deep run's: the pass's ledger (made as passLedger.js
- * makes one, in a scratch folder, then published), the plan without its file lists as a new document with its pair
- * record naming it (Progress kept), and deep-run.json removed. Nothing for any other plan; a deep run this upgrade
- * can't move (no pass it knows, no source, no file list or start, a ledger already there, no item left) is left as it
- * is, saying why.
- * @param {{ plansRoot: string, source: () => Promise<string>, label: string, report: Function, temporaryRoot: string }}
+ * One plan folder's changes when its current plan is an active deep run's: the pass's ledger (oldLedgerFiles), the
+ * plan without its file lists as a new document with its pair record naming it (Progress kept), and deep-run.json
+ * removed. Nothing for any other plan; a deep run this upgrade can't move (no pass it knows, no source, no file list or
+ * start, a ledger already there, no item left) is left as it is, saying why.
+ * @param {{ plansRoot: string, source: () => Promise<string>, label: string, report: Function }}
  *   folder source: the session's source, "" for none, read only for a deep run's plan
  * @returns {Promise<Array<{ filePath: string, original: string | null, contents: string | null }>>}
  */
-async function planFolderChanges({ plansRoot, source, label, report, temporaryRoot }) {
+async function planFolderChanges({ plansRoot, source, label, report }) {
   const current = await currentPlan(plansRoot);
   if (!current || !/^Status: active\r?$/mu.test(current.text)) return [];
   const moved = planWithoutFileLists(current.text);
@@ -435,7 +462,8 @@ async function planFolderChanges({ plansRoot, source, label, report, temporaryRo
   const sourceRoot = await source();
   if (!sourceRoot) return leave("the session has no source");
   if (!moved.items) return leave("every item of its plan is a part that only read, so no plan would be left");
-  if (await exists(path.join(passLedgerFolder(plansRoot, run.pass), "pass.json"))) return leave(`the ${run.pass} pass already has a ledger`);
+  const ledgerFolder = path.join(plansRoot, PASSES, run.pass);
+  if (await exists(path.join(ledgerFolder, "pass.json"))) return leave(`the ${run.pass} pass already has a ledger`);
   const [hand, deepRun] = await Promise.all([handLedger(sourceRoot, run.pass, report, label), deepRunRecord(plansRoot)]);
   const inventory = Array.isArray(deepRun?.record.inventory) ? inventoryFiles(deepRun.record.inventory) : null;
   if (!hand && !inventory) return leave("it has neither a hand ledger nor its deep-run.json's inventory");
@@ -457,25 +485,20 @@ async function planFolderChanges({ plansRoot, source, label, report, temporaryRo
     if (toLeave) return { path: file, state: "left-out", info: toLeave };
     return { path: file, state: "unread", info };
   });
-  const scratch = await mkdtemp(path.join(temporaryRoot, "pass-ledger-"));
-  await createPassLedger(scratch, { pass: run.pass, request: moved.request, run: run.since ? "since" : "first", base, since: run.since, start }, listed);
-  const ticked = await appendPassTicks(scratch, run.pass, [...hand?.ticks || []].map(([file, tick]) => ({
-    path: file, at: validTime(tick.at) || start, agent: tick.agent
-  })));
-  const ledgerFolder = passLedgerFolder(plansRoot, run.pass);
-  const ledger = await Promise.all(LEDGER_FILES.map(async (name) => ({
-    filePath: path.join(ledgerFolder, name), original: null, contents: await readFile(path.join(passLedgerFolder(scratch, run.pass), name), "utf8")
-  })));
+  const record = { pass: run.pass, request: moved.request, run: run.since ? "since" : "first", base, since: run.since, start };
+  const handTicks = [...hand?.ticks || []].map(([file, tick]) => ({ path: file, at: validTime(tick.at) || start, agent: tick.agent }));
+  const { contents, ticked } = oldLedgerFiles(record, listed, handTicks);
+  const ledger = LEDGER_FILES.map((name) => ({ filePath: path.join(ledgerFolder, name), original: null, contents: contents[name] }));
   const planRevision = sha256Hex(moved.text);
   const planPath = path.join(plansRoot, "plan", `${planRevision}.md`);
   const planOriginal = await readPlanRecord(planPath, PLAN_LIMIT);
   const leftOut = listed.filter((line) => line.state === "left-out").length;
-  const reads = hand ? `${ticked.length} read by its hand ledger` : `from its deep run's inventory, none ticked yet (pass tick counts its reads since ${start})`;
+  const reads = hand ? `${ticked} read by its hand ledger` : `from its deep run's inventory, none ticked yet (pass tick counts its reads since ${start})`;
   report("info", `${label}: the ${run.pass} pass moves to its ledger: ${listed.length - leftOut} file(s) to read, ${reads}, ` +
     `${leftOut} left out; its plan drops ${moved.dropped} part(s) that only read and the Files: lines of ${moved.kept} more.`);
   return [
     { filePath: planPath, original: planOriginal, contents: moved.text },
-    // The record last: a ledger folder with it holds a whole ledger (passLedger.js).
+    // The record last: a ledger folder with it holds a whole ledger.
     ...ledger,
     {
       filePath: current.recordPath,
@@ -502,7 +525,7 @@ async function folderEntries(root) {
 async function upgradePassLedgerMove(context) {
   return publishStateUpgradeFiles({
     ...context,
-    prepareUpdates: async (temporaryRoot) => {
+    prepareUpdates: async () => {
       const updates = [];
       for (const projectRuntimeRoot of await listProjectRuntimeRoots(context.systemRoot)) {
         const store = createVibe64SessionStore({ projectContextRoot: projectRuntimeRoot, projectRuntimeRoot });
@@ -523,7 +546,7 @@ async function upgradePassLedgerMove(context) {
           });
           for (const [chat, plansRoot] of chats) {
             const label = `${project}/${session.name}${chat ? ` (chat ${chat})` : ""}`;
-            updates.push(...await planFolderChanges({ plansRoot, source, label, report: context.report, temporaryRoot }));
+            updates.push(...await planFolderChanges({ plansRoot, source, label, report: context.report }));
           }
         }
       }

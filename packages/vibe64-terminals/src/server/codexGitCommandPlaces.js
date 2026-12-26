@@ -5,14 +5,15 @@
 // connected copies or its own temporary folder. A command decides by those
 // places, never by its working directory alone.
 //
-// - Wholly in the source, or wholly in one copy: that place's rules, as before.
+// - Wholly in the source, or wholly in one copy: that place's rules, as before;
+//   so too in a linked worktree it made in the temporary folder, its own.
 // - Changing only the temporary folder, reading at most the source or a copy:
 //   plain local Git, with none of the session's credentials or identity.
 // - Anything else (another session, another project, the rest of the
 //   temporary folder that holds the session's, or a change to the source or a
 //   copy made from outside it): refused.
 
-import { lstat, readdir, realpath } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { pathInsideOrEqual } from "@local/vibe64-core/server/core";
@@ -288,22 +289,42 @@ function mixedFailure(place, tempRoot) {
   );
 }
 
-// A work tree in the temporary folder that keeps its index and HEAD in the source's or a copy's Git folder (a linked
-// worktree of it, in its `.git/worktrees/<name>`, or a `.git` file leading there) changes that repository with every
-// write, and its commits go to that repository's objects, so the write stays refused. Running it there instead, as
-// mixedFailure advises, would change the session's own index, so this names the copy that works: a repository of its
-// own. On 23 Dec 2026 Genesis 1.10.66's `genesis break run` made its throwaway copy as such a worktree, and its
-// `git reset` there was refused with the advice to run it in the source.
+// A work tree in the temporary folder that keeps its index and HEAD in a Git folder of the source or a copy that no
+// worktree of it made there (its own Git folder through a `.git` file, or another worktree's `.git/worktrees/<name>`)
+// changes that folder's index with every write, so the write stays refused. Running it there instead, as mixedFailure
+// advises, would change the session's own index, so this names the copy that works: a repository of its own. On 23 Dec
+// 2026 Genesis 1.10.66's `genesis break run` was refused here with the advice to run it in the source; its copy, a
+// linked worktree the source made, now runs by the source's rules (ownLinkedWorktree).
 function borrowedRepositoryFailure(place, workTree, tempRoot) {
   const where = place.kind === "copy" ? `connected repository ${place.copy.name}` : "this session's source";
   return commandFailure(
     `This Git command would change ${where} from outside it: ${workTree.path} keeps its index and HEAD in ${place.path}, ` +
-      "that repository's own Git folder (a linked worktree of it, or a .git file leading there). Make a throwaway copy " +
+      "a Git folder of that repository's reached through a .git file, not a worktree it made there. Make a throwaway copy " +
       `a repository of its own instead, for example git clone --shared --no-checkout ${place.root} <folder in ${tempRoot}>, ` +
       `which only reads ${place.root}; from ${tempRoot} Git only reads the source and the copies.`,
     "vibe64_codex_git_command_place_mixed",
     { cwd: place.path, statusCode: 403, tempRoot }
   );
+}
+
+/**
+ * Whether the work tree Git found in the temporary folder is a linked worktree the source or a copy made there with
+ * `git worktree add` (Genesis's `genesis break run` makes its throwaway copy so): its Git folder is that repository's
+ * `.git/worktrees/<name>`, whose `gitdir` names this very work tree back, so its index, HEAD and logs are its own and
+ * none of the source's or another worktree's. It is that repository's own, so its writes run by its rules, as if run
+ * there (its identity, its refusals), as long as they touch nothing but the work tree.
+ * @param {Array<{ kind: string, path: string, root: string }>} found its Git folder, common folder and work tree
+ * @param {Array<{ path: string }>} touched what the command names, which must all be in the work tree
+ * @param {(given: string) => string} fromSession
+ */
+async function ownLinkedWorktree([gitFolder, commonFolder, workTree], touched, fromSession) {
+  if (!isSessionPlace(commonFolder) || gitFolder.root !== commonFolder.root) return false;
+  if (path.dirname(gitFolder.path) !== path.join(commonFolder.path, "worktrees")) return false;
+  if (!touched.every((place) => pathInsideOrEqual(workTree.path, place.path))) return false;
+  // Git writes the path as the session's units name it (under /tmp on a managed host).
+  const named = await readFile(path.join(gitFolder.path, "gitdir"), "utf8").then((text) => text.trim(), () => "");
+  if (!named || !path.isAbsolute(named)) return false;
+  return await physicalPath("/", fromSession(named)) === await physicalPath("/", path.join(workTree.path, ".git"));
 }
 
 /**
@@ -569,6 +590,10 @@ async function placeGitCommand({ args, cwd, env, places, probeCache = null, remo
   if (changedSession) {
     // Git found a work tree here whose Git folder is the source's or a copy's (found: git folder, common folder, top level).
     const workTree = found.length === 3 && found[2].kind === "temp" && found.slice(0, 2).includes(changedSession) ? found[2] : null;
+    // A linked worktree the repository made here is its own: the command runs by that repository's rules.
+    if (workTree && reached.length === 0 && await ownLinkedWorktree(found, all, places.fromSession)) {
+      return { env: locations.env, place: { ...changedSession, path: cwd } };
+    }
     return {
       failure: workTree
         ? borrowedRepositoryFailure(changedSession, workTree, places.tempRoot)

@@ -48,12 +48,13 @@ const PERSONAL_PROFILE_PRIVATE_ID = "20261224-personal-profile-private";
 const PROMPT_HINTS_PRIVATE_ID = "20261224-prompt-hints-private";
 const HELPER_OWNERS_OTHER_KINDS_ID = "20261225-helper-owners-other-kinds";
 const PASS_LEDGERS_PRIVATE_ID = "20261225-pass-ledgers-private";
+const PASS_RUNS_ID = "20261226-pass-runs";
 // The numbered upgrades from the stores' move on, in order: the one list of them here, so a later upgrade is added to it
 // and nowhere else (privateSecretStores.unit.test.js asserts the same list is the ledger's tail).
 const FROM_MOVE = [MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID, PUBLISHING_ID, RECORDS_ID, REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID,
   SESSION_RENEWAL_RECORDS_ID, SESSION_REPOSITORY_RECORDS_ID, HELPER_OWNERS_ID, SESSION_REPOSITORY_AUTHORITY_ID, REPOSITORY_WORKFLOW_PRIVATE_ID,
   PLANNED_RESTARTS_PRIVATE_ID, LEARNER_RECORDS_PRIVATE_ID, ASSISTANT_SETTINGS_PRIVATE_ID, SESSION_CREATORS_ID, PROJECT_RECORDS_PRIVATE_ID,
-  CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID];
+  CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID, PASS_RUNS_ID];
 /** The upgrades from `id` to the last one: what is still pending when the ledger stops before `id`. */
 const pendingFrom = id => FROM_MOVE.slice(FROM_MOVE.indexOf(id));
 const moveSessionSecretValues = async () => {};
@@ -61,6 +62,7 @@ const upgradePlanReviewOnly = async () => {};
 const upgradeRequestsNeverWait = async () => {};
 const upgradePlanOnFlag = async () => {};
 const upgradePassLedgerMove = async () => {};
+const upgradePassRuns = async () => {};
 const MiB = 1024 * 1024;
 const GiB = 1024 * MiB;
 // What a run may read at all (its ledger, a bundle's lifecycle journal, release 20's record), and what a large
@@ -169,8 +171,8 @@ test("the stores' move reads, holds and takes the same on a workspace with GBs o
   const runs = {};
   for (const [name, large] of [["small", false], ["large", true]]) {
     const w = await workspace(t, large);
-    const check = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, report() {}, moveSessionSecretValues, upgradePlanReviewOnly, upgradeRequestsNeverWait, upgradePlanOnFlag, upgradePassLedgerMove }));
-    const apply = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, apply: true, report() {}, moveSessionSecretValues, upgradePlanReviewOnly, upgradeRequestsNeverWait, upgradePlanOnFlag, upgradePassLedgerMove }));
+    const check = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, report() {}, moveSessionSecretValues, upgradePlanReviewOnly, upgradeRequestsNeverWait, upgradePlanOnFlag, upgradePassLedgerMove, upgradePassRuns }));
+    const apply = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, apply: true, report() {}, moveSessionSecretValues, upgradePlanReviewOnly, upgradeRequestsNeverWait, upgradePlanOnFlag, upgradePassLedgerMove, upgradePassRuns }));
     assert.deepEqual(apply.result.applied, pendingFrom(MOVE_ID));
     runs[name] = { check, apply, files: w.files.length, bytes: w.bytes };
   }
@@ -190,7 +192,7 @@ test("the removal of release 20's old copies reads only its record, however much
   const runs = {};
   for (const [name, large] of [["small", false], ["large", true]]) {
     const w = await copiedByRelease20(t, large);
-    const apply = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, apply: true, report() {}, moveSessionSecretValues, upgradePlanReviewOnly, upgradeRequestsNeverWait, upgradePlanOnFlag, upgradePassLedgerMove }));
+    const apply = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, apply: true, report() {}, moveSessionSecretValues, upgradePlanReviewOnly, upgradeRequestsNeverWait, upgradePlanOnFlag, upgradePassLedgerMove, upgradePassRuns }));
     assert.deepEqual(apply.result.applied, pendingFrom(REMOVAL_ID));
     runs[name] = apply;
   }
@@ -240,8 +242,8 @@ test("the archived Learn transcripts' move reads, holds and takes the same with 
     const w = await transcriptsWorkspace(t, large);
     const messages = [];
     const report = (level, message) => messages.push(`${level}: ${message}`);
-    const check = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, report, moveSessionSecretValues, upgradePlanReviewOnly, upgradeRequestsNeverWait, upgradePlanOnFlag, upgradePassLedgerMove }));
-    const apply = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, apply: true, report, moveSessionSecretValues, upgradePlanReviewOnly, upgradeRequestsNeverWait, upgradePlanOnFlag, upgradePassLedgerMove }));
+    const check = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, report, moveSessionSecretValues, upgradePlanReviewOnly, upgradeRequestsNeverWait, upgradePlanOnFlag, upgradePassLedgerMove, upgradePassRuns }));
+    const apply = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, apply: true, report, moveSessionSecretValues, upgradePlanReviewOnly, upgradeRequestsNeverWait, upgradePlanOnFlag, upgradePassLedgerMove, upgradePassRuns }));
     assert.deepEqual(check.result.pending, following);
     assert.deepEqual(apply.result.applied, following);
     assert.ok(messages.includes(`info: ${TRANSCRIPTS_ID}: ${w.attempts} archived Learn transcript(s) moved into the editor's ` +
@@ -292,8 +294,8 @@ test("the publishing store's move reads, holds and takes the same with a GB keys
   const runs = {};
   for (const [name, large] of [["small", false], ["large", true]]) {
     const w = await publishingWorkspace(t, large);
-    const check = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, report() {}, moveSessionSecretValues, upgradePlanReviewOnly, upgradeRequestsNeverWait, upgradePlanOnFlag, upgradePassLedgerMove }));
-    const apply = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, apply: true, report() {}, moveSessionSecretValues, upgradePlanReviewOnly, upgradeRequestsNeverWait, upgradePlanOnFlag, upgradePassLedgerMove }));
+    const check = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, report() {}, moveSessionSecretValues, upgradePlanReviewOnly, upgradeRequestsNeverWait, upgradePlanOnFlag, upgradePassLedgerMove, upgradePassRuns }));
+    const apply = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, apply: true, report() {}, moveSessionSecretValues, upgradePlanReviewOnly, upgradeRequestsNeverWait, upgradePlanOnFlag, upgradePassLedgerMove, upgradePassRuns }));
     assert.deepEqual(check.result.pending, pendingFrom(PUBLISHING_ID));
     assert.deepEqual(apply.result.applied, pendingFrom(PUBLISHING_ID));
     runs[name] = { check, apply, bytes: w.bytes };
@@ -352,7 +354,7 @@ async function routingWorkspace(t, large) {
 
 test("the routing upgrades of 5 and 11 Dec read, hold and take what their sessions need, not what sits beside them", IO_COUNTED, async t => {
   const runs = {};
-  const owners = { moveSessionSecretValues, upgradePlanReviewOnly: realPlanReviewOnly, upgradeRequestsNeverWait: realRequestsNeverWait, upgradePlanOnFlag, upgradePassLedgerMove };
+  const owners = { moveSessionSecretValues, upgradePlanReviewOnly: realPlanReviewOnly, upgradeRequestsNeverWait: realRequestsNeverWait, upgradePlanOnFlag, upgradePassLedgerMove, upgradePassRuns };
   for (const [name, large] of [["small", false], ["large", true]]) {
     const w = await routingWorkspace(t, large);
     const check = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, report() {}, ...owners }));

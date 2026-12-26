@@ -39,19 +39,20 @@ const PERSONAL_PROFILE_PRIVATE_ID = "20261224-personal-profile-private";
 const PROMPT_HINTS_PRIVATE_ID = "20261224-prompt-hints-private";
 const HELPER_OWNERS_OTHER_KINDS_ID = "20261225-helper-owners-other-kinds";
 const PASS_LEDGERS_PRIVATE_ID = "20261225-pass-ledgers-private";
+const PASS_RUNS_ID = "20261226-pass-runs";
 // The upgrades from the stores' move on, in order: the one place that lists them (stateBeforeTheMove asserts it is the
 // ledger's tail), so a later numbered upgrade is added here and nowhere else.
 const FROM_MOVE = [MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID, PUBLISHING_ID, RECORDS_ID, REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID,
   SESSION_RENEWAL_RECORDS_ID, SESSION_REPOSITORY_RECORDS_ID, HELPER_OWNERS_ID, SESSION_REPOSITORY_AUTHORITY_ID, REPOSITORY_WORKFLOW_PRIVATE_ID,
   PLANNED_RESTARTS_PRIVATE_ID, LEARNER_RECORDS_PRIVATE_ID, ASSISTANT_SETTINGS_PRIVATE_ID, SESSION_CREATORS_ID, PROJECT_RECORDS_PRIVATE_ID,
-  CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID];
+  CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID, PASS_RUNS_ID];
 const FROM_REMOVAL = FROM_MOVE.slice(1);
 const REVISIONS_ID = "20261130-chat-history-revisions";
 const SECRET = "fixture-only-secret-value";
 // The sessions' given values' move and the plans' Review-only step, which follow, have their owners run against real
 // session records in sessionSecretsUpgrade.unit.test.js and planReviewOnlyUpgrade.unit.test.js.
 const runUpgrades = options => stateUpgrades.runStateUpgrades({ moveSessionSecretValues: async () => {},
-  upgradePlanReviewOnly: async () => {}, upgradeRequestsNeverWait: async () => {}, upgradePlanOnFlag: async () => {}, upgradePassLedgerMove: async () => {}, ...options });
+  upgradePlanReviewOnly: async () => {}, upgradeRequestsNeverWait: async () => {}, upgradePlanOnFlag: async () => {}, upgradePassLedgerMove: async () => {}, upgradePassRuns: async () => {}, ...options });
 const BUNDLE = "project-archives/alpha/20261101T100000000Z-alpha";
 
 const storeFiles = {

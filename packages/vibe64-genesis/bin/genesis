@@ -12,9 +12,13 @@ if (process.argv[2] === "hook" && process.argv[3] === "turn" &&
 
 const VIBE64_HOST_CONTEXT_RESOLVER = fileURLToPath(new URL("./vibe64-genesis-host-context", import.meta.url));
 const VIBE64_STACK_PACKAGES = Object.freeze(["genesis-stack"]);
+// Commands that work on no project, which Genesis 1.11 refuses a Stack package for (CLI_OPTION_NOT_APPLICABLE): the
+// release build's parser preparation runs `genesis parsers install`, and `genesis codex` installs Genesis's Codex plugin.
+const NO_PROJECT_COMMANDS = Object.freeze(["parsers", "codex"]);
 
 function withVibe64StackPackages(argv = []) {
-  if (!argv.length || argv.includes("--help") || argv.includes("-h") || argv[0] === "help") {
+  if (!argv.length || argv.includes("--help") || argv.includes("-h") || argv[0] === "help" ||
+      NO_PROJECT_COMMANDS.includes(argv[0])) {
     return argv;
   }
   const [command, ...args] = argv;

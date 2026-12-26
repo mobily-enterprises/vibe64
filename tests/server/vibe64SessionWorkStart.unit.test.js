@@ -19,13 +19,14 @@ const SESSION_ID = "session-1";
 const destinationReview = { sessionId: SESSION_ID, mode: "managed_git", repository: "example", branch: "main" };
 // Long enough for any answer that comes at once; the work it waits for stays held until the test lets it go.
 const ANSWER_WAIT_MS = 5_000;
-const MASTER_PASS_HOLD = "A Master pass is running in this session. Its passes keep commit ids that a Save or Update would " +
-  "rewrite, so Save and Update wait until it ends";
-// What its end does, by the Automatically save changes switch of its chat (the catch-up review, 23 Dec 2026: the hold
-// promised a save with the switch off, when nothing saves then).
-const MASTER_PASS_RUNNING = `${MASTER_PASS_HOLD}; Vibe64 saves its work then.`;
-const MASTER_PASS_RUNNING_UNSAVED = `${MASTER_PASS_HOLD}. Its chat's Automatically save changes is off, so nothing saves ` +
-  "its work then: choose Save once it ends.";
+// 26 Dec 2026 (H4): a pass run Genesis's status shows open holds the AI's own Save and Update, saying whether its finish
+// saves the work (the catch-up review, 23 Dec 2026: a hold that promised a save with the switch off, when nothing saves
+// then); the person's own stay theirs to choose.
+const PASS_RUN_HOLD = "Security pass's run is open in this session. Its steps keep commit ids that a Save or Update " +
+  "would rewrite, so the AI's Save and Update wait until it finishes";
+const PASS_RUN_OPEN = `${PASS_RUN_HOLD}; Vibe64 saves its work then.`;
+const PASS_RUN_OPEN_UNSAVED = `${PASS_RUN_HOLD}. Automatically save changes is off, so nothing saves its work then: the ` +
+  "person chooses Save once it finishes.";
 
 /** A gate the stubbed work waits at until the test opens it. */
 function gate() {
@@ -105,7 +106,10 @@ function sessionWorkWorld() {
     await gates[kind].work.promise;
     return result;
   }
+  // The pass run Genesis's status shows open, as the test sets it.
+  const passRun = { open: null };
   const service = createSessionsService({
+    passRunOpen: async () => passRun.open,
     project: {
       async createRuntimeWithoutSource() { return runtime; },
       async readCurrentProject() { return { slug: "unit_project", repository: { mode: "managed_git", defaultBranch: "main" } }; }
@@ -129,7 +133,7 @@ function sessionWorkWorld() {
       })
     }
   });
-  return { calls, conversations, gates, metadata, publications, refusals, service, session, tasks };
+  return { calls, conversations, gates, metadata, passRun, publications, refusals, service, session, tasks };
 }
 
 /** The sessions routes on a real Fastify server, over a real socket, as the browser reaches them. */
@@ -285,32 +289,27 @@ for (const kind of ["update", "save"]) {
     });
   });
 
-  test(`a ${kind} waits while a Master pass request runs, saying why, and goes ahead once it ends`, async () => {
+  test(`the AI's ${kind} waits while a pass run is open, saying why; the person's goes ahead`, async () => {
     await withRouteProject(async (project) => {
       const world = sessionWorkWorld();
       const server = await listen(world.service, project);
-      const masterPass = status => JSON.stringify({ messageId: "m1", status, task: "master-pass" });
+      const work = kind === "update" ? world.service.updateSessionWork : world.service.saveSessionWork;
+      const aiInput = { requestedByAgent: true, ...(kind === "save" ? { destinationReview } : {}) };
       try {
-        world.session.metadata.assistant_routing_request = masterPass("working");
+        world.passRun.open = { pass: "security-pass", title: "Security pass", autoSave: false };
         world.gates[kind].lock.open();
-        // A chat with Automatically save changes off (or no preferences) saves nothing at the Master pass's end.
-        const held = await within(server.post(suffix, body).answer, ANSWER_WAIT_MS, "the Master pass refusal did not answer");
-        assert.equal(held.status, 400);
-        assert.equal(held.body.code, "vibe64_master_pass_running");
-        assert.equal(held.body.error, MASTER_PASS_RUNNING_UNSAVED);
-        assert.doesNotMatch(held.body.error, /Vibe64 saves/u);
-        // With it on, its end saves the work.
-        world.session.metadata.assistant_routing = JSON.stringify({ mode: "senior", autoSave: true });
-        const heldSaving = await within(server.post(suffix, body).answer, ANSWER_WAIT_MS, "the Master pass refusal did not answer");
-        assert.equal(heldSaving.status, 400);
-        assert.equal(heldSaving.body.error, MASTER_PASS_RUNNING);
-        assert.equal(world.tasks.has(taskId), false);
-        assert.equal(world.calls[kind], 0, "nothing is asked of the work while the Master pass runs");
+        // With Automatically save changes off, nothing saves its work at its finish.
+        const held = await within(work(SESSION_ID, aiInput), ANSWER_WAIT_MS, "the pass run refusal did not answer");
+        assert.deepEqual([held.ok, held.code, held.error], [false, "vibe64_pass_run_open", PASS_RUN_OPEN_UNSAVED]);
+        world.passRun.open = { ...world.passRun.open, autoSave: true };
+        const heldSaving = await within(work(SESSION_ID, aiInput), ANSWER_WAIT_MS, "the pass run refusal did not answer");
+        assert.equal(heldSaving.error, PASS_RUN_OPEN);
+        assert.equal(world.calls[kind], 0, "nothing is asked of the work while the AI's waits");
 
-        world.session.metadata.assistant_routing_request = masterPass("complete");
-        const started = await within(server.post(suffix, body).answer, ANSWER_WAIT_MS, `the ${kind} did not start once the Master pass ended`);
+        // The person's own, from the button, goes ahead with the run still open.
+        const started = await within(server.post(suffix, body).answer, ANSWER_WAIT_MS, `the person's ${kind} did not start`);
         assert.equal(started.status, 202, JSON.stringify(started.body));
-        assert.equal(world.calls[kind], 1);
+        await eventually(() => world.calls[kind] === 1, `the person's ${kind} did not reach the work`);
       } finally {
         world.gates[kind].work.open();
         await server.close();

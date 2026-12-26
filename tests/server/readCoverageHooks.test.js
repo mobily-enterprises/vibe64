@@ -239,6 +239,9 @@ test("a command Vibe64 wrapped is the agent's command again, a wrapper the agent
   assert.equal(ordinaryCommand(`"$VIBE64_WRAPPER" 'cat -n '"'"'a b.js'"'"''`), "cat -n 'a b.js'");
   assert.equal(ordinaryCommand(`"$VIBE64_WRAPPER" '"$VIBE64_WRAPPER" '"'"'ls'"'"''`), "ls");
   assert.equal(ordinaryCommand("cat -n a.js"), "cat -n a.js");
+  // A subagent's wrapped command names its agent first (agentSessionCommandHook.js); it is the agent's command all the same.
+  assert.equal(ordinaryCommand(`VIBE64_AGENT_ID=a6eb3230850845f03 "$VIBE64_WRAPPER" 'cat -n '"'"'a b.js'"'"''`), "cat -n 'a b.js'");
+  assert.equal(ordinaryCommand(`VIBE64_AGENT_ID=a;id "$VIBE64_WRAPPER" 'ls'`), `VIBE64_AGENT_ID=a;id "$VIBE64_WRAPPER" 'ls'`);
 });
 
 test("the session hook hands Claude Code's and Codex's PostToolUse to the session's control and stays silent, even with none", async (t) => {

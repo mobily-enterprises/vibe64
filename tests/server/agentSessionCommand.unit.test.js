@@ -274,7 +274,13 @@ test("agent shell commands run as session-owned managed executions and drain on 
     );
 
     await mkdir(sourceRoot, { recursive: true });
-    const prepared = await prepareAgentSessionCommand({ commandService: service, sessionId, wrapperHostDir });
+    // The agent each wrapped command names, as the session command service receives it.
+    const namedAgents = [];
+    const observed = Object.create(service, { run: { value: (input, options) => {
+      namedAgents.push(input.agentId);
+      return service.run(input, options);
+    } } });
+    const prepared = await prepareAgentSessionCommand({ commandService: observed, sessionId, wrapperHostDir });
     const hookPath = new URL("../../packages/vibe64-runtime/src/server/agentSessionCommandHook.js", import.meta.url);
     for (const original of [
       command,
@@ -296,6 +302,21 @@ test("agent shell commands run as session-owned managed executions and drain on 
       assert.equal(output.stderr, "");
       assert.equal(Buffer.from(runCalls.at(-1).baseEnv.VIBE64_AGENT_SESSION_RUN_COMMAND_BASE64, "base64").toString("utf8"), original);
     }
+    assert.deepEqual(namedAgents, [undefined, undefined, undefined, undefined], "the Main agent's commands name no agent");
+    // A Claude Code subagent's command names its agent (its hook input's agent_id) to the service, for the repeated-command
+    // count alone: the command, its environment and its answer are the same as the Main agent's.
+    const subagentHook = spawnSync(process.execPath, [hookPath.pathname], {
+      encoding: "utf8",
+      input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", agent_id: "a6eb3230850845f03", tool_input: { command } })
+    });
+    const subagentOutput = await promisify(execFile)("bash", ["-c", JSON.parse(subagentHook.stdout).hookSpecificOutput.updatedInput.command], {
+      cwd: sourceRoot,
+      env: { ...process.env, ...prepared.env }
+    });
+    assert.equal(subagentOutput.stdout, "started chrome\n");
+    assert.equal(namedAgents.at(-1), "a6eb3230850845f03");
+    assert.equal(Buffer.from(runCalls.at(-1).baseEnv.VIBE64_AGENT_SESSION_RUN_COMMAND_BASE64, "base64").toString("utf8"), command);
+    assert.equal(Object.hasOwn(runCalls.at(-1).baseEnv, "VIBE64_AGENT_ID"), false, "the command's environment never carries it");
     commandExitCode = 7;
     await assert.rejects(promisify(execFile)(prepared.hostWrapperPath, ["exit 7"], {
       cwd: sourceRoot,

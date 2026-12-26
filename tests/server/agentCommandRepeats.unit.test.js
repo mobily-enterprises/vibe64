@@ -237,7 +237,9 @@ async function sessionCommands(t, { routing, minutes, runCommand, noteAgent, log
     }
   });
   await service.bindSession(SESSION, { wrapperHostDir: path.join(temporaryRoot, "wrappers") });
-  const run = (command) => service.run({ commandBase64: Buffer.from(command, "utf8").toString("base64url"), cwd: sourceRoot, sessionId: SESSION });
+  const run = (command, agentId) => service.run({
+    commandBase64: Buffer.from(command, "utf8").toString("base64url"), cwd: sourceRoot, sessionId: SESSION, ...(agentId === undefined ? {} : { agentId })
+  });
   return { commandRepeats, published, run, service, systemRows };
 }
 
@@ -297,6 +299,31 @@ test("through run(): a routed Main turn's repeated test runs steer one notice to
   await eventually(() => commandRepeats.read(SESSION)?.runs === 4, "the next turn counts its own runs");
   assert.equal(commandRepeats.read(SESSION).turnId, "turn-b");
   assert.equal(notes.length, 1);
+});
+
+// The defect pass (26 Dec 2026): five reader helpers each ran one command once, and the turn was told it ran it five
+// times. Each agent the wrapper names (agentId) counts apart; an agentId not of an id's shape is the Main agent's.
+test("through run(): one command run once by each of five agents is no repeat; an id of another shape is the Main agent's", async (t) => {
+  const notes = [];
+  const { commandRepeats, run } = await sessionCommands(t, {
+    routing: () => ({ status: "working", turnId: "turn-a", submittedBy: { id: 7 } }),
+    minutes: 3,
+    runCommand: async () => 0,
+    noteAgent: async (_sessionId, message) => { notes.push(message); }
+  });
+  await run(TEST_COMMAND);
+  for (const agentId of ["a6eb3230850845f01", "a6eb3230850845f02", "a6eb3230850845f03", "a6eb3230850845f04"]) {
+    assert.equal((await run(TEST_COMMAND, agentId)).ok, true);
+  }
+  await eventually(() => commandRepeats.read(SESSION)?.runs === 5, "every run is counted");
+  assert.equal(commandRepeats.read(SESSION).repeatedMs, 0, "no agent ran it twice");
+  assert.equal(commandRepeats.read(SESSION).commands, 5);
+  // Ids that are not an id's shape, too long or of other characters, are the Main agent's runs: its fifth crosses the line.
+  for (const agentId of ["a".repeat(65), "x;id", 7, ""]) await run(TEST_COMMAND, agentId);
+  await eventually(() => commandRepeats.read(SESSION)?.runs === 9, "every run is counted");
+  await eventually(() => notes.length === 1, "the Main agent's fifth run tells the AI");
+  assert.match(notes[0], /has run 5 times \(15 min in all\)/u);
+  assert.equal(commandRepeats.read(SESSION).commands, 5);
 });
 
 test("through run(): a normal turn gets no notice, and commands outside a routed Main turn are not counted", async (t) => {

@@ -14,8 +14,9 @@
 //   files as they are when it reads the transcript: `cat`, `cat -n` and `nl -ba` of files (globs included),
 //   `sed -n 'A,Bp'`, either piped into `sed -n 'A,Bp'`, and `for f in …; do …; done` loops of those, `echo` and `cd`,
 //   after `cd <dir> &&` or `cd <dir>;`, each path resolved against the directory in effect where it runs. In a command
-//   that does more (a ledger written first, a grep beside it), each such read counts when what it prints is in the
-//   output whole, line for line. Anything else, such as grep, rg, head or tail, is none, nor is output cut short.
+//   that does more (a ledger written first, a grep beside it, a loop step it cannot work out, such as a `printf`
+//   header), each such read counts when what it prints is in the output whole, line for line. Anything else, such as
+//   grep, rg, head or tail, is none, nor is output cut short.
 // - Output too large for the conversation (Claude Code saves it as `tool-results/<id>.txt` and shows a preview) is
 //   read once the agent has Read that saved file to its end.
 // Each read is kept as its engine, time, line range, the file's line count and a hash of those lines.
@@ -209,16 +210,34 @@ function parsedRead(tokens, directory) {
     // A step that fails ends the reads that count (expectedOutput), so `&&` in the body joins steps as `;` does.
     const body = split(tokens.slice(doAt + 1, -1), [";", "\n", "&&"]).filter((step) => step.length);
     if (!words.length || words.some((token) => !isWord(token)) || !body.length) return null;
-    const steps = body.map(loopStep);
+    const steps = body.map((step) => loopStep(step, name));
     return steps.every(Boolean) ? { directory, loop: { name, words, steps } } : null;
   }
   const step = pipeline(tokens);
   return step ? { directory, steps: [step] } : null;
 }
 
-// A loop body's step: `cd <word>`, which moves the steps after it (in this iteration and the next), or a pipeline.
-function loopStep(tokens) {
-  if (literal(tokens[0]) !== "cd") return pipeline(tokens);
+// A loop step this reader cannot work out (a `printf` header, a `wc -l`): it prints something unknown, so only a
+// command that does more than read counts the loop's reads (partReads), each where it is in the output whole.
+const UNKNOWN = Object.freeze({ unknown: true });
+// Words with which such a step could move where the loop reads, set its variable or run anything: the loop is none.
+const MOVES_A_LOOP = new Set(["cd", "pushd", "popd", "eval", "source", ".", "exec"]);
+
+// A loop body's step: `cd <word>`, which moves the steps after it (in this iteration and the next), a pipeline, or a
+// step it cannot work out (UNKNOWN), unless that step could change where or what the loop reads.
+function loopStep(tokens, name) {
+  if (literal(tokens[0]) !== "cd") {
+    const step = pipeline(tokens);
+    if (step) return step;
+    const moves = tokens.some((token) => {
+      if (!isWord(token)) return false;
+      // A word's text up to its first variable: `f="$g"` sets f as `f=g.js` does.
+      const variableAt = token.parts.findIndex((part) => part.text === undefined);
+      const start = token.parts.slice(0, variableAt < 0 ? undefined : variableAt).map((part) => part.text).join("");
+      return MOVES_A_LOOP.has(start) || start === name || start.startsWith(`${name}=`);
+    });
+    return moves ? null : UNKNOWN;
+  }
   return tokens.length === 2 && isWord(tokens[1]) && !tokens[1].parts.some((part) => part.glob) ? { cd: tokens[1] } : null;
 }
 
@@ -298,6 +317,7 @@ async function expectedOutput(read, { partial = false, places }) {
   let directory = read.directory;
   const run = async (step, variables) => {
     block += 1;
+    if (step.unknown) return partial;
     if (step.cd) {
       const [target, ...more] = await expand(step.cd, directory, variables, places) || [];
       const next = target && !more.length ? path.resolve(directory, target) : null;

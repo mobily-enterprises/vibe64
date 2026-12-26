@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { currentPlanStep, manageWorkPlan, planChecking, readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
 import { workPlanWork } from "../shared/assistantWorkPlan.js";
 import { planRunState, workPlanState } from "../shared/planState.js";
-import { listSessionPasses, passRunMessage, passesRunRequest } from "./planPasses.js";
+import { carriedPassInput, carriedPassRun, requestedPasses, resumesPassRun, startPassRequest } from "./passRequestAdmission.js";
 import {
   VIBE64_ASSISTANT_SELECTION_METADATA,
   sameVibe64AssistantSelection,
@@ -15,8 +15,7 @@ import {
   assistantRoutingFromMetadata,
   assistantGoalIsActive
 } from "@local/vibe64-runtime/shared/assistantRouting";
-import { assistantExplicitTask, assistantTaskPurpose, masterPassScope } from "@local/vibe64-runtime/shared/assistantExplicitTask";
-import { MASTER_PASS_TASK } from "./masterPassRecord.js";
+import { assistantExplicitTask } from "@local/vibe64-runtime/shared/assistantExplicitTask";
 import {
   REQUEST_MOVES,
   decidedStep,
@@ -57,44 +56,6 @@ import { stopFinishedTurnBackground } from "./backgroundItemStop.js";
 /** @typedef {import("./types.js").AssistantRoutingDelivery} AssistantRoutingDelivery */
 /** @typedef {ReturnType<typeof import("./assistantRoutingCancellation.js").createAssistantRoutingCancellation>} AssistantRoutingCancellation */
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
-
-/**
- * The pass a message starts, as a refusal names it: its Genesis title, and its purpose as the
- * suffix of the refusal's codes. A task Genesis does not list as a pass, or as its Master pass,
- * for the session's source is refused before it is sent, and so is a run sent by name (genesisTask,
- * as Run in Passes sends it) or a typed Master pass of a pass the Genesis serving the project cannot
- * run, with Genesis's reason. A typed Master pass is Genesis's Master pass request, as Colleague and
- * Passes send it: `sends` is the input it sends, its run's request named by genesisTask.
- * @param {{ genesisTask?: string, message?: string, passRun?: string }} input
- * @param {string} task
- * @param {object} context
- * @param {typeof import("@local/vibe64-genesis/server").listGenesisPasses} listPasses
- * @returns {Promise<{ name: string, code: string, sends?: { message: string, genesisTask: string } } | null>}
- */
-async function explicitPass(input, task, context, listPasses) {
-  if (!task) return null;
-  const { passes, master } = await listSessionPasses(listPasses, context.session);
-  const pass = [...passes, master].find((entry) => entry?.id === task);
-  if (!pass) {
-    throw Object.assign(
-      failure("That pass is not available in this project. Open Passes to choose one.", "vibe64_assistant_routing_pass_unknown"),
-      { delivery: "not-sent" }
-    );
-  }
-  const typedMaster = task === MASTER_PASS_TASK && !input.genesisTask;
-  if ((input.genesisTask || typedMaster) && pass.unavailable) {
-    throw Object.assign(failure(pass.unavailable, "vibe64_assistant_routing_pass_unavailable"), { delivery: "not-sent" });
-  }
-  const explicit = { name: pass.title, code: assistantTaskPurpose(task) };
-  // Run in Passes sends its run's request; Read every file again has the AI start each ledger with --every-file.
-  if (input.genesisTask && input.passRun === "whole" && typeof input.message === "string") {
-    return { ...explicit, sends: { message: passRunMessage(input.message, input.passRun), genesisTask: input.genesisTask } };
-  }
-  if (!typedMaster) return explicit;
-  const run = pass.runs?.find(({ id }) => id === masterPassScope(input.message)) || pass.runs?.find(({ id }) => id === "whole");
-  if (!run?.request) throw Object.assign(failure(`${pass.title} has no run here.`, "vibe64_assistant_routing_pass_run_unavailable"), { delivery: "not-sent" });
-  return { ...explicit, sends: { message: run.request, genesisTask: MASTER_PASS_TASK } };
-}
 
 /**
  * A delivery that threw a refusal proving its message never reached the AI (a missing attachment, found while its
@@ -301,6 +262,10 @@ function implementationContinued(step, mode, plan, input, answers) {
   };
 }
 
+/** Who sent a request, as it keeps them: the person's name, id, role, email and preferred name, or null. */
+const submitter = (user) => user ? Object.fromEntries(["username", "id", "role", "email", "preferredName"]
+  .filter((name) => user[name] !== undefined).map((name) => [name, user[name]])) : null;
+
 /**
  * Whether the running native turn is the one the person stopped: the saved request was stopped after its turn was
  * accepted, and the turn running is that turn (or reports no id of its own).
@@ -463,16 +428,17 @@ async function afterStoppedTurn(agent, sessionId, context, state, native, { endi
  * turn would end as the plan's without working it, and nothing would carry the plan on. Whether a turn runs is the
  * engine's, read now, never the request's state (assistantRequestState.js). Neither writes a message to the chat.
  * Pause also pauses the chat's plan queue, "<name> paused <title>", which Resume leaves paused: only Resume queue
- * resumes it. Called under the session's lock.
+ * resumes it. With no plan, Resume carries on a pass run Genesis shows open (resumesPassRun). Called under the
+ * session's lock.
  * @param {{ records: AssistantRoutingRecords, agent: SessionAgentManager, allowAuto: boolean, preparing: boolean,
- *   pausePlanQueue: (context: object, doing: string) => Promise<unknown> }} routing
+ *   pausePlanQueue: (context: object, doing: string) => Promise<unknown>, passRun: object }} routing
  * @param {string} sessionId
  * @param {object} context
  * @param {{ planAction: string, messageId: string }} input
  * @returns {Promise<object | null>} the answer; null where Resume starts the plan's next step, as a request of the
  *   person's own (planActionStep), which turns the plan on once it is admitted
  */
-async function controlPlan({ records, agent, allowAuto, preparing, pausePlanQueue }, sessionId, context, input) {
+async function controlPlan({ records, agent, allowAuto, preparing, pausePlanQueue, passRun }, sessionId, context, input) {
   if (!["pause", "resume"].includes(input.planAction)) {
     throw notSent("Choose Pause or Resume.", "vibe64_assistant_routing_plan_action_invalid");
   }
@@ -491,7 +457,15 @@ async function controlPlan({ records, agent, allowAuto, preparing, pausePlanQueu
     await pausePlanQueue(context, `${personName(context.vibe64User)} paused`);
     return answer;
   }
-  if (!record) throw notSent("There's no paused plan to resume.", "vibe64_assistant_routing_plan_not_running");
+  if (!record) {
+    // A pass runs with no plan (passes out of plans, 26 Dec 2026): Resume of a pass run Genesis shows open, Stop having
+    // left it say, goes on as the person's message would, carrying the pass on (carriedPassRun), once no turn runs.
+    if (!await resumesPassRun(passRun, context)) throw notSent("There's no paused plan to resume.", "vibe64_assistant_routing_plan_not_running");
+    if (preparing || (await agent.sessionState(sessionId, context))?.turn?.active === true) {
+      throw notSent("The AI's turn is still running: choose Resume once it ends.", "vibe64_assistant_routing_plan_resume_turn_active");
+    }
+    return null;
+  }
   const request = await read(context.runtime.store, sessionId);
   const turn = (await agent.sessionState(sessionId, context))?.turn;
   const busy = turn?.active === true;
@@ -563,6 +537,9 @@ async function withSessionSelection(resolveSessionStart, sessionId, context) {
  *   names once its request takes it (joinSteering)
  * @param {(context: object, doing: string) => Promise<unknown>} [dependencies.pausePlanQueue] pauses the chat's plan
  *   queue for what the person did to its plan ("Ana paused"), when a plan waits in it (assistantRoutingPlanQueue.js)
+ * @param {{ start: Function, status: Function, queueAdd: Function, queueNext: Function }} dependencies.passRun
+ *   Genesis's pass runs (genesisPassRun.js), which each pass request starts before its first prompt and whose status
+ *   says whether the person's next message carries an open pass on; NO_PASS_RUNS refuses every pass request
  */
 function createAssistantRoutingAdmission({
   routingState,
@@ -582,10 +559,11 @@ function createAssistantRoutingAdmission({
   logger,
   planChecker,
   serverRun,
-  pausePlanQueue = doNothing
+  pausePlanQueue = doNothing,
+  passRun
 }) {
   let closing = false;
-  const { continueRequest, carryMasterPass } = createAssistantRoutingContinue({ records, decisions, delivery, planChecker });
+  const { continueRequest } = createAssistantRoutingContinue({ records, decisions, delivery, planChecker });
 
   /**
    * A steer joins the running turn, so while a Save or Update holds the agent-write lock it goes straight to that turn
@@ -694,7 +672,7 @@ function createAssistantRoutingAdmission({
       context = await withSessionSelection(resolveSessionStart, sessionId, context);
       if (input.planAction !== undefined) {
         const preparing = routingState.running.has(key);
-        const routing = { records, agent, allowAuto: routingState.allowAuto, preparing, pausePlanQueue };
+        const routing = { records, agent, allowAuto: routingState.allowAuto, preparing, pausePlanQueue, passRun };
         direct = await controlPlan(routing, sessionId, context, input);
         if (direct) return;
       }
@@ -707,12 +685,11 @@ function createAssistantRoutingAdmission({
       if (input.passAction !== undefined) {
         throw notSent("That plan action is gone: send a message to carry the plan on, or choose Resume.", "vibe64_assistant_routing_pass_action_invalid");
       }
-      // Passes ticked together in Passes run as one Senior request of their own, never joining a plan.
-      const passesRun = input.passes !== undefined ? passesRunRequest(input, await listSessionPasses(listPasses, context.session)) : "";
-      // Run the full test suite: a Senior request of its own too.
+      const passesRun = input.passes !== undefined;
+      // A pass, passes ticked in Passes (requestedPasses) and Run the full test suite: each a Senior request of its own.
       const suiteRun = input.fullTestSuite === true && !passesRun ? await fullTestSuiteRequest(context) : "";
-      explicit = passesRun ? { name: "The passes", code: "pass", sends: { message: passesRun } } : suiteRun ? { name: "The full test suite", code: "full_test_suite" }
-        : await explicitPass(input, explicitTask, context, listPasses);
+      explicit = suiteRun ? { name: "The full test suite", code: "full_test_suite" }
+        : await requestedPasses(input, explicitTask, context, listPasses);
       if (input.reviewAction === "retry") {
         if (routingState.running.has(key)) throw failure("Wait for request preparation to finish, or stop it.", "vibe64_assistant_routing_preparation_running");
         state = await read(context.runtime.store, sessionId);
@@ -807,7 +784,6 @@ function createAssistantRoutingAdmission({
       }
       // The plan's record as this message found it: whether it is on decides what the message is (decision point 1, 15 Dec 2026).
       const planRecord = await readPlanState(context).catch(() => null);
-      if ((direct = await carryMasterPass(sessionId, context, state, input, explicit))) return;
       // A message never stops a plan (item 32, the owner: "A plan continues when a person speaks"): between its turns (or
       // while Senior changes it) it joins the plan's next turn (joinPlan). While the host runs the final check, it goes to
       // the AI and the check runs on, its end the plan's (E81: "unless the user presses STOP, tests must continue"); the
@@ -902,7 +878,10 @@ function createAssistantRoutingAdmission({
         // Genesis pass the person started, which builds its own plan; Deslop, the UI pass, generated work, a goal,
         // temporary chats and lessons never do (a lesson's still works its plan at every level, ownWork: the owner, 23 Dec
         // 2026). Deslop must never rewrite a learner's code, and a lesson teaches Save.
-        const ownWork = routingState.allowAuto && mode !== "fix" && (!explicitTask || explicit?.code === "pass") && !passesRun &&
+        // The person's message that carries their open pass on is its next request; a pass request never has a plan.
+        const carried = !explicit && !suiteRun && !options.purpose && await carriedPassRun(passRun, context, state, input);
+        const previous = state; // the request before, whose unsent run a pass start may take (startPassRequest)
+        const ownWork = routingState.allowAuto && mode !== "fix" && !explicitTask && !passesRun && !carried &&
           !suiteRun && !options.purpose && !assistantGoalIsActive(goal);
         const ownFinishes = ownWork && !context.runtime?.learningScope;
         // Decision point 1 (15 Dec 2026): while the plan is on, the person's own message with nothing of the plan running
@@ -912,8 +891,8 @@ function createAssistantRoutingAdmission({
         const resumes = input.planAction === "resume";
         const carries = !resumes && !hasPlanRevision && planRecord?.on === true &&
           !fromAnotherSession(input) && !fromColleague(input) && !records.checkRunning(context);
-        const planStep = routingState.allowAuto && (resumes || carries) && !explicitTask && !passesRun && !suiteRun && !options.purpose &&
-          !assistantGoalIsActive(goal) ? await planActionStep(context, mode) : null;
+        const planStep = routingState.allowAuto && (resumes || carries) && !explicitTask && !passesRun && !carried && !suiteRun &&
+          !options.purpose && !assistantGoalIsActive(goal) ? await planActionStep(context, mode) : null;
         // The person's words that a plan whose next step is its final check answers first: that turn's end runs the
         // check (`checkAfterAnswer`); Resume runs it at once.
         const answersFirst = carries && planStep?.kind === "check";
@@ -933,25 +912,25 @@ function createAssistantRoutingAdmission({
         checks = planStep?.kind === "check" && !answersFirst;
         const implementing = planStep?.kind === "implement";
         let resolvedMode = mode;
-        const onSenior = explicitTask || passesRun || suiteRun || reviewing || checks || answersFirst;
+        const onSenior = explicitTask || passesRun || carried || suiteRun || reviewing || checks || answersFirst;
         if (onSenior) resolvedMode = ["custom", "fix"].includes(mode) ? mode : "senior";
         else if (mode === "auto") resolvedMode = "";
         const review = mode === "auto" && finishes;
         // Every chat's request is its agent's work from the start, Auto's too, whose Router only picks the model (the
         // owner, 22 Dec 2026); so is a plan's implementation in a chat whose requests don't review their plan (a
         // lesson's, at every level).
-        const directWork = finishes || hasPlanRevision || implementing;
+        const directWork = finishes || hasPlanRevision || implementing || Boolean(explicit?.start || carried);
         state = {
           messageId: input.messageId,
           input: requestInput(input),
           mode,
           resolvedMode,
-          ...(explicitTask ? { task: explicitTask } : {}),
+          ...(explicitTask ? { task: explicitTask } : carried ? { task: carried.run.pass, passRun: carried.run } : {}),
           // The plan's Review and Deslop, in a Junior chat too.
           ...(reviewing ? { planReview: true } : {}),
-          reason: explicitTask || passesRun || suiteRun || reviewing ? "review" : checks ? "implementation" : answersFirst ? "conversation" : "",
+          reason: explicitTask || passesRun || carried || suiteRun || reviewing ? "review" : checks ? "implementation" : answersFirst ? "conversation" : "",
           reviewsPlan: finishes,
-          workPlan: mode === "auto" || planStep || hasPlanRevision ? plan : null,
+          workPlan: !explicit?.start && !carried && (mode === "auto" || planStep || hasPlanRevision) ? plan : null,
           schemaVersion: ASSISTANT_ROUTING_REQUEST_SCHEMA,
           observedSelection: selection,
           configuration: pinnedGoal?.configuration || { revision: saved.revision, owner: saved.owner, nonOwner: saved.nonOwner },
@@ -971,9 +950,7 @@ function createAssistantRoutingAdmission({
           steering: [],
           planInvolved: hasPlanRevision || Boolean(planStep),
           ...(answersFirst ? { checkAfterAnswer: true } : {}),
-          submittedBy: context.vibe64User ? Object.fromEntries(["username", "id", "role", "email", "preferredName"]
-            .filter((name) => context.vibe64User[name] !== undefined)
-            .map((name) => [name, context.vibe64User[name]])) : null
+          submittedBy: submitter(context.vibe64User)
         };
         if (implementing) {
           // At a failed final check, the person's message is one more fix and check, their words first (Resume has none).
@@ -988,8 +965,7 @@ function createAssistantRoutingAdmission({
           state.input.message = `[Vibe64: ${PERSONS_MESSAGE_FIRST}]\n\n${input.message}`;
         }
         if (answersFirst) state.input.message = `[Vibe64: ${PERSONS_MESSAGE_BEFORE_CHECK}]\n\n${input.message}`;
-        // Ticked passes, and a typed Master pass (explicitPass), run as Genesis's requests; the chat shows the person's words.
-        if (explicit?.sends) Object.assign(state.input, { ...explicit.sends, displayMessage: input.displayMessage || input.message });
+        if (carried) Object.assign(state.input, carriedPassInput(carried, input));
         // Run the full test suite asks its own words, and the request keeps what it is.
         if (suiteRun) {
           Object.assign(state.input, { message: suiteRun, displayMessage: input.displayMessage || input.message, fullTestSuite: true });
@@ -1012,6 +988,7 @@ function createAssistantRoutingAdmission({
         state.assignments = Object.fromEntries(
           Object.entries(decisions.destinations(state.decision)).map(([role, destination]) => [role, destination.effectiveSelection])
         );
+        if (explicit?.start) await startPassRequest(passRun, context, state, explicit, input, previous);
         await records.save(context, state);
         records.mark(input.messageId, "route-saved");
         // Implement plan, Resume and the person's message that carries the plan on start it Building, on (the final check

@@ -1,7 +1,6 @@
 import { PLAN_PROOF_HOW, workPlanItemList, workPlanItemsKey, workPlanScope, workPlanStep } from "../shared/assistantWorkPlan.js";
 import { planRunState, planWaiting } from "../shared/planState.js";
 import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
-import { runningMasterPass } from "./masterPassRecord.js";
 import { turnChangedFiles } from "./planSourceChanges.js";
 import {
   assistantGoalIsActive,
@@ -20,8 +19,7 @@ import {
   receiptTurnId,
   worksPlan,
   savesAutomatically,
-  usesWorkPlan,
-  waitInMasterPass
+  usesWorkPlan
 } from "./assistantRoutingRequests.js";
 import { queuedPlanBuilds } from "./assistantRoutingPlanQueue.js";
 import { createAssistantRoutingHandoffs } from "./assistantRoutingHandoffs.js";
@@ -34,6 +32,9 @@ import {
   REQUEST_ENDED, REQUEST_OPEN, decidedStep, moveRequest, requestIsOpen, requestReports
 } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
+import { isPassRequest } from "./passRequests.js";
+import { readPassCheck } from "./passCheckState.js";
+import { createPassRunSteps } from "./passRunSteps.js";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("./types.js").AssistantRoutingState} AssistantRoutingState */
@@ -87,8 +88,9 @@ const FIX_RECHECKS = "This request is the plan's one automatic fix after its fin
  * and Deslop, which waits with its Needs you questions, nor an AI-run check turn (`checks`), whose every outcome but
  * complete is the check's failure.
  */
-const fixTurn = async (context, state, checks) => state.stage === "implementation" && state.planInvolved === true && !checks &&
-  (await readPlanState(context).catch(() => null))?.automaticFix === "used";
+const fixTurn = async (context, state, checks) => state.stage === "implementation" && !checks && (isPassRequest(state)
+  ? (await readPassCheck(context).catch(() => null))?.automaticFix === "used"
+  : state.planInvolved === true && (await readPlanState(context).catch(() => null))?.automaticFix === "used");
 
 /**
  * Whether a request's turn may report the plan finished, which the server refuses while an item is open: an
@@ -135,15 +137,11 @@ function unfinishedPlanRefusal(step) {
 /**
  * A refused automatic step (the request's next turn): the request ends with why, and nothing starts it by itself
  * later; where its message may have left, its delivery stays uncertain for Check delivery, which never sends it twice.
- * A running Master pass never ends on a refused step: it waits for the person, its delivery settled the same way
- * (waitInMasterPass; F1, 23 Dec 2026).
  * @param {{ save: Function }} records
  */
 async function settleRefused(records, context, state, error) {
-  if (!waitInMasterPass(state)) {
-    moveRequest(state, "refuse");
-    state.delivery = state.attemptedMessageId ? "uncertain" : "pending";
-  }
+  moveRequest(state, "refuse");
+  state.delivery = state.attemptedMessageId ? "uncertain" : "pending";
   state.error = error.message;
   await records.save(context, state);
 }
@@ -185,31 +183,33 @@ async function refuseUnmovedPlan(context, state, { involvesPlan, planReview, dec
 }
 
 /**
- * Refuses the outcome of an implementation turn on the active plan in Implementation that ran the whole suite straight
- * in the shell (wholeSuiteRuns.js: the Stack's Verification command, or a runner given no files, found in the turn's
- * transcripts since it started): a plan's turns never run the whole Verification, and an item's own run is
- * `plan check --item N`.
+ * Refuses the outcome of an implementation turn on the active plan in Implementation, or of a pass request's (`pass`),
+ * that ran the whole suite straight in the shell (wholeSuiteRuns.js: the Stack's Verification command, or a runner
+ * given no files, found in the turn's transcripts since it started): a plan's turns never run the whole Verification,
+ * and an item's own run is `plan check --item N`; a pass's never do either, as Vibe64 runs it as the run's final check.
  * The refusal names the command, once: the transcripts are read from where they end then, so the turn's next report
  * goes through unless it runs the whole suite again.
  * @param {object} context the routing context
  * @param {object} state the saved routing request
- * @param {{ involvesPlan: boolean, planReview: boolean, plan: object | null }} report
+ * @param {{ involvesPlan: boolean, planReview: boolean, plan: object | null, pass?: boolean }} report
  * @param {{ turnShellRuns: { start: Function, wholeSuiteRuns: Function }, records: { save: Function } }} owners
  */
-async function refuseWholeSuiteRun(context, state, { involvesPlan, planReview, plan }, { turnShellRuns, records }) {
+async function refuseWholeSuiteRun(context, state, { involvesPlan, planReview, plan, pass = false }, { turnShellRuns, records }) {
   // Only what this turn ran counts: a turn that recorded no start is never read from the transcripts' beginning (11 Dec
   // 2026, daniela: a turn that only made a plan was refused for an earlier turn's npm test).
-  if (!involvesPlan || planReview || state.stage !== "implementation" || assistantRunsWholeChecks(state) || !state.planTurn?.transcripts ||
-      plan?.status !== "active" || workPlanStep(plan)?.step !== "implementation") return;
+  const building = pass || involvesPlan && plan?.status === "active" && workPlanStep(plan)?.step === "implementation";
+  if (!building || planReview || state.stage !== "implementation" || assistantRunsWholeChecks(state) || !state.planTurn?.transcripts) return;
   const [run] = await turnShellRuns.wholeSuiteRuns(context, state.planTurn?.transcripts ?? null).catch(() => []);
   if (!run) return;
   state.planTurn = { ...state.planTurn, transcripts: await turnShellRuns.start(context).catch(() => null) };
   await records.save(context, state);
-  throw failure(
-    `This turn ran the whole suite in the shell (${run}) while the plan is in Implementation. A plan's turns never run ` +
-    "the whole Verification: run an item's own tests with vibe64-helper plan check --item N, and report this outcome again.",
-    "vibe64_assistant_workflow_whole_suite_run"
-  );
+  const message = pass
+    ? `This turn ran the whole suite in the shell (${run}) while the pass runs. A pass's turns never run the whole ` +
+      "Verification: Vibe64 runs it on a test machine as the run's final check. Run the focused tests of what you changed, " +
+      "and report this outcome again."
+    : `This turn ran the whole suite in the shell (${run}) while the plan is in Implementation. A plan's turns never run ` +
+      "the whole Verification: run an item's own tests with vibe64-helper plan check --item N, and report this outcome again.";
+  throw failure(message, "vibe64_assistant_workflow_whole_suite_run");
 }
 
 /**
@@ -233,12 +233,12 @@ const waitingReport = (waiting, at) => `This chat's plan is waiting for the pers
   "revisions, and never say the plan's next step runs.";
 
 /**
- * Whether the plan's record says its final check runs (checkingNow: paused or not, as Pause lets a running check finish)
- * and was written before `since` (an ISO time; "" is never).
+ * Whether the plan's record, or a pass's final-check record (passCheckState.js), says its final check runs (checkingNow:
+ * paused or not, as Pause lets a running check finish) and was written before `since` (an ISO time; "" is never).
  */
 async function checkingBefore(context, since) {
-  const planState = await readPlanState(context);
-  return checkingNow(planState) && (planState.at || "") < (since || "");
+  const before = (record) => checkingNow(record) && (record.at || "") < (since || "");
+  return before(await readPlanState(context)) || before(await readPassCheck(context).catch(() => null));
 }
 
 /**
@@ -436,6 +436,41 @@ async function finalReplyConfirmed(store, sessionId, state) {
 }
 
 /**
+ * The report's shape, refused unless it is one of the four outcomes with a concrete explanation and a progress boolean;
+ * answers what a wait waits for, in the AI's words ("" for any other outcome, which names none).
+ * @param {{ decision: string, explanation: string, progress: boolean, waitsFor?: string }} input
+ */
+function reportedWaitsFor(input) {
+  if (!["continue", "handoff", "wait", "complete"].includes(input.decision) || typeof input.explanation !== "string" ||
+      !input.explanation.trim() || input.explanation.length > 2000 || typeof input.progress !== "boolean") {
+    throw failure("Report continue, handoff, wait or complete with a concrete explanation and progress boolean.", "vibe64_assistant_workflow_outcome_invalid");
+  }
+  const waitsFor = typeof input.waitsFor === "string" ? input.waitsFor.trim().replace(/\.+$/u, "") : "";
+  if (input.decision === "wait" ? !waitsFor || waitsFor.length > WAITS_FOR_MAX || /[\r\n]/u.test(waitsFor) : input.waitsFor !== undefined) {
+    throw failure(WAIT_UNNAMED, "vibe64_assistant_workflow_wait_unnamed");
+  }
+  return waitsFor;
+}
+
+/**
+ * A final check, the plan's or a pass's, left Checking with no check running and recorded before this editor started
+ * (reconcile's E81 case below): after an orderly restart the host's runner runs it again from the start (checkAgain);
+ * after a crash, or without a host runner, whichever is Checking waits for the person (waitCheckForPerson).
+ * @returns {Promise<object | null>} what checkAgain answered, for reconcile to start
+ */
+async function checkLeftChecking({ planChecks, serverRun, checkRunner }, context, state) {
+  if (!await checkingBefore(context, serverRun.startedAt)) return null;
+  const ended = await serverRun.previousEnd();
+  if (checkRunner && (!ended || restartResumes(ended.cause))) return planChecks.checkAgain(context, state);
+  await planChecks.waitCheckForPerson(context, planWaiting({
+    kind: "interrupted",
+    why: CHECK_INTERRUPTED,
+    message: "The final check stopped when Vibe64 restarted: your next message runs it again."
+  }));
+  return null;
+}
+
+/**
  * Reconcile's way to the lock. It reads the saved request without the lock first and takes none when nothing is left
  * to settle: no request, one this server runs, or one that ended with no helper to clean up, no delivery in flight and
  * no plan check left Checking (what reconcile acts on in an ended request). `options.skipWhenBusy` (the page's
@@ -491,6 +526,8 @@ async function settleUnlessIdle({ routingState, records, serverRun, open, exclus
  *   a queued plan's first turn once the turn that queued it ends (assistantRoutingPlanQueue.js)
  * @param {(context: object) => Promise<void>} dependencies.masterPassOwedAtTurnEnd the start of a Master pass's next
  *   pass that a request under way owed to its end (masterPassNextPass.js's owedAtTurnEnd)
+ * @param {object} dependencies.passRun Genesis's pass runs (genesisPassRun.js), which a pass request drives
+ *   (passRunSteps.js), or NO_PASS_RUNS
  */
 function createAssistantRoutingOutcomes({
   routingState,
@@ -507,7 +544,8 @@ function createAssistantRoutingOutcomes({
   turnShellRuns,
   checkRunner = NO_CHECK_RUNNER,
   continueQueuedStart,
-  masterPassOwedAtTurnEnd
+  masterPassOwedAtTurnEnd,
+  passRun
 }) {
   /**
    * The lock for what follows a Main chat turn, which is never lost to a busy lock, whoever holds it: it queues again
@@ -527,10 +565,9 @@ function createAssistantRoutingOutcomes({
   }
 
   const settleRefusedStep = (context, state, error) => settleRefused(records, context, state, error);
-
   // What follows a turn an interruption ended: its red entry, then its resume after an orderly restart, or its end with
   // the reason, a plan waiting for the person (assistantRoutingInterruptions.js).
-  const interruptions = createAssistantRoutingInterruptions({ records, delivery, exclusiveAfterWrites, serverRun, logger });
+  const interruptions = createAssistantRoutingInterruptions({ records, delivery, exclusiveAfterWrites, serverRun, logger, passRun });
   const { interruptionOf, afterInterruption, resumeUnsent, stopUnrecovered } = interruptions;
   // A turn's request handed on to the queued plan it made current, and plan start (assistantRoutingHandoffs.js).
   const handoffs = createAssistantRoutingHandoffs({ records, agent, exclusiveAfterWrites, continueQueuedStart });
@@ -546,8 +583,11 @@ function createAssistantRoutingOutcomes({
     serverRun,
     reviewFirst,
     logger,
-    routingState
+    routingState,
+    passRun
   });
+  // A pass request's steps after its AI reports the run finished (passRunSteps.js).
+  const passSteps = createPassRunSteps({ passRun, records, delivery, planChecks, routingState });
 
   /**
    * The active agent declares an outcome; this does not dispatch while its turn runs. Its identity is the workflow a
@@ -571,17 +611,13 @@ function createAssistantRoutingOutcomes({
       if (!native?.turn?.active || native.turn.id && native.turn.id !== state.turnId) {
         throw failure("Only the active workflow turn can report its outcome.", "vibe64_assistant_workflow_turn_inactive");
       }
-      if (!["continue", "handoff", "wait", "complete"].includes(input.decision) ||
-          typeof input.explanation !== "string" || !input.explanation.trim() || input.explanation.length > 2000 || typeof input.progress !== "boolean") {
-        throw failure("Report continue, handoff, wait or complete with a concrete explanation and progress boolean.", "vibe64_assistant_workflow_outcome_invalid");
-      }
-      const waitsFor = typeof input.waitsFor === "string" ? input.waitsFor.trim().replace(/\.+$/u, "") : "";
-      if (input.decision === "wait" ? !waitsFor || waitsFor.length > WAITS_FOR_MAX || /[\r\n]/u.test(waitsFor) : input.waitsFor !== undefined) {
-        throw failure(WAIT_UNNAMED, "vibe64_assistant_workflow_wait_unnamed");
-      }
+      const waitsFor = reportedWaitsFor(input);
       refuseQueuedStartComplete(state, input);
-      const held = await refuseHeldReport(context, state, input);
-      const involvesPlan = !held && (input.expectedRevision !== undefined || state.planInvolved);
+      // A pass request runs no plan (passes out of plans, 26 Dec 2026): its report is checked against Genesis's status
+      // of its run, and no plan's rules apply to it.
+      const pass = isPassRequest(state);
+      const held = !pass && await refuseHeldReport(context, state, input);
+      const involvesPlan = !pass && !held && (input.expectedRevision !== undefined || state.planInvolved);
       // The plan's rules for its turns hold only once the plan has started (Implement plan, Resume or plan start made its
       // record, which a pause keeps): on a plan nothing started, a report is the request's own, a change of the plan or
       // work beside it, checked for a plan it read but never as the plan's build (23 Dec 2026, live proof 7c: a Senior chat
@@ -591,6 +627,7 @@ function createAssistantRoutingOutcomes({
       // The AI's turn that runs the plan's final check, without a host runner: complete is its pass, any other its failure.
       const checks = assistantRunsWholeChecks(state);
       if (input.decision === "wait" && await fixTurn(context, state, checks)) throw failure(FIX_RECHECKS, "vibe64_assistant_workflow_fix_rechecks");
+      if (pass && !checks) await passSteps.refuseReport(context, state, input.decision);
       // The plan's Review and Deslop: the one turn that completes a plan.
       const planReview = assistantRunsPlanReview(state);
       const plan = await readWorkPlan(context);
@@ -610,7 +647,7 @@ function createAssistantRoutingOutcomes({
       if (open?.step === "implementation") throw unfinishedPlanRefusal(open);
       if (finishReport) await refuseStaleChecks(context, plan);
       await refuseUnmovedPlan(context, state, { involvesPlan: building, planReview, decision, plan });
-      await refuseWholeSuiteRun(context, state, { involvesPlan: building, planReview, plan }, { turnShellRuns, records });
+      await refuseWholeSuiteRun(context, state, { involvesPlan: building, planReview, plan, pass }, { turnShellRuns, records });
       // The plan's Review and Deslop is Done once the plan is completed: every item proven, then completed with the plan
       // helper, the plan agreed as the turn found it. A change of its wording or items in the same turn is a plan change
       // the turn reports first (continue, or handoff for rework), so the next turn reviews the plan as it then stands. A
@@ -764,20 +801,8 @@ function createAssistantRoutingOutcomes({
       // Decision point 2 (15 Dec 2026): Vibe64 goes on with a plan only while the person has it on (endPlanRequest); a
       // question the AI asked is still recorded.
       const paused = works && (await readPlanState(context).catch(() => null))?.on === false;
-      // A running Master pass whose plan waits for the person (its failed final check's report turn, say) waits with it,
-      // still the Master pass: the person's reply carries both on (waitInMasterPass). A turn that reported the Master
-      // pass complete, or handed it on, is honoured below instead: its report, not the plan's wait, says where it got.
-      // The report turn itself (`followup.reportsCheck`, the plan checks' reportFailure) only explains the failed check:
-      // it waits, and a complete or handoff it reported, which its message told it not to, is a wait too.
-      const reportTurn = state.followup?.reportsCheck === true;
       // What the AI reported for this turn, once the turn completed: its one word on where the request got.
       const reported = !state.stopped && run.state === "completed" && state.outcome?.turnId === state.turnId ? state.outcome : null;
-      const ends = !reportTurn && ["complete", "handoff"].includes(reported?.decision);
-      if (!works && !ends && runningMasterPass(state) && (reportTurn || (await readPlanState(context).catch(() => null))?.waiting) &&
-          waitInMasterPass(state)) {
-        await records.save(context, state);
-        return;
-      }
       // A request that asks only for a reply ends with the AI's final reply (REQUEST_MOVES.reply).
       if (!state.workflow && !works) {
         moveRequest(state, "reply");
@@ -794,9 +819,8 @@ function createAssistantRoutingOutcomes({
           await planChecks.waitWithRequest(context, state, planWaiting({ kind: "question", message: NEEDS_ANSWER }));
           return;
         }
-        // Ended, its AI's question is the person's to answer: the session needs them (sessionWaitsForPerson). A running
-        // Master pass waits for it instead, still the Master pass (waitInMasterPass).
-        if (!waitInMasterPass(state)) Object.assign(moveRequest(state, "ask"), { awaitingAnswer: true });
+        // Ended, its AI's question is the person's to answer: the session needs them (sessionWaitsForPerson).
+        Object.assign(moveRequest(state, "ask"), { awaitingAnswer: true });
         await records.save(context, state);
         return;
       }
@@ -834,6 +858,13 @@ function createAssistantRoutingOutcomes({
           return;
         }
       }
+      // A pass request whose AI reported its run finished goes on to the run's next step (passRunSteps.js): its Review
+      // and Deslop, then its final check. A review's handoff is rework, which goes back to the implementation below.
+      if (isPassRequest(state) && ["complete", "handoff"].includes(outcome.decision) &&
+          !(outcome.decision === "handoff" && assistantRunsPlanReview(state))) {
+        checking = await passSteps.afterFinishedReport(context, state);
+        return;
+      }
       if (outcome.decision === "complete") {
         // A plan found completed but not archived (an earlier archive failed) is archived at once, and the request ends
         // with it: only the plan's Review and Deslop completes a plan (vibe64_work_plan_review_completes).
@@ -856,10 +887,10 @@ function createAssistantRoutingOutcomes({
       }
       // The AI's "wait" ends its request: its reply says what it needs, and the person's next message goes on. Nothing
       // waits for a Continue that would only bring the same answer (whs2, 10 Dec 2026: "Waits for you: changing the
-      // plan", Continue, the same reply, again). A running Master pass waits instead, still the Master pass.
+      // plan", Continue, the same reply, again).
       if (outcome.decision === "wait") {
         const notice = assistantRoutingOutcomeNotice(state);
-        if (!waitInMasterPass(state)) moveRequest(state, "finish");
+        moveRequest(state, "finish");
         await records.save(context, state);
         await records.writeNotice(context, state, notice);
         return;
@@ -881,7 +912,7 @@ function createAssistantRoutingOutcomes({
         return;
       }
       if (stalled) {
-        if (!waitInMasterPass(state)) moveRequest(state, "finish");
+        moveRequest(state, "finish");
         state.error = stalled;
         await records.save(context, state);
         return;
@@ -917,20 +948,23 @@ function createAssistantRoutingOutcomes({
         else await settleRefusedStep(context, state, error);
       }
     };
+    let owedFinish = null;
     await exclusiveAtTurnEnd(sessionId, routingOptions, async context => {
       await endTurn(context);
       if (!admission.isClosing() && !routingState.running.has(records.keyFor(sessionId, context))) {
-        await planChecks.owedAtTurnEnd(context);
+        owedFinish = await planChecks.owedAtTurnEnd(context);
         await masterPassOwedAtTurnEnd(context);
       }
     });
     // Under the lock, a final check a turn of the person's ran beside starts what it owes (its automatic fix or report
-    // turn) once that turn has ended, and so does a Master pass's next pass that request owed (masterPassNextPass.js).
+    // turn) once that turn has ended, and so does a Master pass's next pass that request owed (masterPassNextPass.js),
+    // and a pass whose check passed beside it is finished (its save follows the turn's own).
     // After the lock: messages that joined the plan and that no turn of it will receive now are answered first
     // (admission's answerJoined), then finished work's automatic save. A turn that began the plan's final check has
     // neither: that check is its caller's to run (`checking`).
     if (joined) await admission.answerJoined(sessionId, routingOptions);
     await planChecks.afterCheck(sessionId, completed);
+    await planChecks.afterCheck(sessionId, owedFinish);
     return checking;
   }
 
@@ -962,7 +996,7 @@ function createAssistantRoutingOutcomes({
         if (records.checkRunning(context) || (state.serverRunId || "") === serverRun.id) return;
         const ended = await serverRun.endOf(state.serverRunId || "");
         if (!ended || restartResumes(ended.cause)) {
-          checking = await planChecks.beginPlanCheck(context, state);
+          checking = await (isPassRequest(state) ? planChecks.beginPassCheck : planChecks.beginPlanCheck)(context, state);
         } else {
           await planChecks.waitWithRequest(context, state, planWaiting({
             kind: "interrupted",
@@ -980,18 +1014,8 @@ function createAssistantRoutingOutcomes({
       // start, beside the message's request (planChecks.checkAgain; 10 Dec 2026, the plan stopped and waited for the
       // person); after a crash, or without a host runner, the plan waits for the person, never rerun by itself. A Checking
       // record never outlives its check.
-      if (state.planVerification?.status !== "running" && !records.checkRunning(context) &&
-          await checkingBefore(context, serverRun.startedAt)) {
-        const ended = await serverRun.previousEnd();
-        if (checkRunner && (!ended || restartResumes(ended.cause))) {
-          checking = await planChecks.checkAgain(context, state);
-        } else {
-          await records.waitForPerson(context, planWaiting({
-            kind: "interrupted",
-            why: CHECK_INTERRUPTED,
-            message: "The plan's final check stopped when Vibe64 restarted: your next message runs it again."
-          }));
-        }
+      if (state.planVerification?.status !== "running" && !records.checkRunning(context)) {
+        checking = await checkLeftChecking({ planChecks, serverRun, checkRunner }, context, state) ?? checking;
       }
       if (["sending", "uncertain"].includes(state.delivery) && state.attemptedMessageId &&
           await context.runtime.store.conversationMessageIdExists(sessionId, state.attemptedMessageId)) {
@@ -1023,10 +1047,7 @@ function createAssistantRoutingOutcomes({
         checking = (await sendPendingStepWhenIdle({ agent, records, delivery, planChecks }, context, state)).checking ?? checking;
         return;
       }
-      // A running Master pass that waits for the person (waitInMasterPass) is open with its turn's end already decided:
-      // nothing is left to read of that turn, and reading it as a reply that ended would end the whole Master pass on
-      // the next status check (F1, 23 Dec 2026).
-      if (state.status === REQUEST_OPEN && state.delivery === "accepted" && !(state.awaitingAnswer === true && runningMasterPass(state))) {
+      if (state.status === REQUEST_OPEN && state.delivery === "accepted") {
         const run = state.turnId && context.session.agentRuns?.find(row => (row.providerTurnId || row.turnId) === state.turnId);
         if (run && !["starting", "active", "finalizing"].includes(run.state)) {
           outcome = run;
@@ -1054,15 +1075,9 @@ function createAssistantRoutingOutcomes({
           // turns with no turn running and nothing on its way.
           outcome = { active: false, state: "interrupted", providerTurnId: state.turnId, error: LOST_TURN_END, ...running };
         } else if (!requestReports(state, await worksPlan(context, state))) {
-          // A reply nothing runs for ended; a request that reports stays open, for Continue (requestView). A running
-          // Master pass never ends mid-run: it waits for the person, whose reply carries it on (waitInMasterPass; review
-          // of item 17, 24 Dec 2026: a lost end event ended the whole Master pass here as a finished reply).
-          if (waitInMasterPass(state)) {
-            state.error = "The assistant stopped before this turn finished. Send a message to go on with the Master pass.";
-          } else {
-            moveRequest(state, "reply");
-            state.error = "The assistant stopped before this request finished. Send it again if it is unfinished.";
-          }
+          // A reply nothing runs for ended; a request that reports stays open, for Continue (requestView).
+          moveRequest(state, "reply");
+          state.error = "The assistant stopped before this request finished. Send it again if it is unfinished.";
           await records.save(context, state);
         }
       }

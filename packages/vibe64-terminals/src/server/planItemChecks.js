@@ -12,7 +12,10 @@
 // doesn't know, or a host with no check runner, leaves the item Built with the reason and the fix. A check that passed
 // on the same tree is never run again: its record comes back (the project's check records, checkRecords.js). A pass
 // stays the item's proof after later changes (staleItems); checked again on a changed tree, an item whose test files are
-// as they were reuses its earlier run before the change and runs only green.
+// as they were reuses its earlier run before the change and runs only green. A pass's fix check (`vibe64-helper pass fix
+// check`, passLedgerCommands.js) runs a finding's tests the same way, green on a worktree of its fix commit then red on
+// one of its parent, both as the fix holds its tests and Stack (runFixTests), and records nothing here: Genesis judges
+// and keeps its result.
 //
 // The host runs the checks (its `vibe64-helper check` machinery, on a test machine or where the session is); Vibe64
 // supplies the host's check with what it must refuse: the whole Verification while a plan is in Implementation
@@ -394,14 +397,20 @@ const connectedFile = (name, file) => path.posix.join("connected", name, file);
 
 const isSourceFile = (sourceRoot, file) => stat(path.join(sourceRoot, file)).then((found) => found.isFile(), () => false);
 
+/** Whether commit `commit` of the source holds `file`. */
+const commitHolds = async (sourceRoot, commit, file) => (await sourceGit(sourceRoot, ["cat-file", "-e", `${commit}:${file}`])).ok;
+
 /**
- * The named files the session's source holds and the base commit doesn't: new in the plan, so what they test didn't
- * exist there either. A name the source doesn't hold (a runner's name for another checkout's file) runs on the base.
+ * The named files the change holds and the base commit doesn't: new in the change, so what they test didn't exist there
+ * either. The change is the session's source, or commit `from` when given (a fix commit: only the files it holds, so
+ * a file the session's tree holds that the commit doesn't is never counted new). A name the change doesn't hold (a
+ * runner's name for another checkout's file) runs on the base.
  */
-async function newOnBase(sourceRoot, base, files) {
+async function newOnBase(sourceRoot, base, files, from = null) {
   const absent = [];
   for (const file of files) {
-    if (await isSourceFile(sourceRoot, file) && !(await sourceGit(sourceRoot, ["cat-file", "-e", `${base}:${file}`])).ok) absent.push(file);
+    const held = from ? await commitHolds(sourceRoot, from, file) : await isSourceFile(sourceRoot, file);
+    if (held && !(await commitHolds(sourceRoot, base, file))) absent.push(file);
   }
   return absent;
 }
@@ -432,12 +441,13 @@ function newPartFiles(green, current, based) {
 
 /**
  * Runs `run` in a worktree of `base` beside the source (the session's check-copies/<name>) that holds the item's test files
- * and the Stack as the session has them now, and removes it after. The files reach it through Git's own objects, so it
- * holds exactly their content, made as every worktree file is. Each connected copy in `starts` gets a worktree of its
- * start commit beside it (<name>-connected/<copy>), with the copy's installed dependencies, which `run` gets as
- * `connected` for the host to use in place of the copies.
+ * and the Stack as the session has them now, or as commit `from` holds them when given (a pass's fix commit: never the
+ * session's tree, whose uncommitted files no commit proves), and removes it after. The files reach it through Git's own
+ * objects, so it holds exactly their content, made as every worktree file is. Each connected copy in `starts` gets a
+ * worktree of its start commit beside it (<name>-connected/<copy>), with the copy's installed dependencies, which `run`
+ * gets as `connected` for the host to use in place of the copies.
  */
-async function withPreChangeWorktree(sourceRoot, base, files, run, readStack, starts = []) {
+async function withPreChangeWorktree(sourceRoot, base, files, run, readStack, starts = [], from = null) {
   const copies = sessionCheckCopiesPath(sourceRoot);
   const folder = path.join(copies, `plan-check-${randomUUID().slice(0, 8)}`);
   // Owned before anything is made, so no sweep (this check's own, another's, the host's hourly one) takes it.
@@ -448,13 +458,16 @@ async function withPreChangeWorktree(sourceRoot, base, files, run, readStack, st
     await mkdir(copies, { recursive: true });
     const added = await sourceGit(sourceRoot, ["worktree", "add", "--detach", folder, base]);
     if (!added.ok) throw new Error(`Git could not make a worktree of ${base}: ${added.stdout}`.trim());
-    // Only what the source holds: a runner's name for another checkout's file is that runner's to find.
+    // Only what the source (or `from`) holds: a runner's name for another checkout's file is that runner's to find. A
+    // worktree of `from` itself already holds them.
     const held = [];
-    for (const file of [...CURRENT_STACK, ...files]) if (await isSourceFile(sourceRoot, file)) held.push(file);
+    for (const file of from === base ? [] : [...CURRENT_STACK, ...files]) {
+      if (from ? await commitHolds(sourceRoot, from, file) : await isSourceFile(sourceRoot, file)) held.push(file);
+    }
     // The base's own Verification, read before the session's Stack is put there.
     const based = await readStack(folder).then((checks) => checks.verification || [], () => null);
     for (const file of held) {
-      const blob = await sourceGit(sourceRoot, ["hash-object", "-w", "--", file]);
+      const blob = await sourceGit(sourceRoot, from ? ["rev-parse", "--verify", `${from}:${file}`] : ["hash-object", "-w", "--", file]);
       if (!blob.ok) throw new Error(`Git could not read ${file}.`);
       const staged = await sourceGit(folder, ["update-index", "--add", "--cacheinfo", `100644,${blob.stdout.trim()},${file}`]);
       const written = staged.ok && await sourceGit(folder, ["checkout-index", "--force", "--", file]);
@@ -654,6 +667,98 @@ async function checkPlanItem(context, session, number, options = {}) {
   }
 }
 
+/**
+ * The Verification checks that run `files` (plannedRuns), each Browser suite's files kept to a check that runs that
+ * suite, or why they can't run: a suite's file runs only where the host's runner runs browser checks now, asked once and
+ * only when `files` name such a file. The one routing an item's check and a pass's fix check share.
+ * @param {object} declared the Stack's checks (readStackChecks)
+ * @param {string[]} files
+ * @param {CheckRunner | null} runner
+ * @param {number} browserChecksMs how long to wait for the runner's runsBrowserChecks()
+ * @returns {Promise<{ runs: object[], refusal?: undefined } | { refusal: { reason: string, fix: string } }>}
+ */
+async function namedFileRuns(declared, files, runner, browserChecksMs) {
+  const { runs: planned, refusal } = plannedRuns(declared, files);
+  const suites = browserSuiteFiles(declared, files);
+  const browserRuns = suites.length && await runsBrowserChecksNow(runner, browserChecksMs) ? planned : [];
+  const browser = browserSuiteRefusal(suites, files, browserRuns);
+  if (browser) return { refusal: browser };
+  const runs = suiteRoutedRuns(suites, planned);
+  return runs.length ? { runs } : { refusal };
+}
+
+/**
+ * The run before the change: `files` on a worktree of `base` beside the source (withPreChangeWorktree), routed as the
+ * green run was, with the files and Stack as the session has them, or as commit `from` holds them (a pass's fix). A
+ * file `base` doesn't hold (new in the change), or whose Verification part `base`'s Stack doesn't declare, fails there
+ * without a run (`newOnBase`, `newPartOnBase`). Answers what ran (`command`, `counts`, `exit`, `runId`, `dependencies`
+ * when the base's lockfiles differ), with `base` and the connected copies' starts, or `{ refusal, dependencies? }` when
+ * its run ran nothing. The one red run an item's check and a pass's fix check share.
+ * @param {{ runner: CheckRunner, session: object, runs: object[], files: string[], green: object, declared: object,
+ *   stack: (sourceRoot: string) => Promise<object>, base: string, starts?: { name: string, path: string, commit: string }[],
+ *   from?: string | null }} input
+ */
+async function runBeforeChange({ runner, session, runs, files, green, declared, stack, base, starts = [], from = null }) {
+  const sourceRoot = sessionSourcePath(session);
+  const absent = await newOnBase(sourceRoot, base, files, from);
+  const existing = files.filter((file) => !absent.includes(file));
+  let newPart = [];
+  const runRed = async (folder, based, connected) => {
+    newPart = newPartFiles(green, declared.verification || [], based).filter((file) => existing.includes(file));
+    const left = existing.filter((file) => !newPart.includes(file));
+    return left.length ? runNamed(runner, session, runs, left, folder, true, connected) : null;
+  };
+  const red = existing.length === 0 ? null : await withPreChangeWorktree(sourceRoot, base, existing, runRed, stack, starts, from);
+  const differ = red?.dependencies ? { dependencies: red.dependencies } : {};
+  if (red?.refusal) return { refusal: red.refusal, ...differ };
+  const ranRed = red ? { command: red.command, counts: red.counts ?? null, exit: red.exit, runId: red.runId, ...differ } : {};
+  const onStart = starts.length ? { connected: starts.map(({ name, commit }) => ({ name, commit })) } : {};
+  const unrun = { ...(absent.length ? { newOnBase: absent } : {}), ...(newPart.length ? { newPartOnBase: newPart } : {}) };
+  return { ...ranRed, ...unrun, base, ...onStart };
+}
+
+/**
+ * A pass's fix check (`vibe64-helper pass fix check`), as Genesis's own runs it: the finding's test files run green on a
+ * worktree of the fix commit, then, when they pass there, red on a worktree of its parent with the files and Stack as the
+ * fix holds them, so a file the fix adds fails there without a run. Both go by the fix's own Stack, never the session's
+ * tree, whose uncommitted changes no commit proves (26 Dec 2026: an uncommitted test passed on the tree and counted as
+ * new on any base, and an uncommitted Stack could run each folder differently). Both run through the same routing and
+ * runs as an item's check (namedFileRuns, runNamed, runBeforeChange), on the host's check runner. It records nothing:
+ * the caller gives the two runs to Genesis, which judges them. A run that ran nothing answers `{ refusal }`; a green
+ * run that fails answers `{ green }` alone, with no red run. The caller checks the commit is the run's and holds the
+ * tests (passLedgerCommands.js checkFix).
+ * @param {{ sessionId: string, metadata?: Record<string, string> }} session
+ * @param {string[]} files the finding's test files, each held by `commit`
+ * @param {{ commit: string, parent: string }} fix the full fix commit and its first parent
+ * @param {{ runner?: CheckRunner | null, stack?: (sourceRoot: string) => Promise<object>, browserChecksMs?: number }} [options]
+ * @returns {Promise<{ refusal: { reason: string, fix: string } } | { green: object, red?: object }>}
+ */
+async function runFixTests(session, files, { commit, parent }, {
+  runner = NO_CHECK_RUNNER, stack = readStackChecks, browserChecksMs = BROWSER_CHECKS_ANSWER_MS
+} = {}) {
+  const sourceRoot = sessionSourcePath(session);
+  if (!sourceRoot) return { refusal: { reason: "The session has no source to run the tests in.", fix: "open the session's source again" } };
+  if (!runner) {
+    return { refusal: { reason: "This host runs no checks for Vibe64, so no recorded run can prove the fix.", fix: "a host that runs checks (vibe64-helper check) records them" } };
+  }
+  const atFix = async (folder) => {
+    let declared;
+    try {
+      declared = await stack(folder);
+    } catch (error) {
+      return { refusal: { reason: `The fix's Stack checks can't be read: ${error?.message || error}`, fix: "make genesis/stack.md read again (genesis check) and commit it" } };
+    }
+    const { runs, refusal } = await namedFileRuns(declared, files, runner, browserChecksMs);
+    if (refusal) return { refusal };
+    const green = await runNamed(runner, session, runs, files, folder, false);
+    if (green?.refusal) return { refusal: green.refusal };
+    if (green.exit !== 0) return { green };
+    const red = await runBeforeChange({ runner, session, runs, files, green, declared, stack, base: parent, from: commit });
+    return red.refusal ? { refusal: red.refusal } : { green, red };
+  };
+  return withPreChangeWorktree(sourceRoot, commit, [], atFix, stack, [], commit);
+}
+
 /** checkPlanItem's check of the item, with the runner its runs go to. */
 async function checkItem(context, session, number, {
   runner = NO_CHECK_RUNNER, stack = readStackChecks, now = () => new Date(), browserChecksMs = BROWSER_CHECKS_ANSWER_MS
@@ -688,15 +793,8 @@ async function checkItem(context, session, number, {
   } catch (error) {
     return save({ passed: false, reason: `The Stack's checks can't be read: ${error?.message || error}`, fix: "make genesis/stack.md read again (genesis check)" });
   }
-  const { runs: planned, refusal } = plannedRuns(declared, files);
-  // A browser suite's files run through the Verification check that runs the suite, where the host runs browser checks
-  // now: its runner is asked once, and only for an item that names such files.
-  const suites = browserSuiteFiles(declared, files);
-  const browserRuns = suites.length && await runsBrowserChecksNow(runner, browserChecksMs) ? planned : [];
-  const browser = browserSuiteRefusal(suites, files, browserRuns);
-  if (browser) return save({ passed: false, ...browser });
-  const runs = suiteRoutedRuns(suites, planned);
-  if (!runs.length) return save({ passed: false, ...refusal });
+  const { runs, refusal } = await namedFileRuns(declared, files, runner, browserChecksMs);
+  if (refusal) return save({ passed: false, ...refusal });
   if (!runner) {
     return save({ passed: false, reason: "This host runs no checks for Vibe64, so no recorded run can prove the item.", fix: "a host that runs checks (vibe64-helper check) records them" });
   }
@@ -724,32 +822,17 @@ async function checkItem(context, session, number, {
   if (earlier?.red?.base === base && sameStarts(earlier.red.connected, starts) && sameDigests(files, earlier.fileDigests, digests)) {
     return save({ passed: true, ...ran, red: earlier.red, redReusedFrom: earlier.redReusedFrom || earlier.at });
   }
-  // A file new in the plan fails on the base without a run; the others run there, routed as the green run was.
   let before;
   try {
-    const absent = await newOnBase(sourceRoot, base, files);
-    const existing = files.filter((file) => !absent.includes(file));
-    // A file whose part the base doesn't declare fails there without a run, as a new one does.
-    let newPart = [];
-    const runRed = async (folder, based, connected) => {
-      newPart = newPartFiles(green, declared.verification || [], based).filter((file) => existing.includes(file));
-      const left = existing.filter((file) => !newPart.includes(file));
-      return left.length ? runNamed(runner, session, runs, left, folder, true, connected) : null;
-    };
-    const red = existing.length === 0 ? null : await withPreChangeWorktree(sourceRoot, base, existing, runRed, stack, starts);
-    const differ = red?.dependencies ? { dependencies: red.dependencies } : {};
-    if (red?.refusal) {
-      const { reason, fix } = red.refusal;
-      const also = red.dependencies ? ` (${red.dependencies})` : "";
-      return save({ passed: false, ...ran, red: { refusal: red.refusal, ...differ }, reason: `Its run before the change (on ${short}) ran nothing: ${reason}${also}`, fix });
-    }
-    const ranRed = red ? { command: red.command, counts: red.counts ?? null, exit: red.exit, runId: red.runId, ...differ } : {};
-    const onStart = starts.length ? { connected: starts.map(({ name, commit }) => ({ name, commit })) } : {};
-    const unrun = { ...(absent.length ? { newOnBase: absent } : {}), ...(newPart.length ? { newPartOnBase: newPart } : {}) };
-    before = { ...ranRed, ...unrun, base, ...onStart };
+    before = await runBeforeChange({ runner, session, runs, files, green, declared, stack, base, starts });
   } catch (error) {
     const reason = `Its run before the change (on ${short}) could not be made: ${error?.message || error}`;
     return save({ passed: false, ...ran, reason, fix: "run the item's check again" });
+  }
+  if (before.refusal) {
+    const { reason, fix } = before.refusal;
+    const also = before.dependencies ? ` (${before.dependencies})` : "";
+    return save({ passed: false, ...ran, red: before, reason: `Its run before the change (on ${short}) ran nothing: ${reason}${also}`, fix });
   }
   if (!redFailed(before)) {
     // A run that answered no exit (one check's, or one of several) gave no result, as on the green side: it never says
@@ -935,6 +1018,6 @@ async function recordNamedCheck(context, session, check) {
 
 export {
   NO_CHECK_RUNNER, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, checkPlanItem, connectedCopiesOf, namedCheckRecord, namedChecksPassed,
-  playwrightTestDir, plannedRuns, readStackChecks, recordNamedCheck, redFailed, refuseStaleChecks, runNamed, runsBrowserChecksNow,
-  staleItems, sweepPlanCheckCopies, treeIdentity, wholeCheckRefusal
+  playwrightTestDir, plannedRuns, readStackChecks, recordNamedCheck, redFailed, refuseStaleChecks, runFixTests, runNamed,
+  runsBrowserChecksNow, staleItems, sweepPlanCheckCopies, treeIdentity, wholeCheckRefusal
 };

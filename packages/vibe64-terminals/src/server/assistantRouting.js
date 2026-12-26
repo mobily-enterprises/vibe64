@@ -1,4 +1,4 @@
-import { inspectGenesisPassRun, listGenesisPasses } from "@local/vibe64-genesis/server";
+import { listGenesisPasses } from "@local/vibe64-genesis/server";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { createAssistantRoutingState } from "./assistantRoutingState.js";
 import { createAssistantRoutingRecords } from "./assistantRoutingRecords.js";
@@ -20,6 +20,8 @@ import { NO_SERVER_RUN } from "./turnInterruptions.js";
 import { compactionOutcomeInstructions, read, worksInParallel } from "./assistantRoutingRequests.js";
 import { withSteerReplyRequest } from "./steerReplies.js";
 import { readHelperConcurrency } from "./sessionGuidanceInput.js";
+import { MASTER_PASS_TASK } from "./masterPassRecord.js";
+import { NO_PASS_RUNS, passRunOf } from "./passRequests.js";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
@@ -33,26 +35,50 @@ function followNoCompletedPlan() {
   return "";
 }
 
-/** Without a host that records passes, an ended Master pass records nothing. */
-async function finishNoMasterPass() {
+/** Without pass-run pages, a pass run's step updates none. */
+async function followNoPassRun() {
   return null;
 }
 
-/**
- * A sibling chat's routing declares no pass finished when it archives its completed plan: passes run in Main chat,
- * whose routing does (finishPlanPass).
- */
-async function finishNoPlanPass() {
-  return null;
-}
+// The steps of a pass run Vibe64 writes itself, after which the session's pass-run pages follow it.
+const PASS_RUN_WRITES = Object.freeze(["start", "step", "finish", "abandon", "queueAdd", "queueNext"]);
 
 /**
- * Genesis's Master pass run status in the session's source (`inspect run`), which says whether a Master pass goes on
- * and which pass it runs next (masterPassNextPass.js).
- * @param {{ session: object }} context
+ * Genesis's pass runs (genesisPassRun.js) as routing calls them, in the session's source (26 Dec 2026: passes came out
+ * of plans, so no plan change follows a pass any more): after each step Vibe64 writes (PASS_RUN_WRITES) the session's
+ * pass-run pages are updated, and a Master pass's first publishes its page, whose link the chat shows once per Master
+ * pass (its queue's id). A start (`start`, `queue next`) answers the run it started, which is the Master pass's when it
+ * names a queue; its request is the one being admitted (`admitted`, the call's third argument), not saved yet, whose
+ * chat shows the link: the saved request is still the one before it (L9, 26 Dec 2026). Any other step follows the
+ * saved request's own run. A page that can't follow is logged and never fails the step.
+ * @param {{ passRun: object, passRunChanged: Function, logger: { warn: Function },
+ *   pageShown: (context: object, page: object, admitted: object | null) => Promise<void> }} dependencies
  */
-function inspectSessionMasterPass(context) {
-  return inspectGenesisPassRun({ projectRoot: sessionSourcePath(context.session), run: "master-pass" });
+function followedPassRuns({ passRun, passRunChanged, logger, pageShown }) {
+  async function follow(context, answer, admitted) {
+    const sessionId = context.session.sessionId;
+    try {
+      const state = admitted || await read(context.runtime.store, sessionId);
+      const run = passRunOf(state);
+      const queueId = answer?.run?.pass ? answer.run.queueId : run?.master && run.queueId;
+      // Only a run of a Master pass's queue publishes its page: a request admitted as a typed Master pass names that task
+      // before its queue starts, and is no Master pass's page yet.
+      const request = queueId ? { ...state, task: MASTER_PASS_TASK, messageId: queueId }
+        : state?.task === MASTER_PASS_TASK ? { ...state, task: undefined } : state;
+      const page = await passRunChanged({ sessionId, sourceRoot: sessionSourcePath(context.session), request });
+      if (page) await pageShown(context, page, admitted || null);
+    } catch (error) {
+      logger.warn({ sessionId, error: error?.message }, "The pass-run pages could not follow the pass's step.");
+    }
+  }
+  // Genesis runs in the session's source, which a routing context names only through its session.
+  const inSource = (context) => (context.sourceRoot ? context : { ...context, sourceRoot: sessionSourcePath(context.session) });
+  const calls = Object.entries(passRun).map(([name, call]) => [name, name === "stateDir" ? call : async (context, input, admitted) => {
+    const answer = await call(inSource(context), input);
+    if (PASS_RUN_WRITES.includes(name)) await follow(context, answer, admitted);
+    return answer;
+  }]);
+  return Object.freeze(Object.fromEntries(calls));
 }
 
 /**
@@ -114,16 +140,10 @@ function createRequestDispatch({ dispatch, keyFor, checkRunner }) {
  *   Updates holding the agent-write lock while the AI works, which Stop and steers never wait for.
  * @param {(timing: object) => void} [dependencies.onTiming]
  * @param {(sessionId: string, details: object) => unknown} [dependencies.onPlanCompleted]
- * @param {(context: object, archivedPlan: object) => Promise<object | null>} [dependencies.finishPlanPass] Declares
- *   finished the pass a completed plan ran, once Vibe64 archives it (serviceSessionWork.js's finishArchivedPlan).
- * @param {(context: object, masterPass: { messageId: string, request: string }) => Promise<object | null>} [dependencies.finishMasterPass]
- *   Records in its passes what an ended Master pass request did (serviceSessionWork.js's finishEndedMasterPass).
  * @param {(input: object, options: { session: object, vibe64User: object | null }) => Promise<{ assistantSelection: object } | null>} [dependencies.resolveSessionStart]
  *   The sessions owner's choice of a new session's AI, which the first message of a session with none records.
  * @param {typeof listGenesisPasses} [dependencies.listPasses] The passes Genesis offers for a
  *   project, which an explicit pass must be one of.
- * @param {(context: object) => Promise<object>} [dependencies.inspectMasterPass] Genesis's Master pass run status for
- *   the session's source, read once a pass plan of another request finishes (masterPassNextPass.js).
  * @param {import("./types.js").ServerRun} [dependencies.serverRun] This editor process's run, which each delivered
  *   request names, so a later run can tell a turn an earlier one left behind and how that run ended.
  * @param {import("./types.js").CheckRunner | null} [dependencies.checkRunner] the host's check runner, which runs a plan's
@@ -134,6 +154,11 @@ function createRequestDispatch({ dispatch, keyFor, checkRunner }) {
  *   of the session a plan was queued from, when it starts, completes, pauses or is removed here (projectPlanQueue.js's
  *   noteQueuedPlanToSender; a hand archive's note is serviceAgentConversations.js's); none: a routing whose plans no
  *   other session queues
+ * @param {object | null} [dependencies.passRun] Genesis's pass runs (genesisPassRun.js), which every pass request
+ *   drives: its start, its steps, its final check, its finish and its queue; none (NO_PASS_RUNS): it runs no pass
+ * @param {(change: { sessionId: string, sourceRoot: string, request: object }) => Promise<object | null>}
+ *   [dependencies.passRunChanged] the session's pass-run pages after a pass run's step (passRunPage.js's
+ *   passPlanChanged), answering a Master pass's page when it is new to the chat; none by default
  */
 function createAssistantRouting({
   systemRoot,
@@ -150,15 +175,14 @@ function createAssistantRouting({
   writesWhileAssistantWorks = NO_WRITES_WHILE_ASSISTANT_WORKS,
   onTiming = doNothing,
   onPlanCompleted = followNoCompletedPlan,
-  finishPlanPass = finishNoPlanPass,
-  finishMasterPass = finishNoMasterPass,
   resolveSessionStart = chooseNoSessionStart,
   listPasses = listGenesisPasses,
-  inspectMasterPass = inspectSessionMasterPass,
   serverRun = NO_SERVER_RUN,
   turnShellRuns = NO_TURN_SHELL_RUNS,
   checkRunner = NO_CHECK_RUNNER,
-  noteQueuedPlanSender = doNothing
+  noteQueuedPlanSender = doNothing,
+  passRun = NO_PASS_RUNS,
+  passRunChanged = followNoPassRun
 }) {
   const routingState = createAssistantRoutingState({ systemRoot, allowAuto });
   const dispatchRequest = createRequestDispatch({
@@ -186,9 +210,7 @@ function createAssistantRouting({
     routingState,
     agent,
     publish,
-    listPasses,
-    // An ended Master pass's request has what it did recorded in its passes (planFinish, made below).
-    onMasterPassEnded: (context, state) => planFinish.masterPassEnded(context, state)
+    listPasses
   });
   const decisions = createAssistantRoutingDecisions({
     records,
@@ -228,17 +250,20 @@ function createAssistantRouting({
     writesWhileAssistantWorks,
     logger
   });
-  // How a plan finishes, one owner for a turn's end and the person's Continue alike; the plan queue, made below, starts
-  // the next queued plan once it is saved.
+  // How a plan or a pass finishes, one owner for a turn's end and the person's Continue alike; the plan queue, made
+  // below, starts the next queued plan once it is saved, and a pass queue's next pass starts before it.
+  // Genesis's pass runs as routing calls them: each step Vibe64 writes updates the session's pass-run pages.
+  const passRuns = followedPassRuns({
+    passRun, passRunChanged, logger, pageShown: (context, page, admitted) => planFinish.masterPassPageShown(context, page, admitted)
+  });
   const planFinish = createAssistantRoutingPlanFinish({
     records,
     publish,
     onPlanCompleted,
-    finishPlanPass,
-    finishMasterPass,
+    passRun: passRuns,
     logger,
     startQueuedPlan: (sessionId, context) => planQueue.startAfterFinish(sessionId, context),
-    startMasterPassNext: (sessionId, finished) => masterPassNext.startAfterFinish(sessionId, finished),
+    startPassQueueNext: (sessionId, finished) => masterPassNext.startAfterFinish(sessionId, finished),
     noteSender: noteQueuedPlanSender
   });
   const admission = createAssistantRoutingAdmission({
@@ -264,7 +289,8 @@ function createAssistantRouting({
       refusedStep: (...args) => outcomes.refusedStep(...args)
     },
     serverRun,
-    pausePlanQueue
+    pausePlanQueue,
+    passRun: passRuns
   });
   const outcomes = createAssistantRoutingOutcomes({
     routingState,
@@ -282,7 +308,8 @@ function createAssistantRouting({
     turnShellRuns,
     checkRunner,
     continueQueuedStart: (...args) => planQueue.continueQueuedStart(...args),
-    masterPassOwedAtTurnEnd: (context) => masterPassNext.owedAtTurnEnd(context)
+    masterPassOwedAtTurnEnd: (context) => masterPassNext.owedAtTurnEnd(context),
+    passRun: passRuns
   });
   // The session's plan queue at work: the next queued plan starts by itself (assistantRoutingPlanQueue.js).
   const planQueue = createAssistantRoutingPlanQueue({
@@ -297,13 +324,13 @@ function createAssistantRouting({
     refusedStep: (...args) => outcomes.refusedStep(...args),
     noteSender: noteQueuedPlanSender
   });
-  // A pass of a Master pass that goes on, finished in another request, starts the Master pass's next pass by itself,
-  // as the queue starts a plan (masterPassNextPass.js).
+  // A pass of a Genesis pass queue, finished and saved, starts the queue's next pass by itself, as a request of its own,
+  // as the plan queue starts a plan (masterPassNextPass.js).
   const masterPassNext = createMasterPassNextPass({
     records,
     delivery,
     routingState,
-    inspectRun: inspectMasterPass,
+    passRun: passRuns,
     exclusiveAtTurnEnd: outcomes.exclusiveAtTurnEnd,
     requestUnderWay: planQueue.requestUnderWay,
     ownRequest: planQueue.ownRequest,
@@ -326,14 +353,8 @@ function createAssistantRouting({
     return compactionOutcomeInstructions(await read(context.runtime.store, sessionId), context.session.metadata);
   }
 
-  /** Shows a Master pass's new live page in the session's chat (planFinish's masterPassPageShown). */
-  async function noteMasterPassPage(sessionId, page) {
-    return planFinish.masterPassPageShown(await open(sessionId), page);
-  }
-
   return Object.freeze({
     afterCompaction,
-    noteMasterPassPage,
     send: admission.send,
     cancel: cancellation.cancel,
     stop: cancellation.stop,
@@ -354,7 +375,6 @@ function createAssistantRouting({
     queuePlan: planQueue.queuePlan,
     queueingTurn: planQueue.queueingTurn,
     queueFrom: planQueue.queueFrom,
-    retryMasterPassRecord: planFinish.retryMasterPassRecord,
     close: admission.close
   });
 }

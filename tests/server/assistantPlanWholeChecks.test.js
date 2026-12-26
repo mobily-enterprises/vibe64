@@ -84,25 +84,15 @@ const recordedAt = (commit) => GENESIS_PASSES.map((pass) => ["review", "deslop"]
 
 // The owner, 13 Dec 2026: a plan's end-of-plan Review and Deslop stay light and never count as a Review or Deslop pass,
 // even where Genesis's own runs since their last record would have covered exactly the plan's changes: their marks move
-// only when the passes themselves run. Routing records a pass only through finishPlanPass (serviceSessionWork.js's
-// finishArchivedPlan), from the archived plan's pass ledger, which names the pass it ran: a plan with none ran none, so
-// Genesis records nothing.
+// only when the passes themselves run. Since passes came out of plans (26 Dec 2026), no plan's archive records a pass
+// at all: Genesis records one only as its own pass run finishes.
 test("a plan whose Verification passed on the host's runner records neither Review nor Deslop: its Review and Deslop never count as those passes", async (t) => {
-  const finished = [];
-  const finishPlanPass = async (_context, archivedPlan) => {
-    finished.push({ archivedPlan });
-    return null;
-  };
-  const { f } = await toReview(t, { mode: "auto" }, PLAN, { finishPlanPass });
+  const { f } = await toReview(t, { mode: "auto" }, PLAN);
   f.genesis.passes = recordedAt(f.source.canonical);
   await writePlan(f, (text) => text.replace("- [~] Required-name", "- [x] Required-name"), "review");
   await completePlan(f);
   await finish(f, "complete");
   assert.equal(await readWorkPlan(f.context), null, "the plan finished");
-  assert.equal(finished.length, 1, "the archived plan is handed to the pass recorder once");
-  const [{ archivedPlan }] = finished;
-  assert.equal(archivedPlan.completed, true);
-  assert.equal(archivedPlan.pass, undefined, "the plan ran no pass ledger: neither its Review nor its Deslop is recorded");
   assert.deepEqual(noticeTexts(f).filter((text) => text.startsWith("Review and Deslop") || /Pass finished/u.test(text)), [],
     "the chat says nothing about recording them");
 });

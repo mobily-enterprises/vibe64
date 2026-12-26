@@ -80,9 +80,15 @@ test("every role and step is told to fix what the session can and to leave only 
   // The plan's Review and Deslop is its last step, its finishing step.
   assert.match(review, /fix whatever Progress still holds that this session can fix, complete the plan with the plan helper/u);
   assert.match(review, /the Leftovers from Progress, each with its reason\. It asks no question about them/u);
-  // The pass requests a plan runs send what is outside their scope to be fixed, not to the Leftovers list.
-  for (const mode of ["deslop", "ui_pass", "pass"]) {
+  // The pass requests a plan runs (its after-plan Deslop and UI pass) send what is outside their scope to be fixed, not
+  // to the Leftovers list.
+  for (const mode of ["deslop", "ui_pass"]) {
     assert.match(assistantModePrompt(mode, "Run it."),
       /when a plan runs this pass, also fix what is outside the scope when this session can, and put only what needs the person or what this session can't reach on the plan's Leftovers list/u, mode);
   }
+  // A Genesis pass runs with no plan (passes out of plans, 26 Dec 2026): it fixes what it can and reports the rest.
+  const pass = assistantModePrompt("pass", "Run it.");
+  assert.match(pass, /Make no plan: Vibe64 started this pass's run, whose steps vibe64-helper pass status shows\./u);
+  assert.match(pass, /also fix what is outside the scope when this session can, and report only what needs the person or what this session can't reach\./u);
+  assert.doesNotMatch(pass, /Leftovers|pass's plan/u);
 });

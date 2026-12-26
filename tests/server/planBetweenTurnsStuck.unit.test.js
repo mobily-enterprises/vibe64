@@ -9,9 +9,8 @@ import { createServerRun } from "../../packages/vibe64-terminals/src/server/turn
 import { assistantNextStep } from "../../packages/vibe64-terminals/src/shared/assistantNextStep.js";
 import { sessionWaitsForPerson, workPlanStep } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
 import { planRunState } from "../../packages/vibe64-terminals/src/shared/planState.js";
-import { sessionMasterPassRunning } from "../../packages/vibe64-terminals/src/server/serviceSessionRecords.js";
 import { planWith } from "../fixtures/assistantPlanFlow.js";
-import { fixture, planCommands, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
+import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 
 // Item 17 (live, 24 Dec 2026, a hosted session): a plan's turn reported its outcome, continue, and its AI engine then
 // stopped it ("The signed-in Claude account changed") and it was not resumed. The request stayed open with its reported
@@ -139,103 +138,6 @@ test("Colleague's message after an unresumed engine stop is delivered, never ref
     turnMetadata: { source: "orchestrator", orchestrator: { client: "colleague", forPerson: "owner" } } }, f.context);
   assert.deepEqual([f.sends.length, f.state().messageId], [2, "colleague-1"]);
 });
-
-// A running Master pass waits with its plan (planWaits, as the plan checks' waitWithRequest leaves it): an engine's stop of
-// its pass plan's turn, not resumed, never ends the Master pass, which would record and save it mid-run; the person's
-// reply carries both on.
-test("a pass plan's turn its engine stopped, unresumed, keeps the running Master pass waiting with its plan; the reply carries it on", async (t) => {
-  const f = await fixture(t, { mode: "senior" }, { readyPlan: false, source: true });
-  const ended = [];
-  f.service = f.restart({ finishMasterPass: async (_context, input) => { ended.push(input.messageId); return { recorded: [], commit: null }; } });
-  await f.service.send("session-1", { messageId: "master-1", submissionKind: "send", genesisTask: "master-pass",
-    message: "Master pass the whole app." }, f.context);
-  const { plan } = await planCommands(f);
-  await plan({ operation: "new", text: "Status: active\n# Security pass\n\n- [ ] Close the open route\n\n## Technical details\nGuard the route.\n" });
-  await reportOutcome(f, "continue", { involved: true });
-  await f.service.afterTurn("session-1", stopped(f, "interrupted", "The signed-in Claude account changed"), f.context);
-  const { waiting } = await readPlanState(f.context);
-  assert.deepEqual([waiting?.kind, waiting?.why], ["interrupted", "the AI engine stopped"], "the pass plan waits for the person");
-  assert.deepEqual([f.state().messageId, f.state().task, f.state().status, f.state().awaitingAnswer],
-    ["master-1", "master-pass", "working", true], "the request is still the running Master pass, waiting for the person");
-  assert.ok(await sessionMasterPassRunning(f.context.runtime, { sessionId: "session-1", metadata: f.metadata }), "Save and Update stay held");
-  assert.deepEqual(ended, [], "nothing records the Master pass mid-run");
-  const sent = f.sends.length;
-  await f.service.send("session-1", { messageId: "reply-1", submissionKind: "send", message: "Go on with the pass." }, f.context);
-  assert.deepEqual([f.state().messageId, f.state().task, f.state().status], ["master-1", "master-pass", "working"], "the reply carries it on");
-  assert.equal(f.sends.length, sent + 1, "the Master pass's next turn is sent");
-  assert.match(f.sends.at(-1).input.message, /Go on with the pass\./u);
-  assert.deepEqual(ended, []);
-});
-
-// Review of item 17 (24 Dec 2026): a Master pass turn with no plan yet (its first turn, or a pass's first turn before its
-// plan new) that its engine stopped, unresumed, ended the whole Master pass, recording and saving it mid-run, where a
-// stall or a refused step there waits for the person (waitInMasterPass). An engine stop is no act of the request's: the
-// Master pass waits for the person, its error saying what stopped it, and their reply carries it on.
-const MASTER_PASS_STOPS = [
-  ["a usage limit", /usage limit/u, async (t, finishMasterPass) => {
-    const f = await fixture(t, { mode: "senior" }, { readyPlan: false, source: true });
-    f.service = f.restart({ finishMasterPass });
-    await startMasterPass(f);
-    await f.service.afterTurn("session-1", stopped(f, "failed", limitWords()), f.context);
-    return f;
-  }],
-  ["a restart whose resume couldn't be sent", /could not resume this turn after the restart/u, async (t, finishMasterPass) => {
-    const { first, next } = await twoServers(t);
-    const f = await fixture(t, { mode: "senior" }, { readyPlan: false, source: true, serverRun: first });
-    f.service = f.restart({ finishMasterPass });
-    await startMasterPass(f);
-    await first.recordPlannedStop("server-shutdown");
-    for (const { engineId, modelProviderId } of Object.values(f.assignments)) {
-      f.connections.set(`${engineId}:${modelProviderId}`, { available: false, connectionIdentity: "" });
-    }
-    f.service = f.restart({ serverRun: await next(), finishMasterPass });
-    await f.service.reconcile("session-1", f.context);
-    f.connections.clear();
-    return f;
-  }],
-  // Review of item 17 (24 Dec 2026): restart recovery gave up on the turn (serviceTurnRecovery.js; its sender can no
-  // longer use the project, say) and its stop (stopUnrecovered) ended the Master pass where an engine stop waits.
-  ["restart recovery gave up on", /could not resume this turn after the restart/u, async (t, finishMasterPass) => {
-    const { first, next } = await twoServers(t);
-    const f = await fixture(t, { mode: "senior" }, { readyPlan: false, source: true, serverRun: first });
-    f.service = f.restart({ finishMasterPass });
-    await startMasterPass(f);
-    f.service = f.restart({ serverRun: await next(), finishMasterPass });
-    assert.equal(await f.service.stopUnrecovered("session-1", {}, { messageId: "master-1",
-      error: "The person who sent it can no longer use this project." }), true);
-    return f;
-  }],
-  // Review of item 17 (24 Dec 2026): the turn ended in this server run without reporting and its end event never
-  // arrived; recovery found no turn running and ended the Master pass as a finished reply.
-  ["whose end event was lost", /stopped before this turn finished/u, async (t, finishMasterPass) => {
-    const f = await fixture(t, { mode: "senior" }, { readyPlan: false, source: true });
-    f.service = f.restart({ finishMasterPass });
-    await startMasterPass(f);
-    await f.service.reconcile("session-1", f.context);
-    return f;
-  }]
-];
-
-/** The person's Master pass, as Passes sends it. */
-const startMasterPass = (f) => f.service.send("session-1", { messageId: "master-1", submissionKind: "send", genesisTask: "master-pass",
-  message: "Master pass the whole app." }, f.context);
-
-for (const [kind, error, stop] of MASTER_PASS_STOPS) {
-  test(`a Master pass turn with no plan ${kind} stopped, unresumed, keeps the Master pass waiting; the reply carries it on`, async (t) => {
-    const ended = [];
-    const f = await stop(t, async (_context, input) => { ended.push(input.messageId); return { recorded: [], commit: null }; });
-    assert.deepEqual([f.state().messageId, f.state().task, f.state().status, f.state().awaitingAnswer],
-      ["master-1", "master-pass", "working", true], "the request is still the running Master pass, waiting for the person");
-    assert.match(f.state().error, error, "its error says what stopped the turn");
-    assert.ok(await sessionMasterPassRunning(f.context.runtime, { sessionId: "session-1", metadata: f.metadata }), "Save and Update stay held");
-    assert.deepEqual(ended, [], "nothing records the Master pass mid-run");
-    const sent = f.sends.length;
-    await f.service.send("session-1", { messageId: "reply-1", submissionKind: "send", message: "Go on with the Master pass." }, f.context);
-    assert.deepEqual([f.state().messageId, f.state().task, f.state().status], ["master-1", "master-pass", "working"], "the reply carries it on");
-    assert.equal(f.sends.length, sent + 1, "the Master pass's next turn is sent");
-    assert.deepEqual(ended, []);
-  });
-}
 
 // Review of item 17 (24 Dec 2026): a plan's next step the engine refused as busy, because it had started the plan's
 // turn again by itself (a background task's notice), waits for the engine to be idle (stepWaitsForIdle), and that turn's

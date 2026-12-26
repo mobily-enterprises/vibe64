@@ -10,7 +10,6 @@ import {
   regenerateSessionWorkUpdateDirect
 } from "./sessionWorkUpdate.js";
 import { inspectSessionUpdateFailureDirect } from "./sessionWorkUpdateRecovery.js";
-import { recordSessionPassFinishedDirect } from "./sessionPassRecords.js";
 import {
   captureSessionWorkSaveCheckpointDirect,
   inspectSessionChangeDiffDirect,
@@ -21,21 +20,10 @@ import {
   saveSessionWorkDirect
 } from "./sessionWorkSave.js";
 
-// Genesis's pass-finished record (@local/vibe64-genesis's recordGenesisPassFinished), loaded only by the operation
-// that asks for it.
-async function recordGenesisPassFinished(options) {
-  const genesis = await import("@local/vibe64-genesis/server");
-  return genesis.recordGenesisPassFinished(options);
-}
-
 const OPERATION_IMPLEMENTATIONS = {
   "change-diff": inspectSessionChangeDiffDirect,
   "changes": inspectSessionChangesDirect,
   "check-updates": checkSessionUpdatesDirect,
-  // A completed plan Vibe64 archived: Genesis records its ledger's pass, or the pass its request ran, if it ran one, and
-  // commits that record in the session's source, as the session's own Git identity (serviceSessionWork.js's
-  // finishArchivedPlan).
-  "pass-finished": (input, { recordPassFinished }) => recordSessionPassFinishedDirect(input, recordPassFinished),
   "save": async (input) => {
     const { refreshGenesisCities } = await import("@local/vibe64-genesis/server");
     return saveSessionWorkDirect({
@@ -102,11 +90,9 @@ async function readSessionWorkOperationInput(input) {
 /**
  * One operation of the session work child, answered as the child writes it: `{ ok: true, value }`, or the failure.
  * @param {{ operation?: string, input?: object }} payload the child's request, without its host profile
- * @param {{ runCommand: (request: object) => Promise<object>,
- *   recordPassFinished?: (options: { projectRoot: string, pass?: string, request?: string }) => Promise<object> }} options
- *   how its Git commands run, and Genesis's pass-finished record (Genesis's own unless a test stands in for it)
+ * @param {{ runCommand: (request: object) => Promise<object> }} options how its Git commands run
  */
-async function performSessionWorkOperation(payload, { runCommand, recordPassFinished = recordGenesisPassFinished }) {
+async function performSessionWorkOperation(payload, { runCommand }) {
   try {
     const implementation = OPERATION_IMPLEMENTATIONS[String(payload?.operation || "")];
     if (!implementation) {
@@ -117,7 +103,7 @@ async function performSessionWorkOperation(payload, { runCommand, recordPassFini
     const value = await implementation({
       ...(payload.input && typeof payload.input === "object" ? payload.input : {}),
       runCommand
-    }, { recordPassFinished });
+    });
     return { ok: true, value };
   } catch (error) {
     return errorResponse(error);

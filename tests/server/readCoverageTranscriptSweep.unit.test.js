@@ -61,7 +61,7 @@ async function session(t, helpers) {
     await appendFile(helperFile(helper), readEntry(source, name, `toolu_${helper}_${name}`));
     if (hook) await recordHookEvent({ directory: state, sourceRoot: source, ...readHookEvent(main, `h${helper}`, source, name) });
   };
-  return { clock, query, read, listed, helperFile, brief };
+  return { clock, query, read, listed, helperFile, brief, coverage };
 }
 
 test("a tick after a helper's hooked read stats as many transcripts at 2,000 helpers as at 20", async (t) => {
@@ -90,4 +90,14 @@ test("a transcript that grew without a hook is read by the next sweep, and a new
   s.listed.push(s.helperFile(50));
   await s.read(50, sourceName(3), { hook: false });
   assert.ok((await s.query(sourceName(3))).reads >= 1, "a transcript new to the index is read at once, with no sweep");
+});
+
+// A pass's tick with no files named asks which files were read since the run started (passLedgerCommands.js), rather
+// than paging Genesis's unread list 50 at a time.
+test("filesRead lists by name the source's files some read reached in the window, and none before it", async (t) => {
+  const s = await session(t, 1);
+  await s.read(0, sourceName(0));
+  await s.read(0, sourceName(2));
+  assert.deepEqual((await s.coverage.filesRead({ since: { time: "2000-01-01T00:00:00.000Z" } })).sort(), [sourceName(0), sourceName(2)].sort());
+  assert.deepEqual(await s.coverage.filesRead({ since: { time: "2999-01-01T00:00:00.000Z" } }), []);
 });

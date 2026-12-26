@@ -80,8 +80,7 @@ const ITEM_COVERAGE_HEADING = /^##\s+Item coverage\s*$/iu;
 const ITEM_COVERAGE_LINE = /^\s*-\s+(\d+):\s*\S/u;
 
 /**
- * Completion's refusal while Progress records nothing that checks an item, naming those items. A pass's plan too: it
- * holds only the work (its batches and fixes), and its files are its ledger's (24 Dec 2026).
+ * Completion's refusal while Progress records nothing that checks an item, naming those items.
  * @param {{ text: string, progressText?: string | null }} plan
  */
 function refuseUncoveredItems(plan) {

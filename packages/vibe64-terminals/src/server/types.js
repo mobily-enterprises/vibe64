@@ -10,9 +10,30 @@
 /** @typedef {ReturnType<typeof import("./agent/sessionAgentConversationOperations.js").createSessionAgentConversationOperations>} SessionAgentConversationOperations */
 /** @typedef {ReturnType<typeof import("@jskit-ai/assistant-core/server/conversation").createConversationRuntime>} ConversationRuntime */
 /** @typedef {ReturnType<typeof import("./sessionAttachments.js").createSessionAttachments>} SessionAttachments */
-/** A pass's ledger as it reads now (passLedger.js readPassLedger). */
-/** @typedef {NonNullable<Awaited<ReturnType<typeof import("./passLedger.js").readPassLedger>>>} PassLedger */
+/**
+ * A pass's ledger as Genesis's `pass status` answers it (genesisPassRun.js status): its counts, the left-out files that
+ * wait for the person, and the first unread paths.
+ * @typedef {object} PassLedger
+ * @property {number} total
+ * @property {number} ticked
+ * @property {number} leftOut
+ * @property {Array<{ path: string, reason: string }>} waiting
+ * @property {string[]} unread the first 50
+ * @property {number} unreadCount
+ */
+/**
+ * Genesis's `pass status` answer (genesisPassRun.js status): the open run (null for none) with its step, ledger and
+ * findings, and the queue. Its schema names are Genesis's, read from the answer.
+ * @typedef {object} PassStatus
+ * @property {object | null} run
+ * @property {{ n: number, of: number, name: string }} [step]
+ * @property {object[]} [steps]
+ * @property {PassLedger} [ledger]
+ * @property {object[]} [findings]
+ * @property {object | null} queue
+ */
 /** @typedef {ReturnType<typeof import("./serviceSessionWork.js").createServiceSessionWork>} ServiceSessionWork */
+/** @typedef {ReturnType<typeof import("./genesisPassRun.js").createGenesisPassRun>} GenesisPassRun */
 /** @typedef {ReturnType<typeof import("./projectServices.js").createProjectServices>} ProjectServices */
 /** @typedef {ReturnType<typeof import("./codexGitCommand.js").createCodexGitCommandService>} CodexGitCommandService */
 /** @typedef {ReturnType<typeof import("./agentDatabaseCommand.js").createAgentDatabaseCommandService>} AgentDatabaseCommandService */

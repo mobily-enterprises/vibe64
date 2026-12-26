@@ -138,7 +138,7 @@ function createStackServices({
     // Only the declarations are read: the values stay the Env's.
     const [environment, pieces, deployment] = await Promise.all([
       inspectEnvironment({ projectRoot, environment: {}, rootMode: "directory" }),
-      listStackPieces({ projectRoot }),
+      listStackPieces({ projectRoot, rootMode: "directory" }),
       inspectDeployment({ projectRoot, environment: {}, rootMode: "directory" }).catch((error) => ({ error }))
     ]);
     const stack = {

@@ -49,6 +49,24 @@
           <v-btn :disabled="Boolean(passes.changing.value)" size="x-small" variant="text" @click="passes.snooze(suggested)">Later</v-btn>
           <v-btn :disabled="Boolean(passes.changing.value)" size="x-small" variant="text" @click="passes.dismiss(suggested)">Dismiss</v-btn>
         </div>
+        <!-- The running pass and where it is: Genesis's step, as the server reads it from Genesis's pass status, and the
+             person's Abandon, the one way a pass stops (no AI can), which asks first. -->
+        <div v-if="runningLedger" class="vibe64-passes__line vibe64-passes__running">
+          <div class="vibe64-passes__text" role="status">
+            <span class="text-body-medium vibe64-passes__name">{{ runningTitle }}</span>
+            <span v-if="runningStep" class="text-label-small vibe64-passes__muted">{{ runningStep }}</span>
+          </div>
+          <v-btn
+            :aria-label="`Abandon ${runningTitle}`"
+            color="error"
+            :disabled="Boolean(passes.changing.value)"
+            size="small"
+            variant="text"
+            @click="abandoning = true"
+          >
+            Abandon
+          </v-btn>
+        </div>
         <!-- The running pass's files its AI left out on its own: they wait for the person's Leave out or Add, which only the
              person does, and the pass completes once each is decided. -->
         <section v-if="waiting.length" aria-labelledby="vibe64-passes-waiting" class="vibe64-passes__waiting">
@@ -60,7 +78,7 @@
             <li v-for="file in waiting" :key="file.path" class="vibe64-passes__line vibe64-passes__waiting-file">
               <div class="vibe64-passes__text">
                 <span class="text-body-medium vibe64-passes__name" :title="file.path">{{ file.path }}</span>
-                <span class="text-label-small vibe64-passes__muted" :title="file.info">{{ file.info }}</span>
+                <span class="text-label-small vibe64-passes__muted" :title="file.reason">{{ file.reason }}</span>
               </div>
               <v-btn
                 v-pending="passes.changing.value === `ledger:leave-out:${file.path}`"
@@ -244,6 +262,24 @@
         </v-card-actions>
       </v-card>
     </v-dialog>
+    <!-- Abandon asks first: the pass stops and isn't recorded as done. -->
+    <v-dialog v-model="abandoning" :aria-label="abandonTitle" max-width="400">
+      <v-card :title="abandonTitle" rounded="lg">
+        <v-card-text class="pt-2">
+          <p class="text-body-medium">
+            The pass stops where it is and isn't recorded as done. What it changed so far stays in the session.
+          </p>
+          <v-alert v-if="passes.error.value" class="mt-2" density="compact" type="error" variant="tonal">{{ passes.error.value }}</v-alert>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="abandoning = false">Cancel</v-btn>
+          <v-btn v-pending="passes.changing.value === 'abandon'" color="error" variant="flat" @click="abandonRunning()">
+            Abandon
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
   </component>
 </template>
 
@@ -255,15 +291,16 @@
 // Genesis gives them. One selected runs as itself, several one after another in one request. The one pass
 // suggested now heads the list with Run, Later and Dismiss; the full test suite does when it is the suggestion ("Full
 // test suite is due"), and otherwise has its own row above the passes with when it last passed and its Run. Every run
-// is a request of its own: a pass never joins a plan, and nothing here marks a pass done (a plan's Review and Deslop
-// never count as a pass). Above them, while a pass runs, the files its AI left out on its own wait for the person's
-// Leave out or Add (the trigger shows a dot meanwhile): only the person settles them, and the pass completes once they do.
+// is a request of its own, and nothing here marks a pass done: Genesis does, when the pass finishes. While a pass runs,
+// its row says Genesis's step for it ("Step 2 of 6: Read") with the person's Abandon, which asks first (only the person
+// stops a pass), and the files its AI left out on its own wait for the person's Leave out or Add (the trigger shows a dot
+// meanwhile): only the person settles them, and the pass completes once they do.
 import { computed, ref, watch } from "vue";
 import { useDisplay } from "vuetify";
 import { VBottomSheet, VMenu } from "vuetify/components";
 import { vPending } from "@jskit-ai/shell-web/client/directives/vPending";
 import { passRunsOnlyWhenNamed } from "@local/vibe64-runtime/shared/assistantFinishing";
-import { FULL_TEST_SUITE_ID, counted, runKey, runTime, scopeRun, titleList } from "@/composables/useVibe64Passes.js";
+import { FULL_TEST_SUITE_ID, counted, runKey, runTime, scopeRun, stepLabel, titleList } from "@/composables/useVibe64Passes.js";
 
 const ONLY_WHEN_NAMED_NOTE = "Runs only when you ask for it by name, on its own: never with other passes.";
 
@@ -283,9 +320,20 @@ const suggested = computed(() => props.passes.recommendation.value);
 const runningLedger = computed(() => props.passes.ledger?.value || null);
 const waiting = computed(() => runningLedger.value?.waiting || []);
 const waitingCount = computed(() => runningLedger.value?.counts.waiting || 0);
+// The running pass's title as Genesis lists it, and Genesis's step for it; both empty while no pass runs.
+const runningTitle = computed(() => {
+  const id = runningLedger.value?.pass || "";
+  return list.value.find((pass) => pass.id === id)?.title || id;
+});
+const runningStep = computed(() => stepLabel(runningLedger.value?.step));
+// The person's Abandon of the running pass, once they confirm it; the dialog closes when it is done.
+const abandoning = ref(false);
+const abandonTitle = computed(() => `Abandon ${runningTitle.value}?`);
+async function abandonRunning() {
+  if (await props.passes.abandon()) abandoning.value = false;
+}
 const waitingTitle = computed(() => {
-  const id = runningLedger.value?.pass;
-  const title = list.value.find((pass) => pass.id === id)?.title || id;
+  const title = runningTitle.value;
   return `${title}: ${counted(waitingCount.value, "file")} the AI left out ${waitingCount.value === 1 ? "waits" : "wait"} for you`;
 });
 // The suggested pass's usual run: since its last completed run when it has one, otherwise the full codebase.
@@ -485,6 +533,7 @@ async function startSeries(runId) {
   flex: 1 1 auto;
 }
 
+.vibe64-passes__line.vibe64-passes__running,
 .vibe64-passes__line.vibe64-passes__suite {
   cursor: default;
   margin-bottom: 0.25rem;

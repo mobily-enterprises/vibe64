@@ -11,9 +11,8 @@ import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionSt
 import { createService } from "../../packages/vibe64-terminals/src/server/service.js";
 import { terminalsServiceCollaborators } from "../fixtures/terminalsServiceCollaborators.js";
 import {
-  __testables, manageWorkPlan, planDirectory, planProgressUpgradeChanges, queueAdd, readWorkPlan, readWorkPlanPage, recordPlanFinish
+  __testables, manageWorkPlan, planDirectory, planProgressUpgradeChanges, queueAdd, readWorkPlan, readWorkPlanPage
 } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
-import { appendPassTicks, createPassLedger } from "../../packages/vibe64-terminals/src/server/passLedger.js";
 import * as planFiles from "../../packages/vibe64-terminals/src/server/assistantWorkPlanFiles.js";
 import { planCommandSource } from "../../packages/vibe64-terminals/src/server/agentPlanCommand.js";
 import process from "node:process";
@@ -136,8 +135,8 @@ test("plan history reads an archived plan in full once, and again only when its 
     // rewritten, so a read checks no archived plan's files.
     assert.deepEqual((await service.readSessionWorkPlan(sessionId)).history, archived.history, "history is kept while the archive is unchanged");
     assert.equal(opened.filter(target => target === document).length, 0, "an unchanged archive's plans are not checked again");
-    // The archive changes (a finish recorded beside the archived plan): each archived plan's files are checked again.
-    await recordPlanFinish(context, entry.id, { recorded: [], commit: null });
+    // The archive changes (a file written beside the archived plan): each archived plan's files are checked again.
+    await writeFile(path.join(planDirectory(context), "archive", `${entry.id}.note.json`), "{}\n");
     // A changed archived plan is read and checked again: it is left out of History and its changed document is
     // named, and the plan itself keeps working.
     const changed = await service.readSessionWorkPlan(sessionId);
@@ -301,7 +300,7 @@ const DETAILED_PLAN = "# A detailed plan\n\n" + Array.from({ length: 60 }, (_, i
   "\n## Technical details\n\n" + Array.from({ length: 60 }, (_, index) => `#### ${index + 1}. Part ${index + 1}\n\n` +
   "- The ledger keeps each entry's amount, date and account, and a change \"re-checks\" the totals it touches.\n".repeat(36)).join("\n");
 
-test("a plan read's answer prints its revisions, paging and pass counts before the text, and a default page prints under 30,000 characters", async (t) => {
+test("a plan read's answer prints its revisions and paging before the text, and a default page prints under 30,000 characters", async (t) => {
   const f = await agentPlanFixture(t, DETAILED_PLAN);
   assert.ok(Buffer.byteLength((await readWorkPlan(f.context)).text) > 200 * 1024, "a 200 KB plan");
   const { run } = await helperAgainst(t, f);
@@ -313,7 +312,7 @@ test("a plan read's answer prints its revisions, paging and pass counts before t
   const margin = 30_000 - printed.length;
   assert.ok(margin >= 3_000, `a default page prints ${printed.length} characters, ${margin} under 30,000`);
   const keys = Object.keys(JSON.parse(printed));
-  for (const name of ["revision", "progressRevision", "hasMore", "nextOffset", "pass"]) {
+  for (const name of ["revision", "progressRevision", "hasMore", "nextOffset"]) {
     assert.ok(keys.includes(name), name);
     assert.ok(keys.indexOf(name) < keys.indexOf("text"), `${name} comes before text`);
     assert.ok(keys.indexOf(name) < keys.indexOf("progressText"), `${name} comes before progressText`);
@@ -448,34 +447,23 @@ test("plan history prints every archived plan, and only a page bounds history", 
 
 // 24 Dec 2026 (the owner's design): plan commands no longer gate, count or recheck a pass's reads. The deep-run gate
 // recounted every part against the working tree and the session's own and outside commits at each read, tick and
-// complete (80 s and more on a project's 365-item plan, 23 Dec); a pass's files are now its ledger beside the plan, and a
-// plan read's first page answers that ledger's counts as they are, with no read coverage asked.
+// complete (80 s and more on a project's 365-item plan, 23 Dec). Since 26 Dec 2026 a pass runs with no plan at all
+// (its run is Genesis's), so a plan read carries no pass.
 const GATE_MODULES = ["deepRunCoverage.js", "deepRunOwnChanges.js", "deepRunPlanGate.js", "deepRunParts.js", "deepRunInventory.js",
   "deepRunSources.js"];
 const LEDGER_PLAN = "# Review\n\n- [ ] 1. Review the first batch\n  Tests: refactor\n- [ ] 2. Fix what it finds\n  Tests: `tests/server/fix.test.js`\n";
 
-test("a plan read's first page answers the open pass ledger's counts, no deep run's, and plan changes count nothing", async (t) => {
+test("a plan read carries no pass and no deep run's counts, and plan changes count nothing", async (t) => {
   const f = await agentPlanFixture(t, LEDGER_PLAN);
   const folder = planDirectory(f.context);
-  assert.equal((await f.agent({ operation: "read" })).pass, null, "a session with no pass ledger has no pass");
-  await createPassLedger(folder, { pass: "review", request: "Review the whole app.", run: "first", base: "a".repeat(40),
-    start: "2026-12-24T09:00:00.000Z" }, [
-    { path: "src/a.js" }, { path: "src/b.js" }, { path: "src/c.js" }, { path: "package-lock.json", state: "left-out", info: "lockfile" }
-  ]);
-  await appendPassTicks(folder, "review", [{ path: "src/a.js", at: "2026-12-24T09:05:00.000Z", agent: "helper", transcript: "t1" }]);
   const first = await f.agent({ operation: "read" });
-  assert.deepEqual(first.pass, { id: "review", read: 1, unread: 2, leftOut: 1, waiting: 0 });
+  assert.equal(first.pass, undefined, "no plan is a pass's");
   assert.equal(first.deepRun, undefined, "no deep run's counts");
-  // Only a current plan's first page carries the counts.
-  const later = await f.agent({ operation: "read", offset: 10, expectedRevision: first.revision, expectedProgressRevision: first.progressRevision });
-  assert.equal(later.pass, undefined);
   // A write, tick or Progress, is the plan's alone: no gate, no recount, no record beside the plan.
   const written = await f.agent({ operation: "write", text: LEDGER_PLAN.replace("- [ ] 1. Review", "- [~] 1. Review"),
     expectedRevision: first.revision, expectedProgressRevision: first.progressRevision });
   assert.equal(written.deepRun, undefined);
   await assert.rejects(access(path.join(folder, "deep-run.json")), { code: "ENOENT" }, "no deep run record");
-  await appendPassTicks(folder, "review", [{ path: "src/b.js", at: "2026-12-24T09:06:00.000Z", agent: "main", transcript: "t0" }]);
-  assert.deepEqual((await f.agent({ operation: "read" })).pass, { id: "review", read: 2, unread: 1, leftOut: 1, waiting: 0 }, "the ledger's counts as they are now");
   // The gate's modules are gone: nothing on a plan command's path can count reads again.
   const server = new URL("../../packages/vibe64-terminals/src/server/", import.meta.url);
   for (const name of GATE_MODULES) await assert.rejects(access(new URL(name, server)), { code: "ENOENT" }, name);

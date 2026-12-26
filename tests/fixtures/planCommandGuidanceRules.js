@@ -1,5 +1,5 @@
 // What every engine's session guidance, built when its process starts or resumes a conversation, must tell the agent
-// about the plan commands' inputs, and that a Genesis pass's checklist is the plan it runs in. A plan's pass turn
+// about the plan commands' inputs, and that a Genesis pass runs in no plan. A plan's pass turn
 // carries only its pass instructions and an earlier turn's plan guidance may be from an older release, so this is how
 // every turn that may use a plan command has the current ones.
 const PLAN_COMMAND_GUIDANCE_RULES = Object.freeze([
@@ -12,8 +12,9 @@ const PLAN_COMMAND_GUIDANCE_RULES = Object.freeze([
   ["current over earlier wording", /These are the plan commands' current inputs; they replace any different ones earlier in this conversation/u],
   // 2026-11-30: a UI masterclass pass's skill said to keep its plan in a file in Git's own directory, this guidance
   // that every plan is the one saved with the plan command; the agent split the two itself and wrote the split into
-  // the project's AGENTS.md. Vibe64, the host, says which: the plan, even where an older Genesis names a file.
-  ["a Genesis pass's checklist is the plan it runs in", /A Genesis pass's checklist \(a deep run's, or a UI masterclass pass's plan\) is the plan it runs in, saved with `vibe64-helper plan` even where Genesis names a file for it, never as a second copy; the folder Genesis names in Git's own directory keeps only the pass's working files/u]
+  // the project's AGENTS.md. Vibe64, the host, says which. Since 26 Dec 2026 passes come out of plans: a pass makes
+  // none, even where an older Genesis says its checklist is one.
+  ["a Genesis pass runs in no plan", /A Genesis pass runs in no plan: its state is Genesis's, reached only through `vibe64-helper pass`; never make or write a plan for one, even where Genesis says its checklist is a plan or names a file for it/u]
 ]);
 
 /**

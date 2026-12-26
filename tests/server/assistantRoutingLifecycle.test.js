@@ -18,8 +18,7 @@ import { assistantRoutingStatusLabel, assistantModePrompt, assistantGoalObjectiv
 import { createCodexSessionAgentProvider } from "../fixtures/codexProviderAdapter.js";
 import { createWritesWhileAssistantWorks } from "../../packages/vibe64-terminals/src/server/writesWhileAssistantWorks.js";
 import { fixture, planDocument, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
-import { deepPassRuns } from "../fixtures/genesisPasses.js";
-import { runningMasterPass } from "../../packages/vibe64-terminals/src/server/masterPassRecord.js";
+import { GENESIS_MASTER_PASS, deepPassRuns } from "../fixtures/genesisPasses.js";
 import { eventually } from "./eventually.js";
 import { recordCodexSignInKind } from "../../packages/vibe64-core/src/server/codexAuthState.js";
 import { runWithProjectRequestContext } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
@@ -1129,11 +1128,9 @@ for (const mode of ["auto", "senior", "junior"]) {
     assert.doesNotMatch(f.sends[0].input.message, /Only the designated working plan file may be written|VERY DETAILED/);
     assert.equal((await readWorkPlan(f.context)).status, "active", "independent cleanup does not reopen planning");
     assert.equal(f.metadata.assistant_routing, preferences);
-    await f.service.afterTurn("session-1", completion(), f.context);
-    assert.equal((await readWorkPlan(f.context)).status, "active");
-    if (mode === "auto") assert.equal(f.state().workPlan.status, "active");
-    assert.equal(f.sends.length, 1);
-    assert.equal(assistantRoutingStatusLabel(f.state()), "Reply finished.");
+    // A pass request (passes out of plans, 26 Dec 2026): it drives its own Genesis run and works no plan of the chat's.
+    assert.equal(f.state().passRun.pass, "deslop");
+    assert.deepEqual([f.state().workPlan, f.state().planInvolved], [null, false]);
   });
 }
 
@@ -1219,13 +1216,13 @@ for (const [message, scope] of [
       assert.equal(f.sends[0].input.turnMetadata.assistantRouting.resolvedMode, "ui_pass");
       assert.match(f.sends[0].input.message, /Perform the UI pass directly using the project's UI pass guidance/);
       assert.ok(f.sends[0].input.message.endsWith(`\n\n${scope}`), f.sends[0].input.message);
-      assert.doesNotMatch(f.sends[0].input.message, /Only the designated working plan file may be written|VERY DETAILED|Deslop/);
+      assert.doesNotMatch(f.sends[0].input.message, /Only the designated working plan file may be written|VERY DETAILED/);
       assert.equal((await readWorkPlan(f.context)).status, "active", "a UI pass does not reopen planning");
       assert.equal(f.metadata.assistant_routing, preferences);
-      await f.service.afterTurn("session-1", completion(), f.context);
-      assert.equal(f.sends.length, 1);
-      assert.equal(f.notices.size, 0, "no pass starts after an explicit UI pass");
-      assert.equal(assistantRoutingStatusLabel(f.state()), "Reply finished.");
+      // A pass request (passes out of plans, 26 Dec 2026): its Genesis run's request is its scope, and it has no plan.
+      assert.deepEqual(f.passRun.calls.filter(([name]) => name === "start").map(([, input]) => input.request), [scope]);
+      assert.equal(f.state().passRun.pass, "ui-pass");
+      assert.deepEqual([f.state().workPlan, f.state().planInvolved], [null, false]);
     });
   }
 }
@@ -1282,6 +1279,8 @@ test("a UI pass sent as genesisTask goes to Genesis verbatim with the configured
     assert.equal(sent.input.genesisTask, "ui-pass");
     assert.ok(sent.input.message.endsWith(`\n\n${message}`), sent.input.message);
     await f.service.afterTurn("session-1", completion(`turn-${f.sends.length}`), f.context);
+    // Each run is Genesis's pass run, open until it ends: the person abandons this one before the next.
+    await f.passRun.abandon(f.context, { pass: "ui-pass", reason: "The next run." });
   }
   assert.equal(f.sends.length, 2);
   assert.equal(f.helperCalls(), 0);
@@ -1336,8 +1335,10 @@ test("in a lesson, Genesis's Master pass request runs in its own Senior turn, or
   assert.equal(f.sends.length, 0);
   f.genesis.master = master;
   await f.service.send("session-1", { ...request, genesisTask: "master-pass", message }, f.context);
-  assert.equal(f.state().task, "master-pass");
-  assert.equal(f.sends[0].input.genesisTask, "master-pass");
+  // Genesis's queue of the passes it names; its first pass is the request (passes out of plans, 26 Dec 2026).
+  assert.equal(f.state().task, "security-pass");
+  assert.equal(f.state().passRun.master, true);
+  assert.equal(f.sends[0].input.genesisTask, "security-pass");
   assert.equal(f.sends[0].input.turnMetadata.assistantRouting.resolvedMode, "pass");
   assert.ok(f.sends[0].input.message.endsWith(`\n\n${message}`), f.sends[0].input.message);
 });
@@ -1356,14 +1357,14 @@ test("Passes' Master pass and a typed Master pass are both Genesis's Master pass
     return f;
   };
   // Passes' Run, as Colleague sends it.
+  // Both are Genesis's queue of the Master pass's passes, verified at its end, whose first pass is the request (passes out
+  // of plans, 26 Dec 2026); Genesis's whole run reads every file, so the message adds nothing.
   const fromPasses = await sent({ genesisTask: "master-pass", passRun: "whole", message: "Master pass the whole app." });
-  assert.equal(fromPasses.state().task, "master-pass");
-  assert.equal(runningMasterPass(fromPasses.state()), true);
-  assert.equal(fromPasses.sends[0].input.genesisTask, "master-pass");
-  // Passes' whole run is Read every file again (the owner's choice, 24 Dec 2026): it has each pass's ledger list every file.
-  assert.ok(fromPasses.sends[0].input.message.endsWith("\n\nMaster pass the whole app.\n\nRead every file again, as the person " +
-    "chose: start each pass's ledger with vibe64-helper pass start --every-file, so it lists every file even where the pass " +
-    "was done before."), fromPasses.sends[0].input.message);
+  const first = GENESIS_MASTER_PASS.passes[0];
+  assert.equal(fromPasses.state().task, first);
+  assert.equal(fromPasses.state().passRun.master, true);
+  assert.equal(fromPasses.sends[0].input.genesisTask, first);
+  assert.ok(fromPasses.sends[0].input.message.endsWith("\n\nMaster pass the whole app."), fromPasses.sends[0].input.message);
   // Typed: the same request, the chat showing the person's own words.
   for (const [message, expected, since] of [
     ["Master pass", "Master pass the whole app.", false],
@@ -1376,11 +1377,12 @@ test("Passes' Master pass and a typed Master pass are both Genesis's Master pass
     const f = await sent({ message }, (fx) => {
       if (since) fx.genesis.master = { ...fx.genesis.master, lastRun: "2026-12-20T10:00:00.000Z", runs: [...fx.genesis.master.runs, sinceRun] };
     });
-    assert.equal(f.state().task, "master-pass", message);
-    assert.equal(runningMasterPass(f.state()), true, message);
-    assert.equal(f.state().input.genesisTask, "master-pass", message);
+    assert.equal(f.state().task, first, message);
+    assert.equal(f.state().passRun.master, true, message);
+    assert.equal(f.passRun.calls.find(([name]) => name === "queueAdd")[1].scope, expected === sinceRun.request ? "since-last" : "whole", message);
+    assert.equal(f.state().input.genesisTask, first, message);
     assert.equal(f.state().input.message, expected, message);
-    assert.equal(f.sends[0].input.genesisTask, "master-pass", message);
+    assert.equal(f.sends[0].input.genesisTask, first, message);
     assert.equal(f.sends[0].input.displayMessage, message, message);
     assert.ok(f.sends[0].input.message.endsWith(`\n\n${expected}`), f.sends[0].input.message);
   }
@@ -1396,7 +1398,7 @@ test("Passes' Master pass and a typed Master pass are both Genesis's Master pass
     "Merge master pass fixes into the docs", "Master pass ideas for later: speed first"]) {
     const f = await sent({ message });
     assert.equal(f.state()?.task, undefined, message);
-    assert.equal(runningMasterPass(f.state()), false, message);
+    assert.equal(f.state()?.passRun, undefined, message);
     assert.equal(f.sends[0]?.input.genesisTask, undefined, message);
   }
 });
@@ -1447,39 +1449,39 @@ test("several passes run over the whole app or since each last completed, in Gen
     code: "vibe64_assistant_routing_pass_run_invalid", delivery: "not-sent", message: "Choose Whole app or Since last completed."
   });
   assert.equal(f.sends.length, 0);
+  // Each pass is a request of its own (passes out of plans, 26 Dec 2026): Genesis's queue, in its order, starts the first,
+  // each since it last ran (Genesis reads the whole app for one never completed).
   await f.service.send("session-1", { ...several, passRun: "since-last" }, f.context);
   assert.equal(f.sends.length, 1);
-  assert.ok(f.sends[0].input.message.endsWith([
-    "Run these passes one after another, each to the end before the next, in this order:",
-    "Security pass: the changes since commit abc1234, judged against the whole app.",
-    "Deslop the whole app."
-  ].join("\n\n")), f.sends[0].input.message);
+  assert.deepEqual(f.passRun.calls.find(([name]) => name === "queueAdd")[1],
+    { passes: ["security-pass", "deslop"], scope: "since-last", verify: "end", request: several.message });
+  assert.equal(f.state().task, "security-pass");
+  assert.doesNotMatch(f.sends[0].input.message, /one after another/u);
 });
 
-// The owner's choice, 24 Dec 2026: a pass done before runs over what changed since its done commit, whatever its
-// request says, so Passes' "Read every file again" (the whole run) tells the AI to start each ledger with --every-file,
-// one pass or several; Since it last ran adds nothing.
-test("Read every file again tells the AI to start each pass's ledger with --every-file, one pass or several", async (t) => {
-  const EVERY_FILE = "Read every file again, as the person chose: start each pass's ledger with vibe64-helper pass start " +
-    "--every-file, so it lists every file even where the pass was done before.";
-  const runs = (f) => { f.genesis.passes = f.genesis.passes.map((pass) => ({ ...pass, runs: deepPassRuns(pass) })); };
+// Passes' "Read every file again" (the whole run) is Genesis's whole run, which reads every file even where the pass was
+// done before; Since it last ran is Genesis's since-last run (passes out of plans, 26 Dec 2026). The message adds nothing.
+test("Read every file again starts Genesis's whole run, one pass or several; Since it last ran its since-last run", async (t) => {
+  const runs = (f) => { f.genesis.passes = f.genesis.passes.map((pass) => ({ ...pass,
+    runs: deepPassRuns(pass, pass.id === "deslop" ? { commit: "abc1234", commitsSince: 2 } : null) })); };
+  const scopes = (f) => f.passRun.calls.filter(([name]) => ["start", "queueAdd"].includes(name)).map(([, input]) => input.scope);
   const several = await fixture(t, { mode: "senior" });
   runs(several);
   await several.service.send("session-1", { ...request, passes: ["deslop", "security-pass"], passRun: "whole",
     message: "Run Security pass and Deslop on the whole app." }, several.context);
-  assert.ok(several.sends[0].input.message.endsWith(`Deslop the whole app.\n\n${EVERY_FILE}`), several.sends[0].input.message);
+  assert.deepEqual(scopes(several), ["whole"]);
   const one = await fixture(t, { mode: "senior" });
   runs(one);
   await one.service.send("session-1", { ...request, genesisTask: "deslop", passRun: "whole", message: "Deslop the whole app." }, one.context);
-  assert.ok(one.sends[0].input.message.endsWith(`Deslop the whole app.\n\n${EVERY_FILE}`), one.sends[0].input.message);
-  assert.equal(one.sends[0].input.displayMessage ?? "Deslop the whole app.", "Deslop the whole app.", "the chat shows the person's run");
+  assert.deepEqual(scopes(one), [{ kind: "whole" }]);
+  assert.doesNotMatch(one.sends[0].input.message, /--every-file/u);
   const since = await fixture(t, { mode: "senior" });
   runs(since);
   await since.service.send("session-1", { ...request, genesisTask: "deslop", passRun: "since-last", message: "Deslop the whole app." }, since.context);
-  assert.ok(!since.sends[0].input.message.includes("--every-file"), "Since it last ran adds nothing");
+  assert.deepEqual(scopes(since), [{ kind: "since-last" }]);
 });
 
-test("a pass the Genesis serving the project cannot run is refused by name with Genesis's reason; a typed Deslop still runs as its own turn", async (t) => {
+test("a pass the Genesis serving the project cannot run is refused by name with Genesis's reason, a typed Deslop too", async (t) => {
   const f = await fixture(t, { mode: "senior" });
   const reason = "This Genesis source (genesis-compiler 1.10.15) cannot run passes.";
   f.genesis.unavailable = reason;
@@ -1487,12 +1489,11 @@ test("a pass the Genesis serving the project cannot run is refused by name with 
   await assert.rejects(f.service.send("session-1", { ...request, genesisTask: "deslop", message: "Deslop the whole app." }, f.context), {
     code: "vibe64_assistant_routing_pass_unavailable", delivery: "not-sent", message: reason
   });
+  // A typed Deslop starts Genesis's pass run too (passes out of plans, 26 Dec 2026), so it is refused the same way.
+  await assert.rejects(f.service.send("session-1", { ...request, message: "Deslop" }, f.context), {
+    code: "vibe64_assistant_routing_pass_unavailable", delivery: "not-sent", message: reason
+  });
   assert.equal(f.sends.length, 0);
-  // A typed Deslop is Genesis's deslop task over the agent's own changes, which every release runs.
-  await f.service.send("session-1", { ...request, message: "Deslop" }, f.context);
-  assert.equal(f.sends.length, 1);
-  assert.equal(f.sends[0].input.genesisTask, "deslop");
-  assert.ok(f.sends[0].input.message.endsWith("\n\nDeslop"), f.sends[0].input.message);
 });
 
 test("a question about the UI pass is ordinary chat, not a UI pass", async (t) => {

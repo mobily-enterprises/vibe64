@@ -9,10 +9,10 @@ import { trustedConversationFolder } from "@local/vibe64-core/server/trustedSess
 import { readThroughOf, refuseUnprovenAgentWrite, refuseUnreadLinesDropped } from "./assistantWorkPlanAgentWrites.js";
 import { retireReplaced, retireUnreferenced } from "./assistantWorkPlanCleanup.js";
 import { refuseClaimedChecks, refuseUncoveredItems, refuseUnprovenTicks, unprovenItemsError } from "./assistantWorkPlanProofs.js";
-import { endPassLedger, followPassPlan, openPassCounts, refuseUnreadPassLedger } from "./passLedgerDone.js";
 import { NO_STAGES } from "./planCommandStages.js";
+import { PASS_COMMAND, isPassRequest } from "./passRequests.js";
 import {
-  PAGE_LIMIT, PLAN_LIMIT, planBody, planError, planFileError, planFileProblem, planTitle, readPlanFile, withPlanFileProblems, writePlan
+  PAGE_LIMIT, PLAN_LIMIT, planBody, planError, planFileError, planFileProblem, readPlanFile, withPlanFileProblems, writePlan
 } from "./assistantWorkPlanFiles.js";
 import {
   addQueueEntry, moveQueueEntry, queueView, readQueue, readQueueEntry, readQueueHead, removeQueueEntry, writePaused, writeRunning
@@ -621,34 +621,6 @@ async function archiveCurrent(context, current) {
   return id;
 }
 
-// What became of an archived completed plan's pass (serviceSessionWork.js's finishArchivedPlan), kept beside the
-// archived plan: the passes Genesis recorded as finished from its request (none for a plan that ran no pass), the
-// record's commit, or why Genesis could not record it. A plan archived with it is never asked about again.
-function planFinishPath(context, id) {
-  if (!/^[a-f0-9]{64}$/u.test(id)) throw planError("Invalid archived plan identity.", "vibe64_work_plan_archive_id_invalid");
-  return path.join(planDirectory(context), "archive", id + ".finish.json");
-}
-/**
- * An archived plan's finish (planFinishPath), or null before Vibe64 handled it.
- * @returns {Promise<{ at: string, recorded: string[], commit: string | null, error?: string } | null>}
- */
-function readPlanFinish(context, id) {
-  return withWorkPlan(context, async () => {
-    const record = await readPlanRecord(planFinishPath(context, id));
-    if (record?.schemaVersion !== 1) return null;
-    const { schemaVersion: _version, ...finish } = record;
-    return finish;
-  });
-}
-/**
- * Keeps what became of an archived completed plan's pass, which marks the plan handled.
- * @param {{ recorded: string[], commit: string | null, error?: string }} finish
- */
-function recordPlanFinish(context, id, finish) {
-  const text = JSON.stringify({ schemaVersion: 1, at: new Date().toISOString(), ...finish }) + "\n";
-  return withWorkPlan(context, () => writePlan(planFinishPath(context, id), text));
-}
-
 /**
  * Retain only current/archived document references, not a second progress journal (assistantWorkPlanCleanup.js's
  * retireUnreferenced): while an archived plan cannot be read nothing is retired at all, since its documents may be
@@ -772,6 +744,24 @@ function refuseUnreadInput(input) {
   }
 }
 
+// The session's routed request, where its chat keeps it (assistantRoutingRequests.js STATE_KEY).
+const ROUTED_REQUEST_KEY = "assistant_routing_request";
+const PASS_RUNS_NO_PLAN = "This request runs a Genesis pass, which has no plan: Genesis keeps the pass's steps. " +
+  `See where it got with ${PASS_COMMAND} status.`;
+
+/**
+ * Whether the session's routed request runs a Genesis pass (passRequests.js isPassRequest): its turns make no plan (the
+ * owner, 26 Dec 2026: passes come out of plans). A context with no routed request, or an unreadable one, runs none.
+ * @param {object} context
+ */
+async function routedPassRequest(context) {
+  try {
+    return isPassRequest(JSON.parse(await context.runtime.store.readMetadataValue(context.session.sessionId, ROUTED_REQUEST_KEY) || "null"));
+  } catch {
+    return false;
+  }
+}
+
 // The roles that make, change, reopen and archive a plan: a Main chat turn at either level, the plan's Review and Deslop,
 // and Vibe64's start of a queued plan.
 const PLAN_WRITERS = Object.freeze(["senior", "junior", "review", "queue"]);
@@ -788,8 +778,8 @@ const READ_ONLY_PLAN = "This turn can update checklist ticks, State and Checked 
  * it. With `agent` (the agent's plan command), a change must prove what refuseUnprovenAgentWrite and
  * refuseUnreadLinesDropped check. No plan command counts or checks a pass's reads (24 Dec 2026: the deep-run gate that
  * recounted them against the working tree at every read, tick and complete took 80 s and more): a pass's files are its
- * ledger beside the plan, whose counts a current plan's first page carries (`pass`). A pass's plan completes only once
- * its ledger has no unread line, and its archive, completed, ends the ledger (passLedgerDone.js).
+ * ledger beside the plan, whose counts a current plan's first page carries (`pass`). Since passes came out of plans (26
+ * Dec 2026) no plan is a pass's: a plan's complete never looks at a ledger, and its archive ends none.
  * Vibe64's start of the next queued plan ("queue", assistantRoutingPlanQueue.js) only makes that plan current with new,
  * while no plan is active, its Progress starting with `queuedProgress` (who queued it, when, and from where), and, for
  * a plan another session queued, `queuedOrigin` kept beside it (queuedOriginPath).
@@ -798,8 +788,7 @@ const READ_ONLY_PLAN = "This turn can update checklist ticks, State and Checked 
  * @param {string} role a writer (PLAN_WRITERS), user (the person's archive and reopen), or another turn's (ticks and Progress)
  * @param {{ sourceState?: () => Promise<object | null>, agent?: boolean, queuedProgress?: string,
  *   queuedOrigin?: { id: string, title: string, from: import("./workPlanQueue.js").QueueOrigin } | null,
- *   sourceRoot?: string, stages?: typeof NO_STAGES }} [options] stages: the plan command's, which time its lock's wait
- *   and its work; sourceRoot: the session's source, where a pass plan's complete finds the files the session deleted
+ *   stages?: typeof NO_STAGES }} [options] stages: the plan command's, which time its lock's wait and its work
  */
 async function manageWorkPlan(context, input, role, options = {}) {
   const { sourceState, stages = NO_STAGES } = options;
@@ -812,32 +801,20 @@ async function manageWorkPlan(context, input, role, options = {}) {
   }, stages);
 }
 
-/**
- * A current plan's first page with its pass's counts: the open pass ledger's (passLedgerDone.js openPassCounts), null
- * when the session has none. Only the first page of the current plan carries them; they come from the ledger alone,
- * never from read coverage.
- * @param {object} context
- * @param {object} input the read's fields
- */
-async function readPlanFirstPage(context, input) {
-  const page = await readWorkPlanPageUnlocked(context, input);
-  if (!page.available || input.archiveId || input.queueId || input.summary || Number(input.offset) > 0) return page;
-  return { ...page, pass: await openPassCounts(passLedgerDirectory(context)) };
-}
 
 /**
  * Every check of a plan change, under the plan's lock, before anything is written: a read's or history's answer, or
  * the current plan, the plan as changed and its Progress.
  * @returns {Promise<{ answer: object } | { current: object | null, next: string, progressText: string | null }>}
  */
-async function prepareWorkPlanChange(context, input, role, { agent = false, queuedProgress = "", sourceRoot } = {}) {
+async function prepareWorkPlanChange(context, input, role, { agent = false, queuedProgress = "" } = {}) {
   const { operation, expectedRevision = "", expectedProgressRevision = "", archiveId = "" } = input;
   // Vibe64's start of a queued plan only makes it current: it reads and changes nothing else.
   if (role === "queue" && operation !== "new") {
     throw planError("Starting a queued plan only makes it the current plan.", "vibe64_work_plan_queue_new_only");
   }
   if (["read", "history"].includes(operation)) refuseUnreadInput(input);
-  if (operation === "read") return { answer: await readPlanFirstPage(context, input) };
+  if (operation === "read") return { answer: await readWorkPlanPageUnlocked(context, input) };
   if (operation === "history") {
     const { history, problems } = await readWorkPlanHistoryUnlocked(context);
     return { answer: withPlanFileProblems({ history }, problems) };
@@ -847,6 +824,10 @@ async function prepareWorkPlanChange(context, input, role, { agent = false, queu
   }
   if (!["new", "write", "progress-write", "complete", "archive", "reopen"].includes(operation)) {
     throw planError("Unknown plan operation.", "vibe64_work_plan_operation_unknown");
+  }
+  // A pass request's turn makes no plan, whatever its role; Vibe64's start of a queued plan is no turn of it.
+  if (operation === "new" && role !== "queue" && await routedPassRequest(context)) {
+    throw planError(PASS_RUNS_NO_PLAN, "vibe64_work_plan_pass_runs_no_plan");
   }
   // Every turn of the AI updates ticks, State lines and Progress (the owner, 25 Nov 2026: no turn is ever refused a
   // tick); only a writer (PLAN_WRITERS) changes the scope below, or makes, reopens or archives a plan.
@@ -907,9 +888,6 @@ async function prepareWorkPlanChange(context, input, role, { agent = false, queu
       const unproven = parseWorkPlanLines(current.text).filter((item) => item.checked === false);
       if (unproven.length) throw unprovenItemsError(unproven);
       refuseUncoveredItems(current);
-      // A pass's plan completes only once its ledger has no unread line (passLedgerDone.js); a file the session deleted
-      // is left out as deleted, never unread.
-      await refuseUnreadPassLedger(passLedgerDirectory(context), current.title, sourceRoot);
       next = current.text.replace(/^Status: active\r?$/mu, "Status: completed");
       break;
     }
@@ -945,9 +923,6 @@ async function publishWorkPlanChange(context, input, role, { queuedOrigin = null
   }
   // Save the exact record before replacement. Content identity makes retry safe.
   const archivedId = current && ending ? await archiveCurrent(context, current) : "";
-  // A completed plan archived ends its pass's ledger, keyed by the archive's identity, so a retry names the same pass.
-  const pass = operation === "archive" && current?.status === "completed"
-    ? await endPassLedger(passLedgerDirectory(context), archivedId, current.title) : null;
   // The mark and the plan's state belong to the plan they were made for. Its callers publish the state's change.
   const endedOrigin = ending ? queuedOriginOf(await readPlanRecord(queuedOriginPath(context))) : null;
   if (ending) {
@@ -959,10 +934,6 @@ async function publishWorkPlanChange(context, input, role, { queuedOrigin = null
   }
   if (operation === "archive") await rm(pairPath(context));
   else await publishPair(context, next, progressText);
-  // The open pass's plan: the first made current since the pass started, by its title (passLedgerDone.js).
-  if (["new", "write", "reopen"].includes(operation)) {
-    await followPassPlan(passLedgerDirectory(context), { operation, from: operation === "new" ? "" : current?.title || "", to: planTitle(next) });
-  }
   const origin = role === "queue" ? queuedOriginOf({ schemaVersion: 1, ...queuedOrigin }) : null;
   if (origin) await writePlan(queuedOriginPath(context), JSON.stringify({ schemaVersion: 1, ...origin }) + "\n");
   if (marking) await writeMark(context, "updated", source);
@@ -976,11 +947,11 @@ async function publishWorkPlanChange(context, input, role, { queuedOrigin = null
   if (current && ending) {
     result.notice = "Archived “" + current.title + "”. It remains available in Plan history.";
   }
-  // An archived plan's pass, for its caller to have it declared finished: only a completed plan's
-  // (serviceSessionWork.js's finishArchivedPlan), its ledger's pass by id.
+  // The archived plan, for its caller: its identity, whether it completed, and where it was queued from. It names no
+  // pass: since passes came out of plans (26 Dec 2026) a plan runs none.
   if (operation === "archive" && current) {
     const completed = current.status === "completed";
-    result.archivedPlan = { id: archivedId, completed, ...(pass ? { pass } : {}), ...(endedOrigin ? { queuedOrigin: endedOrigin } : {}) };
+    result.archivedPlan = { id: archivedId, completed, ...(endedOrigin ? { queuedOrigin: endedOrigin } : {}) };
   }
   return result;
 }
@@ -1123,8 +1094,6 @@ function carryWorkPlanMark(context, found, source, carried) {
 }
 
 export {
-  readPlanFinish,
-  recordPlanFinish,
   currentItemChecks,
   currentPlanStep,
   readItemChecks,

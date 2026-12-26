@@ -1,6 +1,6 @@
 // Save keeps a finished pass's work as a commit of its own on the saved branch: the session's own commits since the
-// saved version that are pass records (made when Vibe64 archived the pass's completed plan, their message ending with
-// Genesis's "Pass finished: ..." line) each end a saved commit, so the pass's work, and only it, comes before the commit
+// saved version that are pass records (made as Genesis finishes the pass, their message ending with its
+// "Pass finished: ..." line) each end a saved commit, so the pass's work, and only it, comes before the commit
 // carrying its record. Update keeps each record's boundary too, so the Save after it still splits there.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";

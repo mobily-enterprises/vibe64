@@ -1,68 +1,86 @@
-// `vibe64-helper pass`: the session's AI's one way to a pass's ledger (passLedger.js). `tick` asks
-// read coverage about the unticked files it names (or every unread line, for a sweep) and appends one line for each the
-// session's agents received whole (passLedgerReads.js); `status` reads the ledger alone; `add` and `leave-out` append
-// one listing line a file, and a file the AI leaves out waits for the person's own Leave out or Add on the pass's page
-// (passLedgerPerson.js) before its pass can complete; `start` makes the ledger as the pass begins (passLedgerStart.js),
-// leaving out by its declared rules what no one reads line by line, which needs no one. Nothing here checks the
-// whole plan again: plan commands that did took 80 s and more on a project's 365-item plan (23 Dec 2026), so a tick asks
-// only about its own files and counts come from the ledger.
-// The command line is parsed on the server, so every refusal names what the command takes.
+// `vibe64-helper pass`: the session's AI's one door to a Genesis pass's state, which Genesis owns and Vibe64 keeps in
+// the editor's private state (genesisPassRun.js, `--state-dir`), so the AI reaches it only through these subcommands
+// and never writes the state it is judged by. The AI's subcommands are the contract's own: status, tick, add, leave-out
+// and fix add, check and dismiss. What only Vibe64 does stays Vibe64's: a tick submits only the files
+// Vibe64's read tracker saw an agent of the session receive whole since the run started (passLedgerReads.js), never
+// a file the AI names alone; every change the AI asks for goes as `host:vibe64`, so a file it leaves out waits for the
+// person's own decision in the chat's Passes; and a fix check's red and green are Vibe64's own runs on the host's check
+// runner (planItemChecks.js runFixTests), whose results Genesis judges. Starting a run and its later steps (start, step,
+// review, verify, finish) are Vibe64's to drive: asked for them, the command refuses, saying so. Genesis's refusals
+// (PASS_*) reach the AI as they are. The command line is parsed on the server, so every refusal of it names what the
+// command takes.
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { agentControlIdentitySource } from "@local/vibe64-execution/server";
 import { refuseUnreadFields } from "@local/vibe64-core/server/commandInput";
-import { passLedgerDirectory } from "./assistantWorkPlan.js";
+import { commitNamed, sourceGit } from "./afterPlanBase.js";
+import { AGENT_SESSION_COMMAND_TIMEOUT_MS } from "./agentSessionCommandRun.js";
 import { planError } from "./assistantWorkPlanFiles.js";
 import { usageError } from "./commandUsageError.js";
-import { addPassLedgerLines, appendPassTicks, currentPass, leavePassLedgerFilesOut, readPassLedger } from "./passLedger.js";
-import { leaveOutDeletedFiles } from "./passLedgerDone.js";
+import { BY_VIBE64, createGenesisPassRun } from "./genesisPassRun.js";
 import { ledgerLineRanges, passLedgerReads } from "./passLedgerReads.js";
-import { startPassLedger } from "./passLedgerStart.js";
+import { NO_CHECK_RUNNER, runFixTests } from "./planItemChecks.js";
 import { plural } from "./readCoverage/agentCoverageCommand.js";
 
 // Files a coverage query asks about at once: a project's Data pass ticked its 5,726 files by hand 300 a call (23 Dec 2026).
 const TICK_BATCH = 300;
-const UNREAD_SHOWN = 50;
-const OPERATIONS = Object.freeze(["start", "tick", "status", "add", "leave-out"]);
-// Who a change through this command is recorded as: always the AI, whose command line it is. `--person` says the AI acted
-// at the person's word, which the AI alone states, so it never records the change as the person's own (24 Dec 2026,
-// security pass: `pass leave-out --person` wrote "(the person)" for any file the AI chose, on the page the person reads),
-// and a file it leaves out, either way, waits for the person (passLedger.js leftOutSettledBy): every line it writes
-// ends with one of these, never with the person's own mark.
-const BY_THE_AI = "the AI";
-const AT_THE_PERSONS_WORD = "the AI, at the person's word";
-// The options an operation reads besides --pass, each with a value.
-const VALUE_OPTIONS = Object.freeze({ start: ["--request"], "leave-out": ["--reason"] });
-const PASS_FIELDS = Object.freeze({ operation: "pass", fields: ["args"], required: ["args"] });
-// What each operation appended to the ledger (a tick's `leftOut` names files it was asked about, not lines it wrote).
-const APPENDED = Object.freeze({
-  tick: (result) => [...result.ticked, ...result.deleted], status: (result) => result.deleted || [], add: (result) => result.added, "leave-out": (result) => result.leftOut
+const SHOWN = 50;
+// Every change through this command is recorded as Vibe64's (BY_VIBE64, `host:vibe64`), on the AI's behalf. Nothing the
+// AI sends records one as the person's (24 Dec 2026, security pass: `pass leave-out --person` wrote "(the person)" for
+// any file the AI chose), so a file it leaves out waits for the person; only the person's own Passes actions go
+// `--by person`.
+const AI_OPERATIONS = Object.freeze(["status", "tick", "add", "leave-out", "fix"]);
+const FIX_OPERATIONS = Object.freeze(["add", "check", "dismiss"]);
+// Genesis's subcommands that are Vibe64's to drive, never the AI's, each with why.
+const VIBE64_RUNS_IT = "Vibe64 runs it itself when the pass reaches it, never the AI";
+const VIBE64_OPERATIONS = Object.freeze({
+  start: "pass start is Vibe64's: it starts a pass's run itself when the person (or a Master pass) runs the pass, never the AI.",
+  step: `pass step is Vibe64's: ${VIBE64_RUNS_IT}. Prove every finding (fix check, or fix dismiss) and Vibe64 writes Fixed.`,
+  review: `pass review is Vibe64's: ${VIBE64_RUNS_IT}, with its own Review and Deslop turn after Fixed.`,
+  verify: `pass verify is Vibe64's: ${VIBE64_RUNS_IT}, with the Stack's Verification on a test machine.`,
+  finish: `pass finish is Vibe64's: ${VIBE64_RUNS_IT}, once every step is proven, and then it saves.`,
+  abandon: "pass abandon is the person's: only the person can, with Abandon in the chat's Passes. Tell them why the pass should stop.",
+  queue: `pass queue is Vibe64's: ${VIBE64_RUNS_IT} for a Master pass.`
 });
+// What each subcommand reads besides its words: options with one value, and options with a list of files.
+const OPTIONS = Object.freeze({
+  status: { values: [], lists: [] },
+  tick: { values: [], lists: [] },
+  add: { values: [], lists: [] },
+  "leave-out": { values: ["--reason"], lists: [] },
+  "fix add": { values: [], lists: ["--test", "--file"] },
+  "fix check": { values: ["--commit"], lists: [] },
+  "fix dismiss": { values: ["--reason"], lists: [] }
+});
+// Options the AI may know from Genesis's own command, each refused with why it is not the AI's.
+const REFUSED_OPTIONS = Object.freeze({
+  "--by": ["Vibe64 records who made each change itself: --by is never the AI's.", "vibe64_pass_command_by_refused"],
+  "--person": ["Only the person decides as the person, in the chat's Passes: --person is never the AI's.", "vibe64_pass_command_by_refused"],
+  "--state-dir": ["Vibe64 keeps the pass's state where only it reaches: --state-dir is never the AI's.", "vibe64_pass_command_state_refused"],
+  "--command": ["Vibe64 runs a fix's tests with the Stack's own runner on a test machine: --command is never the AI's.", "vibe64_pass_command_results_refused"]
+});
+const RUN_RESULT_OPTIONS = Object.freeze(["--red-exit", "--red-ref", "--green-exit", "--green-ref"]);
+const PASS_FIELDS = Object.freeze({ operation: "pass", fields: ["args"], required: ["args"] });
 
 const PASS_USAGE = [
-  "Usage: vibe64-helper pass start --pass <id> --request <the pass's request, word for word> [--every-file]",
-  "       vibe64-helper pass tick [--pass <id>] [<file>...]",
-  "       vibe64-helper pass status [--pass <id>]",
-  "       vibe64-helper pass add [--pass <id>] [--person] <file>...",
-  "       vibe64-helper pass leave-out [--pass <id>] [--person] --reason <why> <file>...",
-  "A pass's files are in a ledger only this command reaches, one line a file; the plan holds only the work. start, before",
-  "anything else, lists every file of the source (for a pass done before, only what changed since its done commit, with",
-  "the changed lines; --every-file, when the person chose to read every file again, lists every file all the same) and",
-  "leaves out, with each reason, what no one reads line by line: tell the person at once what it",
-  "printed, and never wait for an answer. tick checks the named unticked files (none named: every unread one) against",
-  "the reads Vibe64 saw: a file any agent of this session received whole since the pass started, at one line count, is",
-  "ticked, and a tick is never undone. Your word never ticks a file: read it first. A listed file no longer in the source",
-  "(deleted since it was listed) is left out as deleted by tick, status and the plan's complete, never unread.",
-  "status prints the counts and up to 50 unread files, from the ledger. add puts files of the source on the ledger,",
-  "unread: ones not listed yet, or ones left out; leave-out takes listed unread files off with the reason. Both are",
-  "recorded as yours; --person records that you did it at the person's word. A file you leave out, --person or not,",
-  "waits for the person, and the pass can't complete until they Leave it out or Add it in the chat's Passes: tell them.",
-  "What start leaves out by its rules needs no one. Paths are from the source's root. --pass names the pass; by default",
-  "it is the one started last."
+  "Usage (the AI's commands):",
+  "  vibe64-helper pass status [<pass>]",
+  "  vibe64-helper pass tick [<file>...]",
+  "  vibe64-helper pass add <file>...",
+  "  vibe64-helper pass leave-out <file>... --reason \"<why>\"",
+  "  vibe64-helper pass fix add \"<summary>\" --test <file>... [--file <file>...]",
+  "  vibe64-helper pass fix check <n> --commit <sha>",
+  "  vibe64-helper pass fix dismiss <n> --reason \"<why>\"",
+  "A pass's state is Genesis's, kept by Vibe64 where only this command reaches it; Vibe64 starts each pass's run itself.",
+  "status prints the run's step, its counts, up to 50 unread files and its findings. tick ticks the named files (none named: the unread ones",
+  "status lists) that Vibe64 saw an agent of this session receive whole since the run started: your word never ticks",
+  "a file, so read it first. add puts files of the source on the ledger, unread; leave-out takes unread ones off with",
+  "the reason, and each waits for the person, who decides it in the chat's Passes: tell them. fix add records a",
+  "finding with the tests that prove its fix; fix check runs those tests on a test machine, failing on the fix commit's",
+  "parent and passing on the session's tree, and gives Genesis both runs; fix dismiss drops a finding, saying why.",
+  "Vibe64 starts the run and runs its later steps itself (start, step, review, verify, finish): you never run them.",
+  "Paths are from the source's root."
 ].join("\n");
-
-/** A ledger's counts, `total` every listed file; `waiting` the files the AI left out that wait for the person. */
-const countsOf = ({ read, unread, leftOut, waiting }) => ({ read, unread, leftOut, waiting, total: read + unread + leftOut + waiting });
 
 /** A path from the source's root as the ledger lists it; one outside the source is refused. */
 function ledgerPath(file) {
@@ -73,98 +91,124 @@ function ledgerPath(file) {
   return name;
 }
 
+/**
+ * Paths from the source's root as a ledger lists them, each once; one outside the source is refused.
+ * @param {string[]} files
+ */
 const ledgerPaths = (files) => [...new Set((files || []).map(ledgerPath))];
 
-/**
- * The pass's ledger: the named pass's, or the one started last, in the editor's private state (passLedgerDirectory).
- * With the session's source, its unread lines (of `files`, or every one) whose file the session deleted are left out
- * first (passLedgerDone.js leaveOutDeletedFiles), so a deleted file is never unread; `deleted` names them.
- * @param {object} context
- * @param {string} [pass]
- * @param {{ sourceRoot?: string, files?: string[] | null }} [source]
- */
-async function openLedger(context, pass, { sourceRoot, files } = {}) {
-  const folder = passLedgerDirectory(context);
-  const id = pass || await currentPass(folder);
-  if (!id) throw planError("This session has no pass ledger: a pass's start makes one.", "vibe64_pass_ledger_none");
-  let ledger = await readPassLedger(folder, id);
-  if (!ledger) throw planError(`The ${id} pass has no ledger in this session.`, "vibe64_pass_ledger_missing", { pass: id });
-  const deleted = await leaveOutDeletedFiles(folder, id, ledger, sourceRoot, files || undefined);
-  if (deleted.length) ledger = await readPassLedger(folder, id);
-  return { folder, pass: id, ledger, deleted };
-}
+const noRun = () => planError("No pass is running in this session: Vibe64 starts one when the person runs a pass.", "vibe64_pass_run_none");
 
 /**
- * Ticks a pass's files its agents received whole since it started: with files, only those listed and unticked; without,
- * every unread line. Read coverage is asked once per batch of 300, about those files only, and each newly read file gets
- * one appended tick line with its read's time, agent and transcript; a ranged line is read once its ranges are. A file
- * the session deleted is left out as deleted, never asked about (openLedger).
- * @param {object} context the plan's context (passLedgerDirectory)
- * @param {{ readsOf: Function }} coverage the session's read coverage
- * @param {{ pass?: string, files?: string[], sourceRoot?: string }} [options]
+ * The open run's unread ledger lines as status lists them, each with the ranges a since-run reads when status gives
+ * them (`{ path, info }` or `{ path, ranges }`); a bare path is read whole.
+ * @param {{ ledger?: { unread?: Array<string | { path: string, info?: string, ranges?: string }> } }} status
  */
-async function tickPass(context, coverage, { pass, files, sourceRoot } = {}) {
-  const named = files?.length ? ledgerPaths(files) : null;
-  const { folder, pass: id, ledger, deleted } = await openLedger(context, pass, { sourceRoot, files: named });
-  const sorted = { asked: [], alreadyRead: [], leftOut: [], notListed: [] };
-  for (const file of (named || ledger.unreadPaths).filter((name) => !deleted.includes(name))) {
-    const entry = ledger.files.get(file);
-    const kind = !entry ? "notListed" : entry.state === "left-out" ? "leftOut" : entry.tick ? "alreadyRead" : "asked";
-    sorted[kind].push(file);
-  }
-  const ticked = [];
-  const unread = [];
-  const unmeasured = new Set();
-  for (let index = 0; index < sorted.asked.length; index += TICK_BATCH) {
-    const batch = sorted.asked.slice(index, index + TICK_BATCH);
-    const found = await passLedgerReads(coverage, {
-      start: ledger.record.start,
-      files: batch.map((file) => ({ path: file, ranges: ledgerLineRanges(ledger.files.get(file).info) }))
-    });
-    for (const engine of found.unmeasured) unmeasured.add(engine);
-    const ticks = [];
-    for (const file of batch) {
-      const read = found.files.get(file);
-      if (read) ticks.push({ path: file, at: read.at, agent: read.agent, transcript: read.transcript });
-      else unread.push(file);
+function unreadLines(status) {
+  return (status.ledger?.unread || []).map((entry) => (typeof entry === "string"
+    ? { path: entry, ranges: null }
+    : { path: String(entry.path), ranges: ledgerLineRanges(String(entry.ranges ?? entry.info ?? "")) }));
+}
+
+// A tick with no files named sends the files it found read whole to Genesis this many at a time, and drops from a batch
+// the files Genesis refuses as off the ledger or left out (its refusal names them).
+const SWEEP_TICK_BATCH = 2000;
+const SWEEP_REFUSALS = Object.freeze(["PASS_NOT_IN_LEDGER", "PASS_LEFT_OUT"]);
+
+/**
+ * Ticks the open run's files its session's agents received whole since it started: the named ones, or with none every
+ * file read coverage saw read since the run started, then the unread lines status lists, read again after each round
+ * that ticked some, until a round ticks none. Read coverage is asked once per batch of 300 (passLedgerReads.js), and
+ * only the files it found read whole go to Genesis, as Vibe64's (`host:vibe64`): nothing the AI names is ticked on its
+ * word. A named file is asked about whole.
+ * @param {{ passRun: object, context: object, coverage: () => Promise<{ readsOf: Function, filesRead: Function }> }} door
+ * @param {string[]} files
+ */
+async function tickReadFiles({ passRun, context, coverage }, files) {
+  const status = await passRun.status(context);
+  if (!status?.run) throw noRun();
+  const { run } = status;
+  let reads = null;
+  const unread = status.ledger?.unreadCount ?? null;
+  const result = { pass: run.pass, asked: 0, ticked: [], already: [], notRead: [], unread, unmeasured: new Set() };
+  /** Coverage's answer for `lines`, a batch at a time: the paths read whole, with those not read in result.notRead. */
+  const readWhole = async (lines, { noted = true } = {}) => {
+    const whole = [];
+    for (let index = 0; index < lines.length; index += TICK_BATCH) {
+      const batch = lines.slice(index, index + TICK_BATCH);
+      reads ||= await coverage();
+      const found = await passLedgerReads(reads, { start: run.startedAt, files: batch });
+      for (const engine of found.unmeasured) result.unmeasured.add(engine);
+      whole.push(...batch.filter((line) => found.files.get(line.path)).map((line) => line.path));
+      if (noted) result.notRead.push(...batch.filter((line) => !found.files.get(line.path)).map((line) => line.path));
     }
-    if (ticks.length) ticked.push(...(await appendPassTicks(folder, id, ticks)).map((tick) => tick.path));
+    return whole;
+  };
+  const ticked = (answer) => {
+    result.ticked.push(...answer.ticked || []);
+    if (Number.isInteger(answer.unread)) result.unread = answer.unread;
+    return (answer.ticked || []).length;
+  };
+  /** One round: coverage's answer for `lines`, then one Genesis tick of each batch read whole; answers how many it ticked. */
+  const round = async (lines) => {
+    let count = 0;
+    for (let index = 0; index < lines.length; index += TICK_BATCH) {
+      const batch = lines.slice(index, index + TICK_BATCH);
+      result.asked += batch.length;
+      const whole = await readWhole(batch);
+      if (!whole.length) continue;
+      const answer = await passRun.tick(context, { files: whole, by: BY_VIBE64 });
+      result.already.push(...answer.already || []);
+      count += ticked(answer);
+    }
+    return count;
+  };
+  /**
+   * Every file read coverage saw read since the run started, judged whole, goes to Genesis in big batches: its status
+   * lists only 50 unread lines and hashes the whole source each time, so paging through it alone took a status per 50
+   * files (a project's 5,726-file pass: about 115, past the command's 120 s; 26 Dec 2026). A file off the ledger, left
+   * out or waiting is refused by name and dropped; one ticked before is Genesis's `already`, which a sweep never reports,
+   * and only the files it ticks count as asked. A since-run's line read only in its ranges is left to status's pages.
+   */
+  const sweep = async () => {
+    reads ||= await coverage();
+    const read = await reads.filesRead({ since: { time: run.startedAt } });
+    const whole = await readWhole(read.map((file) => ({ path: file, ranges: null })), { noted: false });
+    let count = 0;
+    for (let index = 0; index < whole.length; index += SWEEP_TICK_BATCH) {
+      let batch = whole.slice(index, index + SWEEP_TICK_BATCH);
+      while (batch.length) {
+        const answer = await passRun.tick(context, { files: batch, by: BY_VIBE64 }).catch((error) => {
+          const refused = new Set(SWEEP_REFUSALS.includes(error?.code) ? error.details?.paths || [] : []);
+          if (!batch.some((file) => refused.has(file))) throw error;
+          batch = batch.filter((file) => !refused.has(file));
+          return null;
+        });
+        if (!answer) continue;
+        result.asked += (answer.ticked || []).length;
+        count += ticked(answer);
+        break;
+      }
+    }
+    return count;
+  };
+  if (files.length) {
+    await round(ledgerPaths(files).map((file) => ({ path: file, ranges: null })));
+  } else {
+    // Status lists the first unread lines: each round that ticks some lets the next status list more, unless the page
+    // listed every unread line.
+    const asked = new Set();
+    let page = await sweep() ? await passRun.status(context, { pass: run.pass }) : status;
+    for (;;) {
+      const listed = unreadLines(page);
+      const fresh = listed.filter((line) => !asked.has(line.path));
+      for (const line of fresh) asked.add(line.path);
+      if (!fresh.length || await round(fresh) === 0 || !(listed.length < (page.ledger?.unreadCount ?? Infinity))) break;
+      page = await passRun.status(context, { pass: run.pass });
+    }
   }
-  const now = await readPassLedger(folder, id);
-  return {
-    pass: id,
-    asked: sorted.asked.length,
-    ticked,
-    stillUnread: { count: unread.length, paths: unread.slice(0, UNREAD_SHOWN) },
-    alreadyRead: sorted.alreadyRead,
-    deleted,
-    leftOut: sorted.leftOut,
-    notListed: sorted.notListed,
-    unmeasured: [...unmeasured],
-    counts: countsOf(now)
-  };
-}
-
-/**
- * A pass's counts and up to 50 of its unread files and of those it left out that wait for the person, from its ledger
- * and no read coverage query: a file the session deleted is left out as deleted first (openLedger), one lstat an
- * unread line.
- * @param {object} context
- * @param {{ pass?: string, sourceRoot?: string }} [options]
- */
-async function passStatus(context, { pass, sourceRoot } = {}) {
-  const { pass: id, ledger, deleted } = await openLedger(context, pass, { sourceRoot });
-  const { request, run, start } = ledger.record;
-  return {
-    pass: id,
-    request,
-    run,
-    start,
-    counts: countsOf(ledger),
-    unread: ledger.unreadPaths.slice(0, UNREAD_SHOWN),
-    waiting: ledger.waitingPaths.slice(0, UNREAD_SHOWN),
-    ...(deleted.length ? { deleted } : {})
-  };
+  const unlisted = files.length || !Number.isInteger(result.unread) ? 0 : Math.max(0, result.unread - result.notRead.length);
+  return { ...result, unmeasured: [...result.unmeasured], unlisted };
 }
 
 /**
@@ -181,175 +225,292 @@ async function readableSourceFile(realRoot, file) {
 }
 
 /**
- * Adds files of the source to a running pass, each as one more unread line: files not listed yet, and files listed left
- * out that the person wants read after all, each a regular file with something to read reached through no link; the
- * others are named back. Nothing waits for the person: they ask, and the next tick or sweep reads it.
- * @param {object} context
- * @param {{ pass?: string, files: string[], by: string, sourceRoot: string }} options by: who it is recorded as
+ * Puts files of the source on the open run's ledger, unread, as Vibe64's: only regular files with something to read
+ * reached through no link; the others are named back and never sent.
+ * @param {{ passRun: object, context: object }} door
+ * @param {string[]} files
  */
-async function addToPass(context, { pass, files, by, sourceRoot }) {
-  const named = ledgerPaths(files);
-  if (!named.length) throw usageError("Name the files to add: paths from the source's root.", "vibe64_pass_command_files_required");
-  const { folder, pass: id, ledger } = await openLedger(context, pass);
-  const realRoot = await realpath(sourceRoot);
+async function addSourceFiles({ passRun, context }, files) {
+  const realRoot = await realpath(context.sourceRoot);
+  const readable = [];
   const missing = [];
-  const candidates = [];
-  for (const file of named.filter((name) => (ledger.files.get(name)?.state ?? "left-out") === "left-out")) {
-    (await readableSourceFile(realRoot, file) ? candidates : missing).push(file);
-  }
-  const lines = candidates.map((file) => ({ path: file, state: "unread", info: `added by ${by}` }));
-  const added = lines.length ? (await addPassLedgerLines(folder, id, lines)).map((line) => line.path) : [];
-  const listed = named.filter((file) => !missing.includes(file) && !added.includes(file));
-  return { pass: id, added, listed, missing, counts: countsOf(await readPassLedger(folder, id)) };
+  for (const file of ledgerPaths(files)) (await readableSourceFile(realRoot, file) ? readable : missing).push(file);
+  const answer = readable.length ? await passRun.add(context, { files: readable, by: BY_VIBE64 }) : { added: [], already: [] };
+  return { ...answer, missing };
 }
 
+const short = (sha) => String(sha || "").slice(0, 12);
+
 /**
- * Leaves listed unread files out of a running pass, each as one more line, left-out, its info "reason (by)", which
- * waits for the person's own decision on the pass's page. A file already read, already left out or not listed is named
- * back.
- * @param {object} context
- * @param {{ pass?: string, files: string[], reason: string, by: string }} options
+ * The files the session's source has changed that Git tracks, staged or not (`git status`, untracked files left out);
+ * null when Git can't say.
+ * @param {string} sourceRoot
  */
-async function leaveOutOfPass(context, { pass, files, reason, by }) {
-  const why = String(reason || "").trim();
-  if (!why) throw usageError("Say why with --reason: the person reads it on the pass's page.", "vibe64_pass_command_reason_required");
-  const named = ledgerPaths(files);
-  if (!named.length) throw usageError("Name the files to leave out: paths from the source's root.", "vibe64_pass_command_files_required");
-  const { folder, pass: id, ledger } = await openLedger(context, pass);
-  const leftOut = await leavePassLedgerFilesOut(folder, id, named, `${why} (${by})`);
-  const others = named.filter((file) => !leftOut.includes(file)).map((file) => [file, ledger.files.get(file)]);
-  return {
-    pass: id,
-    leftOut,
-    read: others.filter(([, entry]) => entry?.state === "unread" && entry.tick).map(([file]) => file),
-    alreadyLeftOut: others.filter(([, entry]) => entry?.state === "left-out").map(([file]) => file),
-    notListed: others.filter(([, entry]) => !entry).map(([file]) => file),
-    counts: countsOf(await readPassLedger(folder, id))
-  };
+async function changedTrackedFiles(sourceRoot) {
+  const status = await sourceGit(sourceRoot, ["status", "--porcelain=v1", "-z", "--untracked-files=no"]);
+  if (!status.ok) return null;
+  const entries = status.stdout.split("\0");
+  const files = [];
+  for (let index = 0; index < entries.length; index += 1) {
+    if (entries[index].length < 4) continue;
+    files.push(entries[index].slice(3));
+    // A rename's or copy's entry is followed by the path it came from.
+    if (/^(?:[RC].|.[RC])/u.test(entries[index])) index += 1;
+  }
+  return files;
 }
 
 /**
- * The command line as `{ operation, pass, request, files, reason, person }`.
+ * A fix check, as Genesis's own checks a fix: finding `n`'s tests (from status) run green on a worktree of the fix
+ * commit and red on one of its parent with the fix's tests laid on, both routed by the fix's own Stack, on the host's
+ * check runner (planItemChecks.js runFixTests), and both runs go to Genesis as Vibe64's evidence (fixCheck), which
+ * judges them. Nothing of the session's tree is the fix's: the check is refused while a tracked file is changed, and
+ * the commit must hold every one of the finding's tests, have a parent, and be one of the run's own commits, after its
+ * start commit (from status) and in HEAD's history, so no commit from before the run, or the tree's uncommitted files,
+ * stand for a fix (26 Dec 2026). A run that ran nothing, or tests that fail at the fix, are refused here, with no
+ * evidence sent.
+ * @param {{ passRun: object, context: object, session: object, checks: object }} door
+ * @param {{ n: number, commit: string }} input
+ */
+async function checkFix({ passRun, context, session, checks }, { n, commit }) {
+  const status = await passRun.status(context);
+  if (!status?.run) throw noRun();
+  const finding = (status.findings || []).find((entry) => entry.n === n);
+  if (!finding) throw planError(`The ${status.run.pass} pass has no finding ${n}: pass status lists them.`, "vibe64_pass_finding_missing", { n });
+  const tests = ledgerPaths(finding.tests || []);
+  if (!tests.length) throw planError(`Finding ${n} names no tests to check.`, "vibe64_pass_finding_tests_missing", { n });
+  const { sourceRoot } = context;
+  const sha = await commitNamed(sourceRoot, commit);
+  if (!sha) throw usageError(`${commit} names no commit of the session's source.`, "vibe64_pass_command_commit_unknown");
+  const changed = await changedTrackedFiles(sourceRoot);
+  if (changed === null || changed.length) {
+    const named = changed === null ? "Git can't say which files changed" : `changed: ${changed.slice(0, 10).join(", ")}${changed.length > 10 ? ", …" : ""}`;
+    throw planError(`The session's source has uncommitted changes (${named}): a fix check runs only commits. Commit the fix ` +
+      "with its tests, or put the changes aside, and check again.", "vibe64_pass_fix_tree_dirty", { files: changed || [] });
+  }
+  if (!(await sourceGit(sourceRoot, ["merge-base", "--is-ancestor", sha, "HEAD"])).ok) {
+    throw planError(`${short(sha)} is not in the session's history: name the commit that holds the fix.`, "vibe64_pass_fix_commit_outside", { commit: sha });
+  }
+  const start = await commitNamed(sourceRoot, String(status.run.startCommit || "")) || "";
+  if (!start || sha === start || !(await sourceGit(sourceRoot, ["merge-base", "--is-ancestor", start, sha])).ok) {
+    const since = start ? `after ${short(start)}, where it started` : "and this run recorded no start commit to count them from";
+    throw planError(`${short(sha)} is not one of the ${status.run.pass} pass's commits (${since}): name the commit of this run ` +
+      "that holds the fix.", "vibe64_pass_fix_commit_outside_run", { commit: sha, startCommit: start });
+  }
+  const parent = await commitNamed(sourceRoot, `${sha}^1`);
+  if (!parent) throw planError(`${short(sha)} has no parent to run the tests before the fix on.`, "vibe64_pass_fix_commit_root", { commit: sha });
+  const missing = [];
+  for (const file of tests) if (!(await sourceGit(sourceRoot, ["cat-file", "-e", `${sha}:${file}`])).ok) missing.push(file);
+  if (missing.length) {
+    throw planError(`${short(sha)} doesn't hold ${missing.join(", ")}, of finding ${n}'s tests: commit them with the fix, then ` +
+      "check that commit.", "vibe64_pass_fix_tests_missing", { n, commit: sha, missing });
+  }
+  const ran = await runFixTests(session, tests, { commit: sha, parent }, checks);
+  if (ran.refusal) {
+    const { reason, fix } = ran.refusal;
+    throw planError(`Finding ${n}'s tests ran nothing: ${reason}${fix ? ` (${fix})` : ""}.`, "vibe64_pass_fix_check_unrun", { n, reason, fix });
+  }
+  const { green, red } = ran;
+  if (!red) {
+    const outcome = Number.isInteger(green.exit) ? `exited ${green.exit}` : "gave no result";
+    throw planError(`Finding ${n}'s tests fail at the fix: ${green.command} ${outcome} (check ${green.runId}). Make them pass, commit, ` +
+      "and check again.", "vibe64_pass_fix_not_green", { n, exit: green.exit ?? null, ref: String(green.runId ?? "") });
+  }
+  // A test file the fix adds, or whose part the parent's Stack doesn't declare, fails there without a run.
+  const unrun = [...red.newOnBase || [], ...red.newPartOnBase || []];
+  if (!Number.isInteger(red.exit) && !unrun.length) {
+    const message = `Finding ${n}'s run before the fix (on ${short(parent)}) gave no result: ${red.command} answered no exit.`;
+    throw planError(message, "vibe64_pass_fix_check_unrun", { n });
+  }
+  const redExit = Number.isInteger(red.exit) && red.exit !== 0 ? red.exit : unrun.length ? 1 : red.exit;
+  const redRef = [red.runId, unrun.length ? `new-on-${short(parent)}:${unrun.join(",")}` : ""].filter(Boolean).join(" ");
+  const evidence = { n, commit: sha, red: { exit: redExit, ref: String(redRef) }, green: { exit: green.exit, ref: String(green.runId ?? "") } };
+  // Genesis answers with the finding as it now is, proven with its proof.
+  const answer = await passRun.fixCheck(context, evidence);
+  return { ...answer, ...evidence, base: parent };
+}
+
+/**
+ * The command line as `{ operation, fix, words, files, tests, reason, commit }` and what its subcommand reads, refusing
+ * what is Vibe64's or the person's.
  * @param {string[]} args
  */
 function readPassCommandInput(args) {
-  const [operation = "", ...rest] = args;
-  if (!OPERATIONS.includes(operation)) {
-    throw usageError(`${operation || "Nothing"} is not a pass operation: use ${OPERATIONS.join(", ")}.`, "vibe64_pass_command_operation_invalid");
+  const [operation = "", ...afterOperation] = args;
+  if (VIBE64_OPERATIONS[operation]) throw usageError(VIBE64_OPERATIONS[operation], "vibe64_pass_command_vibe64_runs_it");
+  if (!AI_OPERATIONS.includes(operation)) {
+    throw usageError(`${operation || "Nothing"} is not a pass operation: use ${AI_OPERATIONS.join(", ")}.`, "vibe64_pass_command_operation_invalid");
   }
-  const input = { operation, pass: "", request: "", files: [], reason: "", person: false, everyFile: false };
+  const [fix, rest] = operation === "fix" ? [afterOperation[0] || "", afterOperation.slice(1)] : ["", afterOperation];
+  if (operation === "fix" && !FIX_OPERATIONS.includes(fix)) {
+    throw usageError(`${fix || "Nothing"} is not a fix operation: use fix add, fix check or fix dismiss.`, "vibe64_pass_command_fix_operation_invalid");
+  }
+  const name = fix ? `fix ${fix}` : operation;
+  const takes = OPTIONS[name];
+  const input = { operation, fix, words: [], files: [], tests: [], reason: "", commit: "" };
+  const listOf = { "--test": input.tests, "--file": input.files };
+  let list = null;
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
     if (arg === "--") {
-      input.files.push(...rest.slice(index + 1));
+      (list || input.words).push(...rest.slice(index + 1));
       break;
     }
-    if (arg === "--person" && ["add", "leave-out"].includes(operation)) {
-      input.person = true;
+    if (!arg.startsWith("-")) {
+      (list || input.words).push(arg);
       continue;
     }
-    if (arg === "--every-file" && operation === "start") {
-      input.everyFile = true;
+    const option = arg.split("=")[0];
+    if (REFUSED_OPTIONS[option]) throw usageError(...REFUSED_OPTIONS[option]);
+    if (RUN_RESULT_OPTIONS.includes(option)) {
+      throw usageError("Vibe64 runs a fix's red and green itself on a test machine: run results are never the AI's.", "vibe64_pass_command_results_refused");
+    }
+    if (takes.lists.includes(option)) {
+      list = listOf[option];
+      if (arg !== option) list.push(arg.slice(option.length + 1));
       continue;
     }
-    const option = ["--pass", ...(VALUE_OPTIONS[operation] || [])].find((name) => arg === name || arg.startsWith(`${name}=`));
-    if (!option && arg.startsWith("-")) throw usageError(`pass ${operation} does not read ${arg.split("=")[0]}.`, "vibe64_pass_command_option_unknown");
-    if (!option) {
-      input.files.push(arg);
-      continue;
-    }
+    if (!takes.values.includes(option)) throw usageError(`pass ${name} does not read ${option}.`, "vibe64_pass_command_option_unknown");
     const value = arg === option ? rest[++index] : arg.slice(option.length + 1);
     if (value === undefined || value === "") throw usageError(`${option} takes a value.`, "vibe64_pass_command_option_value_missing");
     input[option.slice(2)] = value;
+    list = null;
   }
-  if (["start", "status"].includes(operation) && input.files.length) {
-    throw usageError(`pass ${operation} takes no files.`, "vibe64_pass_command_files_unread");
-  }
-  if (operation === "start" && !input.pass) {
-    throw usageError("Name the pass to start with --pass, such as review.", "vibe64_pass_command_pass_required");
-  }
-  if (operation === "start" && !input.request.trim()) {
-    throw usageError("Give the pass's request, word for word, with --request.", "vibe64_pass_command_request_required");
-  }
-  if (operation === "leave-out" && !input.reason.trim()) {
-    throw usageError("Say why with --reason: the person reads it on the pass's page.", "vibe64_pass_command_reason_required");
-  }
-  if (["add", "leave-out"].includes(operation) && !input.files.length) {
-    throw usageError(`Name the files to ${operation === "add" ? "add" : "leave out"}: paths from the source's root.`, "vibe64_pass_command_files_required");
-  }
-  return input;
+  return checkedInput(name, input);
 }
 
-const shown = (paths, count = paths.length) => paths.join(", ") + (count > paths.length ? `, and ${count - paths.length} more` : "");
-
-/** The counts line every answer starts with. */
-function countsLine(pass, counts) {
-  const leftOut = counts.leftOut ? `, left out ${counts.leftOut}` : "";
-  const waiting = counts.waiting ? `, left out by the AI and waiting for the person ${counts.waiting}` : "";
-  return `The ${pass} pass: read ${counts.read} of ${counts.read + counts.unread}, unread ${counts.unread}${leftOut}${waiting}.`;
+/** Refuses a command line missing what its subcommand needs, or holding what it doesn't read. */
+function checkedInput(name, input) {
+  const { words } = input;
+  const refuse = (message, code) => {
+    throw usageError(message, code);
+  };
+  if (name === "status") {
+    if (words.length > 1) refuse("pass status takes one pass at most, and no files.", "vibe64_pass_command_files_unread");
+    // A pass goes to Genesis before its `--`, so one that starts with a dash would be Genesis's option
+    // (`status -- --project-root=/`, security pass, 26 Dec 2026).
+    if (words[0]?.startsWith("-")) refuse(`pass status takes a pass, such as security-pass, never ${words[0]}.`, "vibe64_pass_command_pass_invalid");
+    return { ...input, pass: words[0] || "" };
+  }
+  if (["tick", "add", "leave-out"].includes(name)) {
+    if (name !== "tick" && !words.length) {
+      refuse(`Name the files to ${name === "add" ? "add" : "leave out"}: paths from the source's root.`, "vibe64_pass_command_files_required");
+    }
+    if (name === "leave-out" && !input.reason.trim()) refuse("Say why with --reason: the person reads it in the chat's Passes.", "vibe64_pass_command_reason_required");
+    return { ...input, files: ledgerPaths(words) };
+  }
+  if (name === "fix add") {
+    if (words.length !== 1 || !words[0].trim()) refuse("Give the finding's summary, quoted, before --test: pass fix add \"<summary>\" --test <file>.", "vibe64_pass_command_summary_required");
+    if (!input.tests.length) refuse("Name the tests that prove the fix with --test <file>...", "vibe64_pass_command_tests_required");
+    return { ...input, summary: words[0].trim(), tests: ledgerPaths(input.tests), files: ledgerPaths(input.files) };
+  }
+  const n = Number(words[0]);
+  if (words.length !== 1 || !Number.isSafeInteger(n) || n < 1) refuse(`Name the finding by its number: pass ${name} <n>.`, "vibe64_pass_command_finding_required");
+  if (name === "fix check" && !input.commit.trim()) refuse("Name the fix's commit with --commit <sha>.", "vibe64_pass_command_commit_required");
+  if (name === "fix dismiss" && !input.reason.trim()) refuse("Say why with --reason: the person reads it.", "vibe64_pass_command_reason_required");
+  return { ...input, n };
 }
+
+const shown = (paths, count = paths.length) => paths.slice(0, SHOWN).join(", ") + (count > Math.min(paths.length, SHOWN) ? `, and ${count - Math.min(paths.length, SHOWN)} more` : "");
 
 // What the AI tells the person of files it left out: only they settle them.
-const WAITING_NOTE = "These wait for the person: the pass can't complete until they Leave out or Add each in the chat's Passes. Tell them.";
+const WAITING_NOTE = "These wait for the person: the pass can't finish until they Leave out or Add each in the chat's Passes. Tell them.";
 
-/** What an operation's answer says, a line each. */
-function passCommandText(operation, result) {
-  const lines = [countsLine(result.pass, result.counts)];
-  const list = (label, paths, count) => {
-    if (paths.length) lines.push(`${label}: ${shown(paths, count)}`);
-  };
-  if (operation === "start") lines.push(result.text);
-  if (operation === "status") {
-    list("Unread", result.unread, result.counts.unread);
-    list("Waiting for the person", result.waiting, result.counts.waiting);
-    if (result.waiting.length) lines.push(WAITING_NOTE);
+const scopeWords = (scope) => (scope?.kind === "since" ? `what changed since ${short(scope.since)}` : "every file");
+
+/** Status's answer, a line each: the run's step, its counts, its unread and waiting files, and its findings. */
+function statusText(answer) {
+  if (!answer?.run) {
+    const queued = (answer?.queue?.items || []).filter((item) => item.state === "queued").map((item) => item.pass);
+    return `No pass is running in this session.${queued.length ? ` Queued: ${queued.join(", ")}.` : ""}`;
   }
-  if (["status", "tick"].includes(operation)) list("Deleted from the source, so left out", result.deleted || []);
-  if (operation === "tick") {
-    lines.push(`Ticked ${result.ticked.length} of the ${plural(result.asked, "file")} asked about${result.ticked.length ? `: ${shown(result.ticked.slice(0, UNREAD_SHOWN), result.ticked.length)}` : "."}`);
-    list("Not read whole yet", result.stillUnread.paths, result.stillUnread.count);
-    list("Already read", result.alreadyRead);
-    list("Left out", result.leftOut);
-    list("Not on the ledger (pass add puts a file on it)", result.notListed);
-    if (result.unmeasured.length) lines.push(`Vibe64 cannot measure what ${result.unmeasured.join(" and ")} reads: its reads tick nothing.`);
+  const { run, step, ledger = {}, findings = [] } = answer;
+  const waiting = ledger.waiting || [];
+  const lines = [
+    `The ${run.title || run.pass} pass over ${scopeWords(run.scope)}${step ? `, Step ${step.n} of ${step.of}: ${step.name}` : ""}.`,
+    `Ledger: ${plural(ledger.total ?? 0, "file")}, ticked ${ledger.ticked ?? 0}, unread ${ledger.unreadCount ?? 0}, left out ${(ledger.leftOut || []).length}` +
+      `${waiting.length ? `, left out by the AI and waiting for the person ${waiting.length}` : ""}.`
+  ];
+  const unread = unreadLines(answer).map((line) => line.path);
+  if (unread.length) lines.push(`Unread: ${shown(unread, ledger.unreadCount ?? unread.length)}`);
+  if (waiting.length) {
+    lines.push(`Waiting for the person: ${shown(waiting.map((entry) => (entry.reason ? `${entry.path} (${entry.reason})` : entry.path)))}`);
+    lines.push(WAITING_NOTE);
   }
-  if (operation === "add") {
-    list("Added", result.added);
-    list("Already on the ledger", result.listed);
-    list("Not a file of the source with lines to read", result.missing);
-  }
-  if (operation === "leave-out") {
-    list("Left out, waiting for the person", result.leftOut);
-    if (result.leftOut.length) lines.push(WAITING_NOTE);
-    list("Already read, so it stays read", result.read);
-    list("Already left out", result.alreadyLeftOut);
-    list("Not on the ledger", result.notListed);
+  for (const finding of findings) {
+    const tests = finding.tests?.length ? `; tests: ${finding.tests.join(", ")}` : "";
+    lines.push(`Finding ${finding.n} (${finding.state}): ${finding.summary}${tests}${finding.reason ? `; ${finding.reason}` : ""}`);
   }
   return lines.join("\n");
 }
 
+/** What an operation's answer says, a line each. */
+function passCommandText(name, result) {
+  if (name === "status") return statusText(result);
+  const lines = [];
+  const list = (label, paths, count) => {
+    if (paths?.length) lines.push(`${label}: ${shown(paths, count)}`);
+  };
+  if (name === "tick") {
+    lines.push(`The ${result.pass} pass: ticked ${result.ticked.length} of the ${plural(result.asked, "file")} asked about` +
+      `${result.ticked.length ? `: ${shown(result.ticked)}` : "."}`);
+    list("Not read whole yet", result.notRead);
+    list("Already ticked", result.already);
+    if (Number.isInteger(result.unread)) lines.push(`Unread now: ${result.unread}.`);
+    if (result.unlisted) lines.push(`${plural(result.unlisted, "more unread file")} status doesn't list yet: read them, then tick again.`);
+    if (result.unmeasured.length) lines.push(`Vibe64 cannot measure what ${result.unmeasured.join(" and ")} reads: its reads tick nothing.`);
+  }
+  if (name === "add") {
+    list("Added", result.added);
+    list("Already on the ledger", result.already);
+    list("Not a file of the source with lines to read", result.missing);
+    if (!lines.length) lines.push("Nothing to add.");
+  }
+  if (name === "leave-out") {
+    list("Left out", result.leftOut);
+    list("Left out, waiting for the person", result.waiting);
+    if (result.waiting?.length) lines.push(WAITING_NOTE);
+    if (!lines.length) lines.push("Nothing left out.");
+  }
+  if (name === "fix add") lines.push(`Finding ${result.n} added. Fix it in a commit of its own, then run vibe64-helper pass fix check ${result.n} --commit <sha>.`);
+  if (name === "fix check") {
+    lines.push(`Finding ${result.n} at ${short(result.commit)}: ${result.state || "checked"}. Before the fix (on ${short(result.base)}) its tests ` +
+      `exited ${result.red.exit} (${result.red.ref}); at it, ${result.green.exit} (${result.green.ref}).`);
+  }
+  if (name === "fix dismiss") lines.push(`Finding ${result.n ?? ""} dismissed: ${result.reason || ""}`.trim());
+  return lines.join("\n");
+}
+
 const PASS_COMMAND_TIMEOUT_MS = 120000;
+// A fix check waits for two runs on a test machine: it answers five minutes before an agent command's limit.
+const FIX_CHECK_TIMEOUT_MS = AGENT_SESSION_COMMAND_TIMEOUT_MS - 5 * 60_000;
+
+/** A wait as the person reads it: "2 minutes", "0.2 seconds". */
+const waitWords = (ms) => (ms >= 60000 && ms % 60000 === 0 ? `${ms / 60000} minute${ms === 60000 ? "" : "s"}` : `${ms / 1000} seconds`);
 
 /**
- * What the command says when the session does not answer in time: the work may still be going on, since a tick of every
- * unread file is done in batches that are kept as each finishes.
+ * What the command says when the session does not answer in time: the work may still be going on, since a tick is done
+ * in batches that are kept as each finishes, and a fix check gives Genesis its runs' result whenever they end.
  * @param {number} timeoutMs
+ * @param {{ fixCheck?: boolean }} [options]
  */
-function passCommandTimeoutText(timeoutMs) {
-  const waited = timeoutMs >= 60000 && timeoutMs % 60000 === 0
-    ? `${timeoutMs / 60000} minute${timeoutMs === 60000 ? "" : "s"}`
-    : `${timeoutMs / 1000} seconds`;
-  return `The pass command didn't answer in ${waited}; it may still be running. Run vibe64-helper pass status to see what was ticked, then tick again (name fewer files for a smaller batch).`;
+function passCommandTimeoutText(timeoutMs, { fixCheck = false } = {}) {
+  return fixCheck
+    ? `The fix check didn't answer in ${waitWords(timeoutMs)}; its runs may still be going on, and Vibe64 still gives Genesis their result. Run vibe64-helper pass status to see whether the finding is proven before you check it again.`
+    : `The pass command didn't answer in ${waitWords(timeoutMs)}; it may still be running. Run vibe64-helper pass status to see what was ticked, then tick again (name fewer files for a smaller batch).`;
 }
 
 /**
  * The session's `vibe64-pass` command (`vibe64-helper pass`), over the session control socket and identity as the
- * coverage command uses them.
+ * coverage command uses them. A refusal of its input prints the usage and exits 2; any other refusal, Vibe64's own (a
+ * 4xx answer or a vibe64_pass_* code) or Genesis's (PASS_*), prints its message and exits 2; any other failure exits 1.
  * @param {string} controlEnvironmentName
  * @param {string} controlFilePath
- * @param {{ timeoutMs?: number }} [options] how long it waits for the answer
+ * @param {{ timeoutMs?: number, fixCheckTimeoutMs?: number }} [options] how long it waits for the answer
  */
-function passCommandSource(controlEnvironmentName, controlFilePath, { timeoutMs = PASS_COMMAND_TIMEOUT_MS } = {}) {
+function passCommandSource(controlEnvironmentName, controlFilePath, {
+  timeoutMs = PASS_COMMAND_TIMEOUT_MS, fixCheckTimeoutMs = FIX_CHECK_TIMEOUT_MS
+} = {}) {
   return `#!/usr/bin/env -S node --
 import { readFileSync } from "node:fs";
 import http from "node:http";
@@ -361,6 +522,9 @@ if (!args.length || ["--help", "-h", "help"].includes(args[0])) {
   console.log(usage);
   process.exit(0);
 }
+const fixCheck = args[0] === "fix" && args[1] === "check";
+const waitMs = fixCheck ? ${fixCheckTimeoutMs} : ${timeoutMs};
+const lateText = fixCheck ? ${JSON.stringify(passCommandTimeoutText(fixCheckTimeoutMs, { fixCheck: true }))} : ${JSON.stringify(passCommandTimeoutText(timeoutMs))};
 try {
   const control = sessionControlIdentity(JSON.parse(process.env[${JSON.stringify(controlEnvironmentName)}] || "null") || {});
   if (!control?.socketPath || !control.token || !control.sessionId || !control.generationId) {
@@ -368,22 +532,25 @@ try {
   }
   const body = JSON.stringify({ args, token: control.token, sessionId: control.sessionId, generationId: control.generationId });
   const result = await new Promise((resolve, reject) => {
-    const request = http.request({ socketPath: control.socketPath, method: "POST", path: "/agent-session-command/pass", timeout: ${timeoutMs},
+    const request = http.request({ socketPath: control.socketPath, method: "POST", path: "/agent-session-command/pass", timeout: waitMs,
       headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) } }, (response) => {
       let data = "";
       response.setEncoding("utf8");
       response.on("data", (chunk) => { data += chunk; });
       response.on("error", reject);
-      response.on("end", () => { try { resolve(JSON.parse(data)); } catch (error) { reject(error); } });
+      response.on("end", () => { try { resolve({ ...JSON.parse(data), httpStatus: response.statusCode }); } catch (error) { reject(error); } });
     });
     request.on("error", reject);
-    request.on("timeout", () => request.destroy(new Error(${JSON.stringify(passCommandTimeoutText(timeoutMs))})));
+    request.on("timeout", () => request.destroy(new Error(lateText)));
     request.end(body);
   });
   if (result.ok !== true) {
-    const usageError = String(result.code || "").startsWith("vibe64_pass_command_");
+    const code = String(result.code || "");
+    const usageError = code.startsWith("vibe64_pass_command_");
     console.error(usageError ? \`\${result.error}\\n\\n\${usage}\` : (result.error || "The pass command failed."));
-    process.exit(usageError ? 2 : 1);
+    // A refusal, Vibe64's own (a 4xx answer, or a vibe64_pass_ code) as Genesis's (PASS_), exits 2; a failure exits 1.
+    const refused = (result.httpStatus >= 400 && result.httpStatus < 500) || /^(?:vibe64_pass_|PASS_)/u.test(code);
+    process.exit(refused ? 2 : 1);
   }
   console.log(result.text);
 } catch (error) { console.error(error.message); process.exitCode = 1; }
@@ -391,49 +558,61 @@ try {
 }
 
 /**
- * The session command `vibe64-helper pass` reaches.
+ * The session command `vibe64-helper pass` reaches: each call goes to Genesis through `passRun` with the session's
+ * context (the editor-private state folder is the adapter's: genesisPassRun.js).
  * @param {object} dependencies
  * @param {(sessionId: string, operation: (bound: object) => Promise<object>) => Promise<object>} dependencies.runInSessionProject
  * @param {(bound: object, sessionId: string) => Promise<{ readsOf: Function }>} dependencies.coverageFor the session's
  *   read coverage, asked only by tick
  * @param {(change: { sessionId: string, sourceRoot: string }) => unknown} dependencies.ledgerChanged told once per
- *   command that appended to a ledger (a start, or a tick, add or leave-out that changed something), never waited on:
- *   the session's pass pages follow the ledger live (passRunPage.js's refreshSoon)
- * @param {typeof startPassLedger} [dependencies.startLedger] a pass's first run (passLedgerStart.js), which asks Git
- *   and Genesis about the session's source
+ *   command that changed the pass's state, never waited on: the session's pass pages follow it live
+ *   (passRunPage.js's refreshSoon)
+ * @param {import("./types.js").GenesisPassRun} [dependencies.passRun] the door to Genesis's pass state; tests give
+ *   their own
+ * @param {import("./types.js").CheckRunner | null} [dependencies.checkRunner] how the host runs checks, for fix check
+ * @param {(sourceRoot: string) => Promise<object>} [dependencies.checkStack] the Stack's checks; tests give their own
+ * @param {number} [dependencies.browserChecksMs] how long a fix check waits for the runner's runsBrowserChecks()
  */
-function createAgentPassCommand({ runInSessionProject, coverageFor, ledgerChanged, startLedger = startPassLedger }) {
+function createAgentPassCommand({
+  runInSessionProject, coverageFor, ledgerChanged, passRun = createGenesisPassRun(), checkRunner = NO_CHECK_RUNNER,
+  checkStack, browserChecksMs
+}) {
   /** @param {string} sessionId @param {{ args?: string[] }} input */
   return function managePass(sessionId, input = {}) {
     return runInSessionProject(sessionId, async (bound) => {
       refuseUnreadFields(input, PASS_FIELDS);
       const args = Array.isArray(input.args) ? input.args.map((arg) => String(arg ?? "")) : [];
       const query = readPassCommandInput(args);
-      const context = { runtime: { store: bound.store }, session: { sessionId } };
-      const by = query.person ? AT_THE_PERSONS_WORD : BY_THE_AI;
-      const options = { pass: query.pass, files: query.files, sourceRoot: bound.sourceRoot };
-      if (query.operation === "start") {
-        // The source and the Genesis listings a first run reads are the session's, as its record names them.
+      const name = query.fix ? `fix ${query.fix}` : query.operation;
+      const context = { runtime: { store: bound.store }, session: { sessionId }, sourceRoot: bound.sourceRoot };
+      const door = { passRun, context };
+      let result;
+      let changed = true;
+      if (name === "status") {
+        result = await passRun.status(context, query.pass ? { pass: query.pass } : {});
+        changed = false;
+      } else if (name === "tick") {
+        result = await tickReadFiles({ ...door, coverage: () => coverageFor(bound, sessionId) }, query.files);
+        changed = result.ticked.length > 0;
+      } else if (name === "add") {
+        result = await addSourceFiles(door, query.files);
+        changed = (result.added || []).length > 0;
+      } else if (name === "leave-out") {
+        result = await passRun.leaveOut(context, { files: query.files, reason: query.reason.trim(), by: BY_VIBE64 });
+      } else if (name === "fix add") {
+        result = await passRun.fixAdd(context, { summary: query.summary, tests: query.tests, files: query.files });
+      } else if (name === "fix check") {
         const session = { ...bound.descriptor, ...await bound.store.readSession(sessionId), id: sessionId, sessionId };
-        // --every-file (Passes' Read every file again, the owner's choice of 24 Dec 2026) counts from no commit, so even a
-        // pass done before lists every file.
-        const startOptions = { pass: query.pass, request: query.request, ...(query.everyFile ? { since: null } : {}) };
-        const started = await startLedger({ ...context, session }, startOptions);
-        const result = { ...started, counts: countsOf(await readPassLedger(passLedgerDirectory(context), query.pass)) };
-        void ledgerChanged({ sessionId, sourceRoot: bound.sourceRoot });
-        return { ok: true, pass: result, text: passCommandText("start", result) };
+        const given = { ...(checkStack ? { stack: checkStack } : {}), ...(browserChecksMs ? { browserChecksMs } : {}) };
+        const checks = { runner: checkRunner, ...given };
+        result = await checkFix({ ...door, session, checks }, { n: query.n, commit: query.commit.trim() });
+      } else {
+        result = await passRun.fixDismiss(context, { n: query.n, reason: query.reason.trim() });
       }
-      const result = query.operation === "tick" ? await tickPass(context, await coverageFor(bound, sessionId), options)
-        : query.operation === "status" ? await passStatus(context, options)
-          : query.operation === "add" ? await addToPass(context, { ...options, by, sourceRoot: bound.sourceRoot })
-            : await leaveOutOfPass(context, { ...options, reason: query.reason, by });
-      if (APPENDED[query.operation](result).length) void ledgerChanged({ sessionId, sourceRoot: bound.sourceRoot });
-      return { ok: true, pass: result, text: passCommandText(query.operation, result) };
+      if (changed) void ledgerChanged({ sessionId, sourceRoot: bound.sourceRoot });
+      return { ok: true, pass: result, text: passCommandText(name, result) };
     });
   };
 }
 
-export {
-  PASS_USAGE, addToPass, countsOf, createAgentPassCommand, leaveOutOfPass, ledgerPaths, passCommandSource, passCommandText, passStatus,
-  readPassCommandInput, tickPass
-};
+export { PASS_USAGE, createAgentPassCommand, ledgerPaths, passCommandSource, passCommandText, readPassCommandInput };

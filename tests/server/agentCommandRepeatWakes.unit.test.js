@@ -39,6 +39,29 @@ test("the fifth identical run wakes the turn once with the command and its count
   assert.match(wakes[1].message, /`vibe64-helper check follow 41` has run 5 times in this turn/u);
 });
 
+// The defect pass (26 Dec 2026): five reader helpers each ran the same command once, and the turn was told it ran one
+// command five times. Each agent's runs are its own: the Main agent's (no agent named) and each helper's apart.
+test("the same command run once by each of five agents is no loop; one agent running it five times still is", () => {
+  const wakes = [];
+  const repeats = createAgentCommandRepeats({ wake: (_sessionId, message) => wakes.push(message) });
+  const notices = [];
+  notices.push(repeats.record(SESSION, "turn-1", TEST_COMMAND, 2 * MINUTE));
+  for (const agent of ["reader-1", "reader-2", "reader-3", "reader-4"]) {
+    notices.push(repeats.record(SESSION, "turn-1", TEST_COMMAND, 2 * MINUTE, agent));
+  }
+  assert.deepEqual(wakes, [], "five agents running a command once each is not a loop");
+  assert.deepEqual(notices.filter(Boolean), [], "nor a repeat: no agent ran it more than once");
+  assert.equal(repeats.read(SESSION).repeatedMs, 0);
+  assert.equal(repeats.read(SESSION).runs, 5, "every run still counts toward the turn");
+  // One helper running it again and again is a loop, counted from its own first run.
+  for (let run = 0; run < 4; run += 1) repeats.record(SESSION, "turn-1", TEST_COMMAND, 200, "reader-1");
+  assert.equal(wakes.length, 1, "the helper's fifth run wakes the turn");
+  assert.match(wakes[0], /has run 5 times in this turn/u);
+  // And the Main agent's own fifth run is one too, as before.
+  for (let run = 0; run < 4; run += 1) repeats.record(SESSION, "turn-1", TEST_COMMAND, 200);
+  assert.equal(wakes.length, 2, "the Main agent's fifth run wakes the turn");
+});
+
 test("a fifth run that crosses the notice's line gets only the notice, not a wake as well", () => {
   const wakes = [];
   const repeats = createAgentCommandRepeats({ wake: (sessionId, message) => wakes.push(message) });

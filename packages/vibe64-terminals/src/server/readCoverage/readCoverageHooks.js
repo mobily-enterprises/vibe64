@@ -18,16 +18,17 @@ const ENGINE_NAMES = Object.freeze({ claude: "Claude Code", codex: "Codex", open
 // Output longer than an engine shows the model whole is left to the transcript, which holds what the model got:
 // Claude Code saves a Bash output over 30,000 characters and shows a preview; Codex shows at most 10 KiB and 256 lines.
 const SHOWN_WHOLE = Object.freeze({ claude: { characters: 30_000 }, codex: { characters: 10 * 1024, lines: 256 } });
-// Claude Code's and Codex's PreToolUse hook runs every command through the session's wrapper (agentSessionCommandHook.js).
-const WRAPPED = /^"\$VIBE64_WRAPPER" '([\s\S]*)'$/u;
+// Claude Code's and Codex's PreToolUse hook runs every command through the session's wrapper (agentSessionCommandHook.js),
+// a subagent's naming its agent first (VIBE64_AGENT_ID=<id>, for the repeated-command count only).
+const WRAPPED = /^((?:VIBE64_AGENT_ID=[A-Za-z0-9_-]{1,64} )?)"\$VIBE64_WRAPPER" '([\s\S]*)'$/u;
 const OPENCODE_LINE = /^(\d+): (.*)$/u;
 
 /** A command as the agent wrote it, without the wrapper Vibe64's PreToolUse hook put around it. @param {string} command */
 function ordinaryCommand(command) {
   let current = text(command);
   for (let wrapped = WRAPPED.exec(current); wrapped; wrapped = WRAPPED.exec(current)) {
-    const inner = wrapped[1].replaceAll(`'"'"'`, "'");
-    if (`"$VIBE64_WRAPPER" '${inner.replaceAll("'", `'"'"'`)}'` !== current) break;
+    const inner = wrapped[2].replaceAll(`'"'"'`, "'");
+    if (`${wrapped[1]}"$VIBE64_WRAPPER" '${inner.replaceAll("'", `'"'"'`)}'` !== current) break;
     current = inner;
   }
   return current;

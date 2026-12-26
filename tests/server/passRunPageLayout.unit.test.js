@@ -7,7 +7,7 @@ import vm from "node:vm";
 // here in a sandbox with a minimal DOM stand-in whose append and replaceChildren turn anything that isn't a node into
 // text, as the browser's DOM does (a null child becomes the text "null"), so a part the view leaves out must never
 // reach the page as a word. The page draws only what the owner asked for (24 Dec 2026): which pass runs, each pass's
-// state, the running pass's bar, findings and time since its last tick, and it colours only with the stylesheet's
+// state, the running pass's step, bar and findings, and the time since it started while no file is read, and it colours only with the stylesheet's
 // variables, so the reader's light or dark mode carries through.
 const FOLDER = new URL("../../packages/vibe64-terminals/src/server/passRunPage/", import.meta.url);
 const VIEW = readFileSync(new URL("view.js", FOLDER), "utf8");
@@ -98,8 +98,8 @@ const RUNNING = {
     { id: "security-pass", title: "Security pass", state: "running", commit: null, doneAt: null },
     { id: "speed-pass", title: "Speed pass", state: "not-started", commit: null, doneAt: null }
   ],
-  running: { id: "security-pass", title: "Security pass", number: 2, of: 3, unit: "files", ticked: 1234, total: 2000,
-    findings: 5, fixes: 3, start: "2026-12-24T08:00:00.000Z", lastTickAt: "2026-12-24T12:48:00.000Z" },
+  running: { id: "security-pass", title: "Security pass", number: 2, of: 3, step: { n: 3, of: 6, name: "fixed" }, ticked: 1234,
+    total: 2000, waiting: 0, findings: 5, fixes: 3, start: "2026-12-24T08:00:00.000Z" },
   generatedAt: "2026-12-24T12:00:00.000Z"
 };
 
@@ -118,7 +118,7 @@ test("the page draws which pass runs, the tiles, the running pass's bar and each
   assert.equal(elements.get("#tiles").textContent, "1 / 3Passes done5Findings found3Fixed");
   assert.equal(elements.get("#running").hidden, false);
   const running = elements.get("#running-card");
-  assert.match(running.textContent, /^Security passRunning1,234 of 2,000 files read62%Last file read 12 min ago$/u);
+  assert.match(running.textContent, /^Security passRunningStep 3 of 6: Fixed1,234 of 2,000 files read62%$/u);
   const bar = nodesOf(running).find((node) => classOf(node).includes("v64-progress"));
   assert.match(classOf(bar), /v64-progress--running/u);
   assert.deepEqual([bar.attributes.role, bar.attributes["aria-valuenow"]], ["progressbar", "62"]);
@@ -129,8 +129,8 @@ test("the page draws which pass runs, the tiles, the running pass's bar and each
   noNullText(elements);
 });
 
-test("three hours with no tick draw an error chip with words; a page with nothing running draws no bar", async () => {
-  const stalled = await drawPage({ ...RUNNING, running: { ...RUNNING.running, lastTickAt: "2026-12-24T09:48:00.000Z" } });
+test("three hours with no file read draw an error chip with words; a page with nothing running draws no bar", async () => {
+  const stalled = await drawPage({ ...RUNNING, running: { ...RUNNING.running, ticked: 0, start: "2026-12-24T09:48:00.000Z" } });
   const chip = nodesOf(stalled.get("#running-card")).find((node) => classOf(node).includes("v64-pill--error"));
   assert.equal(chip.textContent, "No file read for 3 h 12 min");
   noNullText(stalled);
@@ -147,6 +147,16 @@ test("three hours with no tick draw an error chip with words; a page with nothin
   const empty = await drawPage({ run: "master-pass", title: "Master pass", empty: true, generatedAt: "2026-12-24T12:00:00.000Z" });
   assert.equal(empty.get("#empty").hidden, false);
   noNullText(empty);
+});
+
+// Passes out of plans, 26 Dec 2026: the running card says the pass's step as Genesis's status gives it, under its title.
+test("the running card draws Genesis's step under the pass's title, and nothing where the status has none", async () => {
+  const stepped = await drawPage({ ...RUNNING, running: { ...RUNNING.running, step: { n: 2, of: 6, name: "read" } } });
+  assert.match(stepped.get("#running-card").textContent, /^Security passRunningStep 2 of 6: Read1,234 of 2,000 files read62%/u);
+  const line = nodesOf(stepped.get("#running-card")).find((node) => node.tagName && node.textContent === "Step 2 of 6: Read");
+  assert.equal(classOf(line), "v64-card-meta");
+  noNullText(stepped);
+  noNullText(await drawPage({ ...RUNNING, running: { ...RUNNING.running, step: null } }));
 });
 
 // Vibe64 Pages' rule: colour only with the stylesheet's tokens (or color-mix() of them), never a fixed colour, so the

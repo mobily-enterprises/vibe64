@@ -1,8 +1,8 @@
 // The editor at a real size (25 Dec 2026: with ten busy sessions an editor's plan reads took tens of seconds, a turn's
 // start waited and the page said "Loading assistant…"). Each busy session has its Main chat's native Claude Code
 // conversation of about 400 MB over 2,001 transcripts, 200,000 reads in its read coverage, 300 archived plans and a
-// pass's ledger over its 2,000 files; 20 helpers each read the plan, read a file (its transcript grows and its hook
-// records the read), tick the pass's files they read and write Progress, each a few seconds after the last, through the
+// source of 2,000 files; 20 helpers each read the plan, read a file (its transcript grows and its hook records the
+// read), mark the files they read through read coverage and write Progress, each a few seconds after the last, through the
 // session's control socket; 10 open pages per session read the plan's summary after every plan change; its Main chat
 // starts a turn every few seconds (JSKIT's real goal read over the native transcript, a fake engine) and its Review tries
 // to complete the plan. The editor is a process of its own (editorLoadWorker.js), measured at 2 sessions and at 10 over
@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 import { manageWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { requestUnixJsonCommand } from "../../packages/vibe64-terminals/src/server/unixJsonCommand.js";
 import {
-  HELPER_FILES, MAIN_BYTES, PASS, SOURCE_FILES, STORED_READS, ARCHIVED_PLANS, helperId, readEntry, readHookEvent, sourceName, writeBusySessions
+  HELPER_FILES, MAIN_BYTES, SOURCE_FILES, STORED_READS, ARCHIVED_PLANS, helperId, readEntry, readHookEvent, sourceName, writeBusySessions
 } from "../fixtures/editorLoadSessions.js";
 
 const WORKER = fileURLToPath(new URL("../fixtures/editorLoadWorker.js", import.meta.url));
@@ -101,14 +101,11 @@ before(async () => {
   const disk = await statfs(root);
   const free = Number(disk.bavail) * Number(disk.bsize);
   const sessions = Math.max(2, Math.min(SESSIONS, Math.floor((free - 1024 ** 3) / SESSION_DISK_BYTES)));
-  // A release without pass ledgers (measured for comparison) ticks through read coverage's own command instead.
-  const { startPassLedger = null } = await import("../../packages/vibe64-terminals/src/server/passLedgerStart.js").catch(() => ({}));
   const began = performance.now();
   const written = await writeBusySessions(root, sessions, {
-    startLedger: startPassLedger,
     newPlan: (context) => manageWorkPlan(context, { operation: "new", text: PLAN }, "senior")
   });
-  f = { root, ...written, count: sessions, free, ticksThroughPass: Boolean(startPassLedger), generatedMs: Math.round(performance.now() - began) };
+  f = { root, ...written, count: sessions, free, generatedMs: Math.round(performance.now() - began) };
 }, { timeout: 900_000 });
 
 after(async () => {
@@ -203,9 +200,7 @@ async function measuredPhase(count, sessions, editor, world) {
   Object.assign(world, { measuring: false, calls: 0, failures: {}, times: { read: [], readHook: [], tick: [], write: [] }, pending: 0,
     started: 0, warm: signal(), target: helpers * MEASURED_COMMANDS_PER_HELPER, measured: signal() });
   const control = (index) => ready.controls[index];
-  const tick = (index, files) => f.ticksThroughPass
-    ? command(control(index), "pass", { args: ["tick", "--pass", PASS, ...files] })
-    : command(control(index), "coverage", { args: ["read", ...files] });
+  const tick = (index, files) => command(control(index), "coverage", { args: ["read", ...files] });
   async function op(kind, work) {
     const counted = world.measuring;
     const began = performance.now();
@@ -316,8 +311,7 @@ test("busy sessions at a real size are written", (t) => {
   t.diagnostic(`CPUs ${os.availableParallelism()}; free disk ${Math.round(f.free / 1048576)} MB; sessions ${f.count} of ${SESSIONS}` +
     (f.count < SESSIONS ? ` (the disk holds ${f.count} at ${SESSION_DISK_BYTES / 1048576} MB each with 1 GB to spare)` : ""));
   t.diagnostic(`each session: ${f.nativeFiles} native transcripts, ${Math.round(f.nativeBytes / 1048576)} MB (main ${MAIN_BYTES / 1048576} MB), ` +
-    `${STORED_READS} stored reads, ${ARCHIVED_PLANS} archived plans, ${SOURCE_FILES} source files; written in ${f.generatedMs} ms; ` +
-    `ticks through ${f.ticksThroughPass ? "the pass ledger" : "read coverage (no pass ledger in this release)"}`);
+    `${STORED_READS} stored reads, ${ARCHIVED_PLANS} archived plans, ${SOURCE_FILES} source files; written in ${f.generatedMs} ms`);
   assert.equal(f.nativeFiles, HELPER_FILES + 1);
   assert.ok(f.nativeBytes >= 400 * 1024 * 1024);
 });

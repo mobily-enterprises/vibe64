@@ -8,6 +8,8 @@
     "./server": "./src/server/index.js",
     "./server/agentSpecs": "./src/server/agentSpecs.js",
     "./server/packaging": "./src/server/packaging.js",
+    "./server/passCatalog": "./src/server/passCatalog.js",
+    "./server/passHost": "./src/server/passLedgerGuidance.js",
     "./server/promptContext": "./src/server/promptContext.js",
     "./shared/connectedPackageTypes": "./src/shared/connectedPackageTypes.js",
     "./shared/deploymentServiceNames": "./src/shared/deploymentServiceNames.js",
@@ -62,7 +64,7 @@
     "@jskit-ai/assistant-core": "0.2.174",
     "@local/vibe64-atomic-file": "0.1.0",
     "@local/vibe64-execution": "0.1.0",
-    "genesis-compiler": "^1.10.67",
-    "genesis-stack": "^1.4.25"
+    "genesis-compiler": "^1.11.1",
+    "genesis-stack": "^1.4.27"
   }
 }

@@ -3,7 +3,7 @@ import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { passLedgerReads, readInFull } from "../../packages/vibe64-terminals/src/server/passLedgerReads.js";
+import { parseLedgerRanges, passLedgerReads, readInFull } from "../../packages/vibe64-terminals/src/server/passLedgerReads.js";
 import { createReadCoverage } from "../../packages/vibe64-terminals/src/server/readCoverage/readCoverage.js";
 
 // A pass's ledger file counts as read when the session's agents received it whole since the pass started: one read from
@@ -45,6 +45,15 @@ test("a ranged line is read once reads at one line count cover every range", () 
   // A range past the read version's last line ends there; one starting past it was not in that version.
   assert.deepEqual(readInFull([read(ONE, 25, 30, 30, 6)], [[28, 32]]), { at: at(6), agent: "helper", transcript: ONE.transcript, total: 30 });
   assert.equal(readInFull([read(ONE, 1, 30, 30, 6)], [[31, 32]]), null);
+});
+
+test("a ledger line's ranges read a-b,c-d with line numbers from 1, and anything else is refused", () => {
+  assert.deepEqual(parseLedgerRanges("1-13,40-60"), [[1, 13], [40, 60]]);
+  assert.deepEqual(parseLedgerRanges("7-7"), [[7, 7]]);
+  assert.equal(parseLedgerRanges(""), null);
+  for (const info of ["0-3", "5-2", "1-2,", ",1-2", "a-b", "1-2;3-4", " 1-2", "1", "1-99999999999999999999"]) {
+    assert.throws(() => parseLedgerRanges(info), { code: "vibe64_pass_ledger_ranges_invalid" }, info);
+  }
 });
 
 // Through the session's read coverage index, from real transcript lines: two helpers' Claude Code Read results.

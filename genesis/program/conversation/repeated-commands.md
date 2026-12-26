@@ -33,8 +33,19 @@ service counts it, off the command's path (`setImmediate`), in the turn named
 by Main chat's routed request (`assistant_routing_request` while its status is
 `working`: a message's turn, an Auto step, a plan's pass). A command refused
 before it started, or one run while no Main chat request works (a temporary
-chat's, say), is not counted. Commands are matched by their text with only
-whitespace collapsed; nothing guesses what a test is.
+chat's, say), is not counted. Commands are matched by the agent that ran them
+and their text with only whitespace collapsed; nothing guesses what a test is.
+The Main agent's runs and each helper agent's are counted apart, by the agent
+id the command's run input names (`agentId`, none for the Main agent), so five
+helpers that each run one command once repeat nothing. Claude Code's
+PreToolUse hook input names a subagent (`agent_id`, only inside one); the hook
+(`agentSessionCommandHook.js`) then wraps the command as
+`VIBE64_AGENT_ID=<id> "$VIBE64_WRAPPER" '<command>'`, the wrapper sends it as
+`agentId`, and the command's own environment never carries it. An id is at
+most 64 letters, digits, `_` or `-`; one of any other shape is left out, so
+its command counts as the Main agent's. Codex and OpenCode name no agent, so
+their commands count as the Main agent's. The id only splits this count: it
+decides no access, token or read.
 
 The count is in memory only, one turn per session: a turn with another id
 starts it again, a Main turn's end (`serviceTurnPublication`, every engine's

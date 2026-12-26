@@ -26,6 +26,9 @@ import {
 } from "../../packages/vibe64-terminals/src/server/projectPasses.js";
 import { recordFullTestSuitePass } from "../../packages/vibe64-terminals/src/server/fullTestSuiteRecord.js";
 
+// No pass run is open: Genesis's pass status (genesisPassRun.js) answers none, and the real Genesis is never run here.
+const NO_PASS_RUN = Object.freeze({ status: async () => ({ run: null, queue: null }) });
+
 const execFileAsync = promisify(execFile);
 // The Git these tests run reads no configuration of the machine (a signing, hooks or template setting would change
 // what it does) and only the repository's own settings the tests give it.
@@ -68,6 +71,7 @@ async function project(t, {
     }])));
   }
   const passes = createProjectPasses({
+    passRun: NO_PASS_RUN,
     sessionContext: async (sessionId) => ({ runtime: { stateRoot, store }, session: { sessionId, metadata } }),
     listPasses: async (options) => {
       listed.push(options);
@@ -136,7 +140,7 @@ test("the Passes list offers no Mark done: a plan's Review and Deslop never coun
   const result = await f.read();
   assert.equal(result.ok, true);
   assert.equal(Object.hasOwn(result, "markDone"), false, "nothing to mark done");
-  assert.deepEqual(Object.keys(f.passes).sort(), ["changePassRecommendation", "decidePassFiles", "readSessionPasses"], "nothing records a pass");
+  assert.deepEqual(Object.keys(f.passes).sort(), ["abandonPassRun", "changePassRecommendation", "decidePassFiles", "readSessionPasses"], "nothing records a pass");
 });
 
 test("the Passes list and a suggestion's Later give Genesis the session's connected copies, which a deep run is sized over too", async (t) => {
@@ -184,6 +188,7 @@ async function changedSource(t) {
 // A session on a real source whose Genesis list is `passes` (each pass's lastRun and runs), as listPasses gives it.
 function sourcePasses({ root, source }, passes) {
   return createProjectPasses({
+    passRun: NO_PASS_RUN,
     sessionContext: async (sessionId) => ({
       runtime: { stateRoot: path.join(root, "state") },
       session: { sessionId, metadata: { source_path: source, source_path_authority: "managed_session_source", source_kind: "session_clone" } }
@@ -268,6 +273,33 @@ test("the suggestion rule: a never-run or overdue pass, never-run first, then th
     "a pass that never ran comes before an overdue one");
   assert.equal(due([pass("ui-pass"), pass("quality-pass")]), "ui-pass", "passes that never ran keep Genesis's order");
   assert.equal(due([pass("deslop", { lastRun: ago(1) })]), "", "nothing due, nothing suggested");
+});
+
+test("of the passes due, the one suggested is the first in the Master pass's order, as Genesis gives it", async (t) => {
+  const pass = (id, state) => ({ ...GENESIS_PASSES.find((entry) => entry.id === id),
+    lastRun: null, changes: 60, snoozedUntil: "", dismissed: false, ...state });
+  const order = GENESIS_MASTER_PASS.passes;
+  const due = (passes, given = order) => passRecommendation(passes, START, given)?.id || "";
+  assert.equal(due([pass("quality-pass", { lastRun: ago(25) }), pass("security-pass", { lastRun: ago(25) })]), "security-pass",
+    "Security comes before Quality in the order, though Genesis lists Quality first");
+  assert.equal(due([pass("deslop", { lastRun: ago(70) }), pass("data-pass", { lastRun: ago(21) })]), "data-pass",
+    "the first due in the order, however much more overdue a later one is");
+  assert.equal(due([pass("ux-pass"), pass("security-pass", { lastRun: ago(30) })]), "security-pass",
+    "the first due in the order, though a later one never ran");
+  assert.equal(due([pass("security-pass", { lastRun: ago(1) }), pass("quality-pass", { lastRun: ago(25) })]), "quality-pass",
+    "a pass earlier in the order that is not due is passed over");
+  assert.equal(due([pass("security-pass", { lastRun: ago(25) }), pass("quality-pass", { lastRun: ago(25) })], ["quality-pass", "security-pass"]),
+    "quality-pass", "the order is Genesis's, not one of Vibe64's own");
+
+  // The Passes list takes the order from Genesis's Master pass: every other pass completed a day ago with nothing since,
+  // and Quality and Security 25 days ago with 60 files since.
+  const f = await project(t, {
+    lastRuns: Object.fromEntries(GENESIS_PASSES.map(({ id }) => [id, ["quality-pass", "security-pass"].includes(id) ? ago(25) : ago(1)])),
+    files: (commit) => commit === commitOf(ago(25)) ? 60 : 0,
+    commits: () => 0,
+    fullTestSuitePassedAt: ago(1)
+  });
+  assert.equal((await f.read()).recommendation, "security-pass", "Security is due before Quality, as the Master pass runs them");
 });
 
 test("a pass Genesis runs only when a person names it is never suggested, however long the app has waited", () => {
@@ -437,6 +469,23 @@ test("files are counted in the session source: those changed since a commit, or 
   assert.equal(await countChangedFiles(source, "0000000"), null, "a commit the source doesn't hold");
   assert.equal(await countChangedFiles(""), null, "a session without source has no count");
   assert.equal(await countChangedFiles(await temporaryDirectory(t, "v64-pass-files-not-git-")), null);
+});
+
+test("Genesis's pass record files are no change: a pass recorded just now has 0 files changed since, not 1", async (t) => {
+  const { source, head } = await changedSource(t);
+  const git = async (args) => (await runGit(args, source)).stdout.trim();
+  // Genesis commits the record after the commit the pass saw through, in both of its record files.
+  await mkdir(path.join(source, "genesis"));
+  await writeFile(path.join(source, "genesis", "passes.json"), `${JSON.stringify({ "quality-pass": { lastRun: START } })}\n`);
+  await writeFile(path.join(source, "genesis", "passes-added.json"), `${JSON.stringify({ "ux-pass": { lastRun: START } })}\n`);
+  await git(["add", "-A"]);
+  await git(["commit", "-q", "-m", "Pass finished: Quality pass"]);
+  assert.equal(await countChangedFiles(source, head), 0, "only the record changed since the commit the pass saw through");
+  assert.equal(await countChangedFiles(source), 41, "nor are they among HEAD's files");
+  await writeFile(path.join(source, "src", "later.js"), "export default 41;\n");
+  await git(["add", "-A"]);
+  await git(["commit", "-q", "-m", "Later work"]);
+  assert.equal(await countChangedFiles(source, head), 1, "any other file still counts");
 });
 
 test("commits are counted in the session source's history, all of them or only those since a time", async (t) => {

@@ -1,11 +1,12 @@
 // The repeated commands of a Main turn: the editor counts each finished shell command of the session's routed Main
-// turn (a message's turn, an Auto step, a plan's pass) by its text, with only its whitespace collapsed, and the time
-// commands run more than once take. A turn that crosses the line tells its AI once, and its end shows the person the
-// same numbers. The line marks what is clearly broken, not a target. The count lives only in memory, for the turn
-// running now: a new turn, its end, the session's close and a restart start it again from nothing. It never stops,
-// slows or changes a command. Apart from that line, one command text run COMMAND_REPEAT_LIMITS.runs times in a turn,
-// however cheap, is a loop: the turn is woken during it, once per command, through the quiet-wait watchdog's note
-// path (quietWaitWatchdog.js).
+// turn (a message's turn, an Auto step, a plan's pass) by the agent that ran it and its text, with only its whitespace
+// collapsed, and the time commands run more than once take: the Main agent's runs and each helper's are counted apart,
+// so five helpers running one command once each repeat nothing. A turn that crosses the line tells its AI once, and its
+// end shows the person the same numbers. The line marks what is clearly broken, not a target. The count lives only in
+// memory, for the turn running now: a new turn, its end, the session's close and a restart start it again from nothing.
+// It never stops, slows or changes a command. Apart from that line, one command text run COMMAND_REPEAT_LIMITS.runs
+// times in a turn by one agent, however cheap, is a loop: the turn is woken during it, once per command, through the
+// quiet-wait watchdog's note path (quietWaitWatchdog.js).
 
 import { createHash } from "node:crypto";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
@@ -105,8 +106,9 @@ function createAgentCommandRepeats({ limits = COMMAND_REPEAT_LIMITS, wake = doNo
    * @param {string} turnId
    * @param {string} command
    * @param {number} durationMs
+   * @param {string} [agentId] the engine's own id of the helper agent that ran it; none for the Main agent
    */
-  function record(sessionId, turnId, command, durationMs) {
+  function record(sessionId, turnId, command, durationMs, agentId = "") {
     const text = normalizedCommand(command);
     if (!sessionId || !turnId || !text) return "";
     const slot = projectSessionKey(sessionId);
@@ -118,7 +120,8 @@ function createAgentCommandRepeats({ limits = COMMAND_REPEAT_LIMITS, wake = doNo
     const ms = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0;
     turn.runs += 1;
     turn.totalMs += ms;
-    const key = createHash("sha256").update(text).digest("base64url");
+    // The agent's id and the text, apart: an id never runs into the text it names.
+    const key = createHash("sha256").update(`${toText(agentId)}\0${text}`).digest("base64url");
     let entry = turn.commands.get(key);
     if (!entry) {
       if (turn.commands.size >= MAX_TURN_COMMANDS) return "";
@@ -230,12 +233,12 @@ function createTurnCommandRepeats({ commandRepeats, logger, noteAgent, now, publ
    * Counts one finished command in the session's working Main turn and tells its AI when the turn crosses the line, in
    * the project the command ran in (`projectSlug`): a session's id is unique only within its project.
    */
-  async function tally(sessionId, commandBase64, durationMs, projectSlug) {
+  async function tally(sessionId, commandBase64, durationMs, projectSlug, agentId) {
     const command = decodedCommand(commandBase64);
     if (!sessionId || !command) return;
     await runInSessionProject(sessionId, async ({ binding, store }) => {
       const { actor, turnId } = await requestTurn(store, sessionId, binding);
-      const notice = turnId ? commandRepeats.record(sessionId, turnId, command, durationMs) : "";
+      const notice = turnId ? commandRepeats.record(sessionId, turnId, command, durationMs, agentId) : "";
       if (notice) await noteAgent(sessionId, notice, { actor: actor || null, projectSlug: binding.projectSlug });
     }, { projectSlug });
   }
@@ -245,13 +248,14 @@ function createTurnCommandRepeats({ commandRepeats, logger, noteAgent, now, publ
    * @param {string} sessionId
    * @param {string} commandBase64
    * @param {string} [projectSlug] the project the session's command server was prepared in
+   * @param {string} [agentId] the helper agent that runs it, as its engine names it; none for the Main agent
    */
-  function begin(sessionId, commandBase64, projectSlug = "") {
+  function begin(sessionId, commandBase64, projectSlug = "", agentId = "") {
     const startedAtMs = readClock();
     return () => {
       const durationMs = readClock() - startedAtMs;
       if (!Number.isFinite(durationMs)) return;
-      setImmediate(() => tally(sessionId, commandBase64, durationMs, projectSlug).catch(tallyFailed(sessionId)));
+      setImmediate(() => tally(sessionId, commandBase64, durationMs, projectSlug, agentId).catch(tallyFailed(sessionId)));
     };
   }
 

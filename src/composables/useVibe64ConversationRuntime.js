@@ -37,7 +37,7 @@ function browserDraftStorage(identity) {
 
 // Only application policy and mounted product data live here. The supplied
 // binding owns retention, draft/receipt recovery, transport and subscriptions.
-function createConversationApplication(conversation, { identity, viewer, summarySession, sendControl }) {
+function createConversationApplication(conversation, { identity, viewer, summarySession, sendControl, untilHeld }) {
   const { active, current } = conversation;
   const mounted = useVibe64MountedSessionData({ ...identity, active,
     summarySession: computed(() => toValue(summarySession)?.sessionId === identity.sessionId ? toValue(summarySession) : null) });
@@ -102,11 +102,20 @@ function createConversationApplication(conversation, { identity, viewer, summary
       return result;
     } finally { void mounted.refresh({ reason: "agent-message-accepted" }).catch(() => {}); }
   }
-  async function send(payload, options = {}) {
+  /**
+   * Sends one message and answers once its delivery ends, or, with `resolveWhenHeld`, as soon as the server holds it
+   * (its answer `{ ok: true, status: "queued" }`): the chat still shows it pending and follows its delivery to the end,
+   * and a refusal the server answers at once still rejects. A pass's Run dialog closes on that answer, where it stayed
+   * open about ten seconds while the assistant's turn started (26 Dec 2026).
+   */
+  async function send(payload, { resolveWhenHeld = false, ...options } = {}) {
     if (payload?.planAction) return controlPlan(payload, options);
-    const prepared = prepareMessage(payload, options);
+    const messageId = options.messageId || (resolveWhenHeld ? pageRandomUUID() : undefined);
+    const sending = { ...options, messageId };
+    const prepared = prepareMessage(payload, sending);
     try {
-      const result = await conversation.send(prepared, options);
+      const delivered = conversation.send(prepared, sending);
+      const result = await (resolveWhenHeld ? untilHeld(messageId, delivered) : delivered);
       if (result?.ok === false) throw vibe64ApiError(result, "Message could not be sent.");
       return result;
     } finally { void mounted.refresh({ reason: "agent-message-accepted" }).catch(() => {}); }
@@ -173,7 +182,8 @@ function createConversationApplication(conversation, { identity, viewer, summary
     settleDraftRetry: conversation.settleDraftRetry, send, continueWorkflow, submitDraft, interrupt, stopBackgroundItem,
     goalState: conversation.goalState, goalView: conversation.goalView, goalLoadError: conversation.goalLoadError,
     changeGoal: conversation.changeGoal, refreshGoal: conversation.refreshGoal,
-    sendAgentMessage: input => send(input, { messageId: input.messageId, submissionKind: input.submissionKind }),
+    sendAgentMessage: (input, { resolveWhenHeld = false } = {}) => send(input, { messageId: input.messageId,
+      submissionKind: input.submissionKind, resolveWhenHeld }),
     cancelMessage: conversation.cancelMessage, inspectDelivery: conversation.inspectDelivery,
     retain() {
       const retained = conversation.retain();
@@ -206,6 +216,16 @@ function useVibe64ConversationRuntime({ sessionId, projectSlug, sessionsApiPath,
   const { api, ...assistantOptions } = vibe64AssistantConversationOptions();
   // Each conversation's own delivery, by id, for the held message it follows.
   const deliveries = new Map();
+  // The sends that answer once the server holds their message, by message id: each one's answer.
+  const heldAnswers = new Map();
+  /** A delivery's own outcome, or the server's answer that it holds the message, whichever comes first. */
+  function untilHeld(messageId, delivered) {
+    const held = Promise.withResolvers();
+    heldAnswers.set(messageId, held.resolve);
+    return Promise.race([delivered, held.promise]).finally(() => {
+      if (heldAnswers.get(messageId) === held.resolve) heldAnswers.delete(messageId);
+    });
+  }
   const binding = useAssistantConversation({
     ...assistantOptions,
     conversationId: () => {
@@ -236,7 +256,9 @@ function useVibe64ConversationRuntime({ sessionId, projectSlug, sessionsApiPath,
         if (options.signal?.aborted || !messageAnswerLost(error)) throw error;
         return follow({ messageId: input.messageId }, true);
       }
-      return messageAnswerHeld(answer) ? follow({ messageId: input.messageId, waitingFor: answer.waitingFor }) : answer;
+      if (!messageAnswerHeld(answer)) return answer;
+      if (heldAnswers.has(input.messageId)) heldAnswers.get(input.messageId)(answer);
+      return follow({ messageId: input.messageId, waitingFor: answer.waitingFor });
     } },
     application(conversation) {
       const conversationId = conversation.identity.conversationId;
@@ -254,7 +276,7 @@ function useVibe64ConversationRuntime({ sessionId, projectSlug, sessionsApiPath,
       });
       const target = mainConversationTarget(conversation.identity.conversationId);
       return createConversationApplication(conversation, { viewer, summarySession,
-        sendControl: input => api.sendConversationMessage(conversationId, input),
+        sendControl: input => api.sendConversationMessage(conversationId, input), untilHeld,
         identity: Object.freeze({ ...identity.value, ...target, actorKey: conversation.identity.actorKey }) });
     }
   });

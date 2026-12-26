@@ -173,7 +173,6 @@ const commandService = createAgentSessionCommandService({
   reportWorkflowOutcome: async () => ({ ok: true }),
   startPlan: async () => ({ ok: true, started: false }),
   noteAgent: async () => {},
-  notePassRunPage: async () => {},
   transcriptHomes: homes,
   // An older release's name for the same homes (its deep runs read the transcripts).
   deepRunHomes: homes

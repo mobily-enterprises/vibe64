@@ -8,7 +8,7 @@ import test from "node:test";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import passLedgers from "../../packages/vibe64-core/src/server/stateUpgrades/20261224-pass-ledgers.js";
 import { readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
-import { readPassLedger } from "../../packages/vibe64-terminals/src/server/passLedger.js";
+import { readOldPassLedger as readPassLedger } from "../fixtures/oldPassLedger.js";
 import { __testables, upgradePassLedgerMove } from "../../packages/vibe64-terminals/src/server/passLedgerMoveUpgrade.js";
 import { IO_COUNTED, bytesRead } from "./processIo.js";
 
@@ -213,7 +213,7 @@ test("a hand ledger in the status layout becomes the ledger, its reads the ticks
   assert.deepEqual(leftOutOf(ledger), [["bin/python", "symlink to a runtime"], ["notes/agents.md", "Genesis/agent configuration"],
     ["src/old.js", "deleted"]]);
   assert.deepEqual(ledger.unreadPaths, ["src/client/view.js"]);
-  // A hand ledger's own reasons were the AI's: they wait for the person (passLedger.js leftOutSettledBy), a deleted file
+  // A hand ledger's own reasons were the AI's: they wait for the person (the old format, oldPassLedger.js), a deleted file
   // is left out by the ledger's rule.
   assert.deepEqual([ledger.read, ledger.unread, ledger.leftOut, ledger.waiting], [4, 1, 1, 2]);
 

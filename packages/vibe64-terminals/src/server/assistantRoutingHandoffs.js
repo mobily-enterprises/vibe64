@@ -53,9 +53,8 @@ function createAssistantRoutingHandoffs({ records, agent, exclusiveAfterWrites, 
       if (planRunState(current) === "paused") throw failure(PLAN_PAUSED_REFUSAL, "vibe64_assistant_plan_start_paused");
       // Building, the chat's request is the plan's (worksPlan): Stop, a turn that ends unfinished and Pause act on the
       // plan the same way, however it started. It stays the plan's once the person pauses it, so its report still goes
-      // through and its end starts nothing. A Master pass's pass plan (startPassPlan's `masterPass`) names its request on
-      // its record, so the request's end saves it (automaticSaveWait.js).
-      if (!current) await records.recordPlanState(context, { on: true, phase: "building", ...(input.masterPass ? { masterPass: state.messageId } : {}) });
+      // through and its end starts nothing.
+      if (!current) await records.recordPlanState(context, { on: true, phase: "building" });
       if (!state.planInvolved) {
         state.planInvolved = true;
         await records.save(context, state);

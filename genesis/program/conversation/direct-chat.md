@@ -3215,6 +3215,17 @@ than 200 files; a decision that wrote a line refreshes the pass pages
 `waiting` count and sends the person to Passes: it runs sandboxed with its own
 files and an AI may change it, so it has no button.
 
+Only the person stops a pass: the Passes menu's running-pass row has
+**Abandon**, which asks first (the run ends, nothing is recorded, the AI's
+work in it stays) and sends `POST sessions/:sessionId/passes/abandon`
+`{ pass }`, the action `vibe64.terminals.pass-run.abandon`, a person's act like
+Leave out and Add. `abandonPassRun` (`passLedgerPerson.js`) refuses a pass other
+than the open one (`vibe64_pass_files_pass_changed`) and runs Genesis's
+`pass abandon <pass> --reason "abandoned by the person, on the Passes page"`
+(Genesis's abandon takes no `--by`, so the reason says whose it was). The AI's
+`vibe64-helper pass abandon` refuses, saying only the person can, with
+Abandon in the chat's Passes.
+
 No plan command counts, gates or rechecks a pass's reads. A current plan's
 first page carries `pass`, the open pass's counts from its ledger alone
 (`openPassCounts` in `passLedgerDone.js`, `readPlanFirstPage` in
@@ -3380,35 +3391,18 @@ exists and that Vibe64 keeps it current, so a request for an overview of the
 run gets its link, never a page of the AI's own or one refreshed with
 `--prompt`.
 
-An ended Master pass is recorded in its passes (`masterPassRecord.js`): the
-owner's rule is that interrupting a Master pass saves what it did. However a
-`master-pass` request ends (finished, stopped, cancelled, failed, its plan
-archived, a new request replacing it), the routing write that marks it `complete`
-(`saved` in `assistantRoutingRecords.js`, which Stop and Cancel call too, once
-the session's lock is let go) starts `masterPassEnded`
-(`assistantRoutingPlanFinish.js`), never waited for, one at a time per request.
-It reads the Master pass's run log, which Genesis's own Master pass starts, and
-records only when the log names this request: with no log, or another run's, it
-records nothing and says why, since Genesis would otherwise record every pass at
-HEAD. Otherwise Genesis's `passes done --request <the request> --commit` records
-each pass that settled at the commit it had seen through, in a record commit Save
-keeps (`recordSessionPasses`, the Git work a completed plan's pass shares). The
-outcome is kept beside the plan archive's finishes, keyed by the request, so it
-is recorded once; the chat's note says what was recorded, and a failure's note
-carries Retry (`#vibe64-master-pass-record-retry`, `POST
-/sessions/:sessionId/master-pass/record-retry`, action
-`vibe64.terminals.master-pass.record-retry`, no assistant tool), which records
-it again. Retry is refused as `vibe64_master_pass_record_running` only while
-another call makes that record; a Retry whose record fails is refused with that
-failure (`vibe64_master_pass_record_failed`), and a chat line that can't be
-written is logged, the record standing. Then the Master pass's work is saved
-once, as automatic save saves a finished plan's (`saveFinished`: Update then Save when it needs one), with
-**Automatically save changes** on, after a record and after a refused one (no
-run log, or another run's: the work is still saved, unrecorded); a failed record
-saves nothing, its Retry records and then saves once, and a kept record
-answered again saves nothing more; that save skips only the Master pass's own
-pass plan, never a plan of the person's made before it (see **The end save**
-below).
+Since 26 Dec 2026 (passes come out of plans) a Master pass is Genesis's pass
+queue, verified at its end: each of its passes is a pass request of its own,
+each pass's `finish` records it, and the queue's last finish records the Master
+pass itself, so Vibe64 records nothing at a request's end and the person's
+Retry of a Master pass's record (and its route and action) is gone. While a pass
+run is open, the AI's Save and Update wait and automatic saves wait
+(`program/source/save-work.md`). The person's message, or their Resume, carries
+an open run on whatever request came before it (`carriedPassRun` in
+`passRequestAdmission.js`: after Stop, after a message replaced the pass's
+request, after a first prompt that never left), and a new pass is refused
+unsent while another's run is open (`vibe64_assistant_routing_pass_run_open`),
+except a run whose first prompt never left, which is reused or abandoned.
 
 Every Genesis pass task (`assistantTaskPurpose` "pass": a single pass and the
 Master pass alike) commits and acts on its plan the same way:
@@ -3435,13 +3429,11 @@ runtime's `assistantExplicitTask.js`), which admission (`explicitPass`) sends
 as Genesis's Master pass request for its run (since its last completed run, or
 the whole app) while the chat shows the person's words. A message that only
 mentions the Master pass is ordinary, and Vibe64 never guesses one from other
-words. While it runs (`runningMasterPass` in `masterPassRecord.js`: task
-`master-pass`, a message and a status other than `complete`), it changes these:
-- **Save and Update held:** until it ends, also while it waits for the person,
-  as `program/source/save-work.md` describes whole (`runningMasterPass` in
-  `masterPassRecord.js`);
-  `automaticSaveWait` returns its `master-pass` wait first, so automatic saves
-  wait with a notice.
+words. While it runs, it changes these:
+- **Save and Update held:** the AI's, while a pass run of it is open, as
+  `program/source/save-work.md` describes whole (`createSessionPassRunOpen` in
+  `masterPassRecord.js`); `automaticSaveWait` returns its `pass-run` wait first,
+  so automatic saves wait with a notice.
 - **One review per pass:** a pass plan's Review and Deslop message is
   `masterPassReviewInstructions` (runtime's `assistantFinishing.js`) with
   Genesis's review of the run's changes, diff by diff, since the plan's base
@@ -3599,7 +3591,11 @@ folder that isn't there makes the command none), each path resolved against
 the directory in effect where it runs (the shell call's own working
 directory: a Codex call with no `workdir` has none, so its relative reads
 count for nothing), whose output is exactly the files when indexed; in a
-command that does more (a ledger written first, a grep beside it), each such
+command that does more (a ledger written first, a grep beside it, a loop
+step it can't work out such as a `printf` header or a `wc -l`, unless that
+step could move where the loop reads or set its variable: a `cd`, `pushd`,
+`popd`, `eval`, `source`, `.`, `exec` or the variable's name makes the loop
+none), each such
 print counts for each file whose lines are in the output whole and in order
 (a numbered print's under any numbers that follow on); grep, rg, head, tail
 and truncated output never count, and a saved Claude output

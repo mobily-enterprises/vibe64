@@ -105,6 +105,7 @@ import personalProfilePrivate from "./stateUpgrades/20261224-personal-profile-pr
 import promptHintsPrivate from "./stateUpgrades/20261224-prompt-hints-private.js";
 import helperOwnersOtherKinds from "./stateUpgrades/20261225-helper-owners-other-kinds.js";
 import passLedgersPrivate from "./stateUpgrades/20261225-pass-ledgers-private.js";
+import passRuns from "./stateUpgrades/20261226-pass-runs.js";
 import { inTrustedRecordsFormerPlace, inTrustedRecordsPlacesBefore, LATER_RECORD_MOVES } from "./trustedSessionRecords.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
@@ -196,7 +197,8 @@ const upgrades = [
   personalProfilePrivate,
   promptHintsPrivate,
   helperOwnersOtherKinds,
-  passLedgersPrivate
+  passLedgersPrivate,
+  passRuns
 ];
 
 /** A valid ISO time, as the ledger records one. */
