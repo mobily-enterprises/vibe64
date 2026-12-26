@@ -30,7 +30,7 @@ import {
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { execFileCommand } from "@local/vibe64-execution/server/commandSpawner";
-import { removeTree } from "@local/vibe64-execution/server/removeTree";
+import { removeTreeOffThread } from "@local/vibe64-execution/server/removeTree";
 import { sessionConnectedCopies } from "@local/vibe64-core/server/projectRepository";
 import { sessionCheckCopiesPath, sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { MANUAL_PROOF_FORM, workPlanItems, workPlanStep } from "../shared/assistantWorkPlan.js";
@@ -599,12 +599,13 @@ async function pruneWorktrees(repository) {
 /**
  * Removes the worktree `folder` of `repository` (`git worktree remove --force`), then whatever is left of it, throwing
  * what each said when the folder can't be removed. A folder that is no registered worktree (`registered: false`, a
- * `-connected` folder holding other repositories' worktrees) is removed as a tree.
+ * `-connected` folder holding other repositories' worktrees) is removed as a tree, off the editor's main thread
+ * (removeTreeOffThread): a copy's dependencies are thousands of files.
  */
 async function removeWorktree(repository, folder, { registered = true } = {}) {
   const removed = registered ? await sourceGit(repository, ["worktree", "remove", "--force", folder]) : { ok: true };
   try {
-    await removeTree(folder);
+    await removeTreeOffThread(folder);
   } catch (error) {
     const git = removed.ok ? "" : `git worktree remove failed: ${removed.stdout}`.trim();
     throw new Error([git, `the folder could not be removed: ${error?.message || error}`].filter(Boolean).join("; "));

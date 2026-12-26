@@ -143,6 +143,21 @@ async function openRoot(root, options) {
   }
 }
 
+/**
+ * Where an opened root really is, as it is opened: its handle's /proc link,
+ * read once, already names its real place (F29, 26 Dec 2026: a realpath of it,
+ * which looks up every folder on the way, was a live editor's largest
+ * filesystem call after lstat). Taken at the opening, so an absolute link is
+ * checked against the root as opened, never against where it is moved to
+ * before the link is reached. A folder removed since ("… (deleted)") or out of
+ * reach names no real place: realpath answers for it, as it always did.
+ */
+async function realRootOf(rootHandle) {
+  const named = await readlink(fdPath(rootHandle));
+  if (path.isAbsolute(named) && !named.endsWith(" (deleted)")) return named;
+  return realpath(fdPath(rootHandle));
+}
+
 async function closeAll(handles) {
   await Promise.all(handles.map((handle) => handle.close().catch(() => {})));
 }
@@ -152,7 +167,8 @@ async function closeAll(handles) {
  * link only as the rule allows, and stops at the last name, which is no link.
  * Returns the folders it passed, still open (the caller closes them), the last
  * one holding `name`, and what `name` is; `name` is "" when the path names a
- * folder held (the root itself, or one it ends on through "..").
+ * folder held (the root itself, or one it ends on through ".."). `realRoot` is
+ * where the root really was when it was opened (realRootOf).
  */
 async function locateBeneath(root, relativePath, options) {
   const links = options.links === "none" ? "none" : "inside";
@@ -163,7 +179,7 @@ async function locateBeneath(root, relativePath, options) {
   const rootHandle = await openRoot(rootPath, options);
   const chain = [rootHandle];
   try {
-    const realRoot = await realpath(fdPath(rootHandle));
+    const realRoot = await realRootOf(rootHandle);
     let pending = relativeNames(relativePath);
     let followed = 0;
     const follow = () => {
@@ -288,12 +304,18 @@ async function openBeneathByPath(root, relativePath, options, flags) {
  * @returns {Promise<{ handle: import("node:fs/promises").FileHandle, realPath: string }>}
  */
 async function openFileBeneath(root, relativePath, options = {}) {
+  return openFileLocated(root, relativePath, options, true);
+}
+
+/** openFileBeneath, with its realPath looked up only when `withRealPath`: a read or an append needs none. */
+async function openFileLocated(root, relativePath, options, withRealPath) {
   const flags = options.append === true ? APPEND_FLAGS : FILE_FLAGS;
   if (!linuxOpening(options)) return openBeneathByPath(root, relativePath, options, flags);
   let realPath = "";
   const handle = await openLocated(root, relativePath, options, async (at, located) => {
     if (!at) throw systemError("EISDIR", "illegal operation on a directory", relativePath);
     const opened = await open(at, flags);
+    if (!withRealPath) return opened;
     // Its place is its held folder's and its name: the file's own /proc link names a file renamed over since it was
     // opened "(deleted)", which resolves nowhere.
     try {
@@ -388,7 +410,7 @@ async function readAtMost(handle, maxBytes, size, relativePath) {
  * @param {BeneathOptions & { encoding?: BufferEncoding, maxBytes?: number }} [options]
  */
 async function readFileBeneath(root, relativePath, options = {}) {
-  const { handle } = await openFileBeneath(root, relativePath, options);
+  const { handle } = await openFileLocated(root, relativePath, options, false);
   try {
     const entry = await handle.stat();
     if (!entry.isFile()) throw systemError("EISDIR", "not a regular file", relativePath);
@@ -414,7 +436,7 @@ async function readFileBeneath(root, relativePath, options = {}) {
  * @param {BeneathOptions} [options]
  */
 async function appendFileBeneath(root, relativePath, data, options = {}) {
-  const { handle } = await openFileBeneath(root, relativePath, { ...options, append: true });
+  const { handle } = await openFileLocated(root, relativePath, { ...options, append: true }, false);
   try {
     if (!(await handle.stat()).isFile()) throw systemError("EISDIR", "not a regular file", relativePath);
     await handle.appendFile(data);

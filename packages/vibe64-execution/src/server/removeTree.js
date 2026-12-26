@@ -3,6 +3,8 @@ import { chmod, lstat, open, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 
+import { fileJobPool } from "./fileJobs.js";
+
 // Removing a tree Vibe64 owns: a session's source, its connected copies and
 // temporary folder, a renewal stage, a practice or development copy, a build,
 // staging or scratch folder, and every other folder a tool may have filled.
@@ -106,4 +108,16 @@ async function removeTree(target, options = {}) {
   }
 }
 
-export { removeTree };
+const FILE_JOBS_WORKER = new URL("./fileJobsWorker.js", import.meta.url);
+
+/**
+ * removeTree in a file job worker (fileJobs.js), off the editor's main thread: the same removal, guards and refusals,
+ * and the same error when it fails, for a tree large enough that its walk would hold up requests (a check's copy).
+ * @param {string} target
+ * @param {{ force?: boolean, maxRetries?: number, retryDelay?: number }} [options]
+ */
+function removeTreeOffThread(target, options = {}) {
+  return fileJobPool(FILE_JOBS_WORKER).run("removeTree", [target, options]);
+}
+
+export { removeTree, removeTreeOffThread };

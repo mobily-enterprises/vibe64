@@ -25,6 +25,8 @@ const RUNTIME_ENTRIES = [
   // detached execution's process group through the reaper it starts by path (detached.js).
   "node_modules/@local/vibe64-execution/src/server/engines/commandSpawnerProcess.js",
   "node_modules/@local/vibe64-execution/src/server/engines/detachedReaper.js",
+  // Whole file jobs run in worker threads of this file (fileJobs.js; removeTreeOffThread).
+  "node_modules/@local/vibe64-execution/src/server/fileJobsWorker.js",
   "node_modules/@local/vibe64-database-tools/src/server/sqliteWorker.js",
   "node_modules/@local/vibe64-source-editor/src/server/searchIndexWorker.js",
   // An Android build runs the Capacitor shell patch by path (buildApk.js).

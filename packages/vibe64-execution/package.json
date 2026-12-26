@@ -12,6 +12,7 @@
     "./server/commandSpawner": "./src/server/engines/commandSpawner.js",
     "./server/credentialHomes": "./src/server/credentialHomes.js",
     "./server/filesBeneath": "./src/server/filesBeneath.js",
+    "./server/fileJobs": "./src/server/fileJobs.js",
     "./server/fileWake": "./src/server/fileWake.js",
     "./server/removeTree": "./src/server/removeTree.js",
     "./server/gitConfigEnv": "./src/server/env/gitConfigEnv.js",
@@ -62,6 +63,10 @@
           {
             "subpath": "./server/filesBeneath",
             "summary": "Files below a folder a session can change, opened, read, listed, resolved, written, made, renamed and removed without following a link out of it (or, where asked, any link at all), never following the last name of a write, with one refusal that names the path."
+          },
+          {
+            "subpath": "./server/fileJobs",
+            "summary": "Whole file jobs (a tree removed, a tree walked) run off the editor's main thread in a small pool of worker threads of a worker file's own, with the same function, guards and refusals, and their answers and errors carried back whole."
           },
           {
             "subpath": "./server/gitConfigEnv",
