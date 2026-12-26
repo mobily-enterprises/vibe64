@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import fsPromises, { chmod, link, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
@@ -265,6 +267,110 @@ test("the sweep removes leftover plan-check copies with their bytes, keeps the c
   // Nothing left: the sweep removes the empty check-copies folder too.
   assert.deepEqual(await sweepPlanCheckCopies(f.context.session), { removed: [], kept: [], errors: [] });
   assert.equal(await exists(checkCopies), false);
+});
+
+/** `work`'s answer, with how many lstat and readdir calls the editor made below `roots` while it ran. */
+async function walkCalls(roots, work) {
+  const original = { lstat: fsPromises.lstat, readdir: fsPromises.readdir };
+  let calls = 0;
+  const below = (target) => roots.some((root) => String(target).startsWith(`${root}${path.sep}`));
+  for (const [name, call] of Object.entries(original)) {
+    fsPromises[name] = (target, ...rest) => {
+      if (below(target)) calls++;
+      return call(target, ...rest);
+    };
+  }
+  syncBuiltinESMExports();
+  try {
+    const answer = await work();
+    return { answer, calls };
+  } finally {
+    Object.assign(fsPromises, original);
+    syncBuiltinESMExports();
+  }
+}
+const noRoot = { skip: process.getuid?.() === 0 ? "root ignores permissions" : false };
+
+// The live profile, 26 Dec 2026: the sweep walked each leftover copy file by file in the editor (lstat and readdir of
+// every entry) only to say what its removal freed, 3.7% of the editor's main thread.
+test("the sweep says what each copy freed without walking it in the editor, however many files it holds", async (t) => {
+  const seen = [];
+  for (const count of [20, 400]) {
+    const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
+    const { leftovers } = await leftoverCopies(f);
+    for (const folder of [leftovers[0], leftovers[2]]) {
+      for (let at = 0; at < count; at++) {
+        await mkdir(path.join(folder, "bulk", `d${at % 10}`), { recursive: true });
+        await writeFile(path.join(folder, "bulk", `d${at % 10}`, `f${at}.txt`), "x".repeat(1024));
+      }
+    }
+    const { answer: swept, calls } = await walkCalls(leftovers, () => sweepPlanCheckCopies(f.context.session));
+    assert.deepEqual(swept.errors, []);
+    assert.deepEqual(swept.removed.map((entry) => entry.path).sort(), [...leftovers].sort());
+    for (const folder of [leftovers[0], leftovers[2]]) {
+      assert.ok(swept.removed.find((entry) => entry.path === folder).bytes > 0, `${folder} says what it freed`);
+    }
+    for (const folder of leftovers) assert.equal(await exists(folder), false);
+    seen.push(calls);
+  }
+  assert.deepEqual(seen, [0, 0], "no file of a copy is looked at one by one in the editor");
+});
+
+test("what a removed copy freed counts each file once and never what a link names, which stays", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
+  const { leftovers } = await leftoverCopies(f);
+  const connected = leftovers[2];
+  const mib = 1024 * 1024;
+  // Random bytes, which a compressing filesystem still stores whole, linked eight times over.
+  const big = path.join(connected, "lib", "big.bin");
+  await writeFile(big, randomBytes(mib));
+  for (let at = 0; at < 7; at++) await link(big, path.join(connected, "lib", `big-${at}.bin`));
+  // Links out of the copy: to the Node binary (tens of MiB, long on disk) and to a folder of its own.
+  const outside = await mkdtemp(path.join(os.tmpdir(), "v64-sweep-outside-"));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(path.join(outside, "kept.txt"), "kept\n");
+  await symlink(process.execPath, path.join(connected, "lib", "node"));
+  await symlink(outside, path.join(connected, "outside"));
+  const nodeBytes = (await stat(process.execPath)).blocks * 512;
+  // What the filesystem says the linked file takes now: one that allocates later (ZFS) says less until it does.
+  const bigBytes = (await stat(big)).blocks * 512;
+  const swept = await sweepPlanCheckCopies(f.context.session);
+  assert.deepEqual(swept.errors, []);
+  const bytes = swept.removed.find((entry) => entry.path === connected).bytes;
+  assert.ok(bytes > 0 && bytes < nodeBytes / 2, `${bytes} counts nothing a link names (node: ${nodeBytes})`);
+  if (bigBytes >= mib) assert.ok(bytes < 2 * bigBytes, `${bytes} counts the eight links of ${bigBytes} once`);
+  else t.diagnostic(`the filesystem had not allocated the linked file yet (${bigBytes} bytes): its links are not counted here`);
+  assert.equal(await readFile(path.join(outside, "kept.txt"), "utf8"), "kept\n", "what a link names is never removed");
+  assert.equal((await stat(process.execPath)).size > 0, true);
+  assert.equal(await exists(connected), false);
+});
+
+test("a copy with a folder no one may read is still removed, with what it freed", noRoot, async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
+  const { leftovers } = await leftoverCopies(f);
+  const locked = path.join(leftovers[1], "locked");
+  await mkdir(locked);
+  await writeFile(path.join(locked, "secret.txt"), "x".repeat(8192));
+  await chmod(locked, 0o000);
+  t.after(() => chmod(locked, 0o700).catch(() => {}));
+  const swept = await sweepPlanCheckCopies(f.context.session);
+  assert.deepEqual(swept.errors, []);
+  assert.ok(swept.removed.find((entry) => entry.path === leftovers[1]).bytes > 0);
+  assert.equal(await exists(leftovers[1]), false);
+});
+
+test("a copy that can't be removed is reported, never counted removed, and the others still go", noRoot, async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
+  const { checkCopies, leftovers } = await leftoverCopies(f);
+  await chmod(checkCopies, 0o555);
+  t.after(() => chmod(checkCopies, 0o755).catch(() => {}));
+  const swept = await sweepPlanCheckCopies(f.context.session);
+  await chmod(checkCopies, 0o755);
+  assert.deepEqual(swept.removed.map((entry) => entry.path), [leftovers[1]]);
+  assert.deepEqual(swept.errors.map((entry) => entry.path).sort(), [leftovers[0], leftovers[2]].sort());
+  for (const entry of swept.errors) assert.match(entry.error, /could not be removed/u);
+  assert.equal(await exists(leftovers[0]), true);
+  assert.equal(await exists(leftovers[1]), false);
 });
 
 test("a test that passes before the change too proves nothing: the item stays Built and says so", async (t) => {

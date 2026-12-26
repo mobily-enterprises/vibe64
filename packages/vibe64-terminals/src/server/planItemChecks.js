@@ -22,12 +22,14 @@
 // (wholeCheckRefusal), and a named-files check that already passed on the same tree (namedCheckRecord).
 import { link, lstat, mkdir, readFile, readdir, readlink, rmdir, stat, symlink } from "node:fs/promises";
 import path from "node:path";
+import process from "node:process";
 import { randomUUID } from "node:crypto";
 import {
   inspectGenesisVerification, inspectVibe64BrowserSuites, inspectVibe64TestFiles, namedFilesPlan, runnerOf
 } from "@local/vibe64-genesis/server";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
+import { execFileCommand } from "@local/vibe64-execution/server/commandSpawner";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
 import { sessionConnectedCopies } from "@local/vibe64-core/server/projectRepository";
 import { sessionCheckCopiesPath, sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
@@ -554,21 +556,21 @@ function ownCheckCopy(sourceRoot, folder) {
 
 const isOwned = (sourceRoot, folder) => ownedCheckCopies.get(sourceRoot)?.has(folder.replace(/-connected$/u, "")) === true;
 
-/** The bytes a tree takes on disk, each file once, never following a link. */
+// How long `du` may take over one copy: a copy is one checkout (and its connected copies), a few seconds at most.
+const DISK_USAGE_TIMEOUT_MS = 60_000;
+
+/**
+ * The bytes a tree takes on disk, each file once, never following a link: one `du -sk`, in its own process through the
+ * command spawner, since a walk of every entry in the editor (an lstat and a readdir each) took 3.7% of its main thread
+ * (the live profile, 26 Dec 2026). 0 when du can't say; what it read of a tree with an unreadable folder when it can.
+ */
 async function treeBytes(target) {
-  const seen = new Set();
-  const walk = async (entry) => {
-    const found = await lstat(entry).catch(() => null);
-    if (!found || seen.has(`${found.dev}:${found.ino}`)) return 0;
-    seen.add(`${found.dev}:${found.ino}`);
-    const own = Number.isInteger(found.blocks) ? found.blocks * 512 : found.size;
-    if (!found.isDirectory()) return own;
-    const names = await readdir(entry).catch(() => []);
-    let total = own;
-    for (const name of names) total += await walk(path.join(entry, name));
-    return total;
-  };
-  return walk(target);
+  const said = await execFileCommand("du", ["-sk", "--", target], {
+    env: { PATH: process.env.PATH || "/usr/bin:/bin", LC_ALL: "C" },
+    timeout: DISK_USAGE_TIMEOUT_MS
+  }).catch((error) => ({ stdout: String(error?.stdout || "") }));
+  const kibibytes = Number(/^(\d+)\s/u.exec(said.stdout)?.[1] || 0);
+  return kibibytes * 1024;
 }
 
 /** The repository a linked worktree at `folder` belongs to, from its `.git` file; "" when it names none. */
