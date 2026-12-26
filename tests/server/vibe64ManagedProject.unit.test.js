@@ -12,6 +12,10 @@ import {
   materializeInitialProject,
   verifyManagedProjectSource
 } from "@local/vibe64-project/server/managedProject";
+import {
+  configureAccountCommitIdentities,
+  createAccountGitIdentityStore
+} from "@local/vibe64-core/server/accountGitIdentities";
 import { gitEnv } from "../../packages/vibe64-execution/src/server/env/gitEnv.js";
 import { projectServiceCollaborators } from "./vibe64TestHelpers.js";
 
@@ -651,4 +655,41 @@ test("a managed project is never created on top of a namespace that already hold
     );
   }
   await untouched();
+});
+
+// F34, 26 Dec 2026: a new project's first commit named "Vibe64 <vibe64@localhost>" in its arguments, which the command's
+// own GIT_AUTHOR_* (the editor account's Git config, else its login name) overrode. It names the person creating the
+// project, as their Account gives them, and is refused when no person is behind the request.
+test("a new project's first commit names the creating person's Account identity, and is refused without a person", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-initial-project-identity-"));
+  t.after(async () => {
+    configureAccountCommitIdentities({});
+    await rm(root, { force: true, recursive: true });
+  });
+  const accountStore = createAccountGitIdentityStore({ systemRoot: path.join(root, "state") });
+  await accountStore.write("ana", { email: "ana@shop.example", name: "Ana Diaz" });
+  configureAccountCommitIdentities({ accountMode: "user", accountStore, workspace: "shop" });
+  const projectRuntimeRoot = path.join(root, "runtime");
+  await mkdir(projectRuntimeRoot);
+  const named = [];
+  const publish = async ({ sourceRoot }) => {
+    named.push((await execGit(["-C", sourceRoot, "log", "-1", "--format=%an <%ae>|%cn <%ce>"])).stdout.trim());
+  };
+  const initializeProject = ({ projectRoot }) => writeFile(path.join(projectRoot, "README.md"), "# Shop\n");
+  await materializeInitialProject({ creator: { username: "ana" }, initializeProject, projectRuntimeRoot, publish, runCommand: directCommand });
+  await materializeInitialProject({ creator: { username: "cleo" }, initializeProject, projectRuntimeRoot, publish, runCommand: directCommand });
+  assert.deepEqual(named, [
+    "Ana Diaz <ana@shop.example>|Ana Diaz <ana@shop.example>",
+    "cleo via Vibe64 <cleo@shop.users.vibe64.invalid>|Vibe64 <vibe64@shop.users.vibe64.invalid>"
+  ]);
+  const ran = [];
+  await assert.rejects(materializeInitialProject({
+    creator: null, initializeProject, projectRuntimeRoot, publish,
+    runCommand: async (request) => { ran.push(request.args); return directCommand(request); }
+  }), (error) => {
+    assert.equal(error.code, "vibe64_session_commit_identity_unknown");
+    assert.match(error.message, /^Vibe64 can't tell who this commit is for: no person is behind this request/u);
+    return true;
+  });
+  assert.deepEqual(ran, [], "refused before anything ran");
 });

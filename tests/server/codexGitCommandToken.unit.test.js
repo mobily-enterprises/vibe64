@@ -12,7 +12,7 @@ import { prepareCodexGitCommand } from "@local/vibe64-terminals/server/codexGitC
 import { PUSH_CHECK_ENV, PUSH_CHECK_HOOKS_DIR, PUSH_CHECK_SCRIPT } from "../../packages/vibe64-terminals/src/server/gitPushCheck.js";
 import { withTemporaryRoot } from "./vibe64TestHelpers.js";
 import { githubTokenTransportFixture, runProcess } from "./githubTokenTransportFixture.js";
-import { serviceForSession as fixtureService } from "./codexGitCommandFixtures.js";
+import { serviceForSession as fixtureService, speakerMetadata } from "./codexGitCommandFixtures.js";
 
 process.env[VIBE64_RUNTIME_NAMESPACE_ENV] = "unit-owner";
 
@@ -205,34 +205,14 @@ test("only Git commands that reach GitHub carry the token; the rest are real Git
   });
 });
 
-// Git's "not set" is Git's own exit 1. The gateway refusing to run the read at all (here, no helper to run a command as
-// the person's account) answers exit 1 as well, with its code, and is a failed read: the AI's commit stops, as Save does,
-// rather than naming a stand-in that a push with the token then refuses.
-test("a person's Git identity read the gateway could not run stops the AI's commit, never reading as \"not set\"", async () => {
-  await withTemporaryRoot(async (root) => {
-    const session = githubSession(root, "fixture-person");
-    const source = session.metadata.source_path;
-    await mkdir(source, { recursive: true });
-    const home = path.join(root, "home");
-    await mkdir(home);
-    const service = serviceForSession(session, async (request) => request.actor === "owner-user"
-      ? { code: "vibe64_exec_helper_unavailable", error: "no helper", exitCode: 1, ok: false, stderr: "no helper", stdout: "" }
-      : { exitCode: 0, ok: true, stdout: "" }, { osUserResolver: async (username) => ({ ...currentOsUser(), home, username }) });
-    const result = await service.run({
-      args: ["commit", "--allow-empty", "-m", "x"], command: "git", cwd: source, runsLocally: true, sessionId: session.sessionId
-    });
-    assert.equal(result.code, "vibe64_session_git_author_unavailable", `${result.code || "ran"} ${result.error || ""}`);
-    assert.equal(session.metadata.session_git_identities, undefined, "no stand-in was recorded");
-  });
-});
-
 // The session's source served by a stand-in GitHub (githubTokenTransportFixture.js), through the AI's managed Git.
-// The session's person has an account of their own, as each person does where the AI runs as none of them, whose home
-// is the test's own: their Git config there is the fixture's, which names Fixture.
+// The session's person has an account of their own, as each person does where the AI runs as none of them; its speaker
+// record names them as their Account does: Fixture.
 const PERSON = "fixture-person";
 
 async function tokenTransportFixture(root, serviceOptions = {}) {
   const session = githubSession(root, PERSON);
+  Object.assign(session.metadata, speakerMetadata({ email: "fixture@example.invalid", name: "Fixture" }));
   const source = session.metadata.source_path;
   const fixture = await githubTokenTransportFixture(root, source);
   const home = path.join(root, "home");
@@ -365,12 +345,13 @@ test("a push with the token checks every commit it sends, past ten thousand", as
 });
 
 // Decided: work from before the check is judged like any other. The AI's commits then named the person who spoke,
-// as now, and that person's first command records them before any push of theirs reads the record.
+// as now, and the speaker record that names them lists them before any push of theirs reads it.
 test("a push with the token judges the session's commits from before the check like any other", async () => {
   await withTemporaryRoot(async (root) => {
     const fixture = await tokenTransportFixture(root);
     const { session, source } = fixture;
-    assert.equal(session.metadata.session_git_identities, undefined, "nobody recorded yet");
+    assert.deepEqual(JSON.parse(session.metadata.session_git_identities), [{ email: "fixture@example.invalid", name: "Fixture" }],
+      "the speaker record lists its speaker");
     await gitAs(fixture, source, ["commit", "--quiet", "--allow-empty", "-m", "the speaker's, from before"]);
     const own = await fixture.run(["push", "origin", "HEAD:refs/heads/older"]);
     assert.equal(own.ok, true, pushText(own));

@@ -43,13 +43,18 @@ function realGitPath() {
   return "";
 }
 
+/** Whether `identity` names someone; one that names nobody (the session's record names nobody) gives no commit. */
+function named(identity) {
+  return Boolean(identity.author.name && identity.author.email && identity.committer.name && identity.committer.email);
+}
+
 /**
  * Git config entries that give commits `identity`: the author and committer names and emails, which beat the
  * repository's own user.* and author.* and committer.* settings.
  * @param {{ author: { name: string, email: string }, committer: { name: string, email: string } } | null} identity
  */
 function identityConfig(identity) {
-  if (!identity) return [];
+  if (!identity || !named(identity)) return [];
   return [
     ["user.name", identity.author.name],
     ["user.email", identity.author.email],
@@ -81,9 +86,15 @@ function localGitPlan({ cwd, identity = null, place, placedEnv = {}, readRoots =
       ...(temp ? [["credential.helper", ""]] : []),
       ...identityConfig(temp ? null : identity)
     ],
-    env: { ...placedEnv, GIT_TERMINAL_PROMPT: "0" },
+    // An identity that names nobody sets the four names empty, which Git refuses every commit with, whatever the
+    // repository's config says; reads, checkouts and resets run as before.
+    env: {
+      ...placedEnv,
+      GIT_TERMINAL_PROMPT: "0",
+      ...(!temp && identity && !named(identity) ? Object.fromEntries(GIT_IDENTITY_ENV_NAMES.map((name) => [name, ""])) : {})
+    },
     git: realGitPath(),
-    unset: temp ? [] : [...GIT_IDENTITY_ENV_NAMES]
+    unset: temp || (identity && !named(identity)) ? [] : [...GIT_IDENTITY_ENV_NAMES]
   };
 }
 

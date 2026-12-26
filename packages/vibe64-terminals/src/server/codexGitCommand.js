@@ -37,18 +37,17 @@ import {
   actorCredentialKey,
   CODEX_GIT_COMMAND_TIMEOUT_MS,
   commandResultPayload,
-  commitAuthorOptions,
   createActorCredentialCache,
   gatewayGitIdentityUserKey,
   githubAuthenticationRejected,
   gitCommandIsLocal,
   gitOperation,
-  GIT_READ_ONLY_OPERATIONS,
   logGitCommandResult,
   readGithubToken
 } from "./codexGitCommandOperations.js";
 import { commandFailure } from "./commandFailure.js";
 import { createSessionGitIdentities } from "./codexGitCommandIdentity.js";
+import { SESSION_COMMIT_IDENTITY_METADATA_NAME, sessionCommitIdentityRecord, withSessionSpeaker } from "./sessionCommitIdentityRecord.js";
 import { localGitPlan } from "./codexGitCommandLocal.js";
 import {
   createSessionGitPlaces,
@@ -92,8 +91,11 @@ const PLANNED_RESTART_GIT_WRITES = new Set(["commit", "push", "rebase"]);
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
 
 const CODEX_GIT_COMMAND_INPUT_MAX_BYTES = 20 * 1024 * 1024;
+// Nobody: every commit Git is asked for is refused (sessionCommitIdentityRecord.js).
+const NO_COMMIT_IDENTITY = Object.freeze({ author: Object.freeze({ email: "", name: "" }), committer: Object.freeze({ email: "", name: "" }) });
 const CODEX_GIT_COMMAND_METADATA_NAMES = Object.freeze([
   ...SESSION_GIT_COMMAND_ACTOR_METADATA_KEYS,
+  SESSION_COMMIT_IDENTITY_METADATA_NAME,
   "agent_identity_conversation_id",
   "github_repository",
   "repository_mode",
@@ -215,32 +217,6 @@ function locationCheckTimedOut() {
   ), { code: "vibe64_codex_git_command_place_timed_out" });
 }
 
-/**
- * The GIT_AUTHOR_* and GIT_COMMITTER_* of a commit the editor makes in the session's source on the session's behalf
- * (Genesis's pass record, at a pass's finish): the person who last spoke, as the AI's own commits name them
- * (identities.current), recorded for the push check as theirs are. The reader rejects with why when it can't be read,
- * as the AI's commit would be refused.
- * @param {{ identities: ReturnType<typeof createSessionGitIdentities>, project: ProjectService, runCommand: Function }} dependencies
- * @returns {(context: { session: { sessionId: string }, sourceRoot: string }) => Promise<Record<string, string>>}
- */
-function sessionCommitIdentityReader({ identities, project, runCommand }) {
-  return async function sessionCommitIdentityEnv({ session: { sessionId }, sourceRoot }) {
-    const session = await readGitCommandSession(project, normalizeText(sessionId));
-    const actor = gitCommandActorFromSession(session, { command: "git" });
-    const speaker = actor.ok === false ? actor : await identities.current({ actor, cwd: sourceRoot, runCommand, session });
-    if (speaker.ok === false) {
-      throw Object.assign(new Error(normalizeText(speaker.error || speaker.message) ||
-        "Vibe64 could not read who this session's commits name."), { code: normalizeText(speaker.code) || undefined });
-    }
-    return {
-      GIT_AUTHOR_EMAIL: speaker.author.email,
-      GIT_AUTHOR_NAME: speaker.author.name,
-      GIT_COMMITTER_EMAIL: speaker.committer.email,
-      GIT_COMMITTER_NAME: speaker.committer.name
-    };
-  };
-}
-
 function normalizeHostCwd(cwd = "", actor = {}) {
   const normalizedCwd = normalizeText(cwd);
   if (!normalizedCwd) {
@@ -318,10 +294,8 @@ function createCodexGitCommandService({
   // The temporary folder's probe, reused while what Git's discovery reads is unchanged (codexGitProbeCache.js).
   const probeCache = createProbeCache();
   const remotesCache = createRemotesCache();
-  // Each person's last answered Git identity read, used only when a read fails.
-  // It lives in this process's memory, one entry per person and tool home.
-  const answeredAuthors = new Map();
-  const identities = createSessionGitIdentities({ answeredAuthors, env, logger, now, osUserResolver, project });
+  // What a push of the session's may publish (the push check's records).
+  const identities = createSessionGitIdentities({ project });
 
   function readActorToken(credentialKey, request) {
     return actorCredentials.read(credentialKey, async () => {
@@ -358,16 +332,14 @@ function createCodexGitCommandService({
   }
 
   /**
-   * `createsCommits` marks a write that records commits (Save, Update), whose
-   * options then carry their author: a GitHub session's
-   * Git actor, whose credential publishes them, or for any other session
-   * `vibe64User`, the person asking. Checks and probes read nobody's identity.
+   * How a session's Save, Update or probe runs its commands: a GitHub session's with its Git actor's credential. Whom
+   * their commits name is not decided here: the work runs with the session's speaker record (`session`, the record
+   * the caller loaded), and every command of it in the session's source names that speaker
+   * (sessionCommitIdentityRecord.js). `createsCommits` and `vibe64User` are kept for callers and read no identity.
    */
   async function sessionWorkSaveContext({
-    createsCommits = false,
     session: suppliedSession = null,
-    sessionId: suppliedSessionId = "",
-    vibe64User = null
+    sessionId: suppliedSessionId = ""
   } = {}) {
     const sessionId = normalizeText(suppliedSessionId || suppliedSession?.sessionId);
     if (!sessionId) {
@@ -395,32 +367,14 @@ function createCodexGitCommandService({
         return refusal;
       }
     }
-    const noCommitAuthor = { ok: true, options: {} };
+    // Every command of the work, in the session's source, names the speaker of the record loaded here.
+    const runForSpeaker = (request) => withSessionSpeaker(session, () => gatewayCommandRunner(request));
     if (actor.githubRequired === false) {
-      const personUserKey = normalizeText(vibe64User?.username || vibe64User?.osUsername);
-      const commitAuthor = createsCommits
-        ? await commitAuthorOptions({
-          actor,
-          answeredAuthors,
-          gatewayCommandRunner,
-          logger,
-          personUserKey,
-          session,
-          toolHome: await resolveGithubHomeForStoredActor({
-            env,
-            osUserResolver,
-            ownerUserKey: personUserKey
-          })
-        })
-        : noCommitAuthor;
-      if (commitAuthor.ok === false) {
-        return commitAuthor;
-      }
       return {
         actor,
-        commandOptions: { ...commitAuthor.options },
+        commandOptions: {},
         ok: true,
-        runCommand: gatewayCommandRunner
+        runCommand: runForSpeaker
       };
     }
     const toolHome = await resolveGithubHomeForStoredActor({
@@ -442,12 +396,6 @@ function createCodexGitCommandService({
     if (githubToken.ok === false) {
       return githubToken;
     }
-    const commitAuthor = createsCommits
-      ? await commitAuthorOptions({ actor, answeredAuthors, gatewayCommandRunner, logger, session, toolHome })
-      : noCommitAuthor;
-    if (commitAuthor.ok === false) {
-      return commitAuthor;
-    }
     return {
       actor,
       commandOptions: {
@@ -455,8 +403,7 @@ function createCodexGitCommandService({
         gitAuthToken: githubToken.token,
         gitTransport: "github-token",
         purpose: "github",
-        userKey: gatewayGitIdentityUserKey(session, actor, toolHome),
-        ...commitAuthor.options
+        userKey: gatewayGitIdentityUserKey(session, actor, toolHome)
       },
       ok: true,
       // The update probe's GitHub head read, made in this process: the token
@@ -474,7 +421,7 @@ function createCodexGitCommandService({
           }
         }
       } : {}),
-      runCommand: async (request) => dropRejectedCredentials(credentialKey, await gatewayCommandRunner(request))
+      runCommand: async (request) => dropRejectedCredentials(credentialKey, await runForSpeaker(request))
     };
   }
 
@@ -532,12 +479,16 @@ function createCodexGitCommandService({
       if (stage === "command") {
         commandSubmitted = true;
       }
-      return gatewayCommandRunner({ ...request, timeout, signal: input.signal });
+      const run = () => gatewayCommandRunner({ ...request, timeout, signal: input.signal });
+      // Each command in the session's source names the speaker the session's record, loaded below, holds.
+      return speakerSession ? withSessionSpeaker(speakerSession, run) : run();
     };
     // The editor's whole handling has one deadline, its budget and STEP_DEADLINE_GRACE_MS, inside the wait of the
     // session's client: a step that waits on something another operation holds (a session record read or write, the
     // place check, an identity read) ends in a refusal that names it, before anything was submitted, never in a silent
     // wait the client reports lost. A command already submitted keeps the gateway's own end at the same budget.
+    // The session this command's handling loaded, whose speaker record names its commits.
+    let speakerSession = null;
     const handled = handle();
     let deadlineTimer;
     const deadline = new Promise((resolve) => {
@@ -578,6 +529,7 @@ function createCodexGitCommandService({
       // caching or throttling.
       step = "session";
       const session = await readGitCommandSession(project, sessionId);
+      speakerSession = session;
       if (phaseElapsedMs) phaseElapsedMs.session = Math.round(performance.now() - startedAt);
       const actor = gitCommandActorFromSession(session, {
         command
@@ -750,15 +702,14 @@ function createCodexGitCommandService({
       const operation = gitOperation(args);
       const tokenRefusal = requiresGithubToken && githubTokenCommandRefusal({ args, command, env: input.env });
       if (tokenRefusal) return finish(tokenRefusal, actor);
-      // Its commits, and a pull's merges, name the person who last spoke; a push checks what it would publish.
+      // Its commits, and a pull's merges, name the person who last spoke, as the session's speaker record (loaded
+      // above) holds them, or nobody, which Git refuses for a commit (sessionCommitIdentityRecord.js); a push checks
+      // what it would publish.
       stage = "identity";
       step = "identity";
-      const speaker = command === "git" && operation && !GIT_READ_ONLY_OPERATIONS.has(operation) &&
-        (!requiresGithubToken || ["pull", "push"].includes(operation))
-        ? await identities.current({ actor, cwd: commandRoot, runCommand: runWithinBudget, session })
-        : null;
-      if (speaker?.ok === false) return finish(speaker, { ...actor, cwd: commandCwd });
-      if (command === "git" && !requiresGithubToken) return runLocally(speaker);
+      if (command === "git" && !requiresGithubToken) {
+        return runLocally(sessionCommitIdentityRecord(session).identity || NO_COMMIT_IDENTITY);
+      }
       stage = "github-account";
       step = "github-account";
       const toolHome = actor.githubRequired === false || !requiresGithubToken
@@ -837,8 +788,7 @@ function createCodexGitCommandService({
           sessionId,
           sourcePath: commandRoot
         },
-        userKey: gatewayUserKey,
-        ...speaker?.options
+        userKey: gatewayUserKey
       });
       let commandArgs = args;
       let checkEnv = {};
@@ -875,12 +825,9 @@ function createCodexGitCommandService({
     }
   }
 
-  const sessionCommitIdentityEnv = sessionCommitIdentityReader({ identities, project, runCommand: gatewayCommandRunner });
-
   return Object.freeze({
     logger,
     run,
-    sessionCommitIdentityEnv,
     sessionWorkSaveContext
   });
 }

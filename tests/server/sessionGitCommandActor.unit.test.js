@@ -29,6 +29,10 @@ function actorRuntime(metadata) {
       async mutateSession(_sessionId, operation) {
         return operation();
       },
+      // The speaker record (sessionCommitIdentityRecord.js) reads what the session holds before it writes.
+      async readMetadataValue(_sessionId, name) {
+        return metadata[name] || "";
+      },
       async writeMetadataValue(_sessionId, name, value) {
         metadata[name] = value;
       }

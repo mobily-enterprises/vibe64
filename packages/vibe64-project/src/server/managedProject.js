@@ -7,6 +7,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 
+import { creatorCommitIdentity } from "@local/vibe64-core/server/accountGitIdentities";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import {
@@ -36,6 +37,7 @@ function initialProjectError(result = {}, fallback = "Initial project materializ
 async function runGit(args = [], {
   allowedRoots = [],
   cwd = "",
+  gitIdentity,
   input,
   maxBuffer,
   outputEncoding,
@@ -49,6 +51,7 @@ async function runGit(args = [], {
     cwd,
     envPolicy: "project",
     gitSafeDirectories: allowedRoots,
+    ...(gitIdentity === undefined ? {} : { gitIdentity }),
     ...(input === undefined ? {} : { input }),
     ...(maxBuffer === undefined ? {} : { maxBuffer }),
     ...(outputEncoding === undefined ? {} : { outputEncoding }),
@@ -157,9 +160,31 @@ async function createEmptyCanonicalRepository({
   return repositoryPath;
 }
 
+/**
+ * The Git config a new project's first commit takes: the author and committer of `identity`, which plain local Git
+ * (`gitIdentity: "none"`) gives the commit over anything else.
+ * @param {{ author: { name: string, email: string }, committer: { name: string, email: string } }} identity
+ */
+function initialCommitIdentityArgs(identity) {
+  return [
+    "-c", `author.name=${identity.author.name}`,
+    "-c", `author.email=${identity.author.email}`,
+    "-c", `committer.name=${identity.committer.name}`,
+    "-c", `committer.email=${identity.committer.email}`
+  ];
+}
+
+/**
+ * A new project's first commit, made in a temporary folder before any session exists, names the person creating the
+ * project, as their Account gives them ("<person> via Vibe64" when it gives no name): `creator`, the request's
+ * vibe64User, resolved before anything is made (and refused when no person is behind the request), or a caller's own
+ * `commitIdentity`. Never the editor's own account.
+ */
 async function materializeInitialProject({
   afterAuthorityVerification = doNothing,
   beforeAuthorityMutation = doNothing,
+  commitIdentity = null,
+  creator = null,
   defaultBranch = "main",
   initializeProject = initializeGenesisProject,
   projectName = "",
@@ -171,6 +196,7 @@ async function materializeInitialProject({
     throw new TypeError("materializeInitialProject requires publish.");
   }
   const runtimeRoot = absoluteRuntimeRoot(projectRuntimeRoot);
+  const identity = commitIdentity || await creatorCommitIdentity(creator);
   const branch = toText(defaultBranch) || "main";
   const temporaryRoot = path.join(runtimeRoot, "tmp");
   await mkdir(temporaryRoot, {
@@ -199,13 +225,10 @@ async function materializeInitialProject({
       cwd: sourceRoot,
       runCommand
     });
-    await runGit([
-      "-c", "user.name=Vibe64",
-      "-c", "user.email=vibe64@localhost",
-      "commit", "-m", "Initialize Vibe64 project"
-    ], {
+    await runGit([...initialCommitIdentityArgs(identity), "commit", "-m", "Initialize Vibe64 project"], {
       allowedRoots,
       cwd: sourceRoot,
+      gitIdentity: "none",
       runCommand
     });
     const [commit, commitCount, rootCommit] = await Promise.all([
@@ -257,6 +280,8 @@ async function materializeInitialProject({
 }
 
 async function initializeManagedProject({
+  commitIdentity = null,
+  creator = null,
   defaultBranch = "main",
   initializeProject = initializeGenesisProject,
   projectContextRoot = "",
@@ -291,6 +316,8 @@ async function initializeManagedProject({
   });
   const repositoryRoot = path.dirname(repositoryPath);
   const result = await materializeInitialProject({
+    commitIdentity,
+    creator,
     defaultBranch,
     initializeProject,
     projectName,

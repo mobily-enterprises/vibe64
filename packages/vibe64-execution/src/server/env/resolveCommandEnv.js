@@ -23,6 +23,7 @@ import {
   gitEnv
 } from "./gitEnv.js";
 import { editorGitGlobalConfigEnv } from "./gitConfigEnv.js";
+import { sessionCommitIdentityEnv } from "../sessionCommitIdentity.js";
 import { refuseEditorGitRepositoryConfig } from "./gitRepositoryConfigCheck.js";
 import {
   gitIdentityEnv,
@@ -382,6 +383,18 @@ function commandHasOwnGitIdentity(options) {
 }
 
 /**
+ * In a session's source (or a connected copy) the session's speaker record names every commit, whatever the command's
+ * mode, never the editor account's own Git config or login name (sessionCommitIdentity.js): the identity of the work
+ * that starts it, or the four names empty, which Git refuses a commit with. Null outside every session's source.
+ * @param {CommandEnvOptions} options
+ * @returns {Record<string, string> | null}
+ */
+function sessionSourceIdentityEnv(options) {
+  const identity = sessionCommitIdentityEnv(options.request || {});
+  return Object.keys(identity).length ? identity : null;
+}
+
+/**
  * The command env, awaiting the person's Git identity without holding the
  * server's thread. The execution gateway resolves every command with this, and
  * refuses here the editor's own Git whose repository config names a program
@@ -391,6 +404,8 @@ function commandHasOwnGitIdentity(options) {
 async function resolveCommandEnvAsync(options) {
   const commandEnv = commandEnvWithoutGitIdentity(options);
   await refuseEditorGitRepositoryConfig(options, commandEnv);
+  const sessionIdentity = sessionSourceIdentityEnv(options);
+  if (sessionIdentity) return { ...commandEnv, ...sessionIdentity };
   if (commandHasOwnGitIdentity(options)) return commandEnv;
   return { ...commandEnv, ...await gitIdentityEnv(gitIdentityInput(options, commandEnv)) };
 }
@@ -404,6 +419,8 @@ async function resolveCommandEnvAsync(options) {
  */
 function resolveCommandEnv(options) {
   const commandEnv = commandEnvWithoutGitIdentity(options);
+  const sessionIdentity = options.resolvedGitIdentityEnv ? null : sessionSourceIdentityEnv(options);
+  if (sessionIdentity) return { ...commandEnv, ...sessionIdentity };
   if (commandHasOwnGitIdentity(options)) return commandEnv;
   return {
     ...commandEnv,

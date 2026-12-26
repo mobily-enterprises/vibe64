@@ -149,30 +149,17 @@ test("option scanning stops at --, bare gh runs, and every refusal of a command 
   });
 });
 
-test("a pull or push reads who last spoke first: a failed read stops it before any token read, and a pull runs as that person, the read within the budget", async () => {
+test("a pull or push reads no one's Git config: its commits name the session's speaker record, the person's own key kept", async () => {
   await withTemporaryRoot(async (root) => {
-    let identityFails = true;
     const gateway = scriptedGateway({
-      identity: () => identityFails
-        ? { code: "vibe64_command_timed_out", exitCode: 1, ok: false, stdout: "", timedOut: true }
-        : { exitCode: 0, ok: true, stdout: "user.name Ana Diaz\nuser.email ana@example.test\n" }
+      identity: () => assert.fail("no Git identity is read for a command")
     });
     const { run } = await githubFixture(root, "speaker-session", { commandBudgetMs: 20_000, gateway });
-    const stopped = await run("git", ["push", "origin", "main"]);
-    assert.equal(stopped.code, "vibe64_session_git_author_unavailable");
-    assert.equal(stopped.diagnostic.stage, "identity");
-    assert.equal(gateway.of(isTokenRead).length, 0, "no token was read");
-    assert.equal(gateway.of(isCommand).length, 0, "nothing was pushed");
-
-    identityFails = false;
-    gateway.calls.length = 0;
     const pulled = await run("git", ["pull", "origin", "main"]);
     assert.equal(pulled.ok, true, pulled.error);
-    const [identity] = gateway.of(isIdentityRead);
-    // The service's own budget bounds it, not the identity read's 30 seconds.
-    assert.ok(identity.timeout > 19_000 && identity.timeout <= 20_000, String(identity.timeout));
+    assert.equal(gateway.of(isIdentityRead).length, 0);
     const ran = gateway.of(isCommand).at(-1);
-    assert.deepEqual(ran.personGitIdentity, { email: "ana@example.test", name: "Ana Diaz" });
+    assert.equal(ran.personGitIdentity, undefined);
     assert.equal(ran.userKey, currentOsUser().username);
   });
 });

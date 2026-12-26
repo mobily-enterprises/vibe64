@@ -32,6 +32,7 @@ import {
 } from "./authCommands.js";
 import { recordCodexSignInKind } from "@local/vibe64-core/server/codexAuthState";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
+import { recordAccountGitIdentity } from "./accountGitIdentityRecord.js";
 
 /** @typedef {import("./accountsDebug.js").AuthDebug} AuthDebug */
 /** @typedef {import("./types.js").AccountsRuntime} AccountsRuntime */
@@ -365,6 +366,11 @@ function createAuthTerminals({
       const gitIdentity = accountId === "github" ? githubGitIdentityFromInput(input) : {};
       if (accountId === "github" && !gitIdentity.ok) {
         return authError("github_git_identity_required", gitIdentity.error || "Git identity is required before GitHub login.");
+      }
+      // The name the sign-in gives Git is the person's Account Git identity unless they already have one, as the
+      // sign-in never replaces a name they gave Git.
+      if (accountId === "github") {
+        await recordAccountGitIdentity({ githubContext, gitIdentity, onlyIfMissing: true, systemRoot: access.systemRoot });
       }
       const authSecrets = {};
       if (mode === API_KEY_AUTH_MODE) {

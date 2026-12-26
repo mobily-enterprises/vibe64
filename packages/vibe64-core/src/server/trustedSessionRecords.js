@@ -72,6 +72,8 @@ const SESSION_GIT_COMMAND_ACTOR_RECORDS = Object.freeze([
  * - problem_consents: a host's questions about a reported problem, each of which the person's allow grants the host;
  * - session_git_identities: everyone the session's commits named (Terminals' codexGitCommandIdentity.js), whose commits
  *   its pushes with the session's GitHub token may publish;
+ * - session_git_commit_identity: the Git name and email every commit in the session's source names, the speaker's
+ *   Account identity, written with the speaker (Terminals' sessionCommitIdentityRecord.js); new, so nothing moves;
  * - github_pull_request, source_remote_url, connected_copies: where the session's Save pushes (a pull request's head
  *   repository and branch), the repository its Git fetches from and whose sign-in it needs, and each connected copy's
  *   folder and repository its Save and Git commands act on (SESSION_REPOSITORY_RECORDS_MOVE);
@@ -97,6 +99,7 @@ const TRUSTED_SESSION_RECORDS = Object.freeze([
   "plan_queue_queuers",
   "problem_consents",
   "repository_mode",
+  "session_git_commit_identity",
   "session_git_identities",
   "source_recovery_remote_url",
   "source_remote_url"

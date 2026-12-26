@@ -19,6 +19,7 @@ import {
   temporaryFolderFixture,
   withEditorTemp
 } from "./codexGitCommandFixtures.js";
+import { writeSessionCommitIdentity } from "../../packages/vibe64-terminals/src/server/sessionCommitIdentityRecord.js";
 
 process.env[VIBE64_RUNTIME_NAMESPACE_ENV] = "unit-owner";
 
@@ -125,6 +126,7 @@ test("a local Git command reads only its session's source and actor metadata, ne
       "session_git_command_actor_updated_at",
       "session_git_command_actor_user_key",
       "session_git_command_actor_workdir",
+      "session_git_commit_identity",
       "source_remote_url"
     ]);
     assert.equal(metadataReads.includes("connected_copies"), false);
@@ -217,7 +219,7 @@ test("vibe64-github runs only in the source, needs a project for an issue link, 
   });
 });
 
-test("in a non-GitHub session a push is local Git with no token, and a commit names the person's own Git identity", async () => {
+test("in a non-GitHub session a push is local Git with no token, and a commit names the session's speaker, never the account's Git config", async () => {
   await withTemporaryRoot(async (root) => {
     const session = sessionSource(root, "plain-push");
     await mkdir(session.metadata.source_path, { recursive: true });
@@ -237,14 +239,14 @@ test("in a non-GitHub session a push is local Git with no token, and a commit na
     const committed = await run(["commit", "--allow-empty", "-m", "x"]);
     assert.equal(committed.ok, true, committed.error);
     assert.deepEqual(identityConfigOf(committed), {
-      "author.email": "laptop@example.test", "author.name": "Laptop Person", "committer.email": "laptop@example.test",
-      "committer.name": "Laptop Person", "user.email": "laptop@example.test", "user.name": "Laptop Person"
+      "author.email": "ana@example.test", "author.name": "Ana Diaz", "committer.email": "ana@example.test",
+      "committer.name": "Ana Diaz", "user.email": "ana@example.test", "user.name": "Ana Diaz"
     });
     assert.deepEqual(gatewayCalls, [], "no token, identity or command runs in the editor");
   });
 });
 
-test("where each person has their own account, a local-scope actor's commits are named as a person's, never the account's config", async () => {
+test("where each person has their own account, a local-scope actor's commits name the speaker record, never the account's config", async () => {
   await withTemporaryRoot(async (root) => {
     const session = githubSession(root, "user-mode-local-actor");
     session.metadata.session_git_command_actor_scope = "local";
@@ -253,71 +255,64 @@ test("where each person has their own account, a local-scope actor's commits are
     const service = serviceForSession(session, { env: await ownGitConfigEnv(root, "user"), runGatewayCommand: identityGateway(gatewayCalls) });
     const result = await service.run({ args: ["commit", "--allow-empty", "-m", "x"], command: "git", runsLocally: true, sessionId: session.sessionId });
     assert.equal(result.ok, true, result.error);
-    // A local-scope actor has no person's account to read, so the stand-in from their Vibe64 account names them.
-    assert.equal(identityConfigOf(result)["author.name"], `${currentOsUser().username} via Vibe64`);
+    assert.equal(identityConfigOf(result)["author.name"], "Ana Diaz");
     assert.equal(gatewayCalls.length, 0);
   });
 });
 
-test("a session remembers the newest 100 people its commits named", async () => {
-  await withTemporaryRoot(async (root) => {
-    const session = githubSession(root, "people-limit");
-    await mkdir(session.metadata.source_path, { recursive: true });
-    session.metadata.session_git_identities = JSON.stringify(Array.from({ length: 100 }, (_, index) => ({
+/** A session store's metadata in memory, as writeSessionCommitIdentity writes it. */
+function memoryStore(metadata) {
+  return {
+    async readMetadataValue(_sessionId, name) {
+      return metadata[name] || "";
+    },
+    async writeMetadataValue(_sessionId, name, value) {
+      metadata[name] = value;
+    }
+  };
+}
+
+const speakerIdentity = (person) => ({ author: person, committer: person, personKey: "p", source: "account", version: 1 });
+
+test("a session remembers the newest 100 people its speakers named", async () => {
+  const metadata = {
+    session_git_identities: JSON.stringify(Array.from({ length: 100 }, (_, index) => ({
       email: `person-${index}@example.test`, name: `Person ${index}`
-    })));
-    const service = serviceForSession(session, { runGatewayCommand: identityGateway([]) });
-    const result = await service.run({ args: ["commit", "-m", "x"], command: "git", runsLocally: true, sessionId: session.sessionId });
-    assert.equal(result.ok, true, result.error);
-    const people = JSON.parse(session.metadata.session_git_identities);
-    assert.equal(people.length, 100);
-    assert.equal(people[0].name, "Person 1");
-    assert.deepEqual(people.at(-1), { email: "ana@example.test", name: "Ana Diaz" });
-  });
+    })))
+  };
+  await writeSessionCommitIdentity(memoryStore(metadata), "people-limit", speakerIdentity({ email: "ana@example.test", name: "Ana Diaz" }));
+  const people = JSON.parse(metadata.session_git_identities);
+  assert.equal(people.length, 100);
+  assert.equal(people[0].name, "Person 1");
+  assert.deepEqual(people.at(-1), { email: "ana@example.test", name: "Ana Diaz" });
 });
 
 // Review, 23 Dec 2026: a person already recorded stayed where they first came, so the one still speaking was the first
-// to go once 100 others were named; and once gone, this process never wrote them back, so a push of their own new
-// commits was refused until the editor restarted.
-test("a person the session's commits name again becomes its newest, and one dropped is recorded again", async () => {
-  await withTemporaryRoot(async (root) => {
-    const session = githubSession(root, "people-recency");
-    await mkdir(session.metadata.source_path, { recursive: true });
-    const ana = { email: "ana@example.test", name: "Ana Diaz" };
-    const bo = { email: "bo@example.test", name: "Bo Lind" };
-    session.metadata.session_git_identities = JSON.stringify([ana, ...Array.from({ length: 99 }, (_, index) => ({
+// to go once 100 others were named; and once gone, they were never written back, so a push of their own new commits was
+// refused.
+test("a person who speaks again becomes the session's newest, and one dropped is recorded again", async () => {
+  const ana = { email: "ana@example.test", name: "Ana Diaz" };
+  const bo = { email: "bo@example.test", name: "Bo Lind" };
+  const metadata = {
+    session_git_identities: JSON.stringify([ana, ...Array.from({ length: 99 }, (_, index) => ({
       email: `person-${index}@example.test`, name: `Person ${index}`
-    }))]);
-    let speaker = ana;
-    let clock = 1_000_000;
-    const service = serviceForSession(session, {
-      now: () => clock,
-      runGatewayCommand: async (request) => request.actor === "owner-user"
-        ? { exitCode: 0, ok: true, stdout: `user.name ${speaker.name}\nuser.email ${speaker.email}\n` }
-        : { exitCode: 0, ok: true, stdout: "" }
-    });
-    const commit = async () => {
-      const result = await service.run({ args: ["commit", "-m", "x"], command: "git", runsLocally: true, sessionId: session.sessionId });
-      assert.equal(result.ok, true, result.error);
-      return JSON.parse(session.metadata.session_git_identities);
-    };
-
-    assert.deepEqual((await commit()).at(-1), ana, "named again, Ana is the newest");
-    clock += 31_000;
-    speaker = bo;
-    const afterBo = await commit();
-    assert.deepEqual(afterBo.slice(-2), [ana, bo]);
-    assert.equal(afterBo.length, 100);
-    // Dropped by others in between, Ana is recorded again when her commits name her.
-    session.metadata.session_git_identities = JSON.stringify(Array.from({ length: 100 }, (_, index) => ({
-      email: `other-${index}@example.test`, name: `Other ${index}`
-    })));
-    clock += 31_000;
-    speaker = ana;
-    const people = await commit();
-    assert.equal(people.length, 100);
-    assert.deepEqual(people.at(-1), ana);
-  });
+    }))])
+  };
+  const store = memoryStore(metadata);
+  const speak = async (person) => {
+    await writeSessionCommitIdentity(store, "people-recency", speakerIdentity(person));
+    return JSON.parse(metadata.session_git_identities);
+  };
+  assert.deepEqual((await speak(ana)).at(-1), ana, "speaking again, Ana is the newest");
+  const afterBo = await speak(bo);
+  assert.deepEqual(afterBo.slice(-2), [ana, bo]);
+  assert.equal(afterBo.length, 100);
+  metadata.session_git_identities = JSON.stringify(Array.from({ length: 100 }, (_, index) => ({
+    email: `other-${index}@example.test`, name: `Other ${index}`
+  })));
+  const people = await speak(ana);
+  assert.equal(people.length, 100);
+  assert.deepEqual(people.at(-1), ana);
 });
 
 // Review, 23 Dec 2026: a copy ran only the commands a list named, so `git revert`, `shortlog`, `count-objects` and the

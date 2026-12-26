@@ -1,18 +1,18 @@
-// A pass's finish, run in the editor's own process (runGenesisPass) the way the host needs it: its record commit names
-// the session's person, and a finish that fails leaves the pass record as it found it.
+// A pass's finish, run in the editor's own process (runGenesisPass) the way the host needs it: a finish that fails
+// leaves the pass record as it found it.
 //
-// Genesis commits the record (genesis/passes.json, genesis/passes-added.json) with the editor's own environment, so
-// with no Git identity of the editor's account Git refused it (exit 128, 26 Dec 2026: "Genesis refused to finish it:
-// git failed: git exited with status 128."). The finish's git commands take the session's commit identity instead
-// (withGenesisGitEnv), the one the AI's own commits name. Genesis stages the record before it commits it, and a commit
-// that fails leaves it written and staged: the tree is then no longer clean, and every later finish is refused for
-// that. So a finish that ends without success, while the record files were clean when it began, puts them back as they
-// were: unstaged, and their content as before.
+// Genesis commits the record (genesis/passes.json, genesis/passes-added.json) through Vibe64's process starter, whose
+// git in a session's source takes the session's commit identity from the speaker record the finish's work carries
+// (Execution's sessionCommitIdentity.js), as every commit there does; before that rule the editor's account named it,
+// or Git refused it with no identity of that account's (exit 128, 26 Dec 2026). Genesis stages the record before it
+// commits it, and a commit that fails leaves it written and staged: the tree is then no longer clean, and every later
+// finish is refused for that. So a finish that ends without success, while the record files were clean when it began,
+// puts them back as they were: unstaged, and their content as before.
 import { realpath } from "node:fs/promises";
 
 import { readFileBeneath, rmBeneath, writeFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { runGenesisPass } from "./index.js";
-import { genesisProcessStarter, withGenesisGitEnv } from "./genesisProcessStarter.js";
+import { genesisProcessStarter } from "./genesisProcessStarter.js";
 
 // The files Genesis's pass record is kept in (genesis-compiler pass-record.js PASS_RECORD_PATH, ADDED_PASS_RECORD_PATH).
 const PASS_RECORD_FILES = Object.freeze(["genesis/passes.json", "genesis/passes-added.json"]);
@@ -67,16 +67,16 @@ async function putRecordBack(root, kept) {
 }
 
 /**
- * Runs a `genesis pass finish …` command line in the editor's own process (runGenesisPass), its git commands with
- * `gitEnv` (the session's commit identity), answered as Genesis's CLI answers it. One that ends without success puts
- * the pass record back as it was before it, when its files were clean then.
- * @param {{ projectRoot: string, args: string[], gitEnv?: Record<string, string> }} input
+ * Runs a `genesis pass finish …` command line in the editor's own process (runGenesisPass), answered as Genesis's CLI
+ * answers it. One that ends without success puts the pass record back as it was before it, when its files were clean
+ * then.
+ * @param {{ projectRoot: string, args: string[] }} input
  * @returns {Promise<{ exitCode: number, stdout: string, stderr: string }>}
  */
-async function runGenesisPassFinish({ projectRoot, args, gitEnv = {} }) {
+async function runGenesisPassFinish({ projectRoot, args }) {
   const root = await realpath(projectRoot);
   const kept = (await recordStatus(root)).trim() ? null : await readRecord(root);
-  const result = await withGenesisGitEnv(gitEnv, () => runGenesisPass({ projectRoot, args }));
+  const result = await runGenesisPass({ projectRoot, args });
   if (kept && result.exitCode !== 0) await putRecordBack(root, kept);
   return result;
 }

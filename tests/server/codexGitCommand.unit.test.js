@@ -37,7 +37,8 @@ import {
   runProcessWithInput,
   runWithOpenStdin,
   serviceForSession,
-  sessionSource
+  sessionSource,
+  speakerMetadata
 } from "./codexGitCommandFixtures.js";
 
 process.env[VIBE64_RUNTIME_NAMESPACE_ENV] = "unit-owner";
@@ -177,7 +178,10 @@ test("the AI's local Git in the source is real Git in the session, run as the ed
     assert.equal(result.ok, true);
     assert.equal(gatewayCall, null, "A read runs nothing in the editor: the wrapper runs it");
     assert.ok(path.isAbsolute(result.local.git), result.local.git);
-    assert.deepEqual(result.local.config, [["safe.directory", session.metadata.source_path]]);
+    // Every command in the source names the session's speaker, a read too: passing it costs nothing, telling which
+    // commands commit would miss some.
+    assert.deepEqual(result.local.config[0], ["safe.directory", session.metadata.source_path]);
+    assert.equal(Object.fromEntries(result.local.config)["author.name"], "Ana Diaz");
     assert.deepEqual(result.local.env, { GIT_TERMINAL_PROMPT: "0" });
     // The shell's names from when its assistant started never name the source's commits.
     assert.deepEqual(result.local.unset, ["GIT_AUTHOR_EMAIL", "GIT_AUTHOR_NAME", "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_NAME"]);
@@ -807,42 +811,24 @@ test("local Git in a GitHub session runs in the session with no token, its commi
     const session = githubSession(root);
     await mkdir(session.metadata.source_path, { recursive: true });
     const gatewayCalls = [];
-    let now = 0;
-    const service = serviceForSession(session, { now: () => now, runGatewayCommand: identityGateway(gatewayCalls) });
-    const user = currentOsUser();
+    const service = serviceForSession(session, { runGatewayCommand: identityGateway(gatewayCalls) });
     const run = (args) => service.run({ args, command: "git", env: { GIT_AUTHOR_NAME: "Forged" }, runsLocally: true, sessionId: session.sessionId });
+    const authorOf = (result) => Object.fromEntries(result.local.config)["author.name"];
 
     const result = await run(["commit", "-m", "x"]);
     assert.equal(result.ok, true, result.error);
-    assert.equal(gatewayCalls.some((request) => request.command === "gh"), false, "no token is read");
-    const read = gatewayCalls.find((request) => request.actor === "owner-user");
-    assert.deepEqual(read.args, ["config", "--get-regexp", "^user\\.(name|email)$"]);
-    assert.equal(read.cwd, user.home);
-    assert.equal(read.userKey, user.username);
+    assert.deepEqual(gatewayCalls, [], "no token and no one's Git config is read: the speaker record names the commit");
     const config = Object.fromEntries(result.local.config.filter(([key]) => key !== "safe.directory"));
     assert.deepEqual(config, {
       "author.email": "ana@example.test", "author.name": "Ana Diaz", "committer.email": "ana@example.test",
       "committer.name": "Ana Diaz", "user.email": "ana@example.test", "user.name": "Ana Diaz"
     });
     assert.ok(result.local.unset.includes("GIT_AUTHOR_NAME"), "the shell's own name never reaches the source's commits");
-    assert.deepEqual(JSON.parse(session.metadata.session_git_identities), [{ email: "ana@example.test", name: "Ana Diaz" }]);
 
-    // One answer serves the session's commands for 30 seconds; reads ask for none.
-    const asked = gatewayCalls.length;
-    assert.equal((await run(["add", "-A"])).ok, true);
-    assert.equal((await run(["log", "-1"])).local.config.some(([key]) => key === "author.name"), false);
-    assert.equal(gatewayCalls.length, asked);
-
-    // Another person speaks, with no account here to read: a stand-in from their Vibe64 account, remembered beside
-    // the first.
-    session.metadata.session_git_command_actor_user_key = "someone-else";
-    const next = await run(["commit", "-m", "y"]);
-    assert.equal(Object.fromEntries(next.local.config)["author.name"], "someone-else via Vibe64");
-    assert.deepEqual(JSON.parse(session.metadata.session_git_identities).map((person) => person.name), ["Ana Diaz", "someone-else via Vibe64", "Vibe64"]);
-    now += 31_000;
-    session.metadata.session_git_command_actor_user_key = user.username;
-    assert.equal(Object.fromEntries((await run(["commit", "-m", "z"])).local.config)["author.name"], "Ana Diaz");
-    assert.equal(gatewayCalls.length > asked, true, "an answer older than 30 seconds is read again");
+    // Bo speaks: the same write records him as the speaker, and the session's next command names him.
+    Object.assign(session.metadata, speakerMetadata({ email: "bo@example.test", name: "Bo Lind" }));
+    assert.equal(authorOf(await run(["commit", "-m", "y"])), "Bo Lind");
+    assert.deepEqual(gatewayCalls, []);
   });
 });
 
@@ -921,7 +907,8 @@ test("the AI's Git runs local commands in a connected copy without a credential,
       sessionId: session.sessionId, env: { GIT_CONFIG_GLOBAL: path.join(root, "gitconfig") } });
     assert.equal(shown.ok, true);
     // Real Git in the copy, which takes the shell's own GIT_CONFIG_GLOBAL as any Git does.
-    assert.deepEqual(shown.local.config, [["safe.directory", copyPath], ["safe.directory", path.join(copyPath, "src")]]);
+    assert.deepEqual(shown.local.config.slice(0, 2), [["safe.directory", copyPath], ["safe.directory", path.join(copyPath, "src")]]);
+    assert.equal(Object.fromEntries(shown.local.config)["author.name"], "Ana Diaz", "the copy's commands name the session's speaker");
     assert.deepEqual(shown.local.env, { GIT_TERMINAL_PROMPT: "0" });
     assert.equal(gatewayCalls.length, 0);
 

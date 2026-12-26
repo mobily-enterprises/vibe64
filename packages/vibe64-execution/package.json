@@ -24,6 +24,7 @@
     "./server/repositoryStorage": "./src/server/repositoryStorage.js",
     "./server/result": "./src/server/result.js",
     "./server/sessionGradleEnv": "./src/server/env/sessionGradleEnv.js",
+    "./server/sessionCommitIdentity": "./src/server/sessionCommitIdentity.js",
     "./server/editorPrivateState": "./src/host/editorPrivateState.js",
     "./server/hostSettings": "./src/host/hostSettings.js",
     "./server/inheritedDescriptors": "./src/server/runtime/inheritedDescriptors.js",

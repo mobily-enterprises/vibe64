@@ -5,7 +5,12 @@ import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { upstreamMessageId } from "./openCodeConversationStorage.js";
 import { recordOpenCodeTurnPerson } from "./openCodeTurnPeople.js";
 import { vibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
-import { recordSessionGitCommandActor, sessionGitCommandActorFromMetadata, terminalInputGitActor } from "./sessionGitCommandActor.js";
+import {
+  recordSessionGitCommandActor,
+  recordSessionSpeakerIdentity,
+  sessionGitCommandActorFromMetadata,
+  terminalInputGitActor
+} from "./sessionGitCommandActor.js";
 import { openCodeModel } from "@jskit-ai/assistant-core/server/opencode-process";
 import { conversationActorMetadata, conversationReviewActorMetadata } from "./conversationActor.js";
 import { VIBE64_ASSISTANT_ENGINE_IDS } from "@local/vibe64-runtime/shared";
@@ -86,6 +91,9 @@ function createCodexMainMessagePreparation(sessionId, env, nativePreparation) {
           workdir
         });
       } else {
+        // The turn's own person steers it: their actor stays, and their commits name them as their Account does now
+        // (an identity they saved since the turn began takes effect from this message).
+        await recordSessionSpeakerIdentity({ env, runtime, session: currentSession, vibe64User });
         vibe64SessionDebugLog("server.codexTerminal.appServerMessage.turnOwnershipReused", {
           messageId,
           sessionId,

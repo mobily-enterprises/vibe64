@@ -225,3 +225,16 @@ author or committer is someone who never spoke in the session, naming them and
 the command that rewrites them under the right name. Colleague can explain
 such a refusal; the AI itself chooses what to run. The same applies on desktop
 and mobile.
+
+Every other commit in the session's source names the same person: Save's and
+Update's commits, a pass's record, the guidance Vibe64 refreshes and a turn's
+checkpoint. A new project's first commit names the person who creates it. The
+name and email are the ones saved under **Account settings → GitHub → Save Git
+identity** (or given when signing in to GitHub), never the computer's Git
+settings; someone who has saved none is named “<name> via Vibe64” until they
+do. Vibe64 run on your own computer takes them from your Git settings once,
+the first time it starts; after that only Account changes them. Saving a new identity there takes effect at
+your next message or turn in each session, not on work already running. When
+nobody has spoken in a session yet, a commit there is refused with
+“Vibe64 can't tell who this commit is for”, and the reason: send the session a
+message, then try again.

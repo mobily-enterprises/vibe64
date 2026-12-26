@@ -6,6 +6,7 @@ import { learningSessionExecutionRoot } from "./mainConversationContext.js";
 import { sessionConnectedCopies } from "@local/vibe64-core/server/projectRepository";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { refreshSessionGuidance } from "./settledSessionGuidance.js";
+import { withSessionSpeaker } from "./sessionCommitIdentityRecord.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
@@ -52,7 +53,8 @@ async function checkpointTurn({
   let failure = "";
   try {
     const currentProject = await project.readCurrentProject();
-    checkpoint = await createCheckpoint({
+    // Its checkpoint commits name the session's speaker, as the record loaded above holds them.
+    checkpoint = await withSessionSpeaker(session, () => createCheckpoint({
       outerTurnId,
       outcome,
       timestamp,
@@ -60,12 +62,12 @@ async function checkpointTurn({
       project: currentProject,
       runCommand: runVibe64Command,
       worktreePath: sessionSourcePath(session)
-    });
+    }));
     // Each connected copy keeps the same turn's checkpoint in its own repository.
     for (const copy of sessionConnectedCopies(session)) {
-      await createCheckpoint({
+      await withSessionSpeaker(session, () => createCheckpoint({
         outerTurnId, outcome, timestamp, sessionId, project: currentProject, runCommand: runVibe64Command, worktreePath: copy.path
-      });
+      }));
     }
   } catch (error) {
     failure = error.message || "A recovery checkpoint could not be created.";

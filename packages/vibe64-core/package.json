@@ -46,6 +46,7 @@
     "./server/learningMode": "./src/server/learningMode.js",
     "./server/learnThreads": "./src/server/learnThreads.js",
     "./server/personalAiProfile": "./src/server/personalAiProfile.js",
+    "./server/accountGitIdentities": "./src/server/accountGitIdentities.js",
     "./server/projectServiceSelection": "./src/server/projectServiceSelection.js",
     "./server/serverResponses": "./src/server/serverResponses.js",
     "./server/sessionRealtimeEvents": "./src/server/sessionRealtimeEvents.js",

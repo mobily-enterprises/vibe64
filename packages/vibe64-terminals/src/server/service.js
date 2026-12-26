@@ -57,6 +57,13 @@ import { createHeldProjectRuntimeOpen } from "./heldProjectRuntimeOpen.js";
 import { createServicePlannedRestart } from "./servicePlannedRestart.js";
 import { readPlanState } from "./assistantWorkPlan.js";
 import { noteQueuedPlanToSender } from "./projectPlanQueue.js";
+import { configureSpeakerCommitIdentity } from "./sessionCommitIdentityRecord.js";
+import { createAccountGitIdentityStore } from "@local/vibe64-core/server/accountGitIdentities";
+import {
+  GITHUB_ACCOUNT_MODE_LOCAL,
+  normalizeGithubAccountMode,
+  VIBE64_GITHUB_ACCOUNT_MODE_ENV
+} from "@local/vibe64-execution/server";
 
 /**
  * The session's Main chat plan's record (`{ on, phase, at, part?, waiting?, automaticFix? }`, null when the plan isn't
@@ -257,13 +264,27 @@ function agentAttachmentSurface(agentConversations) {
 /**
  * What the routing's pass requests run on (passes out of plans, 26 Dec 2026): Genesis's pass runs, through its own CLI
  * (genesisPassRun.js), and the session's pass-run pages, which follow each step of a pass run Vibe64 writes. A pass's
- * finish commits its record naming whom the AI's own commits name (Managed Git's sessionCommitIdentityEnv). The
- * command services are made before the routing.
- * @param {{ passRunPages: { passPlanChanged: Function }, codexGitCommand: { sessionCommitIdentityEnv: Function } }} commands
+ * finish commits its record naming the session's speaker, as every commit in its source does
+ * (sessionCommitIdentityRecord.js). The command services are made before the routing.
+ * @param {{ passRunPages: { passPlanChanged: Function } }} commands
  */
 function passRunning(commands) {
-  const passRun = createGenesisPassRun({ commitIdentityEnv: (context) => commands.codexGitCommand.sessionCommitIdentityEnv(context) });
+  const passRun = createGenesisPassRun();
   return { passRun, passRunChanged: (change) => commands.passRunPages.passPlanChanged(change) };
+}
+
+/**
+ * Where a speaker change, and a new project's first commit, read the person's Account Git identity
+ * (sessionCommitIdentityRecord.js, vibe64-core's accountGitIdentities.js): the editor's Account store, below its system
+ * root, and whether each person has their own account.
+ * @param {{ env: RuntimeEnv, systemRoot: string }} input
+ */
+function configureSpeakers({ env, systemRoot }) {
+  configureSpeakerCommitIdentity({
+    accountMode: normalizeGithubAccountMode(env[VIBE64_GITHUB_ACCOUNT_MODE_ENV], GITHUB_ACCOUNT_MODE_LOCAL),
+    accountStore: systemRoot ? createAccountGitIdentityStore({ systemRoot }) : null,
+    workspace: env.VIBE64_WORKSPACE || env.VIBE64_RUNTIME_NAMESPACE || ""
+  });
 }
 
 /**
@@ -334,6 +355,7 @@ function createService({
   const state = createServiceState({ readClaudeAccountStatus });
   const codexProviderOptions = selfTargetCodexAppServerProviderOptions({ codexTerminalController, env });
   const codexProviderConnections = createCodexProviderConnectionStore({ systemRoot: codexProviderOptions.systemRoot });
+  configureSpeakers({ env, systemRoot: codexProviderOptions.systemRoot });
   // This process's run: each turn it sends names it, so the next run can tell the turns it left and how it ended.
   const serverRun = createServerRun({ systemRoot: codexProviderOptions.systemRoot, version: studioAppVersion({ env }), logger });
   const providerUsage = serviceProviderUsage({ state, codexProviderConnections, logger, fetchProviderUsage });
@@ -475,6 +497,7 @@ function createService({
     project
   });
   const assistantPreparation = createServiceAssistantPreparation({
+    env,
     sessionAccess,
     workspacePreparation,
     genesisTimeoutMs,

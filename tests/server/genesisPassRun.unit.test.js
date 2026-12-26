@@ -44,7 +44,8 @@ test("every command runs Genesis's pass words in the source with the state folde
     sourceRoot: context.sourceRoot,
     args: [...GENESIS_PASS_WORDS, "status", ...stateArgs(dir)],
     env: { GENESIS_PASS_COMMAND: "vibe64-helper pass", GENESIS_PASS_HOST: "vibe64" },
-    stateDir: dir
+    stateDir: dir,
+    commits: false
   });
   assert.deepEqual(GENESIS_PASS_WORDS, ["pass"]);
 });
@@ -97,6 +98,8 @@ test("each method sends the contract's flags", async () => {
     ["pass", "queue", "next", ...tail],
     ["pass", "queue", ...tail]
   ]);
+  // Only a finish commits (its record), so only a finish runs with the session's commit identity.
+  assert.deepEqual(runs.filter((run) => run.commits).map((run) => run.args.slice(0, 2)), [["pass", "finish"], ["pass", "finish"]]);
 });
 
 // Genesis's option parser refuses `--reason -x` as ambiguous and reads a dash-led operand as an option

@@ -50,6 +50,16 @@ function runProcessWithInput(command, args = [], {
   });
 }
 
+// The person who last spoke in a fixture's session, as its speaker record holds them (sessionCommitIdentityRecord.js):
+// the same write that records the speaker stores their Account identity and adds them to the people a push may name.
+const SPEAKER = Object.freeze({ email: "ana@example.test", name: "Ana Diaz" });
+const speakerMetadata = (person = SPEAKER) => ({
+  session_git_commit_identity: JSON.stringify({
+    author: person, committer: person, personKey: "ana", schema: 1, source: "account", version: 1
+  }),
+  session_git_identities: JSON.stringify([person])
+});
+
 function sessionSource(root = "", sessionId = "session-1", metadata = {}) {
   const sourcePath = path.join(root, "managed", "sessions", "active", sessionId, "source");
   return {
@@ -58,6 +68,7 @@ function sessionSource(root = "", sessionId = "session-1", metadata = {}) {
       source_kind: "session_clone",
       source_path: sourcePath,
       source_path_authority: SESSION_SOURCE_PATH_AUTHORITY_MANAGED,
+      ...speakerMetadata(),
       ...metadata
     },
     sessionId
@@ -332,6 +343,8 @@ export {
   runWithOpenStdin,
   serviceForSession,
   sessionSource,
+  SPEAKER,
+  speakerMetadata,
   temporaryFolderFixture,
   withEditorTemp
 };

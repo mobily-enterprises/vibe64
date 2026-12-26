@@ -4,6 +4,7 @@ import { ensureToolHomeSource } from "./accountFiles.js";
 import { hostCommandOptionsForCredentialContext } from "./accountHostCommands.js";
 import { accountsResult, normalizedAccountId } from "./accountRecords.js";
 import { accountDebugSummary } from "./accountsDebug.js";
+import { recordAccountGitIdentity } from "./accountGitIdentityRecord.js";
 import { githubGitIdentityFromInput, gitIdentitySaveCommandArgs, logoutCommandArgs } from "./authCommands.js";
 import { readGithubStoredStatus, recordGithubAuthInvalidState, writeGithubAuthStatus } from "./githubAccountStatus.js";
 import { clearCodexSignInKind } from "@local/vibe64-core/server/codexAuthState";
@@ -75,6 +76,8 @@ function createAccountCredentials({
           output: result.output || ""
         };
       }
+      // The record whom the person's commits in a session name, from their next message or turn on.
+      await recordAccountGitIdentity({ githubContext, gitIdentity, systemRoot: access.systemRoot });
       const account = await statusReads.accountStatus("github", {
         githubContext,
         previousGithub: access.previousGithubForInput(input)

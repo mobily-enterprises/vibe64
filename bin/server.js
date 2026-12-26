@@ -13,6 +13,11 @@ import {
   VIBE64_SYSTEM_ROOT_ENV,
   resolveDefaultLocalEditorSystemRoot
 } from "@local/vibe64-core/server/studioRoots";
+import {
+  createAccountGitIdentityStore,
+  fillAccountGitIdentities,
+  readHomeGitIdentity
+} from "@local/vibe64-core/server/accountGitIdentities";
 import { shellQuote } from "@local/vibe64-execution/server";
 import { startServer } from "../server.js";
 import { isEntrypointExecution } from "./cliEntrypoint.js";
@@ -165,9 +170,14 @@ function macosDataMoveMessage({
 
 // The local CLI owns the person's default state folder, so it exists before
 // the first write there (pressing L, installing a course). An explicitly
-// configured root is left to whoever provisioned it.
+// configured root is left to whoever provisioned it. Making it makes the
+// install's one account: its Account Git identity, whom the person's commits
+// name, is filled once then from their own Git config (vibe64-core's
+// accountGitIdentities.js); from then on only Account changes it.
 async function prepareLocalSystemRoot({
   env = process.env,
+  exists = existsSync,
+  fillGitIdentity = fillLocalAccountGitIdentity,
   home = os.homedir(),
   makeDirectory = mkdir,
   platform = process.platform
@@ -176,8 +186,23 @@ async function prepareLocalSystemRoot({
     return "";
   }
   const root = resolveDefaultLocalEditorSystemRoot({ env, home, platform });
+  const made = !exists(root);
   await makeDirectory(root, { recursive: true, mode: 0o700 });
+  if (made) await fillGitIdentity({ env, home, systemRoot: root });
   return root;
+}
+
+/**
+ * Fills the local account's Account Git identity record from the person's own Git config, unless it has one. A Git
+ * config with no name leaves none: their commits name "local via Vibe64" until they save one in Account.
+ * @param {{ env: NodeJS.ProcessEnv, home: string, systemRoot: string }} input
+ */
+async function fillLocalAccountGitIdentity({ env, home, systemRoot }) {
+  return fillAccountGitIdentities({
+    people: [{ home, personKey: "local" }],
+    readGitIdentity: (person) => readHomeGitIdentity(person.home, { searchPath: env.PATH }),
+    store: createAccountGitIdentityStore({ systemRoot })
+  });
 }
 
 async function main() {
@@ -232,6 +257,7 @@ if (isDirectServerExecution()) {
 
 export {
   applyLocalCliAppEnvironment,
+  fillLocalAccountGitIdentity,
   applyLocalCliRuntimeNamespace,
   isDirectServerExecution,
   macosDataMoveMessage,

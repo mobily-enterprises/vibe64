@@ -19,6 +19,7 @@ import { configureVibe64Host } from "../../packages/vibe64-execution/src/server/
 import { normalizeVibe64CommandRequest } from "../../packages/vibe64-execution/src/server/request.js";
 import { createGitTurnCheckpointAsOneJob } from "../../packages/vibe64-execution/src/server/gitTurnCheckpoint.js";
 import { runVibe64Command } from "../../packages/vibe64-execution/src/server/runVibe64Command.js";
+import { withSessionCommitIdentity } from "../../packages/vibe64-execution/src/server/sessionCommitIdentity.js";
 import { saveCommand } from "../../packages/vibe64-terminals/src/server/sessionWorkCommands.js";
 import { connectedStatusGit } from "../../packages/vibe64-terminals/src/server/agentSessionStatus.js";
 import { createLaunchRestartBaseline } from "../../packages/vibe64-terminals/src/server/launchRestart.js";
@@ -26,6 +27,10 @@ import { createLaunchRestartBaseline } from "../../packages/vibe64-terminals/src
 const execFileAsync = promisify(execFile);
 // No person's or host's Git config: the planted repository's own config is the only one.
 const NO_PERSON_GIT_CONFIG_ENV = Object.freeze({ GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
+// The session's speaker, whom every commit in its source names (sessionCommitIdentity.js), as the work that starts the
+// editor's Git there carries it.
+const PERSON = Object.freeze({ email: "person@example.invalid", name: "Person" });
+const asSpeaker = (operation) => withSessionCommitIdentity({ identity: { author: PERSON, committer: PERSON }, sessionId: "session-1" }, operation);
 const PLANTED_HOOKS = ["pre-commit", "post-commit", "reference-transaction", "post-checkout", "post-index-change"];
 
 async function git(cwd, args) {
@@ -67,7 +72,7 @@ async function planted(marker) {
 }
 
 function editorGit(source, args, request = {}) {
-  return runVibe64Command({
+  return asSpeaker(() => runVibe64Command({
     actor: "daemon",
     allowedRoots: [source],
     args,
@@ -82,7 +87,7 @@ function editorGit(source, args, request = {}) {
     runtimes: ["git"],
     userKey: "localuser",
     ...request
-  });
+  }));
 }
 
 // The editor's Git on a session's tree reached another way than Save's and the checkpoint's: the Preview's restart check
@@ -137,14 +142,14 @@ for (const hooksPath of [false, true]) {
   test(`a checkpoint's one job and Save's own child process run no program planted in ${planting}`, async (t) => {
     const { marker, source } = await plantedRepository(t, { hooksPath });
     await writeFile(path.join(source, "tracked.txt"), "checkpointed\n");
-    const checkpoint = await createGitTurnCheckpointAsOneJob({
+    const checkpoint = await asSpeaker(() => createGitTurnCheckpointAsOneJob({
       outerTurnId: "turn-1",
       outcome: "completed",
       runCommand: (request) => runVibe64Command({ ...request, env: { ...request.env, ...NO_PERSON_GIT_CONFIG_ENV } }),
       sessionId: "session-1",
       timestamp: "2026-12-01T09:00:00.000Z",
       worktreePath: source
-    });
+    }));
     assert.equal(checkpoint.ok, true);
     assert.equal(await git(source, ["rev-parse", checkpoint.latestRef]), checkpoint.commit);
 
@@ -157,11 +162,11 @@ for (const hooksPath of [false, true]) {
       "execFileSync('git', ['update-ref', 'refs/vibe64/save-probe', 'HEAD'], { env: process.env });"
     ].join("\n");
     const context = { mode: "managed_git", remoteUrl: "", worktreePath: source };
-    const saved = await saveCommand(runVibe64Command, context, "node", ["-e", child], {
+    const saved = await asSpeaker(() => saveCommand(runVibe64Command, context, "node", ["-e", child], {
       commandOptions: { runtimes: ["node26", "git"], userKey: "localuser" },
       env: NO_PERSON_GIT_CONFIG_ENV,
       project: { workspace: "localworkspace" }
-    });
+    }));
     assert.equal(saved.ok, true, saved.output);
     assert.deepEqual(await planted(marker), []);
   });

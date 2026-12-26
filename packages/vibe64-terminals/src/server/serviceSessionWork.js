@@ -43,6 +43,7 @@ import {
   sessionSaveMessage
 } from "./sessionSaveCommitMessage.js";
 import { recordSessionGitCommandActor as writeSessionGitCommandActor } from "./sessionGitCommandActor.js";
+import { sessionCommitIdentityRecord } from "./sessionCommitIdentityRecord.js";
 import { sourceExclusiveOnSessionAuthority } from "./sessionAuthorityMove.js";
 import { createSessionSource as createManagedSessionSource } from "./sessionSource.js";
 import { createRepositoryUpkeep } from "./sessionRepositoryUpkeep.js";
@@ -562,8 +563,8 @@ function createServiceSessionWork({
   }
 
   /**
-   * A write that records commits (Save, Update) passes
-   * `createsCommits`, so its commands carry the author's own Git name and email.
+   * A write that records commits (Save, Update) passes `createsCommits`: its commands name the session's speaker,
+   * whose record it makes first when the session has none.
    */
   async function sessionWorkExecution(sessionId, input = {}, reason = "session-work", options = {}) {
     const { createsCommits = false } = options;
@@ -602,6 +603,26 @@ function createServiceSessionWork({
       const error = new Error(execution.error || "The Git actor for this repository operation is not available.");
       error.code = execution.code || "vibe64_session_work_actor_unavailable";
       throw error;
+    }
+    // A write whose session records no commit identity yet (nobody has spoken in it since commit identities were
+    // recorded) records its speaker first: the stored actor, else the person asking (sessionCommitIdentityRecord.js).
+    const speakerSourceRoot = sessionSourcePath(session);
+    if (createsCommits && speakerSourceRoot && !sessionCommitIdentityRecord(session).identity) {
+      const recorded = await writeSessionGitCommandActor({
+        env,
+        reason,
+        runtime,
+        session,
+        sourceRoot: speakerSourceRoot,
+        threadId: session.metadata?.agent_identity_conversation_id || "",
+        vibe64User: input.vibe64User,
+        workdir: speakerSourceRoot
+      });
+      if (recorded?.ok !== false && recorded?.session) {
+        session = recorded.session;
+        const renewed = await codexGitCommand.sessionWorkSaveContext({ ...executionInput, session });
+        if (renewed?.ok !== false) execution = renewed;
+      }
     }
     return { execution, normalizedSessionId, runtime, session };
   }

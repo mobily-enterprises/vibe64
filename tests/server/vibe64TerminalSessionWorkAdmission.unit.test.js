@@ -22,6 +22,7 @@ import { fixture as routingFixture } from "../fixtures/assistantRouting.js";
 import { withUploadedAgentAttachment } from "../../packages/vibe64-terminals/src/server/codexAttachments.js";
 import { runWithProjectRequestContext } from "../../packages/vibe64-core/src/server/projectRequestContext.js";
 import { currentOsUser } from "../../packages/vibe64-core/src/server/osUserIdentity.js";
+import { heldSessionCommitIdentity } from "../../packages/vibe64-execution/src/server/sessionCommitIdentity.js";
 
 import {
   SESSION_SOURCE_PATH_AUTHORITY_MANAGED
@@ -1777,16 +1778,19 @@ test("repository update checks do not occupy assistant-write admission", async (
 // is authored by the saving person's Git name and email, not the workspace
 // service's stand-in. Writes that record commits read them as the person;
 // checks never do.
-test("Save and Update of a Vibe64 Git session read the person's own Git identity; checks do not", async (t) => {
+// F34, 26 Dec 2026: Save and Update read the saving person's Git config (as that person, in their home) on every run.
+// Whom their commits name is the session's speaker record now, made from the person's Account identity (Terminals'
+// sessionCommitIdentityRecord.js): no Git config of anyone's is read, and every command they start runs as the work of
+// that record.
+test("Save and Update of a Vibe64 Git session read nobody's Git config, and run as the work of the session's speaker", async (t) => {
   const identityReads = [];
+  const speakers = [];
   const { service, session } = await terminalServiceFixture(t, { store: {} }, {
     // Each person has their own OS account, separate from the workspace service.
     env: { VIBE64_GITHUB_ACCOUNT_MODE: "user" },
     async runCodexGitGatewayCommand(request) {
-      if (request.actor === "owner-user" && request.command === "git" && request.args[0] === "config") {
-        identityReads.push(request);
-        return { exitCode: 0, ok: true, stdout: "user.name Ana Diaz\nuser.email ana@example.test\n" };
-      }
+      if (request.command === "git" && request.args[0] === "config") identityReads.push(request);
+      speakers.push(heldSessionCommitIdentity()?.identity?.author?.name || "");
       return { code: "test_stop", error: "Repository work is outside this test.", exitCode: 2, ok: false };
     }
   });
@@ -1795,14 +1799,12 @@ test("Save and Update of a Vibe64 Git session read the person's own Git identity
 
   await assert.rejects(service.saveSessionWork(session.sessionId, { vibe64User: person }),
     { code: "vibe64_session_repository_review_changed" });
-  assert.equal(identityReads.length, 1, "Save reads the saving person's Git identity");
-  assert.equal(identityReads[0].cwd, currentOsUser().home);
-
   await service.updateSessionWork(session.sessionId, { vibe64User: person }).catch(() => null);
-  assert.equal(identityReads.length, 2, "Update reads it again, never a remembered answer");
-
   await service.checkSessionUpdates(session.sessionId, { vibe64User: person }).catch(() => null);
-  assert.equal(identityReads.length, 2, "an update check reads nobody's Git identity");
+  assert.deepEqual(identityReads, [], "no Git config is read to name a commit");
+  // The saving person, with no Account identity saved, is the session's speaker: "<person> via Vibe64".
+  assert.deepEqual([...new Set(speakers)].filter(Boolean).every((name) => name === `${person.username} via Vibe64`), true,
+    speakers.join(", "));
 });
 
 test("renewal workspace setup privately resumes a pending successor while public setup rejects it", async (t) => {

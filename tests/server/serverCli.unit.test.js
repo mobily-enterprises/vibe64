@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import process from "node:process";
 import test from "node:test";
+
+import { createAccountGitIdentityStore } from "@local/vibe64-core/server/accountGitIdentities";
 
 import {
   VIBE64_LOCAL_RUNTIME_NAMESPACE,
@@ -250,10 +255,38 @@ test("server CLI detects direct execution without starting when imported", () =>
 
 test("server CLI creates the default local state folder before starting, and only that one", async () => {
   const made = [];
+  const filled = [];
   const makeDirectory = async (root, options) => { made.push([root, options]); };
+  const fillGitIdentity = async (input) => { filled.push(input.systemRoot); };
   const root = resolveDefaultLocalEditorSystemRoot({ env: {}, home: "/home/person", platform: "linux" });
-  assert.equal(await prepareLocalSystemRoot({ env: {}, home: "/home/person", platform: "linux", makeDirectory }), root);
+  assert.equal(await prepareLocalSystemRoot({
+    env: {}, exists: () => false, fillGitIdentity, home: "/home/person", platform: "linux", makeDirectory
+  }), root);
   assert.deepEqual(made, [[root, { recursive: true, mode: 0o700 }]]);
-  assert.equal(await prepareLocalSystemRoot({ env: { VIBE64_SYSTEM_ROOT: "/srv/state" }, home: "/home/person", makeDirectory }), "");
-  assert.equal(made.length, 1);
+  assert.deepEqual(filled, [root], "making the folder makes the install's account, whose Git identity is filled then");
+  assert.equal(await prepareLocalSystemRoot({
+    env: {}, exists: () => true, fillGitIdentity, home: "/home/person", platform: "linux", makeDirectory
+  }), root);
+  assert.deepEqual(filled, [root], "a folder already there is an account already made: nothing is filled again");
+  assert.equal(await prepareLocalSystemRoot({ env: { VIBE64_SYSTEM_ROOT: "/srv/state" }, fillGitIdentity, home: "/home/person", makeDirectory }), "");
+  assert.equal(made.length, 2);
+  assert.equal(filled.length, 1);
+});
+
+test("a local install's account, when made, takes its Account Git identity from the person's Git config once", async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "v64-local-account-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await writeFile(path.join(home, ".gitconfig"), "[user]\n\tname = Ana Diaz\n\temail = ana@shop.example\n");
+  const root = await prepareLocalSystemRoot({ env: { PATH: process.env.PATH }, home, platform: "linux" });
+  const store = createAccountGitIdentityStore({ systemRoot: root });
+  assert.deepEqual(await store.read("local"), { email: "ana@shop.example", name: "Ana Diaz", personKey: "local", version: 1 });
+  // Git config changed later is not read again: only Account changes the record.
+  await writeFile(path.join(home, ".gitconfig"), "[user]\n\tname = Someone Else\n\temail = else@shop.example\n");
+  await prepareLocalSystemRoot({ env: { PATH: process.env.PATH }, home, platform: "linux" });
+  assert.equal((await store.read("local")).name, "Ana Diaz");
+  // A Git config with no name fills nothing: the person is "local via Vibe64" until they save one in Account.
+  const empty = await mkdtemp(path.join(os.tmpdir(), "v64-local-account-empty-"));
+  t.after(() => rm(empty, { recursive: true, force: true }));
+  const emptyRoot = await prepareLocalSystemRoot({ env: { PATH: process.env.PATH }, home: empty, platform: "linux" });
+  assert.equal(await createAccountGitIdentityStore({ systemRoot: emptyRoot }).read("local"), null);
 });

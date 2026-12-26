@@ -9,7 +9,9 @@
 // (gitRepositoryLayout.js). Genesis reads a git command that failed as an answer (a refused `rev-parse` reads as no
 // commit), so the first refusal of an operation is kept (withGenesisGitRefusals) and the operation is refused with it,
 // in its own words, instead of Genesis's reading of it. An operation that starts no git reads nothing: Preview's status
-// and Project settings run Genesis's inspections on every poll and load.
+// and Project settings run Genesis's inspections on every poll and load. A git command in a session's source takes the
+// session's commit identity from the speaker record the running work carries, as every command the editor starts there
+// does (Execution's sessionCommitIdentity.js); a commit refused for naming nobody is refused in Vibe64's words.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { EventEmitter } from "node:events";
 import path from "node:path";
@@ -17,23 +19,21 @@ import path from "node:path";
 import { spawnCommand } from "@local/vibe64-execution/server/commandSpawner";
 import { editorGitProgramsOffEnv } from "@local/vibe64-execution/server/gitConfigEnv";
 import { refuseEditorGitRepositoryConfig } from "@local/vibe64-execution/server/gitRepositoryConfigCheck";
+import {
+  heldSessionCommitIdentity,
+  sessionCommitIdentityEnv,
+  sessionCommitIdentityRefusal,
+  sessionCommitIdentityRefusalError
+} from "@local/vibe64-execution/server/sessionCommitIdentity";
 
 // The events Genesis reads of a started command (setProcessStarter's handle).
 const FORWARDED_EVENTS = Object.freeze(["stdout", "stderr", "error", "close"]);
 // The running Genesis operation's first refused git command, { refusal }.
 const operationRefusals = new AsyncLocalStorage();
-// The variables the running Genesis operation's git commands take over its own: the session's commit identity, for a
-// commit Genesis makes for the host (withGenesisGitEnv).
-const operationGitEnv = new AsyncLocalStorage();
 
-/**
- * Runs `operation` with every git command Genesis starts in it given `env` too: a pass finish's record commit names
- * the session's person (GIT_AUTHOR_* and GIT_COMMITTER_*, as the AI's own commits name them), whatever Git config the
- * editor's account has, since Genesis hands its commit the editor's own environment.
- * @template T @param {Record<string, string>} env @param {() => Promise<T>} operation @returns {Promise<T>}
- */
-function withGenesisGitEnv(env, operation) {
-  return operationGitEnv.run({ ...env }, operation);
+/** Keeps the operation's first refusal in `kept` (the operation's, read when its command started). */
+function keepRefusal(kept, error) {
+  if (kept && !kept.refusal) kept.refusal = error;
 }
 
 /**
@@ -61,8 +61,9 @@ async function withGenesisGitRefusals(operation) {
  * @returns {{ env: Record<string, string>, checked: Promise<void> }}
  */
 function checkGenesisGit(args, { cwd, env: commandEnv }) {
-  const env = editorGitProgramsOffEnv({ ...commandEnv, ...operationGitEnv.getStore() });
-  return { env, checked: refuseEditorGitRepositoryConfig({ request: { args, command: "git", cwd, purpose: "source" } }, env) };
+  const request = { args, command: "git", cwd };
+  const env = editorGitProgramsOffEnv({ ...commandEnv, ...sessionCommitIdentityEnv(request) });
+  return { env, checked: refuseEditorGitRepositoryConfig({ request: { ...request, purpose: "source" } }, env) };
 }
 
 /**
@@ -71,6 +72,10 @@ function checkGenesisGit(args, { cwd, env: commandEnv }) {
  * @param {string} command @param {string[]} args @param {{ cwd: string, env: object, stdio: string[], input?: unknown }} options
  */
 function startEditorGit(command, args, options) {
+  const request = { args, command: "git", cwd: options.cwd };
+  // Read now: the command's events come outside the operation's async context.
+  const kept = operationRefusals.getStore();
+  const work = heldSessionCommitIdentity();
   const { env, checked } = checkGenesisGit(args, options);
   const handle = new EventEmitter();
   let child = null;
@@ -99,10 +104,16 @@ function startEditorGit(command, args, options) {
       notStarted(error);
       return;
     }
+    const stderr = [];
+    child.on("stderr", (chunk) => stderr.push(chunk));
+    child.on("close", (status) => {
+      if (status === 0) return;
+      const refusal = sessionCommitIdentityRefusal({ ...request, env, output: Buffer.concat(stderr).toString("utf8"), work });
+      if (refusal) keepRefusal(kept, sessionCommitIdentityRefusalError(refusal));
+    });
     for (const event of FORWARDED_EVENTS) child.on(event, (...values) => handle.emit(event, ...values));
   }, (error) => {
-    const kept = operationRefusals.getStore();
-    if (kept && !kept.refusal) kept.refusal = error;
+    keepRefusal(kept, error);
     notStarted(error);
   });
   return handle;
@@ -118,4 +129,4 @@ function genesisProcessStarter(command, args, options) {
   return spawnCommand(command, args, options);
 }
 
-export { checkGenesisGit, genesisProcessStarter, withGenesisGitEnv, withGenesisGitRefusals };
+export { checkGenesisGit, genesisProcessStarter, withGenesisGitRefusals };

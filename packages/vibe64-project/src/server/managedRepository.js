@@ -57,7 +57,9 @@ function createManagedProjectRepositoryService({
         },
         slug
       }, {
+        // Its first commit names the person creating it (managedProject.js).
         prepare: ({ projectContextRoot: preparedProjectContextRoot, projectRuntimeRoot }) => initializeManagedProject({
+          creator: input?.vibe64User || null,
           defaultBranch: input?.repository?.defaultBranch || input?.defaultBranch || DEFAULT_MANAGED_GIT_BRANCH,
           initializeProject,
           projectContextRoot: preparedProjectContextRoot,

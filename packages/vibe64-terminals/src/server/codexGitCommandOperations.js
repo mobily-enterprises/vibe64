@@ -1,6 +1,5 @@
-// What an agent's Git command does, the GitHub token and commit author it needs, and how its result is logged.
+// What an agent's Git command does, the GitHub token it needs, and how its result is logged.
 
-import { GITHUB_ACCOUNT_MODE_USER, USER_CREDENTIAL_SCOPE } from "@local/vibe64-execution/server/credentialHomes";
 import { normalizeText } from "@local/vibe64-execution/server/normalize";
 import { logOperationalEvent, sanitizeLogText } from "@local/vibe64-core/server/logging";
 import { commandFailure } from "./commandFailure.js";
@@ -355,104 +354,6 @@ async function readGithubToken({
 }
 
 /**
- * Session-work writes run as the workspace service. Where each person has their
- * own OS account (the user credential scope), the commit author's Git name and
- * email are read as that person, in their tool home, every time a write that
- * creates commits starts, so a name saved in Account applies to the next Save.
- * Elsewhere Vibe64 runs as the person and the command env reads their Git
- * config itself. Git exits 1 when no name or email is set: the commit then
- * carries a stand-in named after the person. A read that fails (a timeout on a
- * busy host, any other error) uses that person's last answered read since the
- * server started, so load neither fails the Save nor records a stand-in for
- * someone whose name Git has; with no answered read yet, the write is refused.
- * A person whose own account this machine cannot find (removed since they spoke) has no Git config to read: the
- * commit carries the stand-in named after them (`personUserKey`), never after the workspace service.
- * @param {object} request
- * @param {object} [request.actor]
- * @param {Map<string, object>} request.answeredAuthors
- * @param {RunVibe64Command} request.gatewayCommandRunner
- * @param {RuntimeLogger} request.logger
- * @param {string} [request.personUserKey] the person who asks, named by the stand-in when their account is gone
- * @param {object} [request.session]
- * @param {object} [request.toolHome]
- */
-async function commitAuthorOptions({
-  actor = {},
-  answeredAuthors,
-  gatewayCommandRunner,
-  logger,
-  personUserKey = "",
-  session = {},
-  toolHome = {}
-}) {
-  const credentialRoot = normalizeText(toolHome.toolHomeSource);
-  if (toolHome.ok === false && toolHome.accountMode === GITHUB_ACCOUNT_MODE_USER && normalizeText(personUserKey)) {
-    return { ok: true, options: Object.freeze({ userKey: normalizeText(personUserKey) }) };
-  }
-  if (toolHome.ok === false || toolHome.credentialScope !== USER_CREDENTIAL_SCOPE || !credentialRoot) {
-    return { ok: true, options: {} };
-  }
-  const userKey = normalizeText(toolHome.ownerUserKey);
-  const authorKey = JSON.stringify([userKey, credentialRoot]);
-  const result = await gatewayCommandRunner({
-    actor: "owner-user",
-    allowedRoots: [credentialRoot],
-    args: ["config", "--get-regexp", "^user\\.(name|email)$"],
-    command: "git",
-    cwd: credentialRoot,
-    envPolicy: "auth",
-    execution: { label: "Reading your Git identity", operationId: "git-identity-read" },
-    gitTransport: "none",
-    mode: "capture",
-    project: {
-      ownerUserKey: toolHome.ownerUserKey
-    },
-    purpose: "account",
-    runtimes: ["git"],
-    session: {
-      metadata: session.metadata || {},
-      sessionId: actor.sessionId
-    },
-    timeout: CODEX_GIT_COMMAND_TIMEOUT_MS,
-    userKey
-  });
-  // Git's own exit 1 is "not set". A gateway that could not run the read (no helper to run it as the person, a refused
-  // folder) answers exit 1 too, with its code: that is a failed read, never "not set".
-  const unset = result?.ok !== true && Number(result?.exitCode) === 1 && result?.timedOut !== true &&
-    !normalizeText(result?.code);
-  if (result?.ok !== true && !unset) {
-    const answered = answeredAuthors.get(authorKey);
-    logOperationalEvent(logger, "warn", {
-      code: normalizeText(result?.code) || "vibe64_session_git_author_read_failed",
-      component: "vibe64.session_git_author",
-      event: "vibe64.session_git_author.read_failed",
-      executionId: normalizeText(result?.execution?.id),
-      timedOut: result?.timedOut === true,
-      usedLastAnswer: Boolean(answered),
-      userKey
-    }, "The commit author's Git identity could not be read.");
-    return answered
-      ? { ok: true, options: answered }
-      : commandFailure(
-        "Vibe64 could not read your Git name and email just now, so nothing was changed. Try again.",
-        "vibe64_session_git_author_unavailable",
-        { executionId: normalizeText(result?.execution?.id) || null }
-      );
-  }
-  const values = {};
-  for (const line of String(unset ? "" : result.stdout || "").split("\n")) {
-    const match = /^user\.(name|email) (.+)$/iu.exec(line.trim());
-    if (match) values[match[1].toLowerCase()] = normalizeText(match[2]);
-  }
-  const options = Object.freeze({
-    ...(values.name && values.email ? { personGitIdentity: Object.freeze({ email: values.email, name: values.name }) } : {}),
-    userKey
-  });
-  answeredAuthors.set(authorKey, options);
-  return { ok: true, options };
-}
-
-/**
  * @param {RuntimeLogger} logger
  * @param {object} result
  * @param {object} fields
@@ -499,7 +400,6 @@ export {
   CODEX_GIT_COMMAND_TIMEOUT_MS,
   commandOutput,
   commandResultPayload,
-  commitAuthorOptions,
   createActorCredentialCache,
   gatewayGitIdentityUserKey,
   githubAuthenticationRejected,

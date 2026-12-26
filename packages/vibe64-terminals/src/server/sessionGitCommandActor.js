@@ -10,6 +10,7 @@ import {
 } from "@local/vibe64-runtime/server/sessionDebugLog";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { commandFailure } from "./commandFailure.js";
+import { speakerCommitIdentity, writeSessionCommitIdentity } from "./sessionCommitIdentityRecord.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 
@@ -183,10 +184,17 @@ async function writeSessionGitCommandActorMetadata(runtime, sessionId = "", meta
   if (!normalizedSessionId || !entries.length) {
     return false;
   }
+  // The speaker's commit identity goes in the same write (sessionCommitIdentityRecord.js).
+  const identity = await speakerCommitIdentity({
+    accountMode: normalizeText(metadata.session_git_command_actor_scope),
+    userKey: normalizeText(metadata.session_git_command_actor_user_key)
+  });
+  let written = {};
   const writeEntries = async () => {
     await Promise.all(entries.map(([name, value]) => (
       runtime.store.writeMetadataValue(normalizedSessionId, name, String(value || ""))
     )));
+    written = await writeSessionCommitIdentity(runtime.store, normalizedSessionId, identity) || {};
   };
   await runtime.store.mutateSession(normalizedSessionId, writeEntries);
   vibe64SessionDebugLog("server.sessionGitCommandActor.recorded", {
@@ -198,7 +206,27 @@ async function writeSessionGitCommandActorMetadata(runtime, sessionId = "", meta
     threadId: normalizeText(metadata.session_git_command_actor_thread_id),
     workdir: normalizeText(metadata.session_git_command_actor_workdir)
   });
-  return true;
+  return { written };
+}
+
+/**
+ * Records the person speaking as the session's speaker: their commit identity alone, as their Account gives it now
+ * (a session that needs no GitHub actor, and a steer by the person whose turn it is, whose actor stays). Input with no
+ * person behind it, where each person has their own account, keeps the recorded one. Writes nothing when the record
+ * already names them as their Account does.
+ * @param {{ env: RuntimeEnv, runtime?: object | null, session: object, vibe64User?: object | null }} input
+ */
+async function recordSessionSpeakerIdentity({ env, runtime, session, vibe64User }) {
+  const accountMode = normalizeGithubAccountMode(env?.[VIBE64_GITHUB_ACCOUNT_MODE_ENV], GITHUB_ACCOUNT_MODE_LOCAL);
+  const userKey = normalizeText(vibe64User?.username || vibe64User?.osUsername);
+  const sessionId = normalizeText(session.sessionId);
+  if (!runtime?.store || !sessionId || (accountMode === GITHUB_ACCOUNT_MODE_USER && !userKey)) return session;
+  const identity = await speakerCommitIdentity({ accountMode, userKey });
+  let written = {};
+  await runtime.store.mutateSession(sessionId, async () => {
+    written = await writeSessionCommitIdentity(runtime.store, sessionId, identity) || {};
+  });
+  return sessionWithGitCommandActorMetadata(session, written);
 }
 
 /**
@@ -225,7 +253,7 @@ async function recordSessionGitCommandActor({
   if (!sessionRequiresGithubActor(sessionContext)) {
     return {
       ok: true,
-      session: sessionContext
+      session: await recordSessionSpeakerIdentity({ env, runtime, session: sessionContext, vibe64User })
     };
   }
   const existingActor = overwrite === true
@@ -276,7 +304,7 @@ async function recordSessionGitCommandActor({
   }
   return {
     ...actorMetadata,
-    session: sessionWithGitCommandActorMetadata(session, actorMetadata.metadata)
+    session: sessionWithGitCommandActorMetadata(session, { ...actorMetadata.metadata, ...persisted.written })
   };
 }
 
@@ -313,6 +341,7 @@ function sessionRequiresGithubActor(session = {}) {
 export {
   SESSION_GIT_COMMAND_ACTOR_METADATA_KEYS,
   recordSessionGitCommandActor,
+  recordSessionSpeakerIdentity,
   sessionRequiresGithubActor,
   sessionGitCommandActorFromMetadata,
   terminalInputGitActor,

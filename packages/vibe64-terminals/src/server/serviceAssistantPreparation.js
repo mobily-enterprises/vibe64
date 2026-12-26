@@ -5,6 +5,7 @@ import {
   requireCompletedConversationRewind
 } from "./assistantChangeover.js";
 import { commitAgentGuidanceRefresh } from "./agentGuidanceCommit.js";
+import { withMessageSpeaker } from "./sessionCommitIdentityRecord.js";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -44,6 +45,7 @@ import { sessionHasActiveAgentRun } from "./serviceSessionRecords.js";
  * @param {SessionAgentManager} dependencies.sessionAgent
  */
 function createServiceAssistantPreparation({
+  env = {},
   sessionAccess,
   workspacePreparation,
   genesisTimeoutMs,
@@ -227,7 +229,9 @@ function createServiceAssistantPreparation({
         if (format.status !== "current") return;
         if (isPracticeProjectRuntime(context.runtime)) await excludeAgentGuidanceFromPracticeHistory(projectRoot);
         else await excludeGenesisManagedCopies(projectRoot);
-        await refreshAgentGuidance(sessionId, projectRoot);
+        // Its commit names the message's person, the session's speaker from this message on.
+        const message = { env, session: context.session, vibe64User: context.vibe64User };
+        await withMessageSpeaker(message, () => refreshAgentGuidance(sessionId, projectRoot));
       }, genesisTimeoutMs);
     } catch (error) {
       if (genesisProjectContractNeedsAttention(error)) {
