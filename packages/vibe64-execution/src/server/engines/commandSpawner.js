@@ -98,7 +98,9 @@ const EXEC_FILE_MAX_BUFFER = 1024 * 1024;
 // The boot check's command, a Node start, takes about 0.1 s through a new spawner; this only ends a hang.
 const BOOT_CHECK_TIMEOUT_MS = 30_000;
 const SPAWN_OPTIONS = new Set(["cwd", "env", "input", "stdio"]);
-const EXEC_FILE_OPTIONS = new Set(["cwd", "env", "maxBuffer", "stdin", "timeout"]);
+const EXEC_FILE_OPTIONS = new Set(["cwd", "encoding", "env", "maxBuffer", "signal", "stdin", "timeout"]);
+// What execFileCommand answers its output as: text (Node's execFile default), or the bytes as written.
+const EXEC_FILE_ENCODINGS = new Set(["utf8", "buffer"]);
 const STDIO = new Set(["ignore", "pipe"]);
 const ANSWERS = new Set(["spawn", "spawn-refused", "kill"]);
 const REPORTS = new Set([...ANSWERS, "error", "stdout", "stderr", "input-error", "exit", "close"]);
@@ -574,18 +576,32 @@ async function endCommands({ startedBefore = Infinity, termTimeoutMs = 100, kill
 /**
  * Runs a finite command and resolves with its output, as Node's promisified execFile does: an exit other than 0, a
  * signal or a failed start rejects with an error carrying code (the exit code, or the start's error code), signal,
- * killed (true when a timeout or maxBuffer here sent the signal), cmd, stdout and stderr. `timeout` sends SIGTERM once
- * it passes; past `maxBuffer` bytes on either output, reading stops, the command gets SIGTERM, and the call rejects
- * with ERR_CHILD_PROCESS_STDIO_MAXBUFFER. `stdin`, a connected Unix socket, is the command's stdin (spawnCommand).
+ * killed (true when a timeout, maxBuffer or `signal` here sent the signal), cmd, stdout and stderr. `timeout` sends
+ * SIGTERM once it passes; past `maxBuffer` bytes on either output, reading stops, the command gets SIGTERM, and the call
+ * rejects with ERR_CHILD_PROCESS_STDIO_MAXBUFFER. `signal`, an AbortSignal, sends SIGTERM when it aborts, and the call
+ * rejects with Node's AbortError (ABORT_ERR, its cause the signal's reason); one already aborted starts nothing.
+ * `encoding` "buffer" answers stdout and stderr as Buffers, "utf8" (the default) as text. `stdin`, a connected Unix
+ * socket, is the command's stdin (spawnCommand).
  * @param {string} command
  * @param {readonly string[]} args
- * @param {{ cwd?: string, env: RuntimeEnv, maxBuffer?: number, stdin?: import("node:net").Socket, timeout?: number }} options
- * @returns {Promise<{ stdout: string, stderr: string }>}
+ * @param {{ cwd?: string, encoding?: "utf8" | "buffer", env: RuntimeEnv, maxBuffer?: number, signal?: AbortSignal,
+ *   stdin?: import("node:net").Socket, timeout?: number }} options
+ * @returns {Promise<{ stdout: string | Buffer, stderr: string | Buffer }>}
  */
 function execFileCommand(command, args, options) {
   return new Promise((resolve, reject) => {
     refuseUnknownOptions(options, EXEC_FILE_OPTIONS, "execFileCommand");
-    const { cwd, env, maxBuffer = EXEC_FILE_MAX_BUFFER, stdin, timeout = 0 } = options;
+    const { cwd, encoding = "utf8", env, maxBuffer = EXEC_FILE_MAX_BUFFER, signal: abortSignal, stdin, timeout = 0 } = options;
+    if (!EXEC_FILE_ENCODINGS.has(encoding)) {
+      throw invalidCall("ERR_INVALID_ARG_VALUE", `execFileCommand answers "utf8" or "buffer", not ${JSON.stringify(encoding)}.`);
+    }
+    if (abortSignal !== undefined && !(abortSignal instanceof AbortSignal)) {
+      throw invalidCall("ERR_INVALID_ARG_TYPE", "execFileCommand's signal is an AbortSignal.");
+    }
+    if (abortSignal?.aborted) {
+      reject(Object.assign(abortError(abortSignal), { cmd: [command, ...args].join(" "), stderr: answer(encoding, []), stdout: answer(encoding, []) }));
+      return;
+    }
     const child = spawnCommand(command, args, { cwd, env, ...(stdin ? { stdio: [stdin, "pipe", "pipe"] } : {}) });
     const output = { stderr: [], stdout: [] };
     const length = { stderr: 0, stdout: 0 };
@@ -597,7 +613,12 @@ function execFileCommand(command, args, options) {
       child.kill("SIGTERM");
     };
     const timer = timeout > 0 ? setTimeout(kill, timeout) : null;
-    const text = (name) => Buffer.concat(output[name]).toString("utf8");
+    const aborted = () => {
+      failure ||= abortError(abortSignal);
+      kill();
+    };
+    abortSignal?.addEventListener("abort", aborted, { once: true });
+    const text = (name) => answer(encoding, output[name]);
     const collect = (name) => (chunk) => {
       if (failure) return;
       const room = maxBuffer - length[name];
@@ -616,6 +637,7 @@ function execFileCommand(command, args, options) {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
+      abortSignal?.removeEventListener("abort", aborted);
       const stdout = text("stdout");
       const stderr = text("stderr");
       if (!failure && code === 0 && signal === null) {
@@ -633,6 +655,17 @@ function execFileCommand(command, args, options) {
     });
     child.once("close", finish);
   });
+}
+
+/** An output as execFileCommand answers it: its chunks' bytes, or their text. */
+function answer(encoding, chunks) {
+  const bytes = Buffer.concat(chunks);
+  return encoding === "buffer" ? bytes : bytes.toString("utf8");
+}
+
+/** Node's AbortError, as its execFile rejects with when its signal aborts. */
+function abortError(signal) {
+  return Object.assign(new Error("The operation was aborted", { cause: signal.reason }), { name: "AbortError", code: "ABORT_ERR" });
 }
 
 /**

@@ -25,10 +25,12 @@ const FILES = ["src/a.js", "src/b.js"];
  * A Senior chat with a session source, whose routing drives passes through a stand-in for Genesis's pass runs. The
  * routing takes the stand-in's calls as it starts, so a test that has Genesis refuse a step sets `genesis.refuseStep`.
  */
-async function passFixture(t, options = {}, preferences = { mode: "senior" }) {
+async function passFixture(t, { genesisSetup, ...options } = {}, preferences = { mode: "senior" }) {
   const genesis = createFakeGenesisPassRun({ files: FILES, titles: { "security-pass": "Security pass" } });
   const step = genesis.step;
   genesis.step = (context, input) => (genesis.refuseStep ? genesis.refuseStep(context, input) : step(context, input));
+  // The routing takes the stand-in's calls as it starts: a test changes them here, before it does.
+  await genesisSetup?.(genesis);
   const f = await fixture(t, preferences, { readyPlan: false, source: true, passRun: genesis, ...options });
   genesis.head = await f.source.head();
   return { f, genesis };
@@ -304,3 +306,62 @@ async function until(condition, what, { ms = 5000 } = {}) {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
+
+// F30 (live, 26 Dec 2026): an ordinary request ran beside an open pass run (its message was taken for no run open), and
+// its AI's complete, the pass's work all proven, took the plain path: no fixed, no Review and Deslop. Such a request was
+// the pass's: its complete with the run read and fixed-pending is the pass's report, checked and driven as one.
+test("an ordinary request's complete beside an open run read and fixed-pending drives the run, as the pass's report", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "v64-pass-stray-"));
+  t.after(() => rm(dir, { force: true, recursive: true }));
+  const { f, genesis } = await passFixture(t, { genesisSetup: (fake) => { fake.stateDir = () => dir; } });
+  await f.service.send("session-1", { messageId: "plain-1", message: "Carry on, please.", submissionKind: "send" }, f.context);
+  assert.equal(f.state().passRun, undefined, "an ordinary request: no run was open");
+  const started = await genesis.start(f.context, { pass: "security-pass", scope: { kind: "whole" }, request: "Security pass the whole app." });
+  await readAndFix(f, genesis);
+  await finish(f, "complete");
+  assert.deepEqual(stepsWritten(genesis), ["fixed"], "Vibe64 wrote fixed for the run");
+  const state = f.state();
+  assert.equal(state.passRun?.runId, started.run.runId, "the request now drives the run");
+  assert.equal(state.task, "security-pass");
+  assert.deepEqual([state.stage, state.planReview], ["review", true], "the run's Review and Deslop went next");
+  assert.match(f.sends.at(-1).input.message, /Security pass's Review and Deslop/u);
+});
+
+test("an ordinary request's complete beside a run not yet read stays the request's own", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "v64-pass-stray-"));
+  t.after(() => rm(dir, { force: true, recursive: true }));
+  const { f, genesis } = await passFixture(t, { genesisSetup: (fake) => { fake.stateDir = () => dir; } });
+  await f.service.send("session-1", { messageId: "plain-1", message: "What changed?", submissionKind: "send" }, f.context);
+  await genesis.start(f.context, { pass: "security-pass", scope: { kind: "whole" }, request: "Security pass the whole app." });
+  await finish(f, "complete");
+  assert.deepEqual(stepsWritten(genesis), [], "nothing written to the run");
+  assert.equal(f.state().passRun, undefined);
+  assert.equal(f.state().status, "complete", "the request finished as its own");
+});
+
+// F30 (live, 26 Dec 2026): a pass's outcome took 17.8 s and 26 s in the editor under load. Its answer reads Genesis's
+// status once, beside Git's status of tracked files rather than after it, and no plan: measured with a slow Genesis.
+test("a pass's outcome reads Genesis's status once, with a slow Genesis answering in about one status's time", async (t) => {
+  const SLOW_MS = 400;
+  let slow = false;
+  let reads = 0;
+  const { f, genesis } = await passFixture(t, { genesisSetup: (fake) => {
+    const status = fake.status;
+    fake.status = async (...args) => {
+      if (slow) {
+        reads += 1;
+        await new Promise((resolve) => setTimeout(resolve, SLOW_MS));
+      }
+      return status(...args);
+    };
+  } });
+  await sendPass(f);
+  await readAndFix(f, genesis);
+  slow = true;
+  const started = performance.now();
+  await reportOutcome(f, "complete");
+  const took = performance.now() - started;
+  t.diagnostic(`outcome answered in ${Math.round(took)} ms with Genesis's status taking ${SLOW_MS} ms`);
+  assert.equal(reads, 1, "one status read per outcome");
+  assert.ok(took < SLOW_MS * 2, `the outcome took ${Math.round(took)} ms`);
+});

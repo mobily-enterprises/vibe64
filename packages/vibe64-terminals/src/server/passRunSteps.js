@@ -107,9 +107,11 @@ function createPassRunSteps({ passRun, records, delivery, planChecks, routingSta
     if (!["complete", "handoff"].includes(decision) || !["implementation", "review"].includes(state.stage)) return;
     // A review's handoff sends rework back to the implementation: it reports nothing finished.
     if (state.stage === "review" && decision === "handoff") return;
-    const unfinished = unfinishedRun(await openStatus(context, state));
+    // Genesis's status and Git's both take seconds on a loaded host: read together, the report's answer waits for one.
+    const [status, tracked] = await Promise.all([openStatus(context, state), uncommittedTracked(context.session)]);
+    const unfinished = unfinishedRun(status);
     if (unfinished) throw failure(unfinished.message, unfinished.code);
-    const uncommitted = uncommittedRefusal(await uncommittedTracked(context.session));
+    const uncommitted = uncommittedRefusal(tracked);
     if (uncommitted) throw failure(`${uncommitted}, then report this outcome again.`, "vibe64_assistant_workflow_pass_uncommitted");
   }
 

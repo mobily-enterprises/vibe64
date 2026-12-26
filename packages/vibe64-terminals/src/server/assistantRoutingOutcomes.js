@@ -33,6 +33,7 @@ import {
 } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { isPassRequest } from "./passRequests.js";
+import { strayPassRun } from "./passRequestAdmission.js";
 import { readPassCheck } from "./passCheckState.js";
 import { createPassRunSteps } from "./passRunSteps.js";
 
@@ -613,6 +614,12 @@ function createAssistantRoutingOutcomes({
       }
       const waitsFor = reportedWaitsFor(input);
       refuseQueuedStartComplete(state, input);
+      // An ordinary request of the person's own, admitted beside an open run read and fixed-pending, was that run's: its
+      // complete is the pass's report, checked and driven as one (strayPassRun, F30, 26 Dec 2026). Kept only once the
+      // report goes through: a refusal changes nothing.
+      const stray = input.decision === "complete" && routingState.allowAuto && state.stage === "implementation" &&
+        !isPassRequest(state) && !await readPlanState(context).catch(() => null) ? await strayPassRun(passRun, context, state) : null;
+      if (stray) Object.assign(state, { task: stray.pass, passRun: stray, reason: "review", reviewsPlan: false, review: false, workPlan: null });
       // A pass request runs no plan (passes out of plans, 26 Dec 2026): its report is checked against Genesis's status
       // of its run, and no plan's rules apply to it.
       const pass = isPassRequest(state);
@@ -630,7 +637,8 @@ function createAssistantRoutingOutcomes({
       if (pass && !checks) await passSteps.refuseReport(context, state, input.decision);
       // The plan's Review and Deslop: the one turn that completes a plan.
       const planReview = assistantRunsPlanReview(state);
-      const plan = await readWorkPlan(context);
+      // A pass request's report reads no plan (it has none), which only made its answer later.
+      const plan = pass ? null : await readWorkPlan(context);
       if (involvesPlan && (!plan || input.expectedRevision !== plan.revision ||
           (input.expectedProgressRevision || null) !== plan.progressRevision)) {
         throw failure("Read the complete current Plan and Progress before reporting this outcome.", "vibe64_assistant_workflow_plan_unread");

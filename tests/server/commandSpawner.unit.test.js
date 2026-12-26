@@ -281,6 +281,50 @@ test("execFileCommand caps each output at maxBuffer and says it killed a command
   });
 });
 
+test("execFileCommand answers bytes as written with encoding \"buffer\", text by default, and refuses any other encoding", posix, async () => {
+  const bytes = await execFileCommand("printf", ["\\377\\376ok"], { env, encoding: "buffer" });
+  const failed = await execFileCommand("sh", ["-c", "printf '\\377'; printf '\\376' >&2; exit 3"], { env, encoding: "buffer" })
+    .then(() => null, (error) => error);
+  assert.deepEqual({
+    stdout: [Buffer.isBuffer(bytes.stdout), [...bytes.stdout]],
+    stderr: [Buffer.isBuffer(bytes.stderr), bytes.stderr.length],
+    failed: [failed?.code, [...failed.stdout], [...failed.stderr]],
+    text: (await execFileCommand("printf", ["ok"], { env, encoding: "utf8" })).stdout,
+    latin1: await outcomeOf(() => execFileCommand("true", [], { env, encoding: "latin1" }))
+  }, {
+    stdout: [true, [0xff, 0xfe, 0x6f, 0x6b]],
+    stderr: [true, 0],
+    failed: [3, [0xff], [0xfe]],
+    text: "ok",
+    latin1: "ERR_INVALID_ARG_VALUE"
+  });
+});
+
+test("execFileCommand's signal ends its command when it aborts and rejects with Node's AbortError; one already aborted starts nothing", posix, async (t) => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "v64-exec-abort-"));
+  t.after(() => rm(folder, { force: true, recursive: true }));
+  const started = Date.now();
+  const controller = new AbortController();
+  const running = execFileCommand("sh", ["-c", "printf begun; exec sleep 30"], { env, signal: controller.signal });
+  setTimeout(() => controller.abort("stopped by its caller"), 200);
+  const aborted = await running.then(() => null, (error) => error);
+  const marker = path.join(folder, "ran");
+  const before = await execFileCommand("touch", [marker], { env, signal: AbortSignal.abort("never") }).then(() => null, (error) => error);
+  // Give a command that was wrongly started the time to run.
+  await execFileCommand("sleep", ["0.2"], { env });
+  assert.deepEqual({
+    aborted: [aborted?.name, aborted?.code, aborted?.cause, aborted?.cmd, Date.now() - started < 10_000],
+    before: [before?.name, before?.code, before?.cause, existsSync(marker)],
+    notASignal: await outcomeOf(() => execFileCommand("true", [], { env, signal: { aborted: false } })),
+    settled: (await execFileCommand("printf", ["done"], { env, signal: new AbortController().signal })).stdout
+  }, {
+    aborted: ["AbortError", "ABORT_ERR", "stopped by its caller", "sh -c printf begun; exec sleep 30", true],
+    before: ["AbortError", "ABORT_ERR", "never", false],
+    notASignal: "ERR_INVALID_ARG_TYPE",
+    settled: "done"
+  });
+});
+
 test("a capture's timeout ends its command through the spawner", posix, async () => {
   const result = await runCaptureCommand("sleep", ["30"], { env, timeout: 200 });
   assert.equal(result.timedOut, true);

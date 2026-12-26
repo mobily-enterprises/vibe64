@@ -174,7 +174,18 @@ test("the person's next message while the pass's run is open carries the pass on
   assert.ok(sent.message.includes("Yes, refuse blank surnames too."), sent.message);
   assert.ok(sent.message.includes("Continue Quality pass"), sent.message);
 
-  // Another session's message never carries it on.
+  // Colleague's message, sent for the person through its MCP connector, carries it on as the person's own does (F30,
+  // 26 Dec 2026: in six sessions every carry-on sent through Colleague became an ordinary request beside the open run).
+  f.metadata.assistant_routing_request = JSON.stringify({ ...f.state(), status: "complete", awaitingAnswer: true });
+  await f.service.send("session-1", message("colleague-1", "Carry the pass on.",
+    { turnMetadata: { source: "orchestrator", orchestrator: { client: "colleague", forPerson: "owner" } } }), f.context);
+  assert.equal(calls(fake, "start").length, 1, "no new run");
+  assert.equal(f.state().messageId, "colleague-1");
+  assertPassRequest(f, "quality-pass", run, "carried on from Colleague");
+  assert.ok(f.sends.at(-1).input.message.includes("Continue Quality pass"), f.sends.at(-1).input.message);
+
+  // Another session's message never carries it on: another session's AI writing to this chat isn't this chat's person
+  // directing its work, and its request must not write the run's steps or start its review.
   f.metadata.assistant_routing_request = JSON.stringify({ ...f.state(), status: "complete", awaitingAnswer: true });
   await f.service.send("session-1", message("project-1", "A note from another session.",
     { turnMetadata: { projectMessage: { sourceProject: "shop", sourceSession: "other", messageId: "project-1",
@@ -254,14 +265,73 @@ test("a new pass is refused unsent while another pass's run is open, naming it a
   const before = calls(fake, "start").length;
   await assert.rejects(f.service.send("session-1", message("pass-1", "Deslop"), f.context), {
     code: "vibe64_assistant_routing_pass_run_open", delivery: "not-sent",
-    message: "Security pass's run is still open, and Deslop would start beside it. Send a message, or choose Resume, to carry " +
-      "Security pass on; vibe64-helper pass status shows where it got."
+    message: "Security pass's run is still open, and Deslop would start beside it. Send a message to carry Security pass " +
+      "on, or Abandon it in Passes to start Deslop; vibe64-helper pass status shows where it got."
   });
   await assert.rejects(f.service.send("session-1", message("passes-1", "Run them.", { passes: ["deslop", "security-pass"], passRun: "whole" }), f.context),
     { code: "vibe64_assistant_routing_pass_run_open", delivery: "not-sent" });
   assert.equal(calls(fake, "start").length, before, "no second run started");
   assert.equal(calls(fake, "queueAdd").length, 0);
   assert.deepEqual([f.sends.length, f.state()], [0, null], "nothing sent or admitted");
+});
+
+// F30 (live, 26 Dec 2026): a Data pass's report never landed under load, the person's next message became an ordinary
+// request (Genesis's status, read under load, failed and was taken for no run open), its complete took the plain path,
+// and the Passes page's Data pass since it last ran was then refused for Data pass's own open run.
+test("a status Genesis can't read is read again once; still unreadable, the message is refused unsent, never sent beside the run", async (t) => {
+  const fake = createFakeGenesisPassRun({ titles: TITLES, masterOrder: GENESIS_MASTER_PASS.passes });
+  let failures = 0;
+  const flaky = Object.freeze({ ...await keptState(t, fake), status: async (...args) => {
+    if (failures > 0) {
+      failures -= 1;
+      throw new Error("git rev-parse HEAD timed out");
+    }
+    return fake.status(...args);
+  } });
+  const f = await fixture(t, { mode: "senior" }, { readyPlan: false, passRun: flaky });
+  const started = await fake.start(f.context, { pass: "data-pass", scope: { kind: "whole" }, request: "Data pass the whole app." });
+  const ordinary = { messageId: "other-1", status: "complete", delivery: "accepted", input: { message: "What changed?" },
+    mode: "senior", steering: [], schemaVersion: 8 };
+  f.metadata.assistant_routing_request = JSON.stringify(ordinary);
+  // Unreadable once: read again, and the message carries the run on.
+  failures = 1;
+  await f.service.send("session-1", message("carry-1", "Carry on, please."), f.context);
+  assertPassRequest(f, "data-pass", passRunFrom(started), "carried on after one failed read");
+  // Unreadable twice: refused unsent, saying why; nothing is admitted or sent.
+  f.metadata.assistant_routing_request = JSON.stringify(ordinary);
+  const sends = f.sends.length;
+  failures = 2;
+  await assert.rejects(f.service.send("session-1", message("carry-2", "Carry on, please."), f.context), {
+    code: "vibe64_assistant_routing_pass_status_unreadable", delivery: "not-sent",
+    message: "Vibe64 couldn't read the open pass run's state: git rev-parse HEAD timed out; send again."
+  });
+  assert.equal(f.state().messageId, "other-1", "no ordinary request beside the open run");
+  assert.equal(f.sends.length, sends);
+  // The person's Resume is refused the same way, never told there's nothing to resume.
+  failures = 2;
+  await assert.rejects(f.service.send("session-1", message("resume-1", "Resume", { planAction: "resume" }), f.context),
+    { code: "vibe64_assistant_routing_pass_status_unreadable", delivery: "not-sent" });
+  // And so is a pass request, which would otherwise start beside a run it couldn't see.
+  failures = 2;
+  await assert.rejects(f.service.send("session-1", message("pass-1", "Deslop"), f.context),
+    { code: "vibe64_assistant_routing_pass_status_unreadable", delivery: "not-sent" });
+  assert.equal(calls(fake, "start").length, 1, "no second run started");
+});
+
+test("the same pass asked again while its run is open carries that run on, with the person's words shown", async (t) => {
+  const { f, fake } = await passFixture(t);
+  await f.service.send("session-1", message("pass-1", "Quality pass the whole app.", { genesisTask: "quality-pass" }), f.context);
+  const run = f.state().passRun;
+  // Its turn ended without its report landing; the person's Run in Passes, since it last ran, comes next.
+  f.metadata.assistant_routing_request = JSON.stringify({ ...f.state(), status: "complete", stopped: true, review: false });
+  const words = "Quality pass: the changes since it last completed.";
+  await f.service.send("session-1", message("pass-2", words, { genesisTask: "quality-pass", passRun: "since-last" }), f.context);
+  assert.equal(calls(fake, "start").length, 1, "no second run");
+  assert.equal(f.state().messageId, "pass-2");
+  assertPassRequest(f, "quality-pass", run, "carried on");
+  const sent = f.sends.at(-1).input;
+  assert.equal(sent.displayMessage, words);
+  assert.match(sent.message, /^\[Vibe64: The person asked for Quality pass again while its run is open: carry that run on, never start another\. Continue Quality pass: step \d of 6 \(vibe64-helper pass status\)\.\]$/mu);
 });
 
 test("a run whose first prompt never left is reused for the same pass, and abandoned for another", async (t) => {

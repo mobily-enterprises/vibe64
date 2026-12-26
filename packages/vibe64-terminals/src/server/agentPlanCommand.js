@@ -23,15 +23,21 @@ const ALL_TAKES_NO_INPUT = "plan read --all takes no --input: it reads the whole
 // How long the command waits for any plan command's answer but check's. Vibe64 goes on with a command its caller stopped
 // waiting for (the plan route has no abort), so a change past it is judged from the plan itself (afterNoAnswer below).
 const ANSWER_MS = 15_000;
+// How long `plan outcome` waits for the editor's answer: its refusal is what the AI acts on (a finding open, uncommitted
+// files), and a pass's outcome reads Genesis and Git, which take seconds on a loaded host (F30, 26 Dec 2026: 17.8 s, then
+// 26 s; the command gave up at 15 s, and the AI never saw the refusal). 100 s: under the two minutes an engine's shell
+// gives a command it starts without a timeout of its own (Claude Code's), so the answer reaches the AI before that stops it.
+const OUTCOME_ANSWER_MS = 100_000;
 
 /**
  * This client uses the existing session control socket and identity: the control environment variable's, else the
  * session control file's. Plan writes stay in the server owner, where the admitted model role is available.
  * @param {string} controlEnvironmentName
  * @param {string} controlFilePath
- * @param {{ answerMs?: number }} [options] answerMs: how long it waits for an answer; tests give a shorter one
+ * @param {{ answerMs?: number, outcomeMs?: number }} [options] answerMs: how long it waits for an answer; outcomeMs: how
+ *   long outcome waits for its; tests give shorter ones
  */
-function planCommandSource(controlEnvironmentName, controlFilePath, { answerMs = ANSWER_MS } = {}) {
+function planCommandSource(controlEnvironmentName, controlFilePath, { answerMs = ANSWER_MS, outcomeMs = OUTCOME_ANSWER_MS } = {}) {
   return `#!/usr/bin/env -S node --
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
@@ -44,7 +50,7 @@ if (!operation || ["--help", "-h"].includes(operation)) {
   console.log('Usage: vibe64-helper plan <read|history|new|write|progress-write|complete|archive|reopen|outcome|start|queue>\\n'
     + '       vibe64-helper plan check --item <N>\\n'
     + 'check --item N: Vibe64 runs the test files item N names on its Tests line, with the runner the Stack declares for them, and records the run: an item\\'s check runs its tests twice (before and after the change), on the session\\'s tree, where they must pass, then on the commit the plan\\'s changes start from, where they must fail. Checks of different items run at once, each on a free place the host\\'s check runner gives it (a test-machine slot), so check every built item together rather than one after another. plan check answers within ${PLAN_CHECK_ANSWER_MINUTES} minutes, under an agent command\\'s ${AGENT_COMMAND_LIMIT_MINUTES}-minute limit: when the item\\'s check is still going, it prints the ids of the checks it runs and exits ${PLAN_CHECK_GOES_ON_EXIT_CODE}: the item\\'s check goes on, and running vibe64-helper plan check --item N again waits for it and gives its result, never starting a second one. Only the check\\'s record makes the item Built, tests pass, and lets a turn full-tick it (- [x]). The one Checked line you write is a proof by hand: ${HELP_PROOF_FORM}, naming the fixer\\'s red-then-green run (its check ids and counts) or, where no automated check can cover the item (a real phone, a suite only CI runs), why and how you proved it; it lets you full-tick that item, and the plan view shows it. Tests: refactor needs no run; a runner Vibe64 doesn\\'t know leaves the item Built with the reason and the fix; a check that passed on the same tree returns its record without running again.\\n'
-    + 'Mutations take JSON input on stdin. new/write require text (Markdown title and checklists: - [ ] not done yet, - [~] built, - [x] proven). A full tick (- [x]) needs proof: a passed check --item N, or a Checked line by hand; Vibe64 refuses it without either, naming the item and the fix, and changes nothing. progress-write requires progressText: the whole new Progress, under the name read returns it. A field an operation does not read, or a missing one it needs, is refused, never ignored, and changes nothing: the refusal names the fields the operation takes. The operation is the argument, never a field. A change with no answer within ${answerMs / 1000} s goes on in Vibe64 and can still land: the command then reads the plan and says whether it landed (landed: true, with the revisions the next change takes), has not landed yet, or can\\'t be told, and what to do next; never run it again before that read says so.\\n'
+    + 'Mutations take JSON input on stdin. new/write require text (Markdown title and checklists: - [ ] not done yet, - [~] built, - [x] proven). A full tick (- [x]) needs proof: a passed check --item N, or a Checked line by hand; Vibe64 refuses it without either, naming the item and the fix, and changes nothing. progress-write requires progressText: the whole new Progress, under the name read returns it. A field an operation does not read, or a missing one it needs, is refused, never ignored, and changes nothing: the refusal names the fields the operation takes. The operation is the argument, never a field. outcome waits up to ${outcomeMs / 1000} s for the answer from Vibe64, which says why a report is refused. A change with no answer within ${answerMs / 1000} s goes on in Vibe64 and can still land: the command then reads the plan and says whether it landed (landed: true, with the revisions the next change takes), has not landed yet, or can\\'t be told, and what to do next; never run it again before that read says so.\\n'
     + 'write and progress-write replace the whole Plan or Progress, built from all of it; they need only expectedRevision and expectedProgressRevision. readThrough is optional: the last page of a read (hasMore false), read --all and the answer of each write return it, and one that is given must be the current one. A progress-write without readThrough whose new Progress drops a ## heading the current Progress has is refused, naming it: read the whole pair with read --all and write from it. So is a write or progress-write without readThrough that drops a line past what a read\\'s first page printed (at most ${PAGE_LIMIT} characters, fewer where the page ended sooner), naming it. A write\\'s answer gives its revisions and readThrough, never the text.\\n'
     + 'read --all writes the whole Plan and Progress to two Markdown files of its own in this process\\'s TMPDIR and answers their paths as planFile and progressFile first, with the revisions and readThrough: Read both files in full. An engine that shows less than 30,000 characters of an answer (Codex shows 10 KiB) reads planFile and progressFile in line ranges, to the last line. For read pages (offset, limit up to ${PLAN_LIMIT}; a page is ${PAGE_LIMIT} characters by default) or archive selection, use read --input with JSON on stdin; read takes no other argument, and --all takes no --input. An answer gives its revisions, paging, readThrough and pass before its text: a first page\\'s pass is the open pass\\'s ledger counts, { id, read, unread, leftOut, waiting } (null with none; waiting: files you left out that wait for the person; vibe64-helper pass status lists its unread and waiting files). Its current.step names the first ${LIST_SHOWN} items of each list (ready, waiting, working, blocked, unproven) and counts the rest as readyMore, waitingMore and so on: the checklist has them all. So do itemChecks, queue.entries (first ${LIST_SHOWN}) and history (first ${HISTORY_SHOWN}). A page that would print past ${PRINTED_LIMIT} characters ends sooner: follow its nextOffset. Bare read, read --all and history never wait for stdin.\\n'
     + 'Mutations require expectedRevision and expectedProgressRevision from the current paired read, unless no current plan exists.\\n'
@@ -102,7 +108,7 @@ try {
   // read), or is at others (another change came first, and Vibe64 changes a plan only at the revisions a change
   // expected, so it can no longer land). outcome, start and queue change nothing those revisions show.
   async function afterNoAnswer() {
-    const waited = 'plan ' + operation + ' had no answer within ${answerMs / 1000} s';
+    const waited = 'plan ' + operation + ' had no answer within ' + (operation === 'outcome' ? ${outcomeMs / 1000} : ${answerMs / 1000}) + ' s';
     const goesOn = waited + ', and Vibe64 goes on with it, so it can still land';
     const later = 'wait a minute, then read the plan (vibe64-helper plan read --all)';
     if (['outcome', 'start', 'queue'].includes(operation)) throw new Error(goesOn + ". The plan's revisions don't show it, so this command can't tell whether it landed. "
@@ -128,7 +134,7 @@ try {
       ? ", and it doesn't hold what you sent: another change came first, so yours was refused, and it can't land later. Read the plan (vibe64-helper plan read --all) and make your change again from it, with its revisions."
       : ": it landed, or another change came first and refused it. Don't run it again: read the plan (vibe64-helper plan read --all) and see whether it holds your change."));
   }
-  const result = await ask({ ...input, operation }, checking ? ${PLAN_CHECK_ANSWER_MS + 60_000} : ${answerMs}).catch(error => {
+  const result = await ask({ ...input, operation }, checking ? ${PLAN_CHECK_ANSWER_MS + 60_000} : operation === 'outcome' ? ${outcomeMs} : ${answerMs}).catch(error => {
     if (!error.noAnswer) throw error;
     // A check's answer comes by its answer time: past that the item's check still goes on (planCheckRuns.js).
     if (checking) throw Object.assign(new Error('Item ' + extra[1] + '\\'s check goes on. Run vibe64-helper plan check --item ' + extra[1]

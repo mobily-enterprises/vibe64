@@ -22,7 +22,9 @@ const WAITED = `${ANSWER_MS / 1000} s`;
 const root = await mkdtemp(path.join(os.tmpdir(), "v64-plan-no-answer-"));
 test.after(() => rm(root, { force: true, recursive: true }));
 const helper = path.join(root, "vibe64-plan.mjs");
-await writeFile(helper, planCommandSource(CONTROL_ENV, "", { answerMs: ANSWER_MS }));
+// An outcome waits longer than other changes, for the editor's own answer (F30): 1 s here.
+const OUTCOME_MS = 1000;
+await writeFile(helper, planCommandSource(CONTROL_ENV, "", { answerMs: ANSWER_MS, outcomeMs: OUTCOME_MS }));
 
 const R1 = "1".repeat(64);
 const R2 = "2".repeat(64);
@@ -129,4 +131,26 @@ test("plan's help says a change with no answer goes on, and that the command rea
   const result = await runHelper(["--help"], {});
   assert.equal(result.exitCode, 0, result.stderr);
   assert.ok(result.stdout.includes(`A change with no answer within ${WAITED} goes on in Vibe64 and can still land: the command then reads the plan and says whether it landed (landed: true, with the revisions the next change takes), has not landed yet, or can't be told`), result.stdout);
+});
+
+// F30 (live, 26 Dec 2026): a pass's outcome took 17.8 s, then 26 s, in the editor, the command gave up at 15 s, and the
+// AI, told only that it might still land, never saw its refusal (uncommitted changes to two tracked files). An outcome
+// waits for the editor's answer, past the wait of other changes, so its refusal reaches the AI with its reason.
+test("an outcome waits past other changes' wait for the editor's answer, and its refusal reaches the AI with its reason", async (t) => {
+  const refusal = "The session source holds uncommitted changes to 2 tracked files: .claude/settings.json, .codex/hooks.json.";
+  const { env, requests } = await control(t, (fields) => fields.operation === "outcome"
+    ? new Promise((resolve) => setTimeout(() => resolve({ ok: false, error: refusal }), ANSWER_MS * 3)) : BEFORE);
+  const result = await runHelper(["outcome"], env, JSON.stringify({ messageId: "m", turnId: "t", stage: "implementation",
+    decision: "complete", explanation: "Done.", progress: true }));
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.stderr.trim(), refusal);
+  assert.deepEqual(requests.map(({ fields }) => fields.operation), ["outcome"]);
+});
+
+test("an outcome with no answer within its own wait says so, naming that wait", async (t) => {
+  const { env } = await control(t, never);
+  const result = await runHelper(["outcome"], env, JSON.stringify({ messageId: "m", turnId: "t", stage: "implementation",
+    decision: "complete", explanation: "Done.", progress: true }));
+  assert.equal(result.exitCode, 1);
+  assert.ok(result.stderr.startsWith(`plan outcome had no answer within ${OUTCOME_MS / 1000} s, and Vibe64 goes on with it`), result.stderr);
 });

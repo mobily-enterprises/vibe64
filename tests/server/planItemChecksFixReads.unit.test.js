@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { sourceGit } from "../../packages/vibe64-terminals/src/server/afterPlanBase.js";
+import { createCheckRecords } from "../../packages/vibe64-terminals/src/server/checkRecords.js";
+import { createRecordedCheckRunner } from "../../packages/vibe64-terminals/src/server/checkRunnerRecords.js";
 import { runFixTests } from "../../packages/vibe64-terminals/src/server/planItemChecks.js";
 
 // F18, 26 Dec 2026: a pass's fix check whose spec the fix changes answered red exit 0 on the fix's parent. Whether the fix
@@ -46,25 +48,34 @@ async function world(t) {
   };
   const parent = await commit("optional", "optional", "Before the fix");
   const fix = await commit("required", "required", "Refuse a blank name");
+  // A later commit of the session changes the same spec again: its version passes on the parent's form, so a red run
+  // that took the session's spec instead of the fix's would pass there.
+  await writeFile(path.join(sourceRoot, SPEC), "// expects optional\n");
+  git(sourceRoot, "commit", "-qam", "A later change to the spec");
   const session = {
     sessionId: "session-1",
     metadata: { source_path: sourceRoot, source_path_authority: "managed_session_source", source_kind: "session_clone" }
   };
-  // A runner whose spec passes when the form in its folder is the one the spec there expects.
+  // A runner whose spec passes when the form in its folder is the one the spec there expects; `lies` makes its next red
+  // runs pass whatever they hold, as a run that ran something else than its folder did.
   const runs = [];
+  const state = { lies: 0, ran: 0 };
   const runner = {
     async runNamedFiles({ argv, cwd, red, files }) {
       const form = await readFile(path.join(cwd, "src", "form.js"), "utf8");
       const spec = await readFile(path.join(cwd, SPEC), "utf8");
       runs.push({ red, spec });
-      const passes = form.includes(spec.replace("// expects ", "").trim());
-      return { command: [...argv, ...files].join(" "), counts: null, exit: passes ? 0 : 1, runId: red ? "red-1" : "green-1" };
+      state.ran += 1;
+      const lied = red && state.lies > 0;
+      if (lied) state.lies -= 1;
+      const passes = lied || form.includes(spec.replace("// expects ", "").trim());
+      return { command: [...argv, ...files].join(" "), counts: null, exit: passes ? 0 : 1, runId: `${red ? "red" : "green"}-${state.ran}` };
     },
     async runWhole() {
       return { command: "verify", counts: null, exit: 0, runId: "whole" };
     }
   };
-  return { session, parent, fix, runs, runner };
+  return { root, session, parent, fix, runs, runner, state };
 }
 
 /** Git as the session's source answers it, but a read naming `commit` and `file` fails as a helper's timeout does. */
@@ -95,4 +106,25 @@ test("a Git read of the spec at the parent that fails refuses the fix check, nev
   assert.equal(ran.red, undefined, `no red record answers it: ${JSON.stringify(ran)}`);
   assert.match(ran.refusal?.reason || "", new RegExp(`couldn't read ${SPEC} at ${parent.slice(0, 12)}`, "u"));
   assert.equal(runs.filter((run) => run.red).length, 0);
+});
+
+// F18b, 26 Dec 2026: a retried fix check failed at once with "the red run exited 0", and no check of it ran: the plan's
+// runs go through the project's check records (checkRunnerRecords.js), whose pass of exactly what a run checks answers
+// it, and a red run on the parent that once passed (a run before the F18 fix, which never laid a changed spec, or any
+// run that ran other than its folder) answered every retry the same. A run before the change is never answered by a
+// stored pass: its pass is the failure a fix check refuses, and only a run of it now says whether it still passes.
+test("a fix check's red run is never answered by an earlier red run's stored pass: a retry runs it again", async (t) => {
+  const { root, session, parent, fix, runs, runner, state } = await world(t);
+  const records = createCheckRecords({ stateRoot: async () => path.join(root, "state"), environment: async () => ({}), copiesOf: () => [] });
+  const recorded = createRecordedCheckRunner(runner, { records, stack: async () => STACK });
+  // An earlier fix check whose red run passed: recorded as a pass of exactly what it checked.
+  state.lies = 1;
+  const first = await runFixTests(session, [SPEC], { commit: fix, parent }, { runner: recorded, stack: async () => STACK });
+  assert.equal(first.red.exit, 0);
+  const ranBefore = runs.length;
+  const retried = await runFixTests(session, [SPEC], { commit: fix, parent }, { runner: recorded, stack: async () => STACK });
+  assert.deepEqual(runs.slice(ranBefore).filter((run) => run.red), [{ red: true, spec: "// expects required\n" }],
+    "the retry ran red again, with the fix's spec");
+  assert.equal(retried.red.exit, 1, "and it fails on the parent");
+  assert.notEqual(retried.red.runId, first.red.runId);
 });
