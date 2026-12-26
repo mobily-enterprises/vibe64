@@ -20,7 +20,7 @@ import { createMainChatNote } from "../../packages/vibe64-terminals/src/server/m
 import { createServiceCommandServices } from "../../packages/vibe64-terminals/src/server/serviceCommandServices.js";
 import { createServiceHostSlots } from "../../packages/vibe64-terminals/src/server/serviceHostSlots.js";
 import { createServiceSessionAccess } from "../../packages/vibe64-terminals/src/server/serviceSessionAccess.js";
-import { sessionPassRunOpen } from "../../packages/vibe64-terminals/src/server/serviceSessionRecords.js";
+import { sessionPassRunOpen, sessionPassUnproven } from "../../packages/vibe64-terminals/src/server/serviceSessionRecords.js";
 import { createServiceSessionWork } from "../../packages/vibe64-terminals/src/server/serviceSessionWork.js";
 import { createServiceSessionWorkInspection } from "../../packages/vibe64-terminals/src/server/serviceSessionWorkInspection.js";
 import { createServiceState } from "../../packages/vibe64-terminals/src/server/serviceState.js";
@@ -187,6 +187,7 @@ async function twoSessions(t, { first = "alpha", logger = silentLogger, sessionA
   const repositoryUpdates = createSessionRepositoryUpdates({ project, publishSessionChanged: async () => {}, terminals, workOperations });
   const work = createSessionWork({
     passRunOpen: sessionPassRunOpen,
+    passUnproven: sessionPassUnproven,
     project,
     publishSessionChanged: async () => {},
     recovery: createSessionWorkRecovery({ terminals, workOperations, workspaceSetup }),

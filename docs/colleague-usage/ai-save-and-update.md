@@ -139,6 +139,10 @@ and both tell the AI not to run them again. The refusal says what happens at
 its end: when the Master pass's chat has **Automatically save changes** on,
 Vibe64 saves its work once, when it ends; when it is off, nothing saves it, and
 you choose **Save** once it ends (see [A Master pass](passes.md#a-master-pass)).
+Every Save, your **Save** button included, is also refused while a pass's open
+run has findings that are added but neither proven nor dismissed, naming them:
+Save would merge their fix commits before their fix checks prove them (see
+[When a pass is finished](passes.md#when-a-pass-is-finished)).
 The same applies on desktop and mobile.
 
 ## Acts only you do, by your answer in the chat

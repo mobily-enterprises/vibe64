@@ -133,6 +133,41 @@ async function refuseDuringPassRun(passRunOpen, runtime, session, input) {
   throw vibe64Error(open.autoSave === true ? PASS_RUN_OPEN(title) : PASS_RUN_OPEN_UNSAVED(title), "vibe64_pass_run_open");
 }
 
+const findingWords = ({ n, summary }) => `${n}${summary ? ` (${summary})` : ""}`;
+
+/**
+ * Every Save (the person's Save button, the AI's `vibe64-helper session save`, automatic save) waits while the session's
+ * open pass run has findings added but neither proven nor dismissed, as Genesis's status says (F46, 27 Dec 2026, the
+ * person's decision): Save folds the session's commits since the last Save into one commit on the saved version, and a
+ * finding's fix check needs each fix commit, with its own parent, and the run's start commit in HEAD's history, so a Save
+ * before the proof would leave a red run that can never be built again. The refusal names the pass and each finding. A
+ * status that can't be read refuses too, saying so: a failed read never lets the Save through. A session with no pass
+ * state, or no open run, saves as before; Vibe64's own save after a pass finishes runs once Genesis has closed the run.
+ * @param {(runtime: object, session: object) => Promise<{ title: string,
+ *   unproven: { n: number, summary: string }[] } | null>} passUnproven the open run's unproven findings, or null
+ * @param {{ store: object }} runtime
+ * @param {object} session the session as its records read now
+ */
+async function refuseUnprovenPassFindings(passUnproven, runtime, session) {
+  let open;
+  try {
+    open = await passUnproven(runtime, session);
+  } catch (error) {
+    const reason = String(error?.message || "").trim().replace(/[.\s]+$/u, "") || "Genesis gave no answer";
+    throw vibe64Error("Save can't read this session's pass run, so it can't tell whether it would merge the commits of " +
+      `findings not yet proven: ${reason}. Save again once vibe64-helper pass status answers.`, "vibe64_pass_status_unreadable");
+  }
+  if (!open?.unproven?.length) return;
+  const several = open.unproven.length > 1;
+  const named = open.unproven.map(findingWords).join(", ");
+  throw vibe64Error(`Save would merge the commits of finding${several ? "s" : ""} ${named} of the ${open.title} run before ` +
+    `${several ? "they are" : "it is"} proven: ${several ? "their fix checks need" : "its fix check needs"} each fix commit as it ` +
+    "is. Prove each (vibe64-helper pass fix check <n> --commit <sha>) or dismiss it (vibe64-helper pass fix dismiss <n> " +
+    "--reason \"<why>\"), then Save.", "vibe64_pass_findings_unproven", {
+    details: { findings: open.unproven, pass: open.pass }
+  });
+}
+
 /**
  * The repository AI task that holds the session's Save and Update, with the reason they wait, or null.
  * @param {{ store: object }} runtime
@@ -151,6 +186,7 @@ export {
   publicSessionSummary,
   refuseDuringPassRun,
   refuseDuringRepositoryAiTask,
+  refuseUnprovenPassFindings,
   runningRepositoryAiTask,
   sessionResult
 };

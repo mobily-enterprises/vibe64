@@ -384,6 +384,22 @@ A pass that stops before its sixth step records nothing, and saving partway
 through records nothing either: a Save mid pass saves the work so far, as any
 Save does, and the pass stays where it was, at its step.
 
+Save waits, though, while the pass's open run has a finding added but neither
+proven nor dismissed. Save folds the session's commits since the last Save
+into one commit, and a finding's fix check needs each fix commit as it is,
+with its own parent, and the commit the run started from. Every Save is
+refused then: the **Save** button, the AI's `vibe64-helper session save`,
+automatic save and creating a pull request. The refusal names the pass and
+each finding, such as **Save would merge the commits of findings 3 (Login
+button unlabeled), 7 (Empty list says nothing) of the UX pass run before they
+are proven: their fix checks need each fix commit as it is. Prove each
+(vibe64-helper pass fix check <n> --commit <sha>) or dismiss it
+(vibe64-helper pass fix dismiss <n> --reason "<why>"), then Save.** Once every
+finding is proven or dismissed, Save works again. If Vibe64 can't read the
+pass's state, Save is refused too, saying so; a session that never ran a pass
+saves as before. Vibe64's own save after a pass finishes is not held: by then
+the run is closed, with every finding proven or dismissed.
+
 Inside a Master pass each pass is recorded at its own finish too, its final
 check runs once, at the end (the passes before the last finish without one),
 and its last pass's finish also records the Master pass; Save waits for the

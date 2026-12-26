@@ -15,7 +15,7 @@ import { createSessionWorkOperations } from "./sessionWorkOperations.js";
 import { createSessionWorkRecovery } from "./sessionWorkRecovery.js";
 import { createSessionWorkspaceSetup } from "./sessionWorkspaceSetup.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
-import { sessionPassRunOpen } from "@local/vibe64-terminals/server/sessionRecords";
+import { sessionPassRunOpen, sessionPassUnproven } from "@local/vibe64-terminals/server/sessionRecords";
 
 const LISTED_CONFLICTS = 5;
 
@@ -77,6 +77,9 @@ function automaticUpdateStopped(update) {
  * @param {(runtime: object, session: object) => Promise<{ title: string, autoSave: boolean } | null>}
  *   [dependencies.passRunOpen] the pass run Genesis's status shows open in a session (Terminals' sessionPassRunOpen
  *   unless a test stands in)
+ * @param {(runtime: object, session: object) => Promise<{ pass: string, title: string,
+ *   unproven: { n: number, summary: string }[] } | null>} [dependencies.passUnproven] the open pass run's findings
+ *   not yet proven or dismissed, which hold every Save (Terminals' sessionPassUnproven unless a test stands in)
  */
 function createService({
   actions,
@@ -94,7 +97,8 @@ function createService({
   setupRunner,
   sourceEditor,
   terminals,
-  passRunOpen = sessionPassRunOpen
+  passRunOpen = sessionPassRunOpen,
+  passUnproven = sessionPassUnproven
 }) {
   const workOperations = createSessionWorkOperations();
   const workspaceSetup = createSessionWorkspaceSetup({
@@ -125,6 +129,7 @@ function createService({
   const work = createSessionWork({
     logger,
     passRunOpen,
+    passUnproven,
     project,
     publishSessionChanged,
     recovery,

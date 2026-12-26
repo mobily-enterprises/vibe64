@@ -5,7 +5,13 @@ import { createSessionPullRequests } from "./sessionPullRequests.js";
 import { SESSION_SAVE_TASK_ID, SESSION_UPDATE_TASK_ID } from "@local/vibe64-terminals/server/sessionWorkTasks";
 import { cachedRepositoryUpdateCheck, persistRepositoryUpdateCheck } from "./sessionRepositoryUpdates.js";
 import { nameNewerSavedRefusal, recordSessionSave, workNewerSaved } from "./sessionNewerSaved.js";
-import { refuseDuringPassRun, refuseDuringRepositoryAiTask, runningRepositoryAiTask, sessionResult } from "./sessionResults.js";
+import {
+  refuseDuringPassRun,
+  refuseDuringRepositoryAiTask,
+  refuseUnprovenPassFindings,
+  runningRepositoryAiTask,
+  sessionResult
+} from "./sessionResults.js";
 import { trustedAssistantUser } from "./trustedAssistantUser.js";
 import { projectSessionKey } from "@local/vibe64-core/server/projectRequestContext";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
@@ -198,6 +204,9 @@ function createSharedWorkReads(now) {
  * @param {(runtime: object, session: object) => Promise<{ title: string, autoSave: boolean } | null>}
  *   dependencies.passRunOpen the pass run Genesis's status shows open in the session, or null: the AI's own Save and
  *   Update (`requestedByAgent`) wait for its end
+ * @param {(runtime: object, session: object) => Promise<{ pass: string, title: string,
+ *   unproven: { n: number, summary: string }[] } | null>} dependencies.passUnproven the open pass run's findings not
+ *   yet proven or dismissed: every Save waits for them (refuseUnprovenPassFindings)
  * @param {ProjectService} dependencies.project
  * @param {PublishSessionChanged} dependencies.publishSessionChanged
  * @param {SessionWorkRecovery} dependencies.recovery
@@ -210,6 +219,7 @@ function createSharedWorkReads(now) {
 function createSessionWork({
   logger,
   passRunOpen,
+  passUnproven,
   project,
   publishSessionChanged,
   recovery,
@@ -317,7 +327,7 @@ function createSessionWork({
     }, "Vibe64 could not inspect this changed file.");
   }
 
-  const pullRequests = createSessionPullRequests({ logger, project, publishSessionChanged, terminals });
+  const pullRequests = createSessionPullRequests({ logger, passUnproven, project, publishSessionChanged, terminals });
 
   /**
    * What a Save or Update button's request is answered with once its work runs: the operation and its task as it is
@@ -391,6 +401,7 @@ function createSessionWork({
       await refuseDuringRepositoryAiTask(runtime, sessionId, input.aiTaskId);
       let session = await runtime.getSessionWithoutSource(sessionId);
       await refuseDuringPassRun(passRunOpen, runtime, session, input);
+      await refuseUnprovenPassFindings(passUnproven, runtime, session);
       const previous = await runtime.store.readBackgroundTask(sessionId, SESSION_SAVE_TASK_ID);
       if (previous?.status === "failed" && (
         previous.stage === "publishing" || previous.code === "vibe64_session_save_publication_unknown"
