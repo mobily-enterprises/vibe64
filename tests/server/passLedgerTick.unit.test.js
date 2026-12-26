@@ -398,8 +398,8 @@ test("fix check runs the finding's tests green on a worktree of the fix and red 
   ]);
   for (const ran of runner.runs) assert.notEqual(ran.cwd, f.sourceRoot);
   assert.equal(worktrees(f.sourceRoot), 1);
-  assert.deepEqual(f.fake.of("fixCheck"), [{ n: 1, commit: fix, red: { exit: 1, ref: "red-7" }, green: { exit: 0, ref: "green-7" } }]);
-  assert.equal(checked.text, `Finding 1 at ${fix.slice(0, 12)}: proven. Before the fix (on ${parent.slice(0, 12)}) its tests exited 1 (red-7); at it, 0 (green-7).`);
+  assert.deepEqual(f.fake.of("fixCheck"), [{ n: 1, commit: fix, red: { exit: 1, ref: "red-7 ran unit: node --test" }, green: { exit: 0, ref: "green-7 ran unit: node --test" } }]);
+  assert.equal(checked.text, `Finding 1 at ${fix.slice(0, 12)}: proven. Before the fix (on ${parent.slice(0, 12)}) its tests exited 1 (red-7 ran unit: node --test); at it, 0 (green-7 ran unit: node --test).`);
   assert.equal(f.changes.length, 1);
 
   // Genesis judges the evidence: its refusal passes through as it is.
@@ -428,8 +428,70 @@ test("fix check counts a test file the fix itself adds as failing before it, lay
     { red: false, files: ["tests/form.test.js", "tests/name.test.js"], tests: "// at the fix\n" },
     { red: true, files: ["tests/form.test.js"], tests: "// at the fix\n" }
   ]);
-  assert.deepEqual(f.fake.of("fixCheck"), [{ n: 1, commit: fix, red: { exit: 1, ref: `red-7 new-on-${parent.slice(0, 12)}:tests/name.test.js` }, green: { exit: 0, ref: "green-7" } }]);
+  assert.deepEqual(f.fake.of("fixCheck"), [{ n: 1, commit: fix, red: { exit: 1, ref: `red-7 ran unit: node --test new-on-${parent.slice(0, 12)}:tests/name.test.js` }, green: { exit: 0, ref: "green-7 ran unit: node --test" } }]);
   assert.match(checked.text, /: proven\./u);
+});
+
+// 26 Dec 2026, the operator: from 23 Dec a Verification part that lints (bare `eslint`) took any named files, and a
+// Stack listing `lint` before its tests gave a fix check's files to it: its red run "passed" (the proof refused, "red
+// run exited 0") and its green run proved findings whose tests never ran. A proof's runs are a test runner's alone.
+const LINT_FIRST = { ...STACK, verification: [{ label: "lint", argv: ["eslint"] }, ...STACK.verification] };
+
+/** formRunner, where a lint (eslint) passes whatever the form says, as a lint of passing code does. */
+function lintFirstRunner() {
+  const runner = formRunner();
+  const run = runner.runNamedFiles;
+  runner.runNamedFiles = async (request) => {
+    if (request.argv[0] !== "eslint") return run(request);
+    runner.runs.push({ ...request, lint: true });
+    return { command: [...request.argv, ...request.files].join(" "), counts: null, exit: 0, runId: "lint-1" };
+  };
+  return runner;
+}
+
+test("fix check's red and green run the tests with the Verification's test runner, never a lint part listed before it", async (t) => {
+  const finding = { ...BLANK_NAME, tests: ["tests/form.test.js", "tests/name.test.js"] };
+  const run = { ...RUN };
+  const f = await fixture(t, { run, findings: [finding] });
+  const [start, parent, fix] = await commits(f, [
+    { message: "Start", files: { "src/form.js": "export const form = {};\n" } },
+    { message: "Before the fix", files: { "src/form.js": "export const form = { name: 'optional' };\n", "tests/form.test.js": "// old\n" } },
+    { message: "Refuse a blank name", files: {
+      "src/form.js": "export const form = { name: 'required' };\n", "tests/form.test.js": "// at the fix\n", "tests/name.test.js": "// new\n"
+    } }
+  ]);
+  run.startCommit = start;
+  const runner = lintFirstRunner();
+  await f.run(["fix", "check", "1", "--commit", fix], { checkRunner: runner, checkStack: async () => LINT_FIRST });
+  // Green runs both files, the one new on the fix included, with node --test; red runs the fix's form test on the
+  // parent with node --test, and fails there.
+  assert.deepEqual(runner.runs.map(({ red, files, argv, lint = false }) => ({ red, files, argv, lint })), [
+    { red: false, files: ["tests/form.test.js", "tests/name.test.js"], argv: ["node", "--test"], lint: false },
+    { red: true, files: ["tests/form.test.js"], argv: ["node", "--test"], lint: false }
+  ]);
+  // Each reference names the runner and part it ran with.
+  assert.deepEqual(f.fake.of("fixCheck"), [{
+    n: 1,
+    commit: fix,
+    red: { exit: 1, ref: `red-7 ran unit: node --test new-on-${parent.slice(0, 12)}:tests/name.test.js` },
+    green: { exit: 0, ref: "green-7 ran unit: node --test" }
+  }]);
+});
+
+test("fix check refuses by name a test file only a lint part would take: no lint stands for its run", async (t) => {
+  const run = { ...RUN };
+  const f = await fixture(t, { run, findings: [BLANK_NAME] });
+  const [parent, fix] = await commits(f, [
+    { message: "Before the fix", files: { "src/form.js": "export const form = { name: 'optional' };\n", "tests/form.test.js": "// test\n" } },
+    { message: "Refuse a blank name", files: { "src/form.js": "export const form = { name: 'required' };\n" } }
+  ]);
+  run.startCommit = parent;
+  const runner = lintFirstRunner();
+  const lintOnly = { ...STACK, verification: [{ label: "lint", argv: ["eslint"] }] };
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", fix], { checkRunner: runner, checkStack: async () => lintOnly }),
+    { code: "vibe64_pass_fix_check_unrun", message: /^Finding 1's tests ran nothing: no part of the Verification runs tests\/form\.test\.js as tests: lint only lints/u });
+  assert.deepEqual(runner.runs, []);
+  assert.equal(f.fake.of("fixCheck").length, 0);
 });
 
 test("fix check refuses a commit from before the run, or tests the fix doesn't hold: the session's tree proves nothing (scenario A)", async (t) => {

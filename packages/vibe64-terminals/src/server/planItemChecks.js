@@ -239,21 +239,26 @@ async function treeIdentity(session) {
 /**
  * How each Verification check would run the files, or why it can't: the runner's own command and listing, and
  * `plan(files)` for the same check of fewer of them. A check whose runner takes only some of the files (go test takes
- * only _test.go files) is kept for those: runNamed asks it with them alone.
+ * only _test.go files) is kept for those: runNamed asks it with them alone. They prove tests, so a part that lints
+ * (namedFilesPlan's `lints`) is none of them: a lint of named files is its own check (`vibe64-helper check`).
  */
 function plannedRuns(stack, files) {
   const runs = [];
   const refusals = [];
+  const linted = [];
   for (const { label, argv } of stack.verification || []) {
     const entry = (stack.testFiles || []).find((candidate) => candidate.label === label);
     const command = entry?.argv || argv;
     const listWith = entry?.listWith || null;
-    const plan = (named) => namedFilesPlan({ argv: command, files: named, scripts: stack.scripts || {}, listWith });
+    const plan = (named) => namedFilesPlan({ argv: command, files: named, scripts: stack.scripts || {}, listWith, tests: true });
     const planned = plan(files);
-    if (!planned.refusal || files.some((file) => !plan([file]).refusal)) runs.push({ label, argv: command, plan });
+    if (planned.lints) linted.push(label);
+    else if (!planned.refusal || files.some((file) => !plan([file]).refusal)) runs.push({ label, argv: command, plan });
     else refusals.push(planned.refusal);
   }
-  return { runs, refusal: refusals[0] || { reason: "The Stack declares no Verification check to run them with.", fix: "declare the project's checks under ## Verification" } };
+  const lints = linted.length
+    && { reason: `no part of the Verification runs ${files.join(", ")} as tests: ${linted.join(", ")} only lints`, fix: "declare the project's tests under ## Verification" };
+  return { runs, refusal: refusals[0] || lints || { reason: "The Stack declares no Verification check to run them with.", fix: "declare the project's checks under ## Verification" } };
 }
 
 /** Sums the runs' numeric counts by name; null when none counted. */
@@ -273,7 +278,8 @@ function countsOf(ran) {
  * says which (`listed`) and the check runs those alone. A file no check lists is refused by name; files a check refused
  * for a reason of its own (it listed them and ran nothing, or never said which it lists), by that refusal. One check's answer is
  * as the host gave it; several are one: their commands, the first exit that isn't 0 (null for a check that answered
- * none, which fails as one check's answer with none does), their counts and their run ids.
+ * none, which fails as one check's answer with none does), their counts and their run ids. `ranWith` names each
+ * check's label and runner (`unit: node --test`), joined by `; `.
  */
 async function runNamed(runner, session, runs, files, cwd, red, connected = []) {
   const ask = (run, named) => {
@@ -305,7 +311,7 @@ async function runNamed(runner, session, runs, files, cwd, red, connected = []) 
         continue;
       }
     }
-    ran.push({ ...answer, label: run.label, files: named });
+    ran.push({ ...answer, label: run.label, files: named, ranWith: `${run.label}: ${run.plan(named).runner}` });
     left = left.filter((file) => !named.includes(file));
   }
   if (left.length > 0) {
@@ -326,8 +332,10 @@ async function runNamed(runner, session, runs, files, cwd, red, connected = []) 
     counts: countsOf(ran),
     exit: failing ? failing.exit ?? null : 0,
     runId: ran.map((run) => run.runId).join(" "),
+    ranWith: ran.map((run) => run.ranWith).join("; "),
     // Each check's own end and the failed files its output named.
-    parts: ran.map(({ label, command, exit, runId, failedFiles, files }) => ({ label, command, exit, runId, failedFiles, files }))
+    parts: ran.map(({ label, command, exit, runId, failedFiles, files, ranWith }) =>
+      ({ label, command, exit, runId, failedFiles, files, ranWith }))
   };
 }
 
@@ -750,7 +758,8 @@ async function beforeChange({ runner, session, runs, files, green, declared, sta
   const red = existing.length === 0 ? null : await withPreChangeWorktree(sourceRoot, base, existing, runRed, stack, starts, from, git);
   const differ = red?.dependencies ? { dependencies: red.dependencies } : {};
   if (red?.refusal) return { refusal: red.refusal, ...differ };
-  const ranRed = red ? { command: red.command, counts: red.counts ?? null, exit: red.exit, runId: red.runId, ...differ } : {};
+  const ranRed = red
+    ? { command: red.command, counts: red.counts ?? null, exit: red.exit, runId: red.runId, ranWith: red.ranWith, ...differ } : {};
   const onStart = starts.length ? { connected: starts.map(({ name, commit }) => ({ name, commit })) } : {};
   const unrun = { ...(absent.length ? { newOnBase: absent } : {}), ...(newPart.length ? { newPartOnBase: newPart } : {}) };
   return { ...ranRed, ...unrun, base, ...onStart };
@@ -853,7 +862,7 @@ async function checkItem(context, session, number, {
   }
   if (green?.refusal) return save({ passed: false, tree, ...green.refusal });
   const { label, command, exit, runId } = green;
-  const ran = { label, command, counts: green.counts ?? null, exit, runId, tree, fileDigests: digests };
+  const ran = { label, command, counts: green.counts ?? null, exit, runId, ranWith: green.ranWith, tree, fileDigests: digests };
   if (green.exit !== 0) return save({ passed: false, ...ran, reason: `Its tests fail: ${green.command} exited ${green.exit}.`, fix: "" });
   const base = await planStartCommit(session) || await commitNamed(sourceRoot, "HEAD");
   const short = base.slice(0, 12);

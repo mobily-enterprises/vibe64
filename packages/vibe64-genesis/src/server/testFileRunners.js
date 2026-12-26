@@ -270,13 +270,14 @@ function declaredPlan(command, named, listWith) {
  *   command that runs the check's files (its Test files entry, else its Verification command); files: the names,
  *   relative to the check's folder; scripts: package.json's, where the command is a package manager's script;
  *   listWith: the entry's `listed with` options, for a runner of the project's own; lint: argv is a `Lint of` entry's,
- *   which only a linter may run
+ *   which only a linter may run; tests: the run proves tests (a fix's or a plan item's red and green), which only a test
+ *   runner may run: a linter's part is refused, with `lints` its linter's name beside the refusal
  * @returns {{ runner: string, runArgv: string[], listArgv: string[] | null,
  *   read: (output: string, context: { cwd: string }) => { files: string[] } | { total: number } | null }
- *   | { refusal: { reason: string, fix: string } }} listArgv null: the runner runs exactly the files it is given, so
- *   they are its listing; read gives null for output that is no listing of the runner's
+ *   | { refusal: { reason: string, fix: string }, lints?: string }} listArgv null: the runner runs exactly the files it
+ *   is given, so they are its listing; read gives null for output that is no listing of the runner's
  */
-function namedFilesPlan({ argv, files, scripts = {}, listWith = null, lint = false }) {
+function namedFilesPlan({ argv, files, scripts = {}, listWith = null, lint = false, tests = false }) {
   const command = (Array.isArray(argv) ? argv : []).map(String);
   const named = (Array.isArray(files) ? files : []).map(String);
   if (Array.isArray(listWith) && listWith.length > 0 && !lint) return declaredPlan(command, named, listWith.map(String));
@@ -284,6 +285,12 @@ function namedFilesPlan({ argv, files, scripts = {}, listWith = null, lint = fal
   if (resolved.problem) return { refusal: { reason: resolved.problem, fix: lint ? LINT_FIX : FIX } };
   const where = resolved.text ? `${resolved.shown} runs \`${resolved.text}\`: ` : "";
   const found = lint ? findRunner(resolved.tokens, LINTERS) : findRunner(resolved.tokens) || findRunner(resolved.tokens, LINTERS);
+  // A proof's run (26 Dec 2026, the operator: from 23 Dec a Verification's `lint` part listed before its tests took a fix
+  // check's files, so its red "passed" and its green proved findings whose tests never ran) is a test runner's alone.
+  if (found && tests && LINTERS.includes(found.runner)) {
+    const reason = `${where || `${command.join(" ")}: `}${found.runner.name} lints the files and runs no test of them`;
+    return { lints: found.runner.name, refusal: { reason, fix: FIX } };
+  }
   if (!found && lint) {
     const reason = `${where || `${command.join(" ")}: `}no linter Vibe64 knows (${LINTER_NAMES}), which lints exactly the files it is given`;
     return { refusal: { reason, fix: LINT_FIX } };

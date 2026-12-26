@@ -351,8 +351,11 @@ async function checkFix({ passRun, context, session, checks }, { n, commit }) {
     throw planError(message, "vibe64_pass_fix_check_unrun", { n });
   }
   const redExit = Number.isInteger(red.exit) && red.exit !== 0 ? red.exit : unrun.length ? 1 : red.exit;
-  const redRef = [red.runId, unrun.length ? `new-on-${short(parent)}:${unrun.join(",")}` : ""].filter(Boolean).join(" ");
-  const evidence = { n, commit: sha, red: { exit: redExit, ref: String(redRef) }, green: { exit: green.exit, ref: String(green.runId ?? "") } };
+  // Each reference names its runs, then the runner and Verification part each ran with (`ran unit: node --test`).
+  const ranWith = (run) => (run.ranWith ? `ran ${run.ranWith}` : "");
+  const redRef = [red.runId, ranWith(red), unrun.length ? `new-on-${short(parent)}:${unrun.join(",")}` : ""].filter(Boolean).join(" ");
+  const greenRef = [green.runId ?? "", ranWith(green)].filter(Boolean).join(" ");
+  const evidence = { n, commit: sha, red: { exit: redExit, ref: String(redRef) }, green: { exit: green.exit, ref: String(greenRef) } };
   // Genesis answers with the finding as it now is, proven with its proof.
   const answer = await passRun.fixCheck(context, evidence);
   return { ...answer, ...evidence, base: parent };

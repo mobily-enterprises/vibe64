@@ -288,3 +288,24 @@ test("a runner of the project's own lists as its entry says, through its script,
   const direct = namedFilesPlan({ argv: ["node", "scripts/test-packages.mjs"], files: ["packages/a/test/x.test.js"], listWith: ["--list"] });
   assert.deepEqual(direct.listArgv, ["node", "scripts/test-packages.mjs", "--list", "packages/a/test/x.test.js"]);
 });
+
+// 26 Dec 2026, the operator: a proof's red and green (a fix check's, a plan item's) took a lint part's plan for its tests,
+// so they linted the test files and ran none. A plan for tests refuses a linter, saying it lints; a check of named files
+// with a lint part still lints them.
+test("a plan for tests refuses a part that lints, naming its linter, while a lint part's check still lints the files", () => {
+  const files = ["tests/a.test.js"];
+  const linted = namedFilesPlan({ argv: ["eslint"], files });
+  assert.deepEqual([linted.runner, linted.runArgv], ["eslint", ["eslint", "tests/a.test.js"]]);
+  const scripted = namedFilesPlan({ argv: ["npm", "run", "lint"], files, scripts: { lint: "eslint" } });
+  assert.deepEqual([scripted.runner, scripted.runArgv], ["eslint", ["npm", "run", "lint", "--", "tests/a.test.js"]]);
+
+  const bare = namedFilesPlan({ argv: ["eslint"], files, tests: true });
+  assert.equal(bare.lints, "eslint");
+  assert.equal(bare.runArgv, undefined);
+  assert.equal(bare.refusal.reason, "eslint: eslint lints the files and runs no test of them");
+  const script = namedFilesPlan({ argv: ["npm", "run", "lint"], files, scripts: { lint: "eslint" }, tests: true });
+  assert.equal(script.lints, "eslint");
+  assert.equal(script.refusal.reason, "npm run lint runs `eslint`: eslint lints the files and runs no test of them");
+  const tests = namedFilesPlan({ argv: ["node", "--test"], files, tests: true });
+  assert.deepEqual([tests.runner, tests.runArgv, tests.lints], ["node --test", ["node", "--test", "tests/a.test.js"], undefined]);
+});
