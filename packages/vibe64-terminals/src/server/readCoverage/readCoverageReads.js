@@ -494,15 +494,32 @@ function rangesOf(rows) {
   return ranges;
 }
 
+/**
+ * The lines a Claude Code Read returned (its `file`, in the hook's tool_response and the transcript's toolUseResult): its
+ * content is those lines joined by newlines, so a range whose last line is empty ends in a newline, and that empty line
+ * is one of the lines it returned, never a final newline (fileLines would drop it). A final empty piece past the lines
+ * it counts (`numLines`) is no line. 26 Dec 2026, F20: a 15,593-line file read whole in 63 consecutive 250-line Reads
+ * never ticked, as the 12 Reads ending on a blank line each lost that line.
+ * @param {{ content: string, numLines?: unknown }} file
+ */
+function readToolLines(file) {
+  const lines = file.content === "" ? [] : file.content.split(/\r?\n/u);
+  if (lines.at(-1) === "" && lines.length === Number(file.numLines) + 1) lines.pop();
+  return lines;
+}
+
 // ---- Transcripts -------------------------------------------------------------------------------------------------
 
 // Claude Code's Read result as returned: its range, the file's line count then and a hash of its lines.
 function readResultRange(result) {
   const file = result?.file;
   if (!file || typeof file.filePath !== "string" || !path.isAbsolute(file.filePath) || typeof file.content !== "string") return null;
-  const returned = file.content === "" ? [] : fileLines(file.content);
+  const returned = readToolLines(file);
   const start = Number(file.startLine);
   const total = Number(file.totalLines);
+  // At the file's end, a final empty line is its last newline, which Claude Code counts as one more line (the result is
+  // then none, as the line count is not the file's): only a range ending before the end keeps its empty last line.
+  if (returned.at(-1) === "" && start + returned.length - 1 >= total) returned.pop();
   if (!Number.isSafeInteger(start) || start < 1 || returned.length !== Number(file.numLines) || !Number.isSafeInteger(total)) return null;
   return { file: file.filePath, start, end: start + returned.length - 1, total, hash: rangeHash(returned, 1, returned.length) };
 }
@@ -974,6 +991,6 @@ async function codexTranscripts({ codexHome, threadId }) {
 }
 
 export {
-  claudeTranscripts, codexTranscripts, eachLine, fileLines, rangeHash, returnedRange, scanTranscript, shellCommandsFrom, shellReads,
-  transcriptEnds, transcriptShellCommands
+  claudeTranscripts, codexTranscripts, eachLine, fileLines, rangeHash, readToolLines, returnedRange, scanTranscript, shellCommandsFrom,
+  shellReads, transcriptEnds, transcriptShellCommands
 };

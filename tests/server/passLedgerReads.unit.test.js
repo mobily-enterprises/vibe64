@@ -3,8 +3,9 @@ import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { parseLedgerRanges, passLedgerReads, readInFull } from "../../packages/vibe64-terminals/src/server/passLedgerReads.js";
+import { linesNotReceived, parseLedgerRanges, passLedgerReads, readInFull } from "../../packages/vibe64-terminals/src/server/passLedgerReads.js";
 import { createReadCoverage } from "../../packages/vibe64-terminals/src/server/readCoverage/readCoverage.js";
+import { recordHookEvent } from "../../packages/vibe64-terminals/src/server/readCoverage/readCoverageHooks.js";
 
 // A pass's ledger file counts as read when the session's agents received it whole since the pass started: one read from
 // line 1 to its line count then, or reads at that same line count joining up from line 1, across agents, whatever the
@@ -47,6 +48,23 @@ test("a ranged line is read once reads at one line count cover every range", () 
   assert.equal(readInFull([read(ONE, 1, 30, 30, 6)], [[31, 32]]), null);
 });
 
+test("a file not read whole names the lines no read received, at the version its reads received most of", () => {
+  // F20's reads as the hook recorded them before the fix: each 250-line range ending on a blank line lost it.
+  const lost = new Set([4000, 7000]);
+  const ranges = [];
+  for (let start = 1; start <= 15_593; start += 250) {
+    const end = Math.min(start + 249, 15_593);
+    ranges.push(read(ONE, start, lost.has(end) ? end - 1 : end, 15_593, 5));
+  }
+  assert.equal(readInFull(ranges), null);
+  assert.deepEqual(linesNotReceived(ranges), { total: 15_593, missing: [[4000, 4000], [7000, 7000]] });
+  // Another version's reads cover less: the version read most is the one named.
+  assert.deepEqual(linesNotReceived([read(ONE, 1, 10, 40, 5), read(TWO, 1, 30, 41, 6)]), { total: 41, missing: [[31, 41]] });
+  // A ranged line names only its own ranges' missing lines, one past the version's end whole.
+  assert.deepEqual(linesNotReceived([read(ONE, 1, 10, 30, 6)], [[3, 5], [20, 25], [31, 32]]), { total: 30, missing: [[20, 25], [31, 32]] });
+  assert.equal(linesNotReceived([]), null);
+});
+
 test("a ledger line's ranges read a-b,c-d with line numbers from 1, and anything else is refused", () => {
   assert.deepEqual(parseLedgerRanges("1-13,40-60"), [[1, 13], [40, 60]]);
   assert.deepEqual(parseLedgerRanges("7-7"), [[7, 7]]);
@@ -85,8 +103,76 @@ async function fixture(t) {
       toolUseResult: { type: "text", file: { filePath: full, content: returned.join("\n"), numLines: returned.length, startLine: start, totalLines: 30 } },
       message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: returned.map((line, index) => `${start + index}\t${line}`).join("\n") }] } }) + "\n");
   };
-  return { source, main, helpers, coverage, readLines, lines };
+  return { root, source, main, helpers, coverage, readLines, lines };
 }
+
+// F20, 26 Dec 2026, a project's Data pass: old/docs/development/verification-progress.md (15,593 lines, 956 KB) was read
+// whole by a helper in 63 consecutive 250-line Reads, each complete, and never ticked. Claude Code's Read returns its
+// lines joined by newlines, so a range whose last line is blank ends in a newline, and the hook took that newline for
+// the file's last and dropped the blank line: the 12 ranges ending on one each left it unread.
+test("a long file a helper Read whole in consecutive 250-line ranges, some ending on a blank line, ticks", async (t) => {
+  const f = await fixture(t);
+  const blankAtRangeEnd = new Set([1250, 4000, 4500, 7000, 9500, 10000, 11500, 12000, 13750, 14000, 14500, 15500]);
+  const lines = Array.from({ length: 15_593 }, (_, index) => {
+    const number = index + 1;
+    if (blankAtRangeEnd.has(number) || (number % 9 === 0 && number % 250 !== 0)) return "";
+    return `- ${number}: verification evidence, \`<tmp>/library-check-${number}.log\` `.padEnd(68, ".");
+  });
+  const name = "old/docs/development/verification-progress.md";
+  const file = path.join(f.source, name);
+  const text = `${lines.join("\n")}\n`;
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, text);
+  assert.ok(text.length > 900_000 && text.length < 1_000_000, `about the incident's 956 KB, not ${text.length}`);
+  const start = new Date(Date.now() - 60_000).toISOString();
+  // Claude Code's PostToolUse for a Read with offset and limit: the lines of its file split at newlines (its final
+  // newline one more, empty, line), the range's joined by newlines.
+  const all = text.split("\n");
+  for (let offset = 1; offset <= all.length; offset += 250) {
+    const range = all.slice(offset - 1, offset - 1 + 250);
+    const recorded = await recordHookEvent({
+      directory: path.join(f.root, "state"), sourceRoot: f.source, engine: "claude", event: {
+        hook_event_name: "PostToolUse", tool_name: "Read", transcript_path: f.main, agent_id: "one", cwd: f.source,
+        tool_use_id: `toolu_range_${offset}`, tool_input: { file_path: file, offset, limit: 250 },
+        tool_response: { type: "text", file: { filePath: file, content: range.join("\n"), numLines: range.length, startLine: offset, totalLines: all.length } }
+      }
+    });
+    assert.equal(recorded, 1, `the Read from line ${offset}`);
+  }
+  const result = await passLedgerReads(f.coverage, { start, files: [{ path: name }] });
+  assert.deepEqual({ ...result.files.get(name), at: undefined }, { at: undefined, agent: "helper", transcript: f.helpers[0], total: 15_593 });
+  const [covered] = (await f.coverage.read({ files: [name] })).files;
+  assert.deepEqual([covered.status, covered.linesReceived, covered.staleReads], ["full", 15_593, 0]);
+});
+
+// The same in a transcript's Read result (toolUseResult): a range ending on a blank line lost it, its line count no
+// longer matched numLines, and the read counted only if its numbered lines were still the file's when Vibe64 read the
+// transcript, so a file edited since stayed unread.
+test("a main agent's Read results ending on a blank line join up as they were, the file edited since", async (t) => {
+  const f = await fixture(t);
+  const name = "docs/notes.md";
+  const file = path.join(f.source, name);
+  const lines = ["# Notes", "first", "", "second", "third", "", "fourth"];
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, `${lines.join("\n")}\n`);
+  let calls = 0;
+  const readRange = async (start, count) => {
+    const id = `toolu_main_${++calls}`;
+    const returned = lines.slice(start - 1, start - 1 + count);
+    await appendFile(f.main, JSON.stringify({ type: "assistant", cwd: f.source, timestamp: at(10 + calls),
+      message: { role: "assistant", content: [{ type: "tool_use", id, name: "Read", input: { file_path: file, offset: start, limit: count } }] } }) + "\n");
+    await appendFile(f.main, JSON.stringify({ type: "user", timestamp: at(10 + calls),
+      toolUseResult: { type: "text", file: { filePath: file, content: returned.join("\n"), numLines: returned.length, startLine: start, totalLines: lines.length } },
+      message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: returned.map((line, index) => `${start + index}\t${line}`).join("\n") }] } }) + "\n");
+  };
+  await readRange(1, 3);
+  await readRange(4, 3);
+  await readRange(7, 1);
+  // Edited before Vibe64 reads the transcript: the reads stand as they were.
+  await writeFile(file, `${lines.join("\n").replace("first", "First")}\n`);
+  const result = await passLedgerReads(f.coverage, { start: at(5), files: [{ path: name }] });
+  assert.deepEqual(result.files.get(name), { at: at(13), agent: "main", transcript: f.main, total: 7 });
+});
 
 test("through the session's index: two helpers' chunks tick, a gap and a read before the pass don't, an edit since keeps it", async (t) => {
   const f = await fixture(t);

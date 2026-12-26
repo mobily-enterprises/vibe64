@@ -127,7 +127,13 @@ test("a tick submits to Genesis only the named files read whole since the run st
   const ticked = await f.run(["tick", "src/a.js", "./src/b.js", "src/a.js"]);
   assert.deepEqual(f.queries, [{ files: ["src/a.js", "src/b.js"], since: { time: STARTED } }]);
   assert.deepEqual(f.fake.of("tick"), [{ files: ["src/a.js"], by: "host:vibe64" }]);
-  assert.equal(ticked.text, "The review pass: ticked 1 of the 2 files asked about: src/a.js\nNot read whole yet: src/b.js\nUnread now: 2.");
+  // A file some read reached says which of its lines no read received, and how to make them count (F20).
+  assert.equal(ticked.text, "The review pass: ticked 1 of the 2 files asked about: src/a.js\nNot read whole yet: src/b.js\n" +
+    "Lines Vibe64 saw no read of: src/b.js: lines 21-40 of 40.\n" +
+    "A read counts only when the lines it shows are the file's own, all at one version of the file: read those lines again " +
+    "(with cat -n or sed -n 'A,Bp' when the Read tool's lines were not the file's exact lines), then tick again.\nUnread now: 2.");
+  // A file no read reached is only not read.
+  assert.equal((await f.run(["tick", "src/c.js"])).text, "The review pass: ticked 0 of the 1 file asked about.\nNot read whole yet: src/c.js\nUnread now: 2.");
   // Every call carries the session's context: its store, its id and its source.
   const [{ context }] = f.fake.calls;
   assert.deepEqual(context, { runtime: { store: f.store }, session: { sessionId: "session-1" }, sourceRoot: f.sourceRoot });

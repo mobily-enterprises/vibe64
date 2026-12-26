@@ -29,6 +29,9 @@ const ADMISSIONS = new Set(["admitted", "admit-message"]);
 const TASK_PROGRESS = new Set(["task_progress", "task_updated"]);
 // A turn that ended this way keeps no background items in its run; one cut off keeps what it was running.
 const ENDED_CLEANLY = new Set([VIBE64_AGENT_RUN_STATE.COMPLETED, VIBE64_AGENT_RUN_STATE.CANCELLED]);
+// The turn's events after which the watchdog reads the native turn again (followedTurn): those
+// that change its phase, whether it is active, or its background tasks without carrying them.
+const REREADS = new Set(["state", "phase", "continued", "settled"]);
 
 /**
  * The background task a native frame reports progress of, with the summary it carries, if any; or null.
@@ -76,6 +79,30 @@ function createClaudeConversationEvents({
    *   quietWait: { since: string, items: number } | null }>}
    */
   const shownBackground = new Map();
+  /**
+   * Each Main entry's native turn as the watchdog follows it: its phase, background task count and tasks. JSKIT's
+   * `nativeTurn.read()` copies every message of the turn (structuredClone), so a read per event cost the whole turn's
+   * text on each streamed token and helper progress frame: a long pass turn with 20 helpers grew that cost with every
+   * message and every helper (F21, 26 Dec 2026). It is read again only where those fields change (REREADS): a `state`
+   * event (JSKIT publishes one after every continuation and end), a `phase` event; and a `background_tasks` diagnostic
+   * carries the new count and tasks itself.
+   * @type {WeakMap<object, { turnId: string, phase: string, backgroundTasks: number, tasks: unknown }>}
+   */
+  const followed = new WeakMap();
+
+  /** The entry's followed native turn (followed), read again for an event in REREADS or a turn not followed yet. */
+  function followedTurn(entry, event) {
+    const turnId = entry.turn?.id || "";
+    let view = followed.get(entry);
+    if (!view || view.turnId !== turnId || REREADS.has(event.type)) {
+      const native = entry.nativeTurn?.read();
+      view = { turnId, phase: native?.phase || "", backgroundTasks: native?.backgroundTasks || 0, tasks: native?.tasks };
+      followed.set(entry, view);
+    } else if (event.type === "diagnostic" && event.stage === "background_tasks") {
+      Object.assign(view, { backgroundTasks: event.backgroundTasks || 0, tasks: event.tasks });
+    }
+    return view;
+  }
 
   /**
    * Keeps the watchdog on the Main turn while its reply is written and it waits only on its background tasks
@@ -83,10 +110,10 @@ function createClaudeConversationEvents({
    * line is published again with its quiet stretch or without it. A turn that works again beside its tasks has left the
    * wait (away), which after the watchdog's note is the AI answering it.
    */
-  function followQuietWait(entry) {
+  function followQuietWait(entry, event) {
     const sessionId = entry.context.sessionId;
-    const native = entry.nativeTurn?.read();
-    if (!entry.turn?.active || !(native?.backgroundTasks > 0)) {
+    const native = followedTurn(entry, event);
+    if (!entry.turn?.active || !(native.backgroundTasks > 0)) {
       quietWaits.stop(sessionId);
       return;
     }
@@ -244,7 +271,7 @@ function createClaudeConversationEvents({
     if (entry.main && !entry.renewal) {
       // Whether the turn waits first, so the AI's reply to the watchdog's note is known as such. Then what the chat
       // shows, or a task's own change or progress, starts a new quiet stretch; usage and other diagnostics don't.
-      followQuietWait(entry);
+      followQuietWait(entry, event);
       const sessionId = entry.context.sessionId;
       const progress = event.type === "provider-event" ? taskProgress(event.event) : null;
       if (progress) quietWaits.taskActivity(sessionId, progress.id, progress.output);

@@ -19,7 +19,7 @@ import { planError } from "./assistantWorkPlanFiles.js";
 import { usageError } from "./commandUsageError.js";
 import { BY_VIBE64, createGenesisPassRun } from "./genesisPassRun.js";
 import { ledgerLineRanges, passLedgerReads } from "./passLedgerReads.js";
-import { NO_CHECK_RUNNER, runFixTests } from "./planItemChecks.js";
+import { NO_CHECK_RUNNER, SOURCE_UNREAD, commitHolds, runFixTests } from "./planItemChecks.js";
 import { plural } from "./readCoverage/agentCoverageCommand.js";
 
 // Files a coverage query asks about at once: a project's Data pass ticked its 5,726 files by hand 300 a call (23 Dec 2026).
@@ -130,7 +130,7 @@ async function tickReadFiles({ passRun, context, coverage }, files) {
   const { run } = status;
   let reads = null;
   const unread = status.ledger?.unreadCount ?? null;
-  const result = { pass: run.pass, asked: 0, ticked: [], already: [], notRead: [], unread, unmeasured: new Set() };
+  const result = { pass: run.pass, asked: 0, ticked: [], already: [], notRead: [], unreceived: [], unread, unmeasured: new Set() };
   /** Coverage's answer for `lines`, a batch at a time: the paths read whole, with those not read in result.notRead. */
   const readWhole = async (lines, { noted = true } = {}) => {
     const whole = [];
@@ -140,7 +140,11 @@ async function tickReadFiles({ passRun, context, coverage }, files) {
       const found = await passLedgerReads(reads, { start: run.startedAt, files: batch });
       for (const engine of found.unmeasured) result.unmeasured.add(engine);
       whole.push(...batch.filter((line) => found.files.get(line.path)).map((line) => line.path));
-      if (noted) result.notRead.push(...batch.filter((line) => !found.files.get(line.path)).map((line) => line.path));
+      if (!noted) continue;
+      for (const line of batch.filter((entry) => !found.files.get(entry.path))) {
+        result.notRead.push(line.path);
+        result.unreceived.push({ path: line.path, ...found.unreceived?.get(line.path) });
+      }
     }
     return whole;
   };
@@ -260,6 +264,30 @@ async function changedTrackedFiles(sourceRoot) {
   return files;
 }
 
+/** A fix check's read of the source (planItemChecks.js's sourceUnread) that failed, refused as the fix check unrun. */
+async function readOrRefuse(read) {
+  try {
+    return await read();
+  } catch (error) {
+    if (error?.code !== SOURCE_UNREAD) throw error;
+    throw planError(`${error.message}; run the fix check again.`, "vibe64_pass_fix_check_unrun");
+  }
+}
+
+/**
+ * Whether `ancestor` is in `commit`'s history, as `git merge-base --is-ancestor` answers: no is its exit 1 with nothing
+ * said; a read that failed (refused, timed out, an unreadable commit) says why or never reached Git, and refuses the fix
+ * check, never answering no (F18, 26 Dec 2026).
+ */
+async function inHistory(sourceRoot, ancestor, commit) {
+  const asked = await sourceGit(sourceRoot, ["merge-base", "--is-ancestor", ancestor, commit]);
+  if (asked.ok) return true;
+  // Its answer "no" prints nothing (the capture's own `output` then holds the exit summary, so it is no sign of a failure).
+  if (!asked.code && !asked.stdout.trim() && !asked.stderr.trim()) return false;
+  throw planError(`Vibe64 couldn't read whether ${short(ancestor)} is in ${commit === "HEAD" ? "HEAD" : short(commit)}'s history: ` +
+    `${String(asked.output || asked.code).trim().split("\n")[0]}; run the fix check again.`, "vibe64_pass_fix_check_unrun");
+}
+
 /**
  * A fix check, as Genesis's own checks a fix: finding `n`'s tests (from status) run green on a worktree of the fix
  * commit and red on one of its parent with the fix's tests laid on, both routed by the fix's own Stack, on the host's
@@ -288,11 +316,11 @@ async function checkFix({ passRun, context, session, checks }, { n, commit }) {
     throw planError(`The session's source has uncommitted changes (${named}): a fix check runs only commits. Commit the fix ` +
       "with its tests, or put the changes aside, and check again.", "vibe64_pass_fix_tree_dirty", { files: changed || [] });
   }
-  if (!(await sourceGit(sourceRoot, ["merge-base", "--is-ancestor", sha, "HEAD"])).ok) {
+  if (!(await inHistory(sourceRoot, sha, "HEAD"))) {
     throw planError(`${short(sha)} is not in the session's history: name the commit that holds the fix.`, "vibe64_pass_fix_commit_outside", { commit: sha });
   }
   const start = await commitNamed(sourceRoot, String(status.run.startCommit || "")) || "";
-  if (!start || sha === start || !(await sourceGit(sourceRoot, ["merge-base", "--is-ancestor", start, sha])).ok) {
+  if (!start || sha === start || !(await inHistory(sourceRoot, start, sha))) {
     const since = start ? `after ${short(start)}, where it started` : "and this run recorded no start commit to count them from";
     throw planError(`${short(sha)} is not one of the ${status.run.pass} pass's commits (${since}): name the commit of this run ` +
       "that holds the fix.", "vibe64_pass_fix_commit_outside_run", { commit: sha, startCommit: start });
@@ -300,7 +328,7 @@ async function checkFix({ passRun, context, session, checks }, { n, commit }) {
   const parent = await commitNamed(sourceRoot, `${sha}^1`);
   if (!parent) throw planError(`${short(sha)} has no parent to run the tests before the fix on.`, "vibe64_pass_fix_commit_root", { commit: sha });
   const missing = [];
-  for (const file of tests) if (!(await sourceGit(sourceRoot, ["cat-file", "-e", `${sha}:${file}`])).ok) missing.push(file);
+  for (const file of tests) if (!(await readOrRefuse(() => commitHolds(sourceRoot, sha, file)))) missing.push(file);
   if (missing.length) {
     throw planError(`${short(sha)} doesn't hold ${missing.join(", ")}, of finding ${n}'s tests: commit them with the fix, then ` +
       "check that commit.", "vibe64_pass_fix_tests_missing", { n, commit: sha, missing });
@@ -444,6 +472,20 @@ function statusText(answer) {
   return lines.join("\n");
 }
 
+// A tick that left files some read reached unread names, for the first of them, the lines no read received (F20, 26
+// Dec 2026: a file read in 63 ranges stayed "Not read whole yet" with no word of the 12 lines its reads had lost).
+const UNRECEIVED_SHOWN = 10;
+const UNRECEIVED_RUNS_SHOWN = 12;
+const UNRECEIVED_NOTE = "A read counts only when the lines it shows are the file's own, all at one version of the file: read those lines " +
+  "again (with cat -n or sed -n 'A,Bp' when the Read tool's lines were not the file's exact lines), then tick again.";
+
+/** One file's lines no read received, as the tick says them: `path: lines 4000, 7000-7010 of 15,593`. */
+function unreceivedText({ path: file, total, missing }) {
+  const runs = missing.slice(0, UNRECEIVED_RUNS_SHOWN).map(([start, end]) => (start === end ? `${start}` : `${start}-${end}`));
+  const more = missing.length > UNRECEIVED_RUNS_SHOWN ? ` and ${missing.length - UNRECEIVED_RUNS_SHOWN} more runs` : "";
+  return `${file}: ${missing.length === 1 && missing[0][0] === missing[0][1] ? "line" : "lines"} ${runs.join(", ")}${more} of ${total.toLocaleString("en")}`;
+}
+
 /** What an operation's answer says, a line each. */
 function passCommandText(name, result) {
   if (name === "status") return statusText(result);
@@ -455,6 +497,12 @@ function passCommandText(name, result) {
     lines.push(`The ${result.pass} pass: ticked ${result.ticked.length} of the ${plural(result.asked, "file")} asked about` +
       `${result.ticked.length ? `: ${shown(result.ticked)}` : "."}`);
     list("Not read whole yet", result.notRead);
+    const partly = (result.unreceived || []).filter((file) => file.total && file.missing?.length);
+    if (partly.length) {
+      lines.push(`Lines Vibe64 saw no read of: ${partly.slice(0, UNRECEIVED_SHOWN).map(unreceivedText).join("; ")}` +
+        `${partly.length > UNRECEIVED_SHOWN ? `; and ${partly.length - UNRECEIVED_SHOWN} more files` : ""}.`);
+      lines.push(UNRECEIVED_NOTE);
+    }
     list("Already ticked", result.already);
     if (Number.isInteger(result.unread)) lines.push(`Unread now: ${result.unread}.`);
     if (result.unlisted) lines.push(`${plural(result.unlisted, "more unread file")} status doesn't list yet: read them, then tick again.`);

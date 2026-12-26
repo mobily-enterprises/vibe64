@@ -13,6 +13,7 @@ import {
   recordInterruption,
   restartResumes,
   resumeNoteForAi,
+  turnCutByHost,
   turnEnding
 } from "./turnInterruptions.js";
 import { passContinueLine, passRunOf } from "./passRequests.js";
@@ -20,19 +21,22 @@ import { passContinueLine, passRunOf } from "./passRequests.js";
 /** @typedef {import("./types.js").AssistantRoutingRecords} AssistantRoutingRecords */
 /** @typedef {import("./types.js").AssistantRoutingDelivery} AssistantRoutingDelivery */
 
-// A resume after the restart that could not go: why, and how to go on: the person's next message, which also carries a
-// waiting plan on (15 Dec 2026).
-const notResumed = (error) => `Vibe64 could not resume this turn after the restart: ${trimEnd(error)}. Send a message to go on.`;
+// A resume that could not go: why, and how to go on: the person's next message, which also carries a waiting plan on
+// (15 Dec 2026). `after`: what the resume followed.
+const notResumed = (error, after = "after the restart") =>
+  `Vibe64 could not resume this turn ${after}: ${trimEnd(error)}. Send a message to go on.`;
 
 /**
  * What follows a chat turn that an interruption ended (turnInterruptions.js): what ended it, its red entry in the
  * chat's history, and then one of two things. After an orderly restart or an update, which keeps the state, the turn is
  * resumed once in the same conversation, with Vibe64's note leading its message; a resume that can't be sent stops it.
  * Every other end (a crash, the AI engine, a lost connection, an overloaded service, a sign-out, an account change, a
- * usage limit, the AI's error) is not resumed: a plan's turn leaves the plan waiting for the person, still on, as their
- * Stop does, and one that asks only for a reply ends with that reason in one plain message. Either way the red entry
- * says what ended it, nothing waits to resume it, and nothing starts it by itself (7 Dec 2026); the person's next message
- * goes on. A request an earlier server left before its message reached the AI follows the same rule.
+ * usage limit, the AI's error) is not resumed, but for a pass's turn the host cut (Vibe64 lost the engine's events, or
+ * the engine's process died: passHostResume), which is resumed by itself once for its run's step: a plan's turn leaves
+ * the plan waiting for the person, still on, as their Stop does, and one that asks only for a reply ends with that
+ * reason in one plain message. Either way the red entry says what ended it, nothing waits to resume it, and nothing
+ * starts it by itself (7 Dec 2026); the person's next message goes on. A request an earlier server left before its
+ * message reached the AI follows the same rule.
  * @param {object} dependencies
  * @param {AssistantRoutingRecords} dependencies.records
  * @param {AssistantRoutingDelivery} dependencies.delivery
@@ -50,10 +54,26 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
    * A pass request's resumed turn hears its run's step from Genesis's status (26 Dec 2026): "Continue Security pass:
    * step 3 of 6 (vibe64-helper pass status)." A status that can't be read names the command alone. "" for any other.
    */
-  async function passResumeLine(context, state) {
+  async function passResumeLine(context, state, status) {
     const run = passRunOf(state);
     if (!run) return "";
-    return passContinueLine(await passRun.status(context, { pass: run.pass }).catch(() => null), run);
+    return passContinueLine(status !== undefined ? status : await passRun.status(context, { pass: run.pass }).catch(() => null), run);
+  }
+
+  /**
+   * A pass request's turn the host cut (`hostCut`, turnCutByHost), to resume once for the run's step: the run, the
+   * request's stage and Genesis's step ("" when its status can't be read), and the status it was read from; null for any
+   * other turn, or one already resumed at that step (`passHostResume`), which then stops as before, for the person's next
+   * message. F21, 26 Dec 2026: a Data pass turn with 20 helpers ended "Claude event processing exceeded its queue limit."
+   * and sat dead for 20 minutes until the person wrote. A pass's run is Vibe64's to carry on, so such a turn is resumed
+   * by itself, as a restart's is; a plain request, which only the person carries on, is not.
+   */
+  async function passHostResume(context, state, interruption) {
+    const run = passRunOf(state);
+    if (!run || interruption.hostCut !== true) return null;
+    const status = await passRun.status(context, { pass: run.pass }).catch(() => null);
+    const key = `${run.runId}:${state.stage || ""}:${status?.step?.n ?? ""}`;
+    return state.passHostResume === key ? null : { key, status };
   }
 
   /**
@@ -83,9 +103,13 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
     const key = `${activeMessage(state).messageId || state.messageId}:${state.turnId || ""}`;
     const ended = await serverRun.endOf(state.serverRunId || "");
     // The background items the run last showed, so the resumed turn's note names its helpers (helpersRunningLine).
-    if (ended) return { key, ...ended, ...(run.backgroundItems?.length ? { backgroundItems: run.backgroundItems } : {}) };
+    const running = run.backgroundItems?.length ? { backgroundItems: run.backgroundItems } : {};
+    if (ended) return { key, ...ended, ...running };
     const ending = turnEnding(run, { history: state.interruptions });
-    return ending ? { key, ...ending, at: new Date().toISOString() } : null;
+    if (!ending) return null;
+    // A turn the host cut in this run (turnCutByHost), which a pass's run resumes (passHostResume).
+    const hostCut = turnCutByHost(run, ending) ? { hostCut: true, ...running } : {};
+    return { key, ...ending, at: new Date().toISOString(), ...hostCut };
   }
 
   /** One recovery outcome in the operational log, which production keeps at warn: the next incident is visible. */
@@ -141,13 +165,13 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
    * person's message) stops nothing: the request ends as a refused step does (outcomes' settleRefusedStep), and that
    * message's turn becomes its turn (joinSteering), so a plan goes on with it.
    */
-  async function resumeTurn(sessionId, context, state, interruption, { unsent = false } = {}) {
+  async function resumeTurn(sessionId, context, state, interruption, { unsent = false, after = "after the restart", passStatus } = {}) {
     state.interruptions = recordInterruption(state.interruptions, interruption, true).history;
     if (!unsent) {
       const restarted = await plannedRestart().resumeNote({ sessionId });
       const helpers = helpersRunningLine(interruption.backgroundItems);
       const note = restarted ? `[${restarted}${helpers ? ` ${helpers}` : ""}]` : resumeNoteForAi(interruption);
-      const passLine = await passResumeLine(context, state);
+      const passLine = await passResumeLine(context, state, passStatus);
       const resumeNote = passLine ? `${note}\n\n[Vibe64: ${passLine}]` : note;
       await records.prepareFollowup(context, state, state.stage ?? null, { resumeNote });
     }
@@ -163,11 +187,12 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
     } catch (error) {
       const entry = state.interruptions.at(-1);
       if (entry) entry.resumedAt = null;
-      const summary = "the turn could not be resumed after the restart";
-      if (CONVERSATION_BUSY.includes(error.code) || !await planWaits(context, state, { summary, message: notResumed(error.message) })) {
+      const summary = `the turn could not be resumed ${after}`;
+      const message = notResumed(error.message, after);
+      if (CONVERSATION_BUSY.includes(error.code) || !await planWaits(context, state, { summary, message })) {
         moveRequest(state, "refuse");
         state.delivery = state.attemptedMessageId ? "uncertain" : state.followup ? "pending" : "failed";
-        state.error = notResumed(error.message);
+        state.error = message;
       }
       await records.save(context, state);
       await records.writeNotice(context, state, interruptionNotice(interruption, "failed", { error: error.message }));
@@ -177,10 +202,11 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
   }
 
   /**
-   * An ended turn the person did not complete: resumed once after an orderly restart (resumeTurn), otherwise stopped
-   * with its reason (stopTurn). A turn the person stopped is theirs: a Stop that the server's end overtook gets an
-   * entry saying so. The same interruption seen again (another pass, another process) decides nothing. A temporary
-   * chat's AI task, and a Main chat goal's turn, are their own recovery's; this leaves them.
+   * An ended turn the person did not complete: resumed once after an orderly restart (resumeTurn), and a pass's turn the
+   * host cut once for its run's step (passHostResume), otherwise stopped with its reason (stopTurn). A turn the person
+   * stopped is theirs: a Stop that the server's end overtook gets an entry saying so. The same interruption seen
+   * again (another pass, another process) decides nothing. A temporary chat's AI task, and a Main chat goal's
+   * turn, are their own recovery's; this leaves them.
    * @returns {Promise<boolean>} whether the request was settled here
    */
   async function afterInterruption(sessionId, context, state, interruption) {
@@ -199,8 +225,20 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
       return false;
     }
     if (recordInterruption(state.interruptions, interruption, false).repeated) return true;
-    if (restartResumes(interruption.cause)) await resumeTurn(sessionId, context, state, interruption);
-    else await stopTurn(sessionId, context, state, interruption);
+    if (restartResumes(interruption.cause)) {
+      await resumeTurn(sessionId, context, state, interruption);
+      return true;
+    }
+    // A pass's turn the host cut is resumed once for its run's step (passHostResume); cut again there, it stops.
+    const hostResume = await passHostResume(context, state, interruption);
+    if (!hostResume) {
+      await stopTurn(sessionId, context, state, interruption);
+      return true;
+    }
+    state.passHostResume = hostResume.key;
+    const after = interruption.cause === INTERRUPTION_CAUSE.CONNECTION
+      ? "after the connection to the AI was lost" : "after the AI engine stopped";
+    await resumeTurn(sessionId, context, state, interruption, { after, passStatus: hostResume.status });
     return true;
   }
 

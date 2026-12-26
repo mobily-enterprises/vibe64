@@ -360,7 +360,9 @@ const isFolder = (folder) => stat(folder).then((found) => found.isDirectory(), (
  */
 async function npmRoots(sourceRoot) {
   const listed = await sourceGit(sourceRoot, ["ls-files", "-z", "--", "package.json", "*/package.json"]);
-  const folders = listed.ok ? listed.stdout.split("\0").filter(Boolean).map((file) => path.posix.dirname(file)) : [];
+  // A listing that failed is no source without npm roots: the run before the change would go without its dependencies.
+  if (!listed.ok) throw sourceUnread("the session's package.json files", listed.output || listed.code);
+  const folders = listed.stdout.split("\0").filter(Boolean).map((file) => path.posix.dirname(file));
   const installed = [];
   for (const root of [...new Set(folders)].sort().map((folder) => (folder === "." ? "" : folder))) {
     if (await isFolder(path.join(sourceRoot, root, "node_modules"))) installed.push(root);
@@ -395,10 +397,40 @@ async function reuseDependencies(sourceRoot, folder, base) {
 /** Where a connected copy's file is named beside the source's: the copy's folder in the session (connected/<name>). */
 const connectedFile = (name, file) => path.posix.join("connected", name, file);
 
-const isSourceFile = (sourceRoot, file) => stat(path.join(sourceRoot, file)).then((found) => found.isFile(), () => false);
+// A read of the session's source that failed: it answers nothing about what it read, so the check that asked is refused,
+// naming the read (F18, 26 Dec 2026: a Git read the managed host's execution helper timed out answered "the fix commit
+// doesn't hold its changed spec", which then ran on the parent as the parent's own spec, passed, and gave red exit 0).
+const SOURCE_UNREAD = "vibe64_check_source_unread";
+const SOURCE_UNREAD_FIX = "run the check again";
 
-/** Whether commit `commit` of the source holds `file`. */
-const commitHolds = async (sourceRoot, commit, file) => (await sourceGit(sourceRoot, ["cat-file", "-e", `${commit}:${file}`])).ok;
+/** The refusal of a check whose read of `what` failed with `why`. */
+function sourceUnread(what, why) {
+  const said = String(why || "it answered nothing").trim().split("\n")[0];
+  return Object.assign(new Error(`Vibe64 couldn't read ${what}: ${said}`), { code: SOURCE_UNREAD });
+}
+
+/** A check's answer to a read that failed (sourceUnread), as the refusal it is; any other error is thrown again. */
+function unreadRefusal(error) {
+  if (error?.code !== SOURCE_UNREAD) throw error;
+  return { refusal: { reason: error.message, fix: SOURCE_UNREAD_FIX } };
+}
+
+/** Whether the session's source holds `file` as a file now; only its absence answers no, any other failed read throws. */
+const isSourceFile = (sourceRoot, file) => stat(path.join(sourceRoot, file)).then((found) => found.isFile(), (error) => {
+  if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return false;
+  throw sourceUnread(`${file} in the session's source`, error?.message || error);
+});
+
+/**
+ * Whether commit `commit` of the source holds `file`: Git's listing of that path there, which names it when the commit
+ * holds it and is empty when it doesn't. A listing that failed (a refused or timed-out command, an unreadable commit)
+ * throws: it never answers "not held".
+ */
+async function commitHolds(sourceRoot, commit, file, git = sourceGit) {
+  const listed = await git(sourceRoot, ["ls-tree", "-z", "--full-tree", commit, "--", file]);
+  if (!listed.ok) throw sourceUnread(`${file} at ${String(commit).slice(0, 12)}`, listed.output || listed.code);
+  return listed.stdout.split("\0").some((entry) => / blob [0-9a-f]+\t/u.test(entry) && entry.slice(entry.indexOf("\t") + 1) === file);
+}
 
 /**
  * The named files the change holds and the base commit doesn't: new in the change, so what they test didn't exist there
@@ -406,11 +438,11 @@ const commitHolds = async (sourceRoot, commit, file) => (await sourceGit(sourceR
  * a file the session's tree holds that the commit doesn't is never counted new). A name the change doesn't hold (a
  * runner's name for another checkout's file) runs on the base.
  */
-async function newOnBase(sourceRoot, base, files, from = null) {
+async function newOnBase(sourceRoot, base, files, from = null, git = sourceGit) {
   const absent = [];
   for (const file of files) {
-    const held = from ? await commitHolds(sourceRoot, from, file) : await isSourceFile(sourceRoot, file);
-    if (held && !(await commitHolds(sourceRoot, base, file))) absent.push(file);
+    const held = from ? await commitHolds(sourceRoot, from, file, git) : await isSourceFile(sourceRoot, file);
+    if (held && !(await commitHolds(sourceRoot, base, file, git))) absent.push(file);
   }
   return absent;
 }
@@ -447,7 +479,7 @@ function newPartFiles(green, current, based) {
  * worktree of its start commit beside it (<name>-connected/<copy>), with the copy's installed dependencies, which `run`
  * gets as `connected` for the host to use in place of the copies.
  */
-async function withPreChangeWorktree(sourceRoot, base, files, run, readStack, starts = [], from = null) {
+async function withPreChangeWorktree(sourceRoot, base, files, run, readStack, starts = [], from = null, git = sourceGit) {
   const copies = sessionCheckCopiesPath(sourceRoot);
   const folder = path.join(copies, `plan-check-${randomUUID().slice(0, 8)}`);
   // Owned before anything is made, so no sweep (this check's own, another's, the host's hourly one) takes it.
@@ -462,7 +494,7 @@ async function withPreChangeWorktree(sourceRoot, base, files, run, readStack, st
     // worktree of `from` itself already holds them.
     const held = [];
     for (const file of from === base ? [] : [...CURRENT_STACK, ...files]) {
-      if (from ? await commitHolds(sourceRoot, from, file) : await isSourceFile(sourceRoot, file)) held.push(file);
+      if (from ? await commitHolds(sourceRoot, from, file, git) : await isSourceFile(sourceRoot, file)) held.push(file);
     }
     // The base's own Verification, read before the session's Stack is put there.
     const based = await readStack(folder).then((checks) => checks.verification || [], () => null);
@@ -696,11 +728,16 @@ async function namedFileRuns(declared, files, runner, browserChecksMs) {
  * its run ran nothing. The one red run an item's check and a pass's fix check share.
  * @param {{ runner: CheckRunner, session: object, runs: object[], files: string[], green: object, declared: object,
  *   stack: (sourceRoot: string) => Promise<object>, base: string, starts?: { name: string, path: string, commit: string }[],
- *   from?: string | null }} input
+ *   from?: string | null, git?: typeof sourceGit }} input `git`: the source's Git reads (afterPlanBase.js's sourceGit)
  */
-async function runBeforeChange({ runner, session, runs, files, green, declared, stack, base, starts = [], from = null }) {
+function runBeforeChange(input) {
+  // A read of the source that failed (sourceUnread) refuses the red run, naming it: never a file taken as unheld or new.
+  return beforeChange(input).catch(unreadRefusal);
+}
+
+async function beforeChange({ runner, session, runs, files, green, declared, stack, base, starts = [], from = null, git = sourceGit }) {
   const sourceRoot = sessionSourcePath(session);
-  const absent = await newOnBase(sourceRoot, base, files, from);
+  const absent = await newOnBase(sourceRoot, base, files, from, git);
   const existing = files.filter((file) => !absent.includes(file));
   let newPart = [];
   const runRed = async (folder, based, connected) => {
@@ -708,7 +745,7 @@ async function runBeforeChange({ runner, session, runs, files, green, declared, 
     const left = existing.filter((file) => !newPart.includes(file));
     return left.length ? runNamed(runner, session, runs, left, folder, true, connected) : null;
   };
-  const red = existing.length === 0 ? null : await withPreChangeWorktree(sourceRoot, base, existing, runRed, stack, starts, from);
+  const red = existing.length === 0 ? null : await withPreChangeWorktree(sourceRoot, base, existing, runRed, stack, starts, from, git);
   const differ = red?.dependencies ? { dependencies: red.dependencies } : {};
   if (red?.refusal) return { refusal: red.refusal, ...differ };
   const ranRed = red ? { command: red.command, counts: red.counts ?? null, exit: red.exit, runId: red.runId, ...differ } : {};
@@ -730,11 +767,14 @@ async function runBeforeChange({ runner, session, runs, files, green, declared, 
  * @param {{ sessionId: string, metadata?: Record<string, string> }} session
  * @param {string[]} files the finding's test files, each held by `commit`
  * @param {{ commit: string, parent: string }} fix the full fix commit and its first parent
- * @param {{ runner?: CheckRunner | null, stack?: (sourceRoot: string) => Promise<object>, browserChecksMs?: number }} [options]
+ * A read of the source that failed refuses the check, naming the read (sourceUnread): it never answers that the fix or
+ * its parent lacks a file.
+ * @param {{ runner?: CheckRunner | null, stack?: (sourceRoot: string) => Promise<object>, browserChecksMs?: number,
+ *   git?: typeof sourceGit }} [options] `git`: the source's Git reads (afterPlanBase.js's sourceGit)
  * @returns {Promise<{ refusal: { reason: string, fix: string } } | { green: object, red?: object }>}
  */
 async function runFixTests(session, files, { commit, parent }, {
-  runner = NO_CHECK_RUNNER, stack = readStackChecks, browserChecksMs = BROWSER_CHECKS_ANSWER_MS
+  runner = NO_CHECK_RUNNER, stack = readStackChecks, browserChecksMs = BROWSER_CHECKS_ANSWER_MS, git = sourceGit
 } = {}) {
   const sourceRoot = sessionSourcePath(session);
   if (!sourceRoot) return { refusal: { reason: "The session has no source to run the tests in.", fix: "open the session's source again" } };
@@ -753,10 +793,10 @@ async function runFixTests(session, files, { commit, parent }, {
     const green = await runNamed(runner, session, runs, files, folder, false);
     if (green?.refusal) return { refusal: green.refusal };
     if (green.exit !== 0) return { green };
-    const red = await runBeforeChange({ runner, session, runs, files, green, declared, stack, base: parent, from: commit });
+    const red = await runBeforeChange({ runner, session, runs, files, green, declared, stack, base: parent, from: commit, git });
     return red.refusal ? { refusal: red.refusal } : { green, red };
   };
-  return withPreChangeWorktree(sourceRoot, commit, [], atFix, stack, [], commit);
+  return withPreChangeWorktree(sourceRoot, commit, [], atFix, stack, [], commit, git).catch(unreadRefusal);
 }
 
 /** checkPlanItem's check of the item, with the runner its runs go to. */
@@ -1017,7 +1057,8 @@ async function recordNamedCheck(context, session, check) {
 }
 
 export {
-  NO_CHECK_RUNNER, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, checkPlanItem, connectedCopiesOf, namedCheckRecord, namedChecksPassed,
+  NO_CHECK_RUNNER, SOURCE_UNREAD, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, checkPlanItem, commitHolds, connectedCopiesOf,
+  namedCheckRecord, namedChecksPassed,
   playwrightTestDir, plannedRuns, readStackChecks, recordNamedCheck, redFailed, refuseStaleChecks, runFixTests, runNamed,
   runsBrowserChecksNow, staleItems, sweepPlanCheckCopies, treeIdentity, wholeCheckRefusal
 };

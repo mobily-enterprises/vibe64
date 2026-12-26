@@ -95,6 +95,48 @@ function readInFull(reads, ranges = null) {
   return null;
 }
 
+/** The lines from `from` to `to` that joined runs miss, as runs. */
+function gaps(runs, from, to) {
+  const missing = [];
+  let at = from;
+  for (const [start, end] of runs) {
+    if (end < at) continue;
+    if (start > to) break;
+    if (start > at) missing.push([at, start - 1]);
+    at = end + 1;
+  }
+  if (at <= to) missing.push([at, to]);
+  return missing;
+}
+
+/**
+ * Why a file readInFull did not find read whole: at the line count its reads received most of (the latest version on a
+ * tie), the lines none of them received, as runs. A read is there only when its lines were the file's (readCoverage),
+ * so these are the lines to read again, with cat or sed when a Read's were not the file's exact lines.
+ * @param {{ start: number, end: number, total: number }[]} reads
+ * @param {[number, number][] | null} [ranges] a ranged line's ranges
+ * @returns {{ total: number, missing: [number, number][] } | null} null when no read of any line counted
+ */
+function linesNotReceived(reads, ranges = null) {
+  const byTotal = new Map();
+  for (const read of reads) {
+    const { total } = read;
+    if (!Number.isSafeInteger(total) || total < 1 || !Number.isSafeInteger(read.start) || !Number.isSafeInteger(read.end)) continue;
+    const start = Math.max(1, read.start);
+    const end = Math.min(read.end, total);
+    if (end >= start) byTotal.set(total, joined([...byTotal.get(total) || [], [start, end]]));
+  }
+  let best = null;
+  for (const [total, runs] of byTotal) {
+    // A range starting past this version's last line was not in it: all of it is missing there.
+    const wanted = ranges?.length ? joined(ranges).map(([from, to]) => [from, from <= total ? Math.min(to, total) : to]) : [[1, total]];
+    const missing = wanted.flatMap(([from, to]) => gaps(runs, from, to));
+    const count = missing.reduce((sum, [from, to]) => sum + to - from + 1, 0);
+    if (!best || count <= best.count) best = { total, missing, count };
+  }
+  return best && { total: best.total, missing: best.missing };
+}
+
 /**
  * For each of a pass's ledger files asked about (a batch of its unticked lines, never the whole source), whether the
  * session's agents received it whole since the pass started: one read coverage query for the batch (readCoverage.js
@@ -104,14 +146,22 @@ function readInFull(reads, ranges = null) {
  * @param {{ start: string, files: { path: string, ranges?: [number, number][] | null }[] }} query start: when the pass
  *   started (ISO); files: the ledger lines, a ranged line with its changed ranges
  * @returns {Promise<{ files: Map<string, { at: string, agent: string, transcript: string, total: number } | null>,
- *   unmeasured: string[] }>} each asked path's read (null while unread), and the engines in use whose reads Vibe64
- *   cannot measure
+ *   unreceived: Map<string, { total: number, missing: [number, number][] } | null>, unmeasured: string[] }>} each asked
+ *   path's read (null while unread); for each unread one, the lines its reads missed (linesNotReceived); and the engines
+ *   in use whose reads Vibe64 cannot measure
  */
 async function passLedgerReads(coverage, { start, files }) {
-  if (!files.length) return { files: new Map(), unmeasured: [] };
+  if (!files.length) return { files: new Map(), unreceived: new Map(), unmeasured: [] };
   const found = await coverage.readsOf({ files: files.map((file) => file.path), since: { time: start } });
-  const decided = new Map(files.map((file) => [file.path, readInFull(found.files.get(file.path) || [], file.ranges)]));
-  return { files: decided, unmeasured: found.unmeasured };
+  const decided = new Map();
+  const unreceived = new Map();
+  for (const file of files) {
+    const reads = found.files.get(file.path) || [];
+    const read = readInFull(reads, file.ranges);
+    decided.set(file.path, read);
+    if (!read) unreceived.set(file.path, linesNotReceived(reads, file.ranges));
+  }
+  return { files: decided, unreceived, unmeasured: found.unmeasured };
 }
 
-export { ledgerLineRanges, ledgerRangesText, parseLedgerRanges, passLedgerReads, readInFull };
+export { ledgerLineRanges, ledgerRangesText, linesNotReceived, parseLedgerRanges, passLedgerReads, readInFull };

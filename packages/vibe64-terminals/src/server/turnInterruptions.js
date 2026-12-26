@@ -252,6 +252,8 @@ const CONTEXT_TOO_LONG = new RegExp(["prompt is too long", "input is too long", 
   "exceeds? (the )?(model's )?(maximum )?context (window|length)"].join("|"), "iu");
 const OVERLOADED = /overloaded|\b529\b|\b503\b|temporarily unavailable|service unavailable|rate.?limit|too many requests|\b429\b/iu;
 const CONNECTION = /connection (to|with) .* (was )?lost|observation was lost|econnreset|econnrefused|etimedout|socket hang up|network error|fetch failed|connection (closed|reset|error)/iu;
+// The engine's process itself ended under the turn (Claude Code's "Claude stopped unexpectedly (exit 137)").
+const ENGINE_DIED = /stopped unexpectedly/iu;
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const HOUR_MS = 3_600_000;
@@ -373,7 +375,7 @@ function turnEnding(run = {}, { now = Date.now(), history = [] } = {}) {
   const error = String(run.error || "").trim();
   const detail = error.replace(SEND_A_MESSAGE_HINT, "").trim();
   const observation = String(run.observationError || "").trim();
-  if (/stopped unexpectedly/iu.test(error)) return { cause: INTERRUPTION_CAUSE.ENGINE, detail };
+  if (ENGINE_DIED.test(error)) return { cause: INTERRUPTION_CAUSE.ENGINE, detail };
   if (USAGE_LIMIT.test(error)) return { cause: INTERRUPTION_CAUSE.USAGE_LIMIT, ...usageLimitReset(detail, now) };
   const limit = CONTEXT_TOO_LONG.test(error) ? usageLimitHolding(history, now) : null;
   if (limit) {
@@ -389,6 +391,19 @@ function turnEnding(run = {}, { now = Date.now(), history = [] } = {}) {
   if (state === "interrupted" && error) return { cause: INTERRUPTION_CAUSE.ENGINE, detail };
   if (state === "failed" || state === "timed_out" || error) return { cause: INTERRUPTION_CAUSE.FAILED, detail };
   return null;
+}
+
+/**
+ * Whether the host's side cut the turn, not the AI, its account or the person (F21): Vibe64 lost the engine's events
+ * (an observation error: JSKIT's Claude client failing, "Claude event processing exceeded its queue limit.", or a
+ * connection lost), or the engine's process died. Not an engine's stop with a reason of its own (the signed-in account
+ * changed), the AI's error, an overloaded service, a sign-in or a usage limit.
+ * @param {{ state?: string, error?: string, observationError?: string }} run the ended agent run
+ * @param {{ cause: string } | null} ending its turnEnding
+ */
+function turnCutByHost(run, ending) {
+  if (ending?.cause === INTERRUPTION_CAUSE.CONNECTION) return true;
+  return ending?.cause === INTERRUPTION_CAUSE.ENGINE && ENGINE_DIED.test(String(run?.error || ""));
 }
 
 /**
@@ -627,6 +642,7 @@ export {
   restartResumes,
   resumeNoteForAi,
   signInRefusedAgain,
+  turnCutByHost,
   turnEnding,
   turnInterruptionLoopError as interruptionLoopError
 };

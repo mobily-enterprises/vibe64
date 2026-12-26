@@ -220,7 +220,11 @@ fix, both run as the fix's own Stack declares. Only then is the finding
 proven, and the AI never reports those results itself. Only commits count:
 the check is refused while a tracked file has uncommitted changes, when the
 commit doesn't hold the finding's tests, and when it isn't one of the pass's
-own commits (made after the pass started). A finding that needs no change is dismissed with its reason. The AI's
+own commits (made after the pass started). When Vibe64 can't read the
+session's source to tell which of the tests the commit or its parent holds
+(its Git timed out or was refused), the check is refused with "Vibe64 couldn't
+read <file> at <commit>: <why>"; nothing ran, and running the same fix check
+again checks it. A finding that needs no change is dismissed with its reason. The AI's
 part is done when `vibe64-helper pass status` shows nothing unread, no file
 waiting for you, and every finding proven or dismissed; Vibe64 does steps 4 to
 6.
@@ -305,6 +309,23 @@ told which, and tells you to decide them in **Passes**. A file the session's
 own change deleted after the ledger listed it can't be read, so it is never
 unread and waits for no one: `vibe64-helper pass tick` and `pass status` leave
 it out as deleted, and say so.
+
+### When the AI engine stops during a pass
+
+When a pass's turn is cut on Vibe64's side rather than by the AI (Vibe64 loses
+the AI engine's events, as when it can't keep up with a turn running many
+helpers, or the AI engine's process stops unexpectedly), Vibe64 resumes the
+turn by itself, once for the step the pass is at, without your message. The
+chat shows what happened in red, such as **The connection to the AI was lost at
+10:42 UTC: Claude event processing exceeded its queue limit.**, then **Resumed
+after the connection to the AI was lost at 10:42 UTC.** The resumed turn hears
+to check what it was doing first, the helpers it had running, and the pass's
+step. If the turn stops the same way again at the same step, it is not resumed
+again: the entry reads **Not resumed.**, and your next message carries the pass
+on. At the pass's next step a new stop is resumed once more. The AI's own
+error, an overloaded AI service, a sign-out, a usage limit, the AI account
+changing and your **Stop** are never resumed by themselves. An ordinary
+request, which runs no pass, is not resumed either: send a message to go on.
 
 ### Leave a file out
 
@@ -419,7 +440,9 @@ Vibe64 follows it while it runs:
 - **A question keeps it running.** When the AI asks you something, waits or
   stalls, a pass waits for you (a failed final check, say), or the AI's
   turn is stopped and not resumed (a usage limit, the AI account changing, a
-  crash), the Master pass waits for you: nothing is recorded or saved, and Save and Update stay
+  crash, the AI engine stopping a second time at one step; see [When the AI
+  engine stops during a pass](#when-the-ai-engine-stops-during-a-pass)), the
+  Master pass waits for you: nothing is recorded or saved, and Save and Update stay
   held. When the final check fails or can't run, the AI's turn that
   explains it is told to wait, its question going to you; if it says the work
   is complete or hands it on anyway, that still counts as a wait, so the

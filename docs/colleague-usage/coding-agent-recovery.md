@@ -71,7 +71,16 @@ stopped** when the signed-in AI account changed), with **Retry** and
 working with nothing running and nothing on its way (see [Plan
 steps](plan-steps.md)).
 
-Going on is always yours: your next message goes on (a waiting plan's next
+The one exception is a pass's turn (a Genesis pass or a Master pass) that
+Vibe64's side cut: Vibe64 lost the AI engine's events (a lost connection) or
+the engine's process stopped unexpectedly. Vibe64 resumes that turn by itself,
+once for the step the pass is at, and the red entry ends **Resumed after the
+connection to the AI was lost at 13:32.** (or **after the AI engine
+stopped**); cut the same way again at the same step, it reads **Not resumed.**
+as above (see [When the AI engine stops during a
+pass](passes.md#when-the-ai-engine-stops-during-a-pass)).
+
+Going on is always yours otherwise: your next message goes on (a waiting plan's next
 turn answers it first, then carries the plan on), and the AI reads the conversation, the red entry included. Setting an
 AI account in **AI Accounts**, the usage limit resetting, or the connection
 coming back starts nothing by itself. If the AI account still can't be used when

@@ -10,7 +10,7 @@
 import { appendFile, mkdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { coveragePlaces } from "./coveragePlaces.js";
-import { eachLine, fileLines, returnedRange, shellReads } from "./readCoverageReads.js";
+import { eachLine, readToolLines, returnedRange, shellReads } from "./readCoverageReads.js";
 import { text } from "../../shared/metadataValues.js";
 
 const HOOK_LOG = "hook-reads.jsonl";
@@ -82,7 +82,8 @@ async function hookEventReads(engine, event, places) {
       const file = response?.file;
       if (!file || typeof file.content !== "string") return null;
       const name = text(file.filePath) || text(event.tool_input?.file_path);
-      const range = await returnedRange(name, Number(file.startLine), file.content === "" ? [] : fileLines(file.content), places);
+      // A final newline at the file's end shows as one more, empty, line, which returnedRange leaves out.
+      const range = await returnedRange(name, Number(file.startLine), readToolLines(file), places);
       return { transcript, agent, call, ranges: range ? [range] : [] };
     }
     if (event.tool_name !== "Bash") return null;
