@@ -24,6 +24,7 @@ import { genesisProcessStarter, withGenesisGitRefusals } from "./genesisProcessS
 import { createVibe64HostContextRegistry } from "./hostContextRegistry.js";
 import { normalizeText } from "./text.js";
 import { GENESIS_PASS_HOST_ENV } from "./passLedgerGuidance.js";
+import { runGenesisPassCommand } from "./genesisPassCommands.js";
 
 import {
   VIBE64_APPLICATION_DEPLOYMENT_CONTRACT, VIBE64_APPLICATION_DEPLOYMENT_SECTION, VIBE64_APPLICATION_DEPLOYMENT_V1_CONTRACT,
@@ -376,6 +377,17 @@ async function runGenesisOperation(operation, options = {}, catalogOptions = {})
     projectRoot,
     () => operation(withVibe64StackCatalog(options, catalogOptions))
   ));
+}
+
+/**
+ * One `genesis pass …` command line, run in the editor's own process as a guarded Genesis operation (its Git through
+ * the command spawner), so it reaches the pass state in the editor's private state, which only the editor's account
+ * reaches (genesisPassCommands.js). Genesis's pass commands read the host's variables from `process.env`.
+ * @param {{ projectRoot: string, args: string[] }} input
+ */
+function runGenesisPass({ projectRoot, args }) {
+  Object.assign(process.env, GENESIS_PASS_HOST_ENV);
+  return runGenesisPassCommand({ projectRoot, args, runOperation: runGenesisOperation });
 }
 
 // A caller that does not log why Genesis is unavailable.
@@ -982,6 +994,7 @@ async function renderGenesisPrompt({
 
 export {
   GENESIS_PASS_HOST_ENV,
+  runGenesisPass,
   GENESIS_STACK_PATH,
   GENESIS_STACK_SECTION_AMBIGUOUS,
   VIBE64_CHECKED_STACK_SECTIONS,

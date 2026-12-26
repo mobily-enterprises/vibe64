@@ -1,18 +1,20 @@
-// Vibe64's pass adapter (genesisPassRun.js) against the real Genesis `genesis pass` CLI, not its stand-in: the installed
-// genesis-compiler, run through Vibe64's own `genesis` shim as the adapter's default runner runs it, in a tiny Genesis
-// project of its own. A whole Deslop run walks every step to its record commit, with Vibe64's evidence (`host:vibe64`)
-// for its ticks, its finding's red and green and its verification; then a queue of two passes verified at its end runs
-// its first to a checkpoint and finishes it, which starts the second. Genesis's host mode (GENESIS_PASS_HOST) gives a
-// pass prompt Vibe64 composes only the agent's own steps, and a run with nothing to read starts at its fixing step. One
-// repository serves the file, its tests in order.
+// Vibe64's pass adapter (genesisPassRun.js) against the real Genesis pass procedure, not its stand-in: the installed
+// genesis-compiler, run as the adapter's default runner runs it on a managed host, in the editor's own process with its
+// Git through the command spawner, in a tiny Genesis project of its own. A whole Deslop run walks every step to its
+// record commit, with Vibe64's evidence (`host:vibe64`) for its ticks, its finding's red and green and its
+// verification; then a queue of two passes verified at its end runs its first to a checkpoint and finishes it, which
+// starts the second. Genesis's host mode (GENESIS_PASS_HOST) gives a pass prompt Vibe64 composes only the agent's own
+// steps, and a run with nothing to read starts at its fixing step. One repository serves the file, its tests in order.
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { genesisCommandShimDirectory, initializeGenesisProject, renderGenesisPrompt } from "@local/vibe64-genesis/server";
+import { assertCommandSpawnerRuns, startCommandSpawner } from "../../packages/vibe64-execution/src/server/engines/commandSpawner.js";
 import { createGenesisPassRun } from "../../packages/vibe64-terminals/src/server/genesisPassRun.js";
+import { recordChildProcessStarts } from "./childProcessStarts.js";
 
 const GENESIS = path.join(genesisCommandShimDirectory(), "genesis");
 // A real Genesis call starts Node and runs Git a few times: the steps below are some 25 of them.
@@ -21,16 +23,8 @@ let base;
 let root;
 let context;
 
-/** runGenesis as the adapter's default runner does it: Vibe64's `genesis` shim, in the source, with the adapter's env. */
-function realRunGenesis({ sourceRoot, args, env }) {
-  const environment = { ...process.env, ...env };
-  delete environment.GENESIS_PASS_STATE_DIR;
-  return new Promise((resolve) => {
-    execFile(process.execPath, [GENESIS, ...args], { cwd: sourceRoot, env: environment, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
-      (error, stdout, stderr) => resolve({ exitCode: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout, stderr }));
-  });
-}
-const passRun = createGenesisPassRun({ runGenesis: realRunGenesis });
+// The adapter as the editor runs it: its default runner.
+const passRun = createGenesisPassRun();
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 const head = () => git("rev-parse", "HEAD");
 async function commit(files, message) {
@@ -46,6 +40,9 @@ async function commit(files, message) {
 const refusal = (code, check = () => true) => (error) => error.statusCode === 409 && error.code === code && check(error);
 
 before(async () => {
+  // The editor's command spawner, as the editor starts it: Genesis's Git goes through it, never the editor itself.
+  startCommandSpawner();
+  await assertCommandSpawnerRuns();
   base = await mkdtemp(path.join(os.tmpdir(), "genesis-pass-real-"));
   root = path.join(base, "source");
   await mkdir(root);
@@ -214,4 +211,23 @@ test("a queue verified at its end takes a checkpoint for its first pass, whose f
   await passRun.step(context, { step: "fixed" });
   await passRun.step(context, { step: "reviewed", through: head() });
   await assert.rejects(passRun.step(context, { step: "verified", checkpoint: true }), refusal("PASS_STEP_UNPROVEN"));
+});
+
+// The first pass queue started on a managed host, 26 Dec 2026: "genesis pass queue add failed (exit 1):
+// {"code":"EACCES",...open '.../editor-private/.../plans/passes/queue.json'"}". The adapter ran the `genesis` command
+// through the execution gateway, which on a managed host is the execution helper, as the daemon, and that account
+// cannot open the editor's private state. A pass command runs in the editor's own process instead, through Genesis's
+// library: the adapter runs no command at all, and starts none in the editor, as Genesis's inspections start none.
+test("a pass command runs in the editor's own process: no genesis command, and its Git through the spawner", TIMEOUT, async () => {
+  const adapter = await readFile(new URL("../../packages/vibe64-terminals/src/server/genesisPassRun.js", import.meta.url), "utf8");
+  assert.doesNotMatch(adapter, /runVibe64Command|vibe64-execution/u, "the adapter runs Genesis through no command gateway");
+  const recorded = recordChildProcessStarts();
+  let status;
+  try {
+    status = await passRun.status(context, {});
+  } finally {
+    recorded.stop();
+  }
+  assert.deepEqual(recorded.starts, []);
+  assert.ok(status && typeof status === "object" && "queue" in status, JSON.stringify(status));
 });

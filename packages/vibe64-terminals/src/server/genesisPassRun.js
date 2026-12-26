@@ -1,18 +1,17 @@
 // Vibe64's one way to a pass's state: Genesis owns the pass procedure, its run, ledger, ticks, findings, steps and queue
 // (the Genesis ↔ Vibe64 pass contract, 26 Dec 2026, which took passes out of plans), and Vibe64 only hosts it. Each call
-// is one `genesis pass …` run in the session's source with `--state-dir` set to the session's editor-private pass folder
-// (beside its trusted records, which its AI, commands and Preview can't reach, so the AI never writes the state it is
-// judged by) and `--json`, answered with Genesis's JSON as it is. Genesis refuses with exit 2 and its `PASS_…` answer on
-// stdout, which becomes a 409 carrying that code; any other exit is a failure (GenesisPassFailure) carrying Genesis's stderr. There is no
-// second copy of the state here: what the Passes page, `vibe64-helper pass` and the pass driver show is Genesis's
-// `status`. The host's variables (GENESIS_PASS_HOST_ENV) make Genesis's prompts and refusals name `vibe64-helper pass`,
-// the AI's command, and leave the host's own steps to it.
+// is one `genesis pass …` command line, run in the editor's own process (runGenesisInEditor), in the session's source
+// with `--state-dir` set to the session's editor-private pass folder (beside its trusted records, which its AI,
+// commands and Preview can't reach, so the AI never writes the state it is judged by) and `--json`, answered with
+// Genesis's JSON as it is. Genesis refuses with exit 2 and its `PASS_…` answer, which becomes a 409 carrying that
+// code; any other exit is a failure (GenesisPassFailure) carrying what Genesis said. There is no second copy of the
+// state here: what the Passes page, `vibe64-helper pass` and the pass driver show is Genesis's `status`. The host's
+// variables (GENESIS_PASS_HOST_ENV) make Genesis's prompts and refusals name `vibe64-helper pass`, the AI's command,
+// and leave the host's own steps to it.
 import path from "node:path";
 import { AppError } from "@jskit-ai/kernel/server/runtime/errors";
-import { runVibe64Command } from "@local/vibe64-execution/server";
-import { GENESIS_PASS_HOST_ENV, withGenesisCommandShim } from "@local/vibe64-genesis/server";
+import { GENESIS_PASS_HOST_ENV, runGenesisPass } from "@local/vibe64-genesis/server";
 import { passLedgerDirectory } from "./assistantWorkPlan.js";
-import { vibe64RuntimePacks } from "./vibe64OutputTargets.js";
 
 // The words Genesis's pass commands start with: `genesis pass` today, which may later move under `genesis passes`.
 const GENESIS_PASS_WORDS = Object.freeze(["pass"]);
@@ -28,8 +27,6 @@ const REFUSED_EXIT = 2;
 // A pass's id as Genesis names its passes (security-pass, deslop): a pass goes to Genesis as an operand before `--`, so
 // one that could start with a dash (`--project-root=/`) would be read as an option (security pass, 26 Dec 2026).
 const PASS_ID = /^[a-z][a-z0-9-]{0,40}$/u;
-// A pass command reads and writes a few small files, but a start lists the source and a finish commits.
-const GENESIS_PASS_TIMEOUT_MS = 120_000;
 
 function inputError(message) {
   return new AppError(400, message, { code: "vibe64_genesis_pass_input_invalid" });
@@ -119,30 +116,15 @@ function stepFlags({ step, through, head, tree, exit, ref, checkpoint }) {
 }
 
 /**
- * Runs Genesis's own CLI in the session's source as the editor (so it reaches the editor-private state folder), with
- * Vibe64's `genesis` shim first on PATH, as Vibe64 runs the project's Genesis elsewhere (withGenesisCommandShim).
- * @param {{ sourceRoot: string, args: string[], env: Record<string, string>, stateDir: string }} run
+ * Runs a pass command line in the editor's own process through Genesis's library (vibe64-genesis runGenesisPass), so it
+ * reaches the session's editor-private pass state, which only the editor's account can open: on a managed host the
+ * `genesis` command run through the execution helper, as the daemon, was refused there with EACCES (26 Dec 2026).
+ * Genesis's Git commands still go through the command spawner, as every Genesis operation's do.
+ * @param {{ sourceRoot: string, args: string[] }} run
  * @returns {Promise<{ exitCode: number, stdout: string, stderr: string }>}
  */
-async function runGenesisCli({ sourceRoot, args, env, stateDir }) {
-  const runtime = vibe64RuntimePacks(["nodejs", "git"]);
-  if (!runtime.available) throw new GenesisPassFailure(args, {}, runtime.disabledReason);
-  const result = await runVibe64Command({
-    actor: "daemon",
-    allowedRoots: [sourceRoot, stateDir],
-    args,
-    command: "genesis",
-    cwd: sourceRoot,
-    env,
-    envPolicy: "session",
-    gitSafeDirectories: [sourceRoot],
-    mode: "capture",
-    purpose: "source",
-    runtimes: runtime.runtimes,
-    shimDirs: withGenesisCommandShim(),
-    timeout: GENESIS_PASS_TIMEOUT_MS
-  });
-  return { exitCode: result.exitCode, stdout: String(result.stdout || ""), stderr: String(result.stderr || result.error || "") };
+function runGenesisInEditor({ sourceRoot, args }) {
+  return runGenesisPass({ projectRoot: sourceRoot, args });
 }
 
 /**
@@ -153,7 +135,7 @@ async function runGenesisCli({ sourceRoot, args, env, stateDir }) {
  *   Promise<{ exitCode: number, stdout: string, stderr: string }> }} [dependencies] runGenesis: how Genesis runs
  *   (its own CLI unless a test stands in for it)
  */
-function createGenesisPassRun({ runGenesis = runGenesisCli } = {}) {
+function createGenesisPassRun({ runGenesis = runGenesisInEditor } = {}) {
   /** The session's editor-private pass state folder, never in its source. @param {object} context */
   const stateDir = (context) => path.join(passLedgerDirectory(context), PASS_STATE_FOLDER);
 
@@ -210,4 +192,12 @@ function createGenesisPassRun({ runGenesis = runGenesisCli } = {}) {
   });
 }
 
-export { BY_VIBE64, GENESIS_PASS_WORDS, GenesisPassFailure, PASS_STATE_FOLDER, createGenesisPassRun, genesisPassRefusal, runGenesisCli };
+export {
+  BY_VIBE64,
+  GENESIS_PASS_WORDS,
+  GenesisPassFailure,
+  PASS_STATE_FOLDER,
+  createGenesisPassRun,
+  genesisPassRefusal,
+  runGenesisInEditor
+};
