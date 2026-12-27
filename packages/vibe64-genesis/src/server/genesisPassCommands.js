@@ -8,18 +8,51 @@
 import { parseArgs } from "node:util";
 import * as genesisCompiler from "genesis-compiler";
 
-// The options of Genesis's `pass` command line (genesis-compiler src/cli.js PASS_OPTIONS) that Vibe64 sends.
-const OPTIONS = Object.freeze({
-  json: { type: "boolean" },
-  "state-dir": { type: "string" },
-  ...Object.fromEntries(["whole", "since-last", "checkpoint", "no-next"].map((name) => [name, { type: "boolean" }])),
-  ...Object.fromEntries(["since", "request", "by", "pass", "reason", "commit", "red-exit", "red-ref", "green-exit",
-    "green-ref", "through", "head", "tree", "exit", "ref", "verify"].map((name) => [name, { type: "string" }])),
-  ...Object.fromEntries(["test", "file"].map((name) => [name, { type: "string", multiple: true }]))
+// Each pass form Vibe64 runs, with the options it takes beyond `--json` and `--state-dir`, exactly as Genesis's own CLI
+// takes them (genesis-compiler src/cli.js PASS_FORMS, 1.11.2), but those the editor gives Genesis itself (the project's
+// root, how it is read and its Stack packages) and `fix check --command`, with which Genesis would start the project's
+// test runner in the editor's process: Vibe64 runs a fix's red and green on a test machine. `review` and `verify` are
+// the host's own checks. genesisPassCommands.unit.test.js holds this table to the installed Genesis's.
+const FORMS = Object.freeze({
+  start: ["whole", "since", "since-last", "request"],
+  status: [],
+  tick: ["by", "pass"],
+  add: ["by", "pass"],
+  "leave-out": ["reason", "by", "pass"],
+  "fix add": ["test", "file", "kind", "break"],
+  "fix check": ["commit", "red-exit", "red-ref", "green-exit", "green-ref", "by", "results"],
+  "fix dismiss": ["reason"],
+  "step fixed": [],
+  "step reviewed": ["through"],
+  "step verified": ["head", "tree", "exit", "ref", "by", "checkpoint"],
+  finish: ["no-next"],
+  abandon: ["reason"],
+  queue: [],
+  "queue add": ["whole", "since-last", "verify", "request"],
+  "queue next": [],
+  "queue clear": []
 });
-const TWO_WORD_FORMS = new Set(["fix add", "fix check", "fix dismiss", "step fixed", "step reviewed", "step verified",
-  "queue add", "queue next", "queue clear"]);
+const COMMON = ["json", "state-dir"];
+const BOOLEANS = new Set(["json", "whole", "since-last", "checkpoint", "no-next"]);
+const MULTIPLE = new Set(["test", "file"]);
+const OPTIONS = Object.freeze(Object.fromEntries([...new Set([...COMMON, ...Object.values(FORMS).flat()])].map((name) =>
+  [name, BOOLEANS.has(name) ? { type: "boolean" } : { type: "string", ...(MULTIPLE.has(name) ? { multiple: true } : {}) }])));
 const number = (value) => value === undefined ? undefined : Number(value);
+
+/** A refusal of the command line itself, with the code Genesis's CLI gives it. */
+function cliError(code, message) {
+  return Object.assign(new TypeError(message), { code });
+}
+
+/** A host's `--results`, one JSON object, as Genesis's CLI reads it. */
+function resultsOf(text) {
+  if (text === undefined) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw cliError("CLI_ARGUMENT_INVALID", "Option --results takes one JSON object, {\"red\":{…},\"green\":{…}}.");
+  }
+}
 
 /**
  * The Genesis library call for one pass command line, as genesis-compiler's CLI (cli-commands.js runPass) makes it.
@@ -34,9 +67,15 @@ function passCall(args) {
     strict: true
   });
   const two = positionals.length >= 2 ? `${positionals[0]} ${positionals[1]}` : "";
-  const form = TWO_WORD_FORMS.has(two) ? two : String(positionals[0] || "");
+  const form = Object.hasOwn(FORMS, two) ? two : String(positionals[0] || "");
+  if (args[0] !== "pass" || !Object.hasOwn(FORMS, form)) {
+    throw new TypeError(`genesis ${args.slice(0, 3).join(" ")} is no pass command Vibe64 runs.`);
+  }
+  const foreign = Object.keys(values).find((name) => !COMMON.includes(name) && !FORMS[form].includes(name));
+  if (foreign) throw cliError("CLI_OPTION_NOT_APPLICABLE", `Option --${foreign} is not applicable to pass ${form}.`);
   const operands = positionals.slice(form.split(" ").length);
   const { by, reason } = values;
+  const results = resultsOf(values.results);
   const g = genesisCompiler;
   const scope = values.whole ? "whole" : values["since-last"] ? "since-last" : "since";
   const forms = {
@@ -58,7 +97,14 @@ function passCall(args) {
       reason,
       by
     }),
-    "fix add": (where) => g.addPassFinding({ ...where, summary: operands[0], tests: values.test, files: values.file ?? [] }),
+    "fix add": (where) => g.addPassFinding({
+      ...where,
+      summary: operands[0],
+      tests: values.test,
+      files: values.file ?? [],
+      kind: values.kind,
+      breakPatch: values.break
+    }),
     "fix check": (where) => g.checkPassFinding({
       ...where,
       n: Number(operands[0]),
@@ -67,6 +113,7 @@ function passCall(args) {
       redRef: values["red-ref"],
       greenExit: number(values["green-exit"]),
       greenRef: values["green-ref"],
+      results,
       by
     }),
     "fix dismiss": (where) => g.dismissPassFinding({ ...where, n: Number(operands[0]), reason }),
@@ -95,9 +142,6 @@ function passCall(args) {
     "queue next": (where) => g.passQueueNext(where),
     "queue clear": (where) => g.passQueueClear(where)
   };
-  if (args[0] !== "pass" || !Object.hasOwn(forms, form)) {
-    throw new TypeError(`genesis ${args.slice(0, 3).join(" ")} is no pass command Vibe64 runs.`);
-  }
   return (at) => forms[form]({ ...at, stateDir: values["state-dir"] });
 }
 

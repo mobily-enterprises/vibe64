@@ -7,10 +7,12 @@
 // steps, and a run with nothing to read starts at its fixing step. One repository serves the file, its tests in order.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { genesisCommandShimDirectory, initializeGenesisProject, renderGenesisPrompt } from "@local/vibe64-genesis/server";
 import { assertCommandSpawnerRuns, startCommandSpawner } from "../../packages/vibe64-execution/src/server/engines/commandSpawner.js";
 import { createGenesisPassRun } from "../../packages/vibe64-terminals/src/server/genesisPassRun.js";
@@ -38,6 +40,14 @@ async function commit(files, message) {
 }
 /** The adapter's refusal: a 409 carrying Genesis's PASS_ code, its whole answer as details. */
 const refusal = (code, check = () => true) => (error) => error.statusCode === 409 && error.code === code && check(error);
+// Genesis names a run by its pass and the second it started (genesis-compiler pass-start.js runId), so a Deslop started in
+// the second the one before it started would end in its done folder, already taken (ENOTEMPTY): a second Deslop starts
+// once that second is over.
+let deslopRun = null;
+const genesisSecond = () => new Date().toISOString().replace(/\.\d+Z$/u, "Z").replace(/[-:]/gu, "");
+async function pastSecondOf(runId) {
+  while (runId && runId.endsWith(`-${genesisSecond()}`)) await delay(20);
+}
 
 before(async () => {
   // The editor's command spawner, as the editor starts it: Genesis's Git goes through it, never the editor itself.
@@ -106,6 +116,7 @@ test("a pass prompt Vibe64 composes names only the agent's steps, which Genesis 
 
 test("a whole run walks every step with Vibe64's evidence and finishes with its record commit", TIMEOUT, async () => {
   const started = await passRun.start(context, { pass: "deslop", scope: { kind: "whole" } });
+  deslopRun = started.run.runId;
   const schema = started.run.schema;
   assert.equal(schema, "genesis.pass.v1");
   assert.deepEqual([started.run.pass, started.run.scope, started.run.startCommit], ["deslop", { kind: "whole" }, head()]);
@@ -172,7 +183,9 @@ test("a whole run walks every step with Vibe64's evidence and finishes with its 
 });
 
 test("a run with nothing to read since the pass's last record is read at its start, at its fixing step", TIMEOUT, async () => {
+  await pastSecondOf(deslopRun);
   const started = await passRun.start(context, { pass: "deslop", scope: { kind: "since-last" } });
+  deslopRun = started.run.runId;
   assert.equal(started.run.scope.kind, "since");
   const status = await passRun.status(context, { pass: "deslop" });
   assert.equal(status.ledger.unreadCount, 0);
@@ -181,6 +194,26 @@ test("a run with nothing to read since the pass's last record is read at its sta
     [["started", "agent", { files: started.ledger.total }], ["read", "agent", { files: started.ledger.total }]]);
   await passRun.abandon(context, { pass: "deslop", reason: "nothing to read" });
   assert.equal((await passRun.status(context)).run, null);
+});
+
+// 27 Dec 2026, live: `vibe64-helper pass fix add … --kind harness` failed with "genesis pass fix add failed (exit 1):
+// {"code":"ERR_PARSE_ARGS_UNKNOWN_OPTION","message":"Unknown option '--kind'…"}": the in-process command line took no
+// --kind or --break, though Genesis 1.11.2's own `fix add` does (the pass contract's addendum 1).
+test("a finding of each kind reaches Genesis's state: harness, coverage with its break, and behaviour", TIMEOUT, async () => {
+  await passRun.start(context, { pass: "security-pass", scope: { kind: "whole" } });
+  const patch = "diff --git a/src.js b/src.js\n--- a/src.js\n+++ b/src.js\n@@ -1 +1 @@\n-export const a = 2;\n+export const a = 3;\n";
+  const breakPatch = path.join(base, "break.patch");
+  await writeFile(breakPatch, patch);
+  assert.deepEqual(await passRun.fixAdd(context, { summary: "the suite waits", tests: ["src.test.js"], kind: "harness" }), { n: 1 });
+  assert.deepEqual(await passRun.fixAdd(context, { summary: "a is untested", tests: ["src.test.js"], files: ["src.js"],
+    kind: "coverage", breakPatch }), { n: 2 });
+  assert.deepEqual(await passRun.fixAdd(context, { summary: "a is wrong", tests: ["src.test.js"] }), { n: 3 });
+  const { findings } = await passRun.status(context, { pass: "security-pass" });
+  assert.deepEqual(findings.map(({ n, kind, state }) => [n, kind, state]),
+    [[1, "harness", "open"], [2, "coverage", "open"], [3, "behaviour", "open"]]);
+  assert.deepEqual(findings[1].break, { sha256: `sha256:${createHash("sha256").update(patch).digest("hex")}`, files: ["src.js"] });
+  assert.ok(!("break" in findings[0]) && !("break" in findings[2]), "only a coverage finding records a break");
+  await passRun.abandon(context, { pass: "security-pass", reason: "kinds recorded" });
 });
 
 test("a queue verified at its end takes a checkpoint for its first pass, whose finish starts the next", TIMEOUT, async () => {
@@ -200,6 +233,7 @@ test("a queue verified at its end takes a checkpoint for its first pass, whose f
   const checkpoint = await passRun.step(context, { step: "verified", checkpoint: true });
   assert.deepEqual(checkpoint.step.evidence, { checkpoint: true, head: head() });
 
+  await pastSecondOf(deslopRun);
   const finished = await passRun.finish(context);
   assert.equal(finished.recorded, true);
   assert.equal(finished.next.pass, "deslop");
