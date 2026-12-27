@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -353,7 +354,7 @@ test("fix add passes a fix's kind, and a coverage fix's break read from the sour
     assert.ok(path.isAbsolute(file) && !file.startsWith(f.root), file);
     await assert.rejects(readFile(file), { code: "ENOENT" });
   }
-  assert.match(harness.text, /^Finding 1 added, a harness fix\. .*fix check refuses it until it can: prove it then, or dismiss it with its reason\.$/u);
+  assert.match(harness.text, /^Finding 1 added, a harness fix\. Fix it in a commit of its own, then run vibe64-helper pass fix check 1 --commit <sha>: /u);
   assert.match(coverage.text, /^Finding 1 added, a coverage fix\./u);
 
   const outside = path.join(f.root, "outside.patch");
@@ -381,11 +382,11 @@ test("fix add passes a fix's kind, and a coverage fix's break read from the sour
     { code: "PASS_FIX_BREAK_TOUCHES_TESTS", statusCode: 409, message: "The break changes tests/total.test.js, a named test." });
 });
 
-test("fix check refuses a coverage or harness finding before running anything; one of no kind, or behaviour, checks as before", async (t) => {
+test("fix check refuses a finding of a kind Vibe64 doesn't know before running anything; one of no kind, or behaviour, checks as before", async (t) => {
   const run = { ...RUN };
   const f = await fixture(t, { run, findings: [
     { n: 1, summary: "Totals are untested", tests: ["tests/form.test.js"], kind: "coverage", state: "open" },
-    { n: 2, summary: "The form test waits a second", tests: ["tests/form.test.js"], kind: "harness", state: "open" },
+    { n: 2, summary: "The form test waits a second", tests: ["tests/form.test.js"], kind: "regression", state: "open" },
     { ...BLANK_NAME, n: 3, kind: "behaviour" }
   ] });
   const [parent, fix] = await commits(f, [
@@ -395,7 +396,7 @@ test("fix check refuses a coverage or harness finding before running anything; o
   run.startCommit = parent;
   const runner = formRunner();
   const checks = { checkRunner: runner, checkStack: async () => STACK };
-  for (const [n, kind] of [[1, "coverage"], [2, "harness"]]) {
+  for (const [n, kind] of [[2, "regression"]]) {
     await assert.rejects(f.run(["fix", "check", String(n), "--commit", fix], checks), (error) => {
       assert.equal(error.code, "vibe64_pass_fix_kind_unsupported");
       assert.equal(error.statusCode, 409);
@@ -406,11 +407,165 @@ test("fix check refuses a coverage or harness finding before running anything; o
   }
   assert.equal(runner.runs.length, 0, "nothing ran");
   assert.equal(f.fake.of("fixCheck").length, 0);
-  assert.match((await f.run(["status"])).text, /\nFinding 1 \(open, coverage\): .*\nFinding 2 \(open, harness\): .*\nFinding 3 \(open\): /u);
+  assert.match((await f.run(["status"])).text, /\nFinding 1 \(open, coverage\): .*\nFinding 2 \(open, regression\): .*\nFinding 3 \(open\): /u);
   const checked = await f.run(["fix", "check", "3", "--commit", fix], checks);
   assert.equal(runner.runs.length, 2);
   assert.equal(f.fake.of("fixCheck")[0].n, 3);
   assert.match(checked.text, /^Finding 3 at [0-9a-f]{12}: proven\./u);
+});
+
+// F69, 27 Dec 2026 (the contract's addendum 1): a coverage fix is a test for behaviour that already held, proven on HEAD:
+// red with the finding's recorded break laid on, green without it, both with their per-test results and the break's
+// digest for Genesis. A break that touches a test, or no longer applies to HEAD, is refused before any run.
+const REQUIRED = "export const form = { name: 'required' };\n";
+const OPTIONAL = "export const form = { name: 'optional' };\n";
+/** A one-line change of `file` as `git diff` writes it. */
+const breakOf = (file, from, to) => `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -1 +1 @@\n-${from}+${to}`;
+const digest = (text) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
+const FORM_TEST = "tests/form.test.js > tests/form.test.js refuses a blank name";
+
+/**
+ * A session whose run's one commit adds a test for a blank name, which src/form.js already refused (REQUIRED), and its
+ * coverage finding, added through the AI's command with `patch` as its break (so Vibe64 keeps its copy) and recorded as
+ * Genesis records it. Answers the fixture, the commits and the break.
+ */
+async function coverageFixture(t, patch, files = {}) {
+  const run = { ...RUN };
+  const f = await fixture(t, { run });
+  const [start, fix] = await commits(f, [
+    { message: "Refuse a blank name", files: { "src/form.js": REQUIRED, "tests/helpers.js": "// helpers\n", ...files } },
+    { message: "Test the blank name", files: { "tests/form.test.js": "// a blank name is refused\n" } }
+  ]);
+  run.startCommit = start;
+  await mkdir(path.join(f.sourceRoot, "patches"), { recursive: true });
+  await writeFile(path.join(f.sourceRoot, "patches", "break.patch"), patch);
+  const added = await f.run(["fix", "add", "Blank names are untested", "--test", "tests/form.test.js", "--kind", "coverage", "--break", "patches/break.patch"]);
+  const broken = { sha256: digest(patch), files: ["src/form.js"] };
+  f.fake.state.findings.push({ n: added.pass.n, summary: "Blank names are untested", tests: ["tests/form.test.js"], kind: "coverage", state: "open", break: broken });
+  return { f, fix, broken, checks: (runner) => ({ checkRunner: runner, checkStack: async () => STACK }) };
+}
+
+test("fix check proves a coverage fix on HEAD: red with its recorded break laid on, green without it, with per-test results and the break's digest", async (t) => {
+  const { f, fix, broken, checks } = await coverageFixture(t, breakOf("src/form.js", REQUIRED, OPTIONAL));
+  const runner = formRunner();
+  const checked = await f.run(["fix", "check", "1", "--commit", fix], checks(runner));
+  // Green on a worktree of HEAD, then red on one of HEAD with the break: both beside the source, removed after.
+  assert.deepEqual(runner.runs.map(({ red, files, form }) => ({ red, files, form: form.includes("required") })), [
+    { red: false, files: ["tests/form.test.js"], form: true },
+    { red: true, files: ["tests/form.test.js"], form: false }
+  ]);
+  for (const ran of runner.runs) assert.notEqual(ran.cwd, f.sourceRoot);
+  assert.equal(worktrees(f.sourceRoot), 1);
+  const at = `coverage-on-head on HEAD ${fix.slice(0, 12)}`;
+  const red = { exit: 1, ref: `red-7 ran unit: node --test ${at} with finding 1's break` };
+  const green = { exit: 0, ref: `green-7 ran unit: node --test ${at}` };
+  const results = {
+    red: { runner: "node --test", passed: 0, failed: 1, skipped: 0, failing: [FORM_TEST], tests: [FORM_TEST] },
+    green: { runner: "node --test", passed: 1, failed: 0, skipped: 0, failing: [], tests: [FORM_TEST] },
+    break: broken.sha256
+  };
+  assert.deepEqual(f.fake.of("fixCheck"), [{ n: 1, commit: fix, red, green, results }]);
+  assert.equal(checked.text, `Finding 1 at ${fix.slice(0, 12)}: proven. On the session's HEAD (${fix.slice(0, 12)}) with its break its ` +
+    `tests exited 1 (${red.ref}); without it, 0 (${green.ref}).`);
+});
+
+test("fix check refuses a coverage fix whose break no longer applies to HEAD, saying what Git said, before any run", async (t) => {
+  const { f, fix, checks } = await coverageFixture(t, breakOf("src/form.js", "export const form = { name: 'mandatory' };\n", OPTIONAL));
+  const runner = formRunner();
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", fix], checks(runner)), (error) => {
+    assert.equal(error.code, "vibe64_pass_fix_break_stale");
+    assert.match(error.message, /^Finding 1: the recorded break no longer applies to HEAD: error: patch failed: src\/form\.js:1; .*; record a new break\.$/u);
+    return true;
+  });
+  assert.equal(runner.runs.length, 0, "nothing ran");
+  assert.equal(f.fake.of("fixCheck").length, 0);
+  assert.equal(worktrees(f.sourceRoot), 1);
+
+  // A finding whose break Vibe64 holds no copy of (added before Vibe64 kept them) is refused too, before any run.
+  f.fake.state.findings[0].break = { sha256: digest("another patch"), files: ["src/form.js"] };
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", fix], checks(runner)), { code: "vibe64_pass_fix_break_unkept" });
+  assert.equal(runner.runs.length, 0);
+});
+
+test("fix check refuses a coverage fix whose break changes a named test or a test's helper, before any run", async (t) => {
+  for (const file of ["tests/form.test.js", "tests/helpers.js"]) {
+    const from = file === "tests/helpers.js" ? "// helpers\n" : "// a blank name is refused\n";
+    const { f, fix, checks } = await coverageFixture(t, `${breakOf("src/form.js", REQUIRED, OPTIONAL)}${breakOf(file, from, "// gone\n")}`);
+    const runner = formRunner();
+    await assert.rejects(f.run(["fix", "check", "1", "--commit", fix], checks(runner)), (error) => {
+      assert.equal(error.code, "vibe64_pass_fix_break_touches_tests");
+      assert.equal(error.message, `Finding 1: the recorded break changes ${file}, of the tests: a break changes only the source the ` +
+        "tests protect; record a new break.");
+      return true;
+    });
+    assert.equal(runner.runs.length, 0, `nothing ran (${file})`);
+    assert.equal(f.fake.of("fixCheck").length, 0);
+  }
+});
+
+test("fix check gives Genesis a coverage fix's red run whose tests still pass with the break, which Genesis refuses as not red", async (t) => {
+  const other = "export const other = 1;\n";
+  const { f, fix, checks } = await coverageFixture(t, breakOf("src/other.js", other, "export const other = 2;\n"), { "src/other.js": other });
+  f.fake.refuse.fixCheck = refusal("PASS_FIX_NOT_RED", "The finding's tests passed on the fix with its break applied (1 passed, none failed).");
+  const runner = formRunner();
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", fix], checks(runner)),
+    { code: "PASS_FIX_NOT_RED", statusCode: 409, message: "The finding's tests passed on the fix with its break applied (1 passed, none failed)." });
+  assert.deepEqual(runner.runs.map(({ red }) => red), [false, true]);
+  const [sent] = f.fake.of("fixCheck");
+  assert.equal(sent.red.exit, 0);
+  assert.deepEqual([sent.results.red.passed, sent.results.red.failed], [1, 0], "the per-test results Genesis judges show no test failed");
+  assert.equal(f.changes.length, 1, "only the finding's fix add changed the pass");
+});
+
+// F69, 27 Dec 2026: a harness fix changes how tests run, never what they prove: its tests pass on the fix's parent as it
+// stands and on HEAD, the same tests, and Genesis gets both runs' tests, counts and times (passProof.js proveHarness).
+async function harnessFixture(t) {
+  const run = { ...RUN };
+  const f = await fixture(t, { run, findings: [
+    { n: 1, summary: "The form test waits a second", tests: ["tests/form.test.js"], kind: "harness", state: "open" }
+  ] });
+  const [start, parent, fix] = await commits(f, [
+    { message: "Start", files: { "src/form.js": OPTIONAL, "tests/form.test.js": "// a blank name is refused\n", "tests/helpers.js": "// waits\n" } },
+    { message: "Refuse a blank name", files: { "src/form.js": REQUIRED } },
+    { message: "Wait for nothing", files: { "tests/helpers.js": "// waits for nothing\n" } }
+  ]);
+  run.startCommit = start;
+  return { f, parent, fix, checks: (runner) => ({ checkRunner: runner, checkStack: async () => STACK }) };
+}
+
+test("fix check proves a harness fix: green on the fix's parent and on HEAD, the same tests, given to Genesis with their counts and times", async (t) => {
+  const { f, parent, fix, checks } = await harnessFixture(t);
+  const runner = formRunner();
+  const checked = await f.run(["fix", "check", "1", "--commit", fix], checks(runner));
+  assert.deepEqual(runner.runs.map(({ red, files, cwd }) => ({ red, files, inSource: cwd === f.sourceRoot })), [
+    { red: false, files: ["tests/form.test.js"], inSource: false },
+    { red: false, files: ["tests/form.test.js"], inSource: false }
+  ]);
+  assert.equal(worktrees(f.sourceRoot), 1);
+  const [sent] = f.fake.of("fixCheck");
+  const before = { exit: 0, ref: `green-7 ran unit: node --test harness on ${parent.slice(0, 12)}` };
+  const after = { exit: 0, ref: `green-7 ran unit: node --test harness on HEAD ${fix.slice(0, 12)}` };
+  assert.deepEqual({ ...sent, results: undefined }, { n: 1, commit: fix, red: before, green: after, results: undefined });
+  for (const side of ["before", "after"]) {
+    const { durationMs, ...counts } = sent.results[side];
+    assert.ok(Number.isInteger(durationMs) && durationMs >= 0, side);
+    assert.deepEqual(counts, { runner: "node --test", passed: 1, failed: 0, skipped: 0, failing: [], tests: [FORM_TEST] }, side);
+  }
+  assert.equal(checked.text, `Finding 1 at ${fix.slice(0, 12)}: proven. On the fix's parent (${parent.slice(0, 12)}) its tests exited 0 ` +
+    `(${before.ref}); on the session's HEAD (${fix.slice(0, 12)}), 0 (${after.ref}).`);
+});
+
+test("fix check refuses a harness fix whose tests pass on the fix's parent but fail on HEAD, sending Genesis nothing", async (t) => {
+  const { f, fix, checks } = await harnessFixture(t);
+  // The first run, on the fix's parent, passes; the second, on HEAD, fails.
+  const runner = formRunner({ passing: () => runner.runs.length === 1 });
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", fix], checks(runner)), (error) => {
+    assert.equal(error.code, "vibe64_pass_fix_not_green");
+    assert.match(error.message, /^Finding 1: on HEAD, the tests don't pass: .*; a harness fix's tests pass before it and after it: make them pass, commit, and check again\.$/u);
+    return true;
+  });
+  assert.equal(runner.runs.length, 2);
+  assert.equal(f.fake.of("fixCheck").length, 0);
 });
 
 test("Genesis's refusals reach the AI with their PASS_ code and message", async (t) => {

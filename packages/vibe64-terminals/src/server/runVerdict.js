@@ -7,7 +7,7 @@
 // file ran a test and all passed. A part that ran none of its files, or whose results can't be read, proves nothing
 // either way. A runner Genesis reads no report of yet is still judged by its exit, and its verdict says so (`byExit`).
 // A plan item's check and a pass's fix check (passProof.js) judge their runs here, and only here.
-import { fixVerdict, readTestResults, resultsReader } from "@local/vibe64-genesis/server";
+import { fixResults, fixVerdict, readTestResults, resultsReader } from "@local/vibe64-genesis/server";
 
 // Genesis's refusals, each saying a run proves nothing at all, whichever side it was: it ran none of its files, its
 // results can't be read, or it was a linter's. A verdict with no refusal is against the side asked (red that passed).
@@ -85,4 +85,30 @@ function judgeParts(verdicts, want) {
   return verdicts.some((verdict) => verdict.ok) ? { ok: true, proven: true } : { ok: false, proven: true, refusal: against.refusal };
 }
 
-export { judgeRun, partsOf };
+/**
+ * A run's per-test results as Genesis's `--results` takes them (the pass contract's addendum 1), summed over its parts,
+ * each read as judgeRun reads it: `{ runner, passed, failed, skipped, failing, tests }`, `runner` each part's, joined.
+ * Null when a part's tests can't be read one by one (a runner with no reader, a report that can't be parsed): a proof
+ * that needs them gives no counts guessed from an exit.
+ * @param {object} answer a run's answer (runNamed's)
+ */
+function runResults(answer) {
+  const sum = { runners: [], passed: 0, failed: 0, skipped: 0, failing: [], tests: [] };
+  for (const part of partsOf(answer)) {
+    const files = Array.isArray(part?.files) ? part.files : [];
+    const runner = String(part?.runner || "");
+    if (!files.length) continue;
+    if (!resultsReader(runner)) return null;
+    const read = fixResults({ files, results: readTestResults({ runner, output: part.output, files, cwd: part.cwd || "", reportText: part.report }) });
+    if (!read) return null;
+    if (!sum.runners.includes(runner)) sum.runners.push(runner);
+    for (const count of ["passed", "failed", "skipped"]) sum[count] += read[count];
+    sum.failing.push(...read.failing);
+    sum.tests.push(...read.tests);
+  }
+  if (!sum.runners.length) return null;
+  const { runners, ...counts } = sum;
+  return { runner: runners.join(", "), ...counts, tests: [...new Set(counts.tests)].sort() };
+}
+
+export { judgeRun, partsOf, runResults };

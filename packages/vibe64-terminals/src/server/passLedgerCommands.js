@@ -9,7 +9,8 @@
 // its later steps (start, step, review, verify, finish) are Vibe64's to drive: asked for them, the command refuses,
 // saying so. Genesis's refusals (PASS_*) reach the AI as they are. The command line is parsed on the server, so every
 // refusal of it names what the command takes.
-import { lstat, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { agentControlIdentitySource } from "@local/vibe64-execution/server";
@@ -17,11 +18,12 @@ import { isBeneathRefusal, readFileBeneath } from "@local/vibe64-execution/serve
 import { refuseUnreadFields } from "@local/vibe64-core/server/commandInput";
 import { commitNamed, sourceGit } from "./afterPlanBase.js";
 import { AGENT_SESSION_COMMAND_TIMEOUT_MS } from "./agentSessionCommandRun.js";
+import { passLedgerDirectory } from "./assistantWorkPlan.js";
 import { planError } from "./assistantWorkPlanFiles.js";
 import { usageError } from "./commandUsageError.js";
 import { BY_VIBE64, DEFAULT_FIX_KIND, FIX_KINDS, createGenesisPassRun } from "./genesisPassRun.js";
 import { ledgerLineRanges, passLedgerReads } from "./passLedgerReads.js";
-import { FIX_ON_CURRENT_TREE, provePass } from "./passProof.js";
+import { COVERAGE_ON_HEAD, FIX_HARNESS, FIX_ON_CURRENT_TREE, proveCoverage, proveHarness, provePass } from "./passProof.js";
 import { NO_CHECK_RUNNER, SOURCE_UNREAD, commitHolds, loadFailedOf } from "./planItemChecks.js";
 import { plural } from "./readCoverage/agentCoverageCommand.js";
 
@@ -86,8 +88,9 @@ const PASS_USAGE = [
   "A fix's --kind is behaviour (the default: the code was wrong and its test shows it), coverage (the code was right but",
   "no test covered it: --break names a patch, git diff output from the source's root, that breaks the code the new tests",
   "protect and touches no test) or harness (the tests themselves were wrong or slow: same tests, nothing more skipped).",
-  "Vibe64 proves behaviour fixes today; fix check refuses a coverage or harness fix until it can prove them: dismiss",
-  "one with its reason, or keep the finding open.",
+  "fix check proves a coverage fix on HEAD: its tests fail with the recorded break laid on and pass without it; a break",
+  "that touches a test, or no longer applies to HEAD, is refused before any run: record a new break. It proves a harness",
+  "fix when its tests pass on the fix's parent and on HEAD, the same tests, no more skipped.",
   "Vibe64 starts the run and runs its later steps itself (start, step, review, verify, finish): you never run them.",
   "Paths are from the source's root."
 ].join("\n");
@@ -275,11 +278,34 @@ async function readBreakPatch(sourceRoot, file) {
   }
 }
 
+// Vibe64's own copies of coverage fixes' breaks, beside the pass state in the editor's private folder, each named by its
+// digest as Genesis records it on the finding (`break.sha256`), so a fix check lays exactly the recorded break on HEAD
+// without reading Genesis's run files (F69, 27 Dec 2026).
+const BREAKS_FOLDER = "pass-breaks";
+const BREAK_DIGEST = /^sha256:([0-9a-f]{64})$/u;
+const digestOf = (text) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
+const breakCopy = (context, hex) => path.join(passLedgerDirectory(context), BREAKS_FOLDER, `${hex}.patch`);
+
+/**
+ * Finding `n`'s recorded break as Vibe64 kept it: `{ text, sha256 }`, refused unless Vibe64 holds a copy whose digest
+ * is the one Genesis recorded (a finding added before Vibe64 kept them has none).
+ */
+async function keptBreak(context, { n, break: recorded }) {
+  const digest = String(recorded?.sha256 || "");
+  const hex = BREAK_DIGEST.exec(digest)?.[1];
+  const text = hex ? await readFile(breakCopy(context, hex), "utf8").catch(() => null) : null;
+  if (text === null || digestOf(text) !== digest) {
+    throw planError(`Vibe64 holds no copy of finding ${n}'s recorded break, so it can't lay it on HEAD: record a new break ` +
+      "(add the finding again with its --break, and dismiss this one).", "vibe64_pass_fix_break_unkept", { n, sha256: digest });
+  }
+  return { text, sha256: digest };
+}
+
 /**
  * Records a finding as Genesis's `fix add` takes it, its kind given only when named. A coverage fix's break is read from
  * the source by Vibe64 (readBreakPatch) and handed to Genesis as Vibe64's own copy, in a folder only the editor reaches,
  * removed once Genesis has kept it: Genesis, running in the editor's process, never opens a path the session can swap
- * for a link meanwhile.
+ * for a link meanwhile. Once Genesis has kept it, Vibe64 keeps it too (keptBreak), for the fix check.
  * @param {{ passRun: object, context: object }} door
  * @param {{ summary: string, tests: string[], files: string[], kind: string, break: string }} query
  */
@@ -291,7 +317,11 @@ async function addFinding({ passRun, context }, query) {
   try {
     const breakPatch = path.join(folder, "break.patch");
     await writeFile(breakPatch, patch, { mode: 0o600, flag: "wx" });
-    return await passRun.fixAdd(context, { ...input, breakPatch });
+    const answer = await passRun.fixAdd(context, { ...input, breakPatch });
+    const kept = breakCopy(context, digestOf(patch.toString("utf8")).slice("sha256:".length));
+    await mkdir(path.dirname(kept), { recursive: true });
+    await writeFile(kept, patch, { mode: 0o600 });
+    return answer;
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
@@ -342,6 +372,85 @@ async function inHistory(sourceRoot, ancestor, commit) {
     `${String(asked.output || asked.code).trim().split("\n")[0]}; run the fix check again.`, "vibe64_pass_fix_check_unrun");
 }
 
+const COVERAGE = "coverage";
+// A run's reference names the runner and Verification part it ran with (`ran unit: node --test`).
+const ranWith = (run) => (run.ranWith ? `ran ${run.ranWith}` : "");
+
+// A coverage or harness proof's refusals that are its verdict, each its own code (`vibe64_pass_fix_<code>`): the break
+// touches a test or no longer applies (proveCoverage), the tests aren't green, changed, skip more, or the parent lacks
+// one (proveHarness). Any other refusal is the check unrun.
+const PROOF_VERDICTS = Object.freeze(["break_stale", "break_touches_tests", "not_green", "tests_changed", "more_skipped", "tests_missing"]);
+
+/** A proof's refusal (passProof.js): its verdict when it is one (PROOF_VERDICTS), else the fix check unrun. */
+function unrunError(n, { reason, fix, code, ...named }) {
+  if (PROOF_VERDICTS.includes(code)) return planError(`Finding ${n}: ${reason}; ${fix}.`, `vibe64_pass_fix_${code}`, { n, reason, ...named });
+  const params = { n, reason, fix, ...(code ? { refusal: code } : {}) };
+  return planError(`Finding ${n}'s tests ran nothing: ${reason}${fix ? ` (${fix})` : ""}.`, "vibe64_pass_fix_check_unrun", params);
+}
+
+/** A proof whose green run failed (`{ green, verdicts, mode, head }`), refused naming where it ran (`at`). */
+function notGreenError(n, { green, verdicts, mode, head }, at) {
+  // A run that exited 0 whose tests say they failed fails as one that exited otherwise.
+  const said = verdicts.green.refusal?.reason;
+  const outcome = said && green.exit === 0 ? `failed: ${said}` : Number.isInteger(green.exit) ? `exited ${green.exit}` : "gave no result";
+  return planError(`Finding ${n}'s tests fail ${at}: ${green.command} ${outcome} (check ${green.runId}). Make them pass, commit, ` +
+    "and check again.", "vibe64_pass_fix_not_green", { n, exit: green.exit ?? null, ref: String(green.runId ?? ""), mode, head });
+}
+
+/**
+ * A coverage fix's check (the contract's addendum 1, F69, 27 Dec 2026), once checkFix has checked the commit and the
+ * tests: finding's tests on HEAD with its recorded break laid on (keptBreak) and without it (passProof.js
+ * proveCoverage), both given to Genesis with their per-test results and the break's digest, which Genesis judges (red
+ * that didn't fail is its PASS_FIX_NOT_RED). A break that touches a test, or no longer applies to HEAD, is refused before
+ * any run, saying why.
+ */
+async function checkCoverage({ passRun, context, session, checks }, { finding, tests, sha, head }) {
+  const { n } = finding;
+  const broken = await keptBreak(context, finding);
+  const ran = await proveCoverage(session, tests, { head, broken }, checks);
+  if (ran.refusal) throw unrunError(n, ran.refusal);
+  const { green, red, mode } = ran;
+  const at = `on HEAD ${short(head)}`;
+  if (!red) throw notGreenError(n, ran, at);
+  if (!Number.isInteger(red.exit)) {
+    throw planError(`Finding ${n}'s run with its break (${at}) gave no result: ${red.command} answered no exit.`, "vibe64_pass_fix_check_unrun", { n });
+  }
+  const redRef = [red.runId, ranWith(red), `${mode} ${at} with finding ${n}'s break`].filter(Boolean).join(" ");
+  const greenRef = [green.runId ?? "", ranWith(green), `${mode} ${at}`].filter(Boolean).join(" ");
+  const evidence = {
+    n,
+    commit: sha,
+    red: { exit: red.exit, ref: redRef },
+    green: { exit: green.exit, ref: greenRef },
+    results: ran.results
+  };
+  const answer = await passRun.fixCheck(context, evidence);
+  return { ...answer, ...evidence, mode, head, base: head };
+}
+
+/**
+ * A harness fix's check (the contract's addendum 1, F69, 27 Dec 2026), once checkFix has checked the commit and the
+ * tests: the finding's tests on the fix's parent as it stands and on HEAD (passProof.js proveHarness), both green, the
+ * same tests, no more skipped, given to Genesis with their per-test results, test names and times, which Genesis judges
+ * again. Before is sent as the red side's exit and reference, after as the green's.
+ */
+async function checkHarness({ passRun, context, session, checks }, { finding, tests, sha, parent, head }) {
+  const { n } = finding;
+  const ran = await proveHarness(session, tests, { commit: sha, parent, head }, checks);
+  if (ran.refusal) throw unrunError(n, ran.refusal);
+  const { before, after, results, mode, addedSinceParent } = ran;
+  const refOf = (run, where) => [run.runId ?? "", ranWith(run), `${mode} ${where}`].filter(Boolean).join(" ");
+  const evidence = {
+    n,
+    commit: sha,
+    red: { exit: before.exit, ref: refOf(before, `on ${short(parent)}`) },
+    green: { exit: after.exit, ref: refOf(after, `on HEAD ${short(head)}`) },
+    results
+  };
+  const answer = await passRun.fixCheck(context, evidence);
+  return { ...answer, ...evidence, mode, head, base: parent, parent, addedSinceParent };
+}
+
 /**
  * A fix check, as Genesis's own checks a fix: finding `n`'s tests (from status) run on the session's current tree, so
  * the run's later fixes it depends on count on both sides (F55, 27 Dec 2026): green on a worktree of HEAD, red on one of
@@ -362,11 +471,10 @@ async function checkFix({ passRun, context, session, checks }, { n, commit }) {
   if (!status?.run) throw noRun();
   const finding = (status.findings || []).find((entry) => entry.n === n);
   if (!finding) throw planError(`The ${status.run.pass} pass has no finding ${n}: pass status lists them.`, "vibe64_pass_finding_missing", { n });
-  // A finding recorded before kinds had none: it is a behaviour fix. Vibe64's runs prove only those: a coverage fix (its
-  // break applied) or a harness fix (before and after, the same tests) needs runs it doesn't make yet (the contract's
-  // addendum 1), so nothing runs for one.
+  // A finding recorded before kinds had none: it is a behaviour fix. Vibe64 proves each of Genesis's kinds (the
+  // contract's addendum 1); one it doesn't know runs nothing.
   const kind = String(finding.kind || DEFAULT_FIX_KIND);
-  if (kind !== DEFAULT_FIX_KIND) {
+  if (![DEFAULT_FIX_KIND, COVERAGE, FIX_HARNESS].includes(kind)) {
     throw planError(`Finding ${n} is a ${kind} fix: Vibe64 can't prove ${kind} fixes yet. Prove it once it can, or ` +
       "dismiss it with its reason (vibe64-helper pass fix dismiss).", "vibe64_pass_fix_kind_unsupported", { n, kind });
   }
@@ -407,25 +515,18 @@ async function checkFix({ passRun, context, session, checks }, { n, commit }) {
     throw planError(`The session's HEAD (${short(head)}) doesn't hold ${gone.join(", ")}, of finding ${n}'s tests: a later ` +
       "commit removed them. Commit them again, then check again.", "vibe64_pass_fix_tests_missing", { n, commit: sha, head, missing: gone });
   }
+  const door = { passRun, context, session, checks };
+  if (kind === COVERAGE) return checkCoverage(door, { finding, tests, sha, head });
+  if (kind === FIX_HARNESS) return checkHarness(door, { finding, tests, sha, parent, head });
   const ran = await provePass(session, tests, { commit: sha, parent, head }, checks);
-  if (ran.refusal) {
-    const { reason, fix, code } = ran.refusal;
-    const params = { n, reason, fix, ...(code ? { refusal: code } : {}) };
-    throw planError(`Finding ${n}'s tests ran nothing: ${reason}${fix ? ` (${fix})` : ""}.`, "vibe64_pass_fix_check_unrun", params);
-  }
+  if (ran.refusal) throw unrunError(n, ran.refusal);
   const { green, red, mode, fallback } = ran;
   const onTree = mode === FIX_ON_CURRENT_TREE;
   // Where each side ran, in the words its reference and messages use.
   const greenAt = `on HEAD ${short(head)}`;
   const redAt = onTree ? `on HEAD ${short(head)} with ${short(sha)} reverted` : `on ${short(parent)} with HEAD ${short(head)}'s tests`;
   const why = onTree ? "" : ` (${mode}: ${short(sha)} doesn't revert cleanly on HEAD ${short(head)}: ${fallback})`;
-  if (!red) {
-    // A run that exited 0 whose tests say they failed fails as one that exited otherwise.
-    const said = ran.verdicts.green.refusal?.reason;
-    const outcome = said && green.exit === 0 ? `failed: ${said}` : Number.isInteger(green.exit) ? `exited ${green.exit}` : "gave no result";
-    throw planError(`Finding ${n}'s tests fail ${greenAt}${why}: ${green.command} ${outcome} (check ${green.runId}). Make them pass, commit, ` +
-      "and check again.", "vibe64_pass_fix_not_green", { n, exit: green.exit ?? null, ref: String(green.runId ?? ""), mode, head });
-  }
+  if (!red) throw notGreenError(n, ran, `${greenAt}${why}`);
   // A test file the fix adds, or whose part the parent's Stack doesn't declare, fails there without a run (fallback only).
   const unrun = [...red.newOnBase || [], ...red.newPartOnBase || []];
   if (!Number.isInteger(red.exit) && !unrun.length) {
@@ -442,7 +543,6 @@ async function checkFix({ passRun, context, session, checks }, { n, commit }) {
   const redExit = Number.isInteger(red.exit) && red.exit !== 0 ? red.exit : unrun.length ? 1 : red.exit;
   // Each reference names its runs, then the runner and Verification part each ran with (`ran unit: node --test`), then
   // the mode and the commits it ran on (`current-tree on HEAD <head> with <fix> reverted`).
-  const ranWith = (run) => (run.ranWith ? `ran ${run.ranWith}` : "");
   // A file red's listing couldn't load failed there as its test (planItemChecks.js listingFailedRun, F67): its ref says so.
   const failedToLoad = loadFailedOf(red);
   const unloaded = failedToLoad.length ? `load-failed:${failedToLoad.map(({ file }) => file).join(",")}` : "";
@@ -599,6 +699,41 @@ function unreceivedText({ path: file, total, missing }) {
   return `${file}: ${missing.length === 1 && missing[0][0] === missing[0][1] ? "line" : "lines"} ${runs.join(", ")}${more} of ${total.toLocaleString("en")}`;
 }
 
+/** What `fix add` says, by the finding's kind: how its fix is committed and checked. */
+function fixAddedText(result, kind) {
+  const check = `vibe64-helper pass fix check ${result.n} --commit <sha>`;
+  if (kind === COVERAGE) {
+    return `Finding ${result.n} added, a coverage fix. Commit its tests in a commit of their own, then run ${check}: its tests run on ` +
+      "HEAD with the break laid on and without it.";
+  }
+  if (kind === FIX_HARNESS) {
+    return `Finding ${result.n} added, a harness fix. Fix it in a commit of its own, then run ${check}: its tests run on the fix's ` +
+      "parent and on HEAD, and must pass on both, the same tests, no more skipped.";
+  }
+  return `Finding ${result.n} added. Fix it in a commit of its own, then run ${check}.`;
+}
+
+/** What `fix check` says: Genesis's answer, and where each run ran with its reference. */
+function fixCheckedText(result) {
+  const state = `Finding ${result.n} at ${short(result.commit)}: ${result.state || "checked"}.`;
+  const { red, green } = result;
+  if (result.mode === COVERAGE_ON_HEAD) {
+    return `${state} On the session's HEAD (${short(result.head)}) with its break its tests exited ${red.exit} (${red.ref}); ` +
+      `without it, ${green.exit} (${green.ref}).`;
+  }
+  if (result.mode === FIX_HARNESS) {
+    const added = result.addedSinceParent?.length ? ` Tests only HEAD ran: ${result.addedSinceParent.join("; ")}.` : "";
+    return `${state} On the fix's parent (${short(result.parent)}) its tests exited ${red.exit} (${red.ref}); on the session's HEAD ` +
+      `(${short(result.head)}), ${green.exit} (${green.ref}).${added}`;
+  }
+  if (result.mode === FIX_ON_CURRENT_TREE) {
+    return `${state} On the session's HEAD (${short(result.head)}) with the fix reverted its tests exited ${red.exit} ` +
+      `(${red.ref}); on HEAD, ${green.exit} (${green.ref}).`;
+  }
+  return `${state} The fix doesn't revert cleanly on the session's HEAD (${short(result.head)}): ${result.fallback}. So HEAD's ` +
+    `tests ran before the fix (on ${short(result.base)}), exiting ${red.exit} (${red.ref}); on HEAD, ${green.exit} (${green.ref}).`;
+}
+
 /** What an operation's answer says, a line each. */
 function passCommandText(name, result) {
   if (name === "status") return statusText(result);
@@ -633,21 +768,9 @@ function passCommandText(name, result) {
     if (result.waiting?.length) lines.push(WAITING_NOTE);
     if (!lines.length) lines.push("Nothing left out.");
   }
-  if (name === "fix add") {
-    const kind = String(result.kind || DEFAULT_FIX_KIND);
-    lines.push(kind === DEFAULT_FIX_KIND
-      ? `Finding ${result.n} added. Fix it in a commit of its own, then run vibe64-helper pass fix check ${result.n} --commit <sha>.`
-      : `Finding ${result.n} added, a ${kind} fix. Fix it in a commit of its own; Vibe64 can't prove ${kind} fixes yet, so ` +
-        "fix check refuses it until it can: prove it then, or dismiss it with its reason.");
-  }
+  if (name === "fix add") lines.push(fixAddedText(result, String(result.kind || DEFAULT_FIX_KIND)));
   if (name === "fix check") {
-    const state = `Finding ${result.n} at ${short(result.commit)}: ${result.state || "checked"}.`;
-    lines.push(result.mode === FIX_ON_CURRENT_TREE
-      ? `${state} On the session's HEAD (${short(result.head)}) with the fix reverted its tests exited ${result.red.exit} ` +
-        `(${result.red.ref}); on HEAD, ${result.green.exit} (${result.green.ref}).`
-      : `${state} The fix doesn't revert cleanly on the session's HEAD (${short(result.head)}): ${result.fallback}. So HEAD's ` +
-        `tests ran before the fix (on ${short(result.base)}), exiting ${result.red.exit} (${result.red.ref}); on HEAD, ` +
-        `${result.green.exit} (${result.green.ref}).`);
+    lines.push(fixCheckedText(result));
     for (const { file, lines: error } of result.loadFailed || []) {
       lines.push(`Before the fix, ${file} failed to load, so its listing failed:`, ...error.map((line) => `  ${line}`));
     }

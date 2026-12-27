@@ -198,9 +198,11 @@ function createGenesisPassRun({ runGenesis = runGenesisInEditor } = {}) {
       ...(files.length ? filesOf(files).map((file) => textOption("file", file)) : []),
       ...fixKindFlags(kind, breakPatch)
     ], [String(summary || "")]),
-    fixCheck: (context, { n, commit, red, green } = {}) => run(context, [
+    // `results`: the runs' per-test results (the contract's addendum 1), which a coverage or harness fix needs.
+    fixCheck: (context, { n, commit, red, green, results } = {}) => run(context, [
       "fix", "check", findingOf(n), "--commit", String(commit), "--red-exit", String(red?.exit), "--red-ref", String(red?.ref),
-      "--green-exit", String(green?.exit), "--green-ref", String(green?.ref), "--by", BY_VIBE64
+      "--green-exit", String(green?.exit), "--green-ref", String(green?.ref), "--by", BY_VIBE64,
+      ...(results ? [textOption("results", JSON.stringify(results))] : [])
     ]),
     fixDismiss: (context, { n, reason } = {}) => run(context, ["fix", "dismiss", findingOf(n), textOption("reason", reason)]),
     step: (context, input = {}) => run(context, ["step", ...stepFlags(input)]),

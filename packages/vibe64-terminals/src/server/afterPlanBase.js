@@ -17,11 +17,15 @@ const PLAN_REVIEW_METADATA = "plan_review_commit";
 const COMMIT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
 const GIT_TIMEOUT_MS = 15_000;
 
-/** Runs a Git command in the session source; its result says whether it succeeded, and its output. */
-function sourceGit(sourceRoot, args) {
+/**
+ * Runs a Git command in the session source; its result says whether it succeeded, and its output. `input`: what Git
+ * reads on its standard input (a patch `git apply -` lays on).
+ */
+function sourceGit(sourceRoot, args, { input } = {}) {
   return runSourceCommand("git", ["-C", sourceRoot, ...args], {
     cwd: sourceRoot,
     gitSafeDirectories: [sourceRoot],
+    ...(input === undefined ? {} : { input }),
     runtimes: ["git"],
     timeout: GIT_TIMEOUT_MS
   });

@@ -503,4 +503,29 @@ function fixVerdict({ want, files = [], results, runner }) {
   return { ok: true };
 }
 
-export { RESULTS_READERS, SEVERAL, fixVerdict, linesOf, listingLoadFailures, readTestResults, resultsReader, severalRunnersProblem };
+/**
+ * A run's per-test results as a host proves a fix with them (Genesis's `pass fix check --results`, the pass contract's
+ * addendum 1), read as fixVerdict reads them: of the named files' tests, those that passed, failed and were skipped,
+ * the failing ones' names (`<file> > <name>`), and every name that ran. Null when the results can't be read: Genesis
+ * takes no counts guessed from an exit.
+ * @param {{ files: string[], results: ReturnType<typeof readTestResults> }} input
+ * @returns {{ passed: number, failed: number, skipped: number, failing: string[], tests: string[] } | null}
+ */
+function fixResults({ files = [], results }) {
+  if (!results?.known) return null;
+  const named = new Set((Array.isArray(files) ? files : []).map((file) => ownFile(file, "")));
+  const own = results.tests.filter((test) => named.has(ownFile(test.file, "")));
+  const label = (test) => `${ownFile(test.file, "")} > ${test.name}`;
+  const of = (outcome) => own.filter((test) => test.outcome === outcome);
+  return {
+    passed: of("passed").length,
+    failed: of("failed").length,
+    skipped: of("skipped").length,
+    failing: of("failed").map(label),
+    tests: [...new Set(own.map(label))].sort()
+  };
+}
+
+export {
+  RESULTS_READERS, SEVERAL, fixResults, fixVerdict, linesOf, listingLoadFailures, readTestResults, resultsReader, severalRunnersProblem
+};

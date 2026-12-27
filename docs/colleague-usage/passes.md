@@ -254,12 +254,19 @@ through a link out of it, or missing; a coverage fix without a break, or a
 break with another kind, is refused before anything is recorded, and
 Genesis's own refusals of a break (one that touches a test, or changes
 nothing) reach the AI as they are. `vibe64-helper pass status` shows a
-coverage or harness finding's kind beside its state. For now Vibe64 proves
-only behaviour fixes: a fix check of a coverage or harness finding is refused
-before anything runs ("Finding 4 is a coverage fix: Vibe64 can't prove
-coverage fixes yet"), so the AI either keeps it open until Vibe64 can prove
-it or dismisses it with its reason. A finding recorded before kinds
-existed is a behaviour fix.
+coverage or harness finding's kind beside its state. Vibe64 keeps its own
+copy of each break Genesis records. A coverage fix's check runs the finding's
+tests on the session's HEAD twice: with the recorded break laid on, where at
+least one must fail, and without it, where all must pass; Genesis gets both
+runs' per-test results and the break's digest, and judges them. A break that
+changes a test file, or no longer applies to HEAD (a later commit changed the
+same lines), is refused before anything runs, saying which files or what Git
+said: record a new break. A finding added before Vibe64 kept breaks has no
+copy, and its check says so. A harness fix's check runs the finding's tests
+on the fix's parent as it stands and on the session's HEAD: both must pass,
+every test the parent ran must still run, and no more may be skipped; Genesis
+gets both runs' tests, counts and times, and judges them. A finding recorded
+before kinds existed is a behaviour fix.
 
 The AI's
 part is done when `vibe64-helper pass status` shows nothing unread, no file

@@ -157,6 +157,48 @@ test("a whole run walks every step with Vibe64's evidence and finishes with its 
   assert.deepEqual([proven.n, proven.summary, proven.state], [1, "-0 is taken as a count", "proven"]);
   assert.deepEqual(proven.proof, { commit: fix, red: { exit: 1, ref: "chk-red" }, green: { exit: 0, ref: "chk-green" }, by: "host:vibe64" });
 
+  // A coverage finding (the contract's addendum 1, F69): Genesis keeps its break and records its digest, which a host's
+  // proof names with its runs' per-test results; Genesis judges them, red that didn't fail refused as not red.
+  const breakPatch = path.join(base, "coverage-break.patch");
+  await writeFile(breakPatch, "diff --git a/src.js b/src.js\n--- a/src.js\n+++ b/src.js\n@@ -1 +1 @@\n-export const a = 2;\n+export const a = 3;\n");
+  const covered = await passRun.fixAdd(context, { summary: "a's value is untested", tests: ["src.test.js"], files: ["src.js"], kind: "coverage", breakPatch });
+  const recorded = (await passRun.status(context)).findings.find(({ n }) => n === covered.n).break;
+  assert.match(recorded.sha256, /^sha256:[0-9a-f]{64}$/u);
+  const side = (passed, failed) => ({ runner: "node --test", passed, failed, skipped: 0, failing: failed ? ["src.test.js > a is 2"] : [] });
+  const broke = { exit: 1, ref: "chk-broken" };
+  const whole = { exit: 0, ref: "chk-head" };
+  const coverage = (results) => passRun.fixCheck(context, { n: covered.n, commit: fix, red: broke, green: whole, results });
+  await assert.rejects(coverage(undefined), refusal("PASS_FIX_RESULTS_REQUIRED"));
+  await assert.rejects(coverage({ red: side(0, 1), green: side(1, 0), break: `sha256:${"0".repeat(64)}` }), refusal("PASS_FIX_BREAK_MISMATCH"));
+  await assert.rejects(coverage({ red: side(1, 0), green: side(1, 0), break: recorded.sha256 }), refusal("PASS_FIX_NOT_RED"));
+  const coveredProof = await coverage({ red: side(0, 1), green: side(1, 0), break: recorded.sha256 });
+  assert.equal(coveredProof.state, "proven");
+  assert.deepEqual(coveredProof.proof, {
+    commit: fix,
+    break: recorded,
+    red: { ...broke, ...side(0, 1) },
+    green: { ...whole, ...side(1, 0) },
+    by: "host:vibe64"
+  });
+
+  // A harness finding: its runs before and after the fix both green, the same test names, each with its time.
+  const harness = await passRun.fixAdd(context, { summary: "the suite waits a second", tests: ["src.test.js"], kind: "harness" });
+  const ran = (tests, durationMs) => ({ runner: "node --test", passed: tests.length, failed: 0, skipped: 0, failing: [], tests, durationMs });
+  const was = { exit: 0, ref: "chk-before" };
+  const now = { exit: 0, ref: "chk-after" };
+  const timed = (before, after) => passRun.fixCheck(context, { n: harness.n, commit: fix, red: was, green: now, results: { before, after } });
+  await assert.rejects(timed(ran(["src.test.js > a is 2"], 1200), ran(["src.test.js > a"], 40)), refusal("PASS_FIX_TESTS_CHANGED"));
+  const timedProof = await timed(ran(["src.test.js > a is 2"], 1200), ran(["src.test.js > a is 2"], 40));
+  assert.equal(timedProof.state, "proven");
+  assert.deepEqual(timedProof.proof, {
+    commit: fix,
+    before: { ...was, ...ran(["src.test.js > a is 2"], 1200) },
+    after: { ...now, ...ran(["src.test.js > a is 2"], 40) },
+    by: "host:vibe64"
+  });
+  const kinds = (await passRun.status(context)).findings.map(({ n, kind, state }) => [n, kind ?? "behaviour", state]);
+  assert.deepEqual(kinds, [[1, "behaviour", "proven"], [covered.n, "coverage", "proven"], [harness.n, "harness", "proven"]]);
+
   const fixed = await passRun.step(context, { step: "fixed" });
   assert.deepEqual([fixed.step.step, fixed.current], ["fixed", { n: 4, of: 6, name: "Review and Deslop" }]);
   await assert.rejects(passRun.step(context, { step: "reviewed" }), { statusCode: 400, code: "vibe64_genesis_pass_input_invalid" });

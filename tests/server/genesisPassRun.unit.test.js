@@ -163,6 +163,21 @@ test("fix add sends a fix's kind, and a coverage fix's break, as Genesis's own o
   assert.equal(runs.length, 4, "Genesis never ran for a refused kind or break");
 });
 
+// A coverage or harness fix's check gives Genesis its runs' per-test results (`--results`, the addendum's JSON), one
+// value after `=` (F69); a check with none sends none, as before.
+test("fix check sends the runs' per-test results as --results, one JSON value", async () => {
+  const { passRun, runs } = recorded();
+  const tail = stateArgs(passRun.stateDir(context));
+  const results = {
+    red: { runner: "node --test", passed: 0, failed: 1, skipped: 0, failing: ["a > b"] },
+    green: { runner: "node --test", passed: 1, failed: 0, skipped: 0, failing: [] },
+    break: `sha256:${"a".repeat(64)}`
+  };
+  await passRun.fixCheck(context, { n: 2, commit: "f00", red: { exit: 1, ref: "c-1" }, green: { exit: 0, ref: "c-2" }, results });
+  assert.deepEqual(runs[0].args, ["pass", "fix", "check", "2", "--commit", "f00", "--red-exit", "1", "--red-ref", "c-1", "--green-exit", "0",
+    "--green-ref", "c-2", "--by", "host:vibe64", `--results=${JSON.stringify(results)}`, ...tail]);
+});
+
 test("the answer is Genesis's JSON, unchanged", async () => {
   const answer = { run: { pass: "data-pass", schema: "genesis.pass.v1" }, step: { n: 2, of: 6, name: "read" } };
   const { passRun } = recorded([{ exitCode: 0, stdout: `${JSON.stringify(answer)}\n`, stderr: "" }]);
