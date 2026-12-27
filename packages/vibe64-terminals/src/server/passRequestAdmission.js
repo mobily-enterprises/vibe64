@@ -377,4 +377,21 @@ function checksEndedPassInput({ run, status }, results) {
   return { message: `[Vibe64: ${note}]`, displayMessage: `Carry on: the fix checks ${run.title || run.pass} waited for have finished.` };
 }
 
-export { carriedPassInput, carriedPassRun, checksEndedPassInput, requestedPasses, resumesPassRun, startPassRequest, strayPassRun };
+/**
+ * What Vibe64's own carry-on sends when the pass's final check went stale (the code changed while it ran) and Vibe64
+ * couldn't run it again by itself (passCheckWake.js): why, then where the pass got, as the person's Resume says it; the
+ * chat shows that it is Vibe64's.
+ * @param {{ run: object, status: object }} carried the pass it carries on (carriedPassRun)
+ * @param {string} reason why the check couldn't run again
+ */
+function staleCheckPassInput({ run, status }, reason) {
+  const why = String(reason || "").trim().replace(/\.+$/u, "");
+  const note = "The code changed while the pass's final check ran, and Vibe64 couldn't run the check again by itself: " +
+    `${why}. Carry the pass on so its final check can run on the new code. ${passContinueLine(status, run)}`;
+  return { message: `[Vibe64: ${note}]`, displayMessage: `Carry on: the final check of ${run.title || run.pass} couldn't run again by itself.` };
+}
+
+export {
+  carriedPassInput, carriedPassRun, checksEndedPassInput, requestedPasses, resumesPassRun, staleCheckPassInput, startPassRequest,
+  strayPassRun
+};

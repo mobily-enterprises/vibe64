@@ -30,6 +30,7 @@ import { fixRequest } from "./assistantRoutingAdmission.js";
 import { recordFullTestSuitePass } from "./fullTestSuiteRecord.js";
 import { treeIdentity } from "./planItemChecks.js";
 import { readPassCheck } from "./passCheckState.js";
+import { NO_PASS_CHECK_WAKE } from "./passCheckWake.js";
 import { isPassRequest, passRunOf } from "./passRequests.js";
 import {
   PASS_AUTOMATIC_FIX_NOTICE, createCheckOwners, passCheckNeeds, passFixRequest, passFixTurn, sourceHeadTree
@@ -384,9 +385,34 @@ function createPassChecks({
     return pending && hostCheck(context, state, pending.startedAt, pending.quick, pending.pass);
   }
 
+  /**
+   * A pass's final check that went stale (the code changed while it ran), run again by Vibe64 itself once the session's
+   * tree is quiet (passCheckWake.js): while the pass's check record still waits with check-stale for the same run, what
+   * the check needs is read (passCheckNeeds), the record is Checking again, the chat says why (`notice`) and the host's
+   * check begins, its end the pass's as a replaced check's is (the chat's request, `current`, isn't its own). A need
+   * missing answers its refusal and changes nothing; a record no longer waiting so answers null.
+   * @param {object | null} current the chat's request
+   * @param {string} runId the run whose check went stale
+   * @param {{ notice: string, key: string }} said the chat's line, and the staleness that names it
+   * @returns {Promise<{ pending: object } | { refusal: string } | null>}
+   */
+  async function recheckStalePass(context, current, runId, { notice, key }) {
+    const record = await passOwner.read(context).catch(() => null);
+    if (record?.waiting?.kind !== "check-stale" || record.passRun?.runId !== runId) return null;
+    const needs = await passCheckNeeds({ checkRunner, genesisPass }, context, record.passRun);
+    if (needs.refusal) return { refusal: needs.refusal };
+    await passOwner.recordPhase(context, "checking", { passRun: record.passRun });
+    const state = current || { messageId: `pass-check:${runId}` };
+    await records.writeNotice(context, state, { messageId: `assistant-pass-check-stale:${key}`, text: notice });
+    const { checkpoint, quick, head, tree } = needs;
+    const pending = await hostCheck(context, state, new Date().toISOString(), quick, { passRun: record.passRun, checkpoint, head, tree });
+    return { pending: { ...pending, staleRerun: true } };
+  }
+
   return Object.freeze({
     beginPassCheck,
     checkAgain,
+    recheckStalePass,
     finishOwed,
     passFixOnce,
     passChecked
@@ -415,10 +441,12 @@ function createPassChecks({
  *   check's automatic fix and its report turn), as the plan's Review and Deslop does
  * @param {object} dependencies.passRun Genesis's pass runs (genesisPassRun.js's adapter), whose `status` says where a
  *   pass got and whose `step` records its Verification, or NO_PASS_RUNS
+ * @param {{ staleAtCheckEnd: Function, followStale: Function }} [dependencies.passCheckWake] what follows a pass's final
+ *   check that went stale: Vibe64 runs it again once the tree is quiet, or carries the pass on (passCheckWake.js)
  */
 function createAssistantRoutingPlanChecks({
   records, delivery, planFinish, exclusiveAtTurnEnd, checkRunner, settleRefusedStep, agent, serverRun, reviewFirst, logger, routingState,
-  passRun: genesisPass
+  passRun: genesisPass, passCheckWake = NO_PASS_CHECK_WAKE
 }) {
   // A refused step that waits for the engine to be idle again: the end of the turn beside it sends it.
   const waitsForIdle = (context, state, error) => stepWaitsForIdle({ agent, records }, context, state, error);
@@ -616,6 +644,7 @@ function createAssistantRoutingPlanChecks({
       current = pending.running.end() !== false;
     }
     let finished = null;
+    let followsStale = false;
     await exclusiveAtTurnEnd(sessionId, {}, async context => {
       // The check's end is the plan's while the plan is still Checking (only Stop stops it), paused or not: Pause lets a
       // running check finish and record its result (15 Dec 2026). A message may have replaced the check's request
@@ -636,8 +665,14 @@ function createAssistantRoutingPlanChecks({
           (Boolean(pending.pass) && (await sourceHeadTree(pending.session)).head !== pending.pass.head);
         const changed = (!own || Boolean(pending.pass)) && !checkStop(answer) && await moved();
         if (changed) {
-          // Never rerun by itself: the person's next message runs it on the new code.
-          const message = `The code changed while the ${work}'s final check ran: your next message runs it on the new code.`;
+          // A plan's is never run again by itself: the person's next message runs it on the new code. A pass's never
+          // waits silently (F52): Vibe64 runs it again once the tree is quiet, or carries the pass on (passCheckWake.js).
+          followsStale = Boolean(pending.pass) && await passCheckWake.staleAtCheckEnd(context, {
+            messageId: state?.messageId || "", runId: pending.pass.passRun?.runId || "", rerun: Boolean(pending.staleRerun)
+          });
+          const message = !followsStale ? `The code changed while the ${work}'s final check ran: your next message runs it on the new code.`
+            : pending.staleRerun ? `The code changed again while Vibe64 ran the ${work}'s final check again: Vibe64 carries the ${work} on.`
+              : `The code changed while the ${work}'s final check ran: Vibe64 runs it again on the new code once nothing is changing it.`;
           const waiting = planWaiting({ kind: "check-stale", message });
           if (own) await waitWithRequest(context, state, waiting, owner);
           else await owner.waitForPerson(context, waiting);
@@ -665,6 +700,7 @@ function createAssistantRoutingPlanChecks({
         else await owner.waitForPerson(context, waiting);
       }
     });
+    if (followsStale) passCheckWake.followStale(sessionId);
     await afterCheck(sessionId, finished);
   }
 
@@ -996,6 +1032,7 @@ function createAssistantRoutingPlanChecks({
     beginPlanCheck,
     beginPassCheck: passChecks.beginPassCheck,
     checkAgain,
+    recheckStalePass: passChecks.recheckStalePass,
     runPlanCheck,
     startPlanCheck,
     afterCheck,

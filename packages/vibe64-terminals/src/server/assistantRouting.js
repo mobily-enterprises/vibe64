@@ -11,7 +11,7 @@ import { createAssistantRoutingPlanFinish } from "./assistantRoutingPlanFinish.j
 import { createAssistantRoutingOutcomes } from "./assistantRoutingOutcomes.js";
 import { createAssistantRoutingPlanQueue, pauseQueueForPlan } from "./assistantRoutingPlanQueue.js";
 import { createMasterPassNextPass } from "./masterPassNextPass.js";
-import { createPassCheckWake } from "./passCheckWake.js";
+import { STALE_TIMING, createPassCheckWake } from "./passCheckWake.js";
 import { NO_TURN_SHELL_RUNS } from "./wholeSuiteRuns.js";
 import { NO_CHECK_RUNNER } from "./planItemChecks.js";
 import { createAssistantRoutingGoals } from "./assistantRoutingGoals.js";
@@ -160,6 +160,8 @@ function createRequestDispatch({ dispatch, keyFor, checkRunner }) {
  * @param {(change: { sessionId: string, sourceRoot: string, request: object }) => Promise<object | null>}
  *   [dependencies.passRunChanged] the session's pass-run pages after a pass run's step (passRunPage.js's
  *   passPlanChanged), answering a Master pass's page when it is new to the chat; none by default
+ * @param {{ quietMs?: number, boundMs?: number }} [dependencies.passStaleTiming] how long a pass's stale final check
+ *   waits for a quiet tree (passCheckWake.js's STALE_TIMING by default)
  */
 function createAssistantRouting({
   systemRoot,
@@ -183,7 +185,8 @@ function createAssistantRouting({
   checkRunner = NO_CHECK_RUNNER,
   noteQueuedPlanSender = doNothing,
   passRun = NO_PASS_RUNS,
-  passRunChanged = followNoPassRun
+  passRunChanged = followNoPassRun,
+  passStaleTiming = STALE_TIMING
 }) {
   const routingState = createAssistantRoutingState({ systemRoot, allowAuto });
   const dispatchRequest = createRequestDispatch({
@@ -313,6 +316,8 @@ function createAssistantRouting({
     passCheckWake: {
       waitAtTurnEnd: (context, state) => passCheckWake.waitAtTurnEnd(context, state),
       owedAtTurnEnd: (context) => passCheckWake.owedAtTurnEnd(context),
+      staleAtCheckEnd: (context, stale) => passCheckWake.staleAtCheckEnd(context, stale),
+      followStale: (sessionId) => passCheckWake.followStale(sessionId),
       waiting: (store, sessionId) => passCheckWake.waiting(store, sessionId)
     },
     passRun: passRuns
@@ -355,7 +360,12 @@ function createAssistantRouting({
     ownRequest: planQueue.ownRequest,
     refusedStep: (...args) => outcomes.refusedStep(...args),
     serverRun,
-    logger
+    logger,
+    // A pass's final check that went stale runs again on the plan checks' own path (passCheckWake.js).
+    recheckStale: (...args) => outcomes.recheckStalePass(...args),
+    startCheck: (...args) => outcomes.startPlanCheck(...args),
+    isClosing: () => admission.isClosing(),
+    staleTiming: passStaleTiming
   });
   const goals = createAssistantRoutingGoals({
     records,

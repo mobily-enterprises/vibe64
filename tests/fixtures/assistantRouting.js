@@ -115,7 +115,9 @@ async function fixture(t, preferences = { mode: "auto" }, {
   passRun = createFakeGenesisPassRun({ titles: Object.fromEntries(GENESIS_PASSES.map(({ id, title }) => [id, title])),
     masterOrder: GENESIS_MASTER_PASS.passes }),
   // The session's pass-run pages after a pass run's step (passRunPage.js's passPlanChanged): none by default.
-  passRunChanged
+  passRunChanged,
+  // How long a pass's stale final check waits for a quiet tree (passCheckWake.js): routing's own unless a test gives its own.
+  passStaleTiming
 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-routing-lifecycle-"));
   // A routed delivery that fails or is refused records a line on the session's timeline, which appends it inside this
@@ -268,6 +270,7 @@ async function fixture(t, preferences = { mode: "auto" }, {
     ...(noteQueuedPlanSender ? { noteQueuedPlanSender } : {}),
     ...(passRun ? { passRun } : {}),
     ...(passRunChanged ? { passRunChanged } : {}),
+    ...(passStaleTiming ? { passStaleTiming } : {}),
     checkRunner,
     writesWhileAssistantWorks: writes,
     listPasses: async (options) => {

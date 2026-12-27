@@ -387,6 +387,21 @@ pass. Genesis refuses to finish while a step is missing, a file is unread or
 waits for you, a finding is open or the work is uncommitted, whatever the
 pass's size.
 
+The final check counts only for the code it ran on. When the code changes
+while it runs (a helper still writing, a commit), you don't need to send
+anything: once the session's code is quiet (no turn running, no request under
+way, and nothing changing its files for half a minute), Vibe64 runs the final
+check again by itself on the new code, once, and the chat shows **The code
+changed while the final check ran; Vibe64 runs it again on the new code.**
+Where it can't (Genesis needs the pass's Review and Deslop at the new commit
+first, the files keep changing for 15 minutes, or the code changed again
+during that second run), Vibe64 carries the pass on once instead, as your own
+message would, and the chat and the AI's next turn say why. Nothing runs again
+and nothing is carried on when you sent a message first: yours carries the pass
+on. This is kept with the session, so a restart, or a second editor serving
+it, never runs the check twice. This applies to Main chat's passes; a plan's
+final check still waits for your next message.
+
 Genesis records the pass in the project's own files and commits that change
 alone, in the session, with the line **Pass finished: Security pass at
 1a2b3c4** (the pass, and the commit it was finished at). Then Vibe64 saves it

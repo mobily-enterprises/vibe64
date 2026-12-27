@@ -70,7 +70,8 @@ const SESSION_GIT_COMMAND_ACTOR_RECORDS = Object.freeze([
  *   whom that plan starts and builds as and whose session its notes go to (Terminals' planQueueQueuers.js); a queued
  *   plan with none never starts, and asks to be queued again, so it needs no upgrade;
  * - pass_fix_checks: the fix checks Vibe64 runs for a pass and a pass's wait for them, on whose end Vibe64 carries the
- *   pass on as the person whose request waited (Terminals' passCheckWake.js); new, so it needs no upgrade;
+ *   pass on as the person whose request waited, and a pass's final check that went stale, which Vibe64 runs again or
+ *   carries the pass on after (Terminals' passCheckWake.js); new, so it needs no upgrade;
  * - problem_consents: a host's questions about a reported problem, each of which the person's allow grants the host;
  * - session_git_identities: everyone the session's commits named (Terminals' codexGitCommandIdentity.js), whose commits
  *   its pushes with the session's GitHub token may publish;

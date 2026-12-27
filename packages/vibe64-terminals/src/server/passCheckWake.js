@@ -17,29 +17,50 @@
 // no longer open (finished, abandoned). While a turn runs or a request is under way the carry-on waits for its end
 // (every Main chat turn's end looks again, owedAtTurnEnd). A check whose editor ended before it did (a restart, a
 // crash) ends as interrupted, so the wait never outlives it: the carry-on says to run that check again.
+//
+// A pass's final check never waits silently on code that changed under it either (F52, 26 Dec 2026): a pass's check
+// went check-stale ("the code changed while the final check ran: your next message runs it on the new code") and the
+// pass sat idle 25 minutes, nothing in its chat. The staleness is recorded in the same record (`stale`: the request the
+// chat had then, the run, when, and whether the stale check was itself Vibe64's re-run), and once the session's tree is
+// quiet (no request of the chat under way, the same requestUnderWay the carry-on above waits on, and the session's tree
+// the same, treeIdentity, across STALE_QUIET_MS), Vibe64 runs the final check again by itself on the new code, saying
+// so in the chat (assistantRoutingPlanChecks.js recheckStalePass). Where it can't (Genesis or the tree refuses the
+// check, or the tree is never quiet for STALE_BOUND_MS, or the check that went stale was already that re-run) it
+// carries the pass on once, as above, its note saying why. The staleness is taken under the session's lock before
+// anything starts, so a second editor serving the session, or a restart, never runs it twice; a request the person (or
+// anything else) made after it drops it, carrying nothing on: their message carries the pass on.
 import { randomUUID } from "node:crypto";
 import { moveRequest } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { assistantRoutingFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
 import { read } from "./assistantRoutingRequests.js";
-import { carriedPassRun, checksEndedPassInput } from "./passRequestAdmission.js";
+import { treeIdentity } from "./planItemChecks.js";
+import { carriedPassRun, checksEndedPassInput, staleCheckPassInput } from "./passRequestAdmission.js";
 import { isPassRequest, passRunOf } from "./passRequests.js";
 
 const PASS_FIX_CHECKS_KEY = "pass_fix_checks";
 const SCHEMA_VERSION = 1;
 // How many checks the record keeps: the running ones and the latest ended, so it stays small.
 const KEPT_CHECKS = 50;
+// How long the session's tree must stay the same, with no request of the chat under way, before a stale final check
+// runs again: a helper still writing changes it within this.
+const STALE_QUIET_MS = 30 * 1000;
+// How long a stale final check waits for a quiet tree (counted while no request is under way) before Vibe64 carries the
+// pass on instead.
+const STALE_BOUND_MS = 15 * 60 * 1000;
+const STALE_TIMING = Object.freeze({ quietMs: STALE_QUIET_MS, boundMs: STALE_BOUND_MS });
+const STALE_RERUN_NOTICE = "The code changed while the final check ran; Vibe64 runs it again on the new code.";
 
 /** The record as the store keeps it, or an empty one. */
 async function readFixChecks(store, sessionId) {
   try {
     const record = JSON.parse(await store.readMetadataValue(sessionId, PASS_FIX_CHECKS_KEY) || "null");
     if (record?.schemaVersion === SCHEMA_VERSION && Array.isArray(record.checks)) {
-      return { checks: record.checks, wake: record.wake || null };
+      return { checks: record.checks, wake: record.wake || null, stale: record.stale || null };
     }
   } catch {
     // An unreadable record is an empty one: nothing waits on it.
   }
-  return { checks: [], wake: null };
+  return { checks: [], wake: null, stale: null };
 }
 
 /** Changes the record under the session's lock; `change` answers what to keep, or null to leave it as it is. */
@@ -52,6 +73,16 @@ async function changeFixChecks(store, sessionId, change) {
     await store.writeMetadataValue(sessionId, PASS_FIX_CHECKS_KEY, JSON.stringify({ schemaVersion: SCHEMA_VERSION, ...next }));
   }, { changed: () => false });
   return kept;
+}
+
+/** A time span as the chat says it: whole minutes from one minute, else seconds. */
+function span(ms) {
+  if (ms >= 60_000) {
+    const minutes = Math.round(ms / 60_000);
+    return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+  }
+  const seconds = Math.round(ms / 10) / 100;
+  return `${seconds} second${seconds === 1 ? "" : "s"}`;
 }
 
 /** Whether a check's answer never reached the AI: still running, or ended after its command stopped waiting for it. */
@@ -97,11 +128,21 @@ function endedResult({ result, error }) {
  * @param {(context: object, state: object, error: Error) => Promise<void>} dependencies.refusedStep an automatic step its
  *   delivery refused (assistantRoutingPlanChecks.js)
  * @param {import("./types.js").ServerRun} dependencies.serverRun this editor process's run, which each check it runs names
+ * @param {(context: object, current: object | null, runId: string, notice: { notice: string, key: string }) =>
+ *   Promise<{ pending?: object, refusal?: string } | null>} dependencies.recheckStale the final check run again on a pass
+ *   whose check went stale (assistantRoutingPlanChecks.js recheckStalePass), under the lock
+ * @param {(sessionId: string, pending: object) => void} dependencies.startCheck starts the check it began, after the lock
+ * @param {() => boolean} dependencies.isClosing whether routing is closing: a stale check is then left to the next editor
  * @param {{ warn: Function }} dependencies.logger
+ * @param {{ quietMs?: number, boundMs?: number }} [dependencies.staleTiming] STALE_QUIET_MS and STALE_BOUND_MS, unless
+ *   a test gives its own
  */
 function createPassCheckWake({
-  records, delivery, routingState, passRun, exclusiveAtTurnEnd, requestUnderWay, ownRequest, refusedStep, serverRun, logger
+  records, delivery, routingState, passRun, exclusiveAtTurnEnd, requestUnderWay, ownRequest, refusedStep, serverRun, logger,
+  recheckStale, startCheck, isClosing, staleTiming = STALE_TIMING
 }) {
+  const staleQuietMs = staleTiming.quietMs ?? STALE_QUIET_MS;
+  const staleBoundMs = staleTiming.boundMs ?? STALE_BOUND_MS;
   /**
    * A fix check starts (passLedgerCommands.js): recorded with the run the session's request drives, this editor's run,
    * and when its command stops waiting for it (`answerByMs` from now). Ended checks of other runs go. Never fails the
@@ -116,8 +157,8 @@ function createPassCheckWake({
     try {
       const runId = passRunOf(await read(store, sessionId))?.runId || "";
       const startedAt = Date.now();
-      await changeFixChecks(store, sessionId, ({ checks, wake }) => {
-        const kept = checks.filter((check) => !check.endedAt || check.runId === runId);
+      await changeFixChecks(store, sessionId, (current) => {
+        const kept = current.checks.filter((check) => !check.endedAt || check.runId === runId);
         const entry = {
           id,
           runId,
@@ -127,7 +168,7 @@ function createPassCheckWake({
           startedAt,
           ...(answerByMs ? { answerBy: startedAt + answerByMs } : {})
         };
-        return { checks: [...kept, entry].slice(-KEPT_CHECKS), wake };
+        return { ...current, checks: [...kept, entry].slice(-KEPT_CHECKS) };
       });
       return id;
     } catch (error) {
@@ -151,10 +192,11 @@ function createPassCheckWake({
     if (!id) return { wake: null };
     let record;
     try {
-      record = await changeFixChecks(store, sessionId, ({ checks, wake }) => {
-        if (!checks.some((check) => check.id === id)) return null;
+      record = await changeFixChecks(store, sessionId, (current) => {
+        if (!current.checks.some((check) => check.id === id)) return null;
         const endedAt = Date.now();
-        return { checks: checks.map((check) => (check.id === id ? { ...check, endedAt, result: endedResult(outcome) } : check)), wake };
+        const checks = current.checks.map((check) => (check.id === id ? { ...check, endedAt, result: endedResult(outcome) } : check));
+        return { ...current, checks };
       });
     } catch (error) {
       logger.warn({ sessionId, error: error?.message }, "A pass's fix check could not be recorded as it ended.");
@@ -179,10 +221,11 @@ function createPassCheckWake({
     if (!routingState.allowAuto || !isPassRequest(state)) return;
     const { runId } = passRunOf(state);
     const since = Date.parse(state.createdAt || "") || 0;
-    await changeFixChecks(context.runtime.store, context.session.sessionId, ({ checks, wake }) => {
-      const owed = checks.filter((check) => check.runId === runId && unanswered(check) && (!check.endedAt || check.startedAt >= since));
-      if (!owed.length) return wake ? { checks, wake: null } : null;
-      return { checks, wake: { messageId: state.messageId, runId, checks: owed.map((check) => check.id), at: Date.now() } };
+    await changeFixChecks(context.runtime.store, context.session.sessionId, (current) => {
+      const owed = current.checks.filter((check) => check.runId === runId && unanswered(check) &&
+        (!check.endedAt || check.startedAt >= since));
+      if (!owed.length) return current.wake ? { ...current, wake: null } : null;
+      return { ...current, wake: { messageId: state.messageId, runId, checks: owed.map((check) => check.id), at: Date.now() } };
     });
   }
 
@@ -239,11 +282,32 @@ function createPassCheckWake({
     }
     // Taken before anything is sent, so a second end never carries it on again; the checks it reported go with it.
     const taken = await changeFixChecks(store, sessionId, (now) => (now.wake?.messageId === wake.messageId
-      ? { checks: now.checks.filter((check) => !wake.checks.includes(check.id)), wake: null } : null));
+      ? { ...now, checks: now.checks.filter((check) => !wake.checks.includes(check.id)), wake: null } : null));
     if (!taken) return { carried: false };
     const words = checksEndedPassInput(carried, waited.map(resultLine));
+    const carriedOn = await carryOn(context, current, carried, words, {
+      key: `assistant-pass-checks:${wake.messageId}`,
+      refused: (message) => `${carried.run.title}'s fix checks finished, but Vibe64 couldn't carry it on: ${message} Send a message to carry it on.`,
+      carried: `The fix checks ${carried.run.title} waited for have finished: Vibe64 carries it on.`
+    });
+    return { carried: carriedOn };
+  }
+
+  /**
+   * Under the turn-end lock: one request of Vibe64's own that carries the open run on (carriedPassRun's `carried`) as
+   * the person who sent `current`, saying `words`, the chat's notices under `notices.key`. A request ownRequest refuses
+   * says so in the chat (`notices.refused`); a refused delivery is refusedStep's.
+   * @param {object} context
+   * @param {object} current the chat's request, whose sender the carry-on acts as
+   * @param {{ run: object, status: object }} carried
+   * @param {{ message: string, displayMessage: string }} words
+   * @param {{ key: string, refused: (message: string) => string, carried: string }} notices
+   * @returns {Promise<boolean>} whether the carry-on was sent
+   */
+  async function carryOn(context, current, carried, words, notices) {
+    const sessionId = context.session.sessionId;
     const mode = assistantRoutingFromMetadata(context.session.metadata)?.mode || "auto";
-    const notice = (key, text) => records.writeNotice(context, current, { messageId: `assistant-pass-checks:${wake.messageId}:${key}`, text });
+    const notice = (key, text) => records.writeNotice(context, current, { messageId: `${notices.key}:${key}`, text });
     let state;
     try {
       state = await ownRequest(context, mode, {
@@ -255,63 +319,217 @@ function createPassCheckWake({
         planInvolved: false,
         reviewsPlan: false,
         review: false,
-        submittedBy: current.submittedBy || null
+        submittedBy: current?.submittedBy || null
       });
     } catch (error) {
-      await notice("refused", `${carried.run.title}'s fix checks finished, but Vibe64 couldn't carry it on: ${error.message} Send a message to carry it on.`);
-      return { carried: false };
+      await notice("refused", notices.refused(error.message));
+      return false;
     }
     await records.prepareFollowup(context, state, "implementation");
     Object.assign(state.followup, { displayMessage: words.displayMessage, message: words.message });
     Object.assign(moveRequest(state, "nextStep"), { delivery: "pending" });
     await records.save(context, state);
-    await notice("carried", `The fix checks ${carried.run.title} waited for have finished: Vibe64 carries it on.`);
+    await notice("carried", notices.carried);
     try {
       await delivery.deliver(sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
     } catch (error) {
       await refusedStep(context, state, error);
     }
-    return { carried: true };
+    return true;
+  }
+
+  /**
+   * A pass's final check ended on a tree that changed while it ran (assistantRoutingPlanChecks.js runPlanCheck), under
+   * the turn-end lock: the staleness is recorded, naming the chat's request now, the run, when its bound ends and
+   * whether the stale check was itself Vibe64's re-run (`rerun`). Not in a chat that takes no automatic turns.
+   * @param {object} context
+   * @param {{ messageId: string, runId: string, rerun?: boolean }} stale
+   * @returns {Promise<boolean>} whether it is recorded, so Vibe64 follows it (followStale)
+   */
+  async function staleAtCheckEnd(context, { messageId, runId, rerun = false }) {
+    if (!routingState.allowAuto || !runId) return false;
+    const at = Date.now();
+    const recorded = await changeFixChecks(context.runtime.store, context.session.sessionId, (current) => ({
+      ...current,
+      stale: { id: randomUUID(), messageId: String(messageId || ""), runId, at, deadline: at + staleBoundMs, ...(rerun ? { rerun: true } : {}) }
+    }));
+    return Boolean(recorded);
+  }
+
+  // The sessions this editor follows a stale final check of now, each with the tree it saw at its last look.
+  const following = new Map();
+
+  /**
+   * Follows a recorded stale final check (staleAtCheckEnd) until it is run again, the pass carried on, or the staleness
+   * dropped: a look now, then one every STALE_QUIET_MS (staleLook), each under the turn-end lock. Never twice at once in
+   * this editor; another editor following the same session takes it only once (staleLook's take). A turn's end, and a
+   * restart's reconcile, start it again (owedAtTurnEnd), so it never depends on a timer outliving its editor.
+   * @param {string} sessionId
+   */
+  function followStale(sessionId) {
+    if (!routingState.allowAuto || following.has(sessionId)) return;
+    following.set(sessionId, { tree: null });
+    lookAfter(sessionId, 0);
+  }
+
+  function lookAfter(sessionId, ms) {
+    const timer = setTimeout(() => {
+      const look = staleTick(sessionId);
+      routingState.settling.add(look);
+      void look.then(() => routingState.settling.delete(look));
+    }, ms);
+    timer.unref();
+  }
+
+  async function staleTick(sessionId) {
+    const seen = following.get(sessionId);
+    if (!seen || isClosing()) {
+      following.delete(sessionId);
+      return;
+    }
+    let next = null;
+    try {
+      next = await exclusiveAtTurnEnd(sessionId, {}, (context) => staleLook(context, seen));
+    } catch (error) {
+      logger.warn({ sessionId, error: error?.message }, "The pass's stale final check could not be looked at.");
+      next = { again: true };
+    }
+    if (next?.again) {
+      lookAfter(sessionId, staleQuietMs);
+      return;
+    }
+    following.delete(sessionId);
+    if (next?.pending) startCheck(sessionId, next.pending);
+  }
+
+  /**
+   * One look at a recorded stale final check, under the turn-end lock. A request after the one it names drops it. While
+   * a request of the chat is under way it looks again later (and at that turn's end). A tree the same as at the last
+   * look, with nothing under way since, is quiet: Vibe64 takes the staleness and runs the check again
+   * (recheckStalePass), its notice saying so, answering the check to start after the lock. A check that can't start, a
+   * tree never quiet within its bound, or a stale check that was already the re-run, carries the pass on once instead
+   * (carryOnStale).
+   * @param {object} context
+   * @param {{ tree: string | null }} seen the tree at this editor's last look
+   * @returns {Promise<{ again: true } | { pending: object } | null>}
+   */
+  async function staleLook(context, seen) {
+    const store = context.runtime.store;
+    const sessionId = context.session.sessionId;
+    const { stale } = await readFixChecks(store, sessionId);
+    if (!stale) return null;
+    const withoutStale = (now) => (now.stale?.id === stale.id ? { ...now, stale: null } : null);
+    const take = async () => Boolean(await changeFixChecks(store, sessionId, withoutStale));
+    const current = await read(store, sessionId);
+    if ((current?.messageId || "") !== stale.messageId) {
+      await take();
+      return null;
+    }
+    if ((await requestUnderWay(context, current)).busy) {
+      seen.tree = null;
+      return { again: true };
+    }
+    if (stale.rerun) {
+      if (await take()) await carryOnStale(context, current, stale, "the code changed again while Vibe64's own re-run of the check ran");
+      return null;
+    }
+    const tree = await treeIdentity(context.session).catch(() => null);
+    const previous = seen.tree;
+    const quiet = Boolean(tree) && tree === previous;
+    seen.tree = tree;
+    // Past its bound, a tree is unquiet only once this editor saw it change (a first look after a restart compares nothing).
+    if (!quiet && (Date.now() < stale.deadline || !previous)) return { again: true };
+    // Taken before anything starts, so neither another editor nor a later look runs it again.
+    if (!await take()) return null;
+    if (!quiet) {
+      await carryOnStale(context, current, stale, `the code kept changing for ${span(staleBoundMs)}, so the check never had a quiet tree to run on`);
+      return null;
+    }
+    const begun = await recheckStale(context, current, stale.runId, { notice: STALE_RERUN_NOTICE, key: stale.id });
+    if (begun?.pending) return { pending: begun.pending };
+    if (begun?.refusal) await carryOnStale(context, current, stale, begun.refusal);
+    return null;
+  }
+
+  /**
+   * A stale final check that couldn't run again carries the pass on once (carryOn), its note saying why, while its run is
+   * still the open one; otherwise nothing.
+   */
+  async function carryOnStale(context, current, stale, reason) {
+    let carried;
+    try {
+      carried = await carriedPassRun(passRun, context, current, {});
+    } catch (error) {
+      logger.warn({ sessionId: context.session.sessionId, error: error?.message }, "The open pass run's state could not be read to carry the pass on after its stale check.");
+      return;
+    }
+    if (carried?.run.runId !== stale.runId) return;
+    const why = String(reason || "").trim().replace(/\.+$/u, "");
+    await carryOn(context, current, carried, staleCheckPassInput(carried, why), {
+      key: `assistant-pass-stale-check:${stale.id}`,
+      refused: (message) => `The code changed while ${carried.run.title}'s final check ran, and Vibe64 couldn't run it again (${why}) or carry it on: ${message} Send a message to carry it on.`,
+      carried: `The code changed while the final check ran, and Vibe64 couldn't run it again: ${why}. Vibe64 carries ${carried.run.title} on.`
+    });
   }
 
   /**
    * At the end of each Main chat turn, and when the chat is reconciled (after a restart), under the turn-end lock: a
-   * recorded wait is carried on once its checks have ended (wakeIfDone). Cheap: one read of a record that is mostly
-   * absent. Never fails its caller.
+   * recorded wait is carried on once its checks have ended (wakeIfDone), and a recorded stale final check is followed
+   * (followStale). Cheap: one read of a record that is mostly absent. Never fails its caller.
    * @param {object} context
    */
   async function owedAtTurnEnd(context) {
     if (!routingState.allowAuto) return;
     try {
       await wakeIfDone(context);
+      if ((await readFixChecks(context.runtime.store, context.session.sessionId)).stale) followStale(context.session.sessionId);
     } catch (error) {
       logger.warn({ sessionId: context.session.sessionId, error: error?.message }, "The pass that waited for its fix checks could not be carried on.");
     }
   }
 
-  /** Whether the session's record holds a pass's wait for its fix checks. */
-  const waiting = async (store, sessionId) => Boolean((await readFixChecks(store, sessionId)).wake);
+  /** Whether the session's record holds a pass's wait for its fix checks, or a stale final check to follow. */
+  const waiting = async (store, sessionId) => {
+    const { wake, stale } = await readFixChecks(store, sessionId);
+    return Boolean(wake || stale);
+  };
 
   return Object.freeze({
     started,
     ended,
     waitAtTurnEnd,
     owedAtTurnEnd,
+    staleAtCheckEnd,
+    followStale,
     waiting
   });
 }
 
 /**
- * Whether the session's record holds a pass's wait for its fix checks, which the restart's recovery reconciles
- * (serviceTurnRecovery.js), so a check its editor left running ends and the pass is carried on.
+ * Whether the session's record holds a pass's wait for its fix checks, or a stale final check, which the restart's
+ * recovery reconciles (serviceTurnRecovery.js), so a check its editor left running ends and the pass is carried on, and
+ * a stale check is followed.
  * @param {{ metadata?: Record<string, string> }} session
  */
 function passWaitsForFixChecks(session) {
   try {
-    return Boolean(JSON.parse(session?.metadata?.[PASS_FIX_CHECKS_KEY] || "null")?.wake);
+    const record = JSON.parse(session?.metadata?.[PASS_FIX_CHECKS_KEY] || "null");
+    return Boolean(record?.wake || record?.stale);
   } catch {
     return false;
   }
 }
 
-export { PASS_FIX_CHECKS_KEY, createPassCheckWake, passWaitsForFixChecks, readFixChecks };
+// A routing that runs no pass's fix checks (a test's own outcomes or checks) records no wait, follows no stale check and
+// carries nothing on.
+const NO_PASS_CHECK_WAKE = Object.freeze({
+  waitAtTurnEnd: async () => {},
+  owedAtTurnEnd: async () => {},
+  staleAtCheckEnd: async () => false,
+  followStale: () => {},
+  waiting: async () => false
+});
+
+export {
+  NO_PASS_CHECK_WAKE, PASS_FIX_CHECKS_KEY, STALE_RERUN_NOTICE, STALE_TIMING, createPassCheckWake, passWaitsForFixChecks, readFixChecks
+};

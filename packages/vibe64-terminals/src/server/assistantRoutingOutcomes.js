@@ -35,6 +35,7 @@ import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinis
 import { isPassRequest } from "./passRequests.js";
 import { strayPassRun } from "./passRequestAdmission.js";
 import { readPassCheck } from "./passCheckState.js";
+import { NO_PASS_CHECK_WAKE } from "./passCheckWake.js";
 import { createPassRunSteps } from "./passRunSteps.js";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
@@ -52,8 +53,6 @@ const CHECK_INTERRUPTED = "Vibe64 stopped during the final check";
 const LOST_TURN_END = "it runs no turn now, and this turn's end never reached Vibe64";
 // A turn's end waits this long between tries for a lock another operation holds, so the tries never spin.
 const TURN_END_RETRY_MS = 250;
-// A routing that runs no pass's fix checks (a test's own outcomes) records no wait and carries nothing on.
-const NO_PASS_CHECK_WAKE = Object.freeze({ waitAtTurnEnd: async () => {}, owedAtTurnEnd: async () => {}, waiting: async () => false });
 // How long the page's reconcile (`skipWhenBusy`) waits for the session's lock before it leaves the settling to a later
 // reconcile: past a brief holder, never behind a Save, a history retirement or a conversation replacement.
 const SKIPPING_LOCK_WAIT_MS = 500;
@@ -546,8 +545,10 @@ async function wakeWaitingPass({ routingState, admission, open, exclusive, passC
  *   a queued plan's first turn once the turn that queued it ends (assistantRoutingPlanQueue.js)
  * @param {(context: object) => Promise<void>} dependencies.masterPassOwedAtTurnEnd the start of a Master pass's next
  *   pass that a request under way owed to its end (masterPassNextPass.js's owedAtTurnEnd)
- * @param {{ waitAtTurnEnd: Function, owedAtTurnEnd: Function, waiting: Function }} [dependencies.passCheckWake] a pass's wait for the fix
- *   checks Vibe64 runs, recorded as its turn ends with wait and carried on once they have ended (passCheckWake.js)
+ * @param {{ waitAtTurnEnd: Function, owedAtTurnEnd: Function, staleAtCheckEnd: Function, followStale: Function,
+ *   waiting: Function }} [dependencies.passCheckWake] a pass's wait for the fix checks Vibe64 runs, recorded as its turn
+ *   ends with wait and carried on once they have ended, and a pass's final check that went stale, run again once the
+ *   tree is quiet (passCheckWake.js)
  * @param {object} dependencies.passRun Genesis's pass runs (genesisPassRun.js), which a pass request drives
  *   (passRunSteps.js), or NO_PASS_RUNS
  */
@@ -607,7 +608,8 @@ function createAssistantRoutingOutcomes({
     reviewFirst,
     logger,
     routingState,
-    passRun
+    passRun,
+    passCheckWake
   });
   // A pass request's steps after its AI reports the run finished (passRunSteps.js).
   const passSteps = createPassRunSteps({ passRun, records, delivery, planChecks, routingState });
@@ -1137,6 +1139,7 @@ function createAssistantRoutingOutcomes({
     stopUnrecovered,
     beginPlanCheck: planChecks.beginPlanCheck,
     startPlanCheck: planChecks.startPlanCheck,
+    recheckStalePass: planChecks.recheckStalePass,
     refusedStep: planChecks.refusedStep,
     exclusiveAtTurnEnd
   });
