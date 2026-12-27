@@ -293,8 +293,9 @@ function vitestResults({ output, files, cwd }) {
 // Playwright's list report (`--reporter=list`, its plan's `results` args), each test as it ends: `  ✓  1 [project] ›
 // e2e/a.spec.ts:3:5 › suite › title (5ms)`, `  ✘  2 …` failed, `  -  3 …` skipped, its file from the config's testDir;
 // then `  2 passed (1.2s)`, `  1 failed`, `  1 skipped`, `  1 flaky`, which sum to the tests it named. A retried test is
-// named once per attempt: its last attempt is its outcome.
-const PLAYWRIGHT_RESULT = /^\s+([✓✘-]|ok|x)\s+\d+ (?:\[[^\]]+\] › )?(\S+?):\d+:\d+ › (.+?)(?: \((?:\d+(?:\.\d+)?m?s|retry #\d+)\))*\s*$/u;
+// named once per attempt: its last attempt is its outcome. A test's time is no part of its name, in any unit Playwright
+// prints it (5ms, 1.2s, 1.6m, 1.1h; F91, 27 Dec 2026: a browser suite's minute-long tests were named with their time).
+const PLAYWRIGHT_RESULT = /^\s+([✓✘-]|ok|x)\s+\d+ (?:\[[^\]]+\] › )?(\S+?):\d+:\d+ › (.+?)(?: \((?:\d+(?:\.\d+)?(?:ms|s|m|h|d)|retry #\d+)\))*\s*$/u;
 const PLAYWRIGHT_COUNT = /^\s+(\d+) (passed|failed|skipped|flaky|interrupted|did not run)\b/u;
 const PLAYWRIGHT_NO_TESTS = /^Error: No tests found\b/mu;
 

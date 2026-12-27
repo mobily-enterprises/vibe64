@@ -46,8 +46,8 @@ import { ownedFiles, suiteRoots } from "./testLocation.js";
 
 // A composed host registers how it runs checks through this token: { runNamedFiles, runWhole }, each answering
 // { command, counts, exit, runId }, or { refusal: { reason, fix } } when it runs nothing, and `runsBrowserChecks()`
-// answering whether it runs a Browser suite's files now (browserSuiteRefusal). Without one Vibe64 runs no check, and an
-// item stays Built.
+// answering whether it runs a Browser suite's files now (browserSuiteRefusal), with `runSuiteFiles` when it runs them
+// through the suite's own command (suiteRuns). Without one Vibe64 runs no check, and an item stays Built.
 const TERMINALS_CHECK_RUNNER_TOKEN = "vibe64.terminals.check-runner";
 const NO_CHECK_RUNNER = null;
 // How long an item's check waits for the runner's runsBrowserChecks(): one that answers later runs none.
@@ -66,6 +66,10 @@ function assertCheckRunner(runner) {
   // readable-check: allow method-probe - input validation: an optional runsBrowserChecks is a method, not a value
   if (runner.runsBrowserChecks !== undefined && typeof runner.runsBrowserChecks !== "function") {
     throw new TypeError("A host's check runner's runsBrowserChecks is a method answering a promise of true or false.");
+  }
+  // readable-check: allow method-probe - input validation: an optional runSuiteFiles is a method, not a value
+  if (runner.runSuiteFiles !== undefined && typeof runner.runSuiteFiles !== "function") {
+    throw new TypeError("A host's check runner's runSuiteFiles is a method answering as runNamedFiles does.");
   }
 }
 
@@ -226,13 +230,13 @@ const runsSuiteFile = (run, file, suiteRunner) => {
 
 /**
  * Why an item check can't run the item's files of a Browser suite, saying how to prove them instead; null when it can
- * run each. It runs a suite's file only through a Verification check that runs that suite (`runs`, given only when the
- * host's runner runs browser checks, `runsBrowserChecks()`): a file no such check runs, or any where the host runs none,
- * is refused, since the Verification's other runners would fail it, and the host's check runner has no browser or test
- * target.
+ * run each. It runs a suite's file only through a Verification check that runs that suite, or the suite's own check
+ * (suiteRuns) (`runs`, given only when the host's runner runs browser checks, `runsBrowserChecks()`): a file no such
+ * check runs, or any where the host runs none, is refused, since the Verification's other runners would fail it, and
+ * the host's check runner has no browser or test target.
  * @param {ReturnType<typeof browserSuiteFiles>} suites the suites with the item's files they run (browserSuiteFiles)
  * @param {string[]} files
- * @param {{ plan: (files: string[]) => object }[]} [runs] the Verification checks that may run them (plannedRuns)
+ * @param {{ plan: (files: string[]) => object }[]} [runs] the checks that may run them (plannedRuns, suiteRuns)
  */
 function browserSuiteRefusal(suites, files, runs = []) {
   for (const { suite, runner, owned: all } of suites) {
@@ -279,6 +283,31 @@ function suiteRoutedRuns(suites, runs) {
       return kept.length ? { refusal: { reason: `${kept.join(", ")}: a browser suite's tests, which ${run.label} doesn't run`, fix: "" } } : run.plan(named);
     };
     return { ...run, plan };
+  });
+}
+
+/**
+ * Each Browser suite's own check of the item's files it runs, where the host's runner runs them (`runSuiteFiles`, F91,
+ * 27 Dec 2026: a project whose Stack declares its specs only as a Browser suite, no Verification part running
+ * Playwright, had every fix of a spec refused, though its host ran browser checks): the suite's command with the files
+ * after it, as its runner takes them from its Workdir (namedFilesPlan), its listing first. Its plan refuses any file
+ * the suite doesn't run, saying which it does, so runNamed asks it with those alone. None for a Verification part that
+ * runs Playwright (browserPartFiles), which is a Verification check already.
+ * @param {ReturnType<typeof browserSuiteFiles>} suites the suites with the item's files they run (browserSuiteFiles)
+ * @param {CheckRunner | null} runner
+ */
+function suiteRuns(suites, runner) {
+  // readable-check: allow method-probe - optional operation: a host's runner may run a Browser suite's named files
+  if (typeof runner?.runSuiteFiles !== "function") return [];
+  return suites.filter(({ suite }) => !suite.part).map(({ suite, owned }) => {
+    const workdir = path.posix.normalize(suite.workdir || ".");
+    const plan = (named) => {
+      const others = named.filter((file) => !owned.includes(file));
+      if (others.length) return { refusal: { reason: `${others.join(", ")}: not a test of the browser suite ${suite.id}`, fix: "" } };
+      const files = named.map((file) => path.posix.relative(workdir, file));
+      return namedFilesPlan({ argv: suite.argv, files, scripts: suite.scripts || {}, tests: true });
+    };
+    return { label: `suite ${suite.id}`, suite: suite.id, workdir, argv: suite.argv, plan };
   });
 }
 
@@ -364,8 +393,8 @@ function countsOf(ran) {
 
 /** A check's own end in a run of several, the failed files its output named, and what its verdict is read with. */
 function partOf(run) {
-  const { label, command, exit, runId, failedFiles, files, ranWith, runner, cwd, output, report, vouched, loadFailed } = run;
-  const kept = Object.entries({ output, report, vouched, loadFailed }).filter(([, value]) => value !== undefined);
+  const { label, command, exit, runId, failedFiles, files, ranWith, runner, cwd, output, report, vouched, loadFailed, suite } = run;
+  const kept = Object.entries({ output, report, vouched, loadFailed, suite }).filter(([, value]) => value !== undefined);
   return { label, command, exit, runId, failedFiles, files, ranWith, runner, cwd, ...Object.fromEntries(kept) };
 }
 
@@ -414,9 +443,21 @@ async function runNamed(runner, session, runs, files, cwd, red, connected = []) 
     if (planned.refusal) return { refusal: { ...planned.refusal, listed: named.filter((file) => !run.plan([file]).refusal) } };
     const { runArgv, listArgv, resultsArgv } = planned;
     // `resultsArgv`: runArgv with the options its runner's per-test report needs (testFileRunners.js), which the host runs.
-    const reported = resultsArgv ? { resultsArgv } : {};
+    const reported = { ...(resultsArgv ? { resultsArgv } : {}), ...(connected.length ? { connected } : {}) };
+    if (run.suite) {
+      // A Browser suite's own check (suiteRuns): its files as its command takes them, from its Workdir.
+      const own = named.map((file) => path.posix.relative(run.workdir, file));
+      const asked = { session, suite: run.suite, workdir: run.workdir, files: own, runArgv, listArgv, cwd, red, ...reported };
+      const answer = await runner.runSuiteFiles(asked);
+      const failed = red ? await listingFailedRun(answer, planned, own, path.join(cwd, run.workdir)) : answer;
+      if (!failed?.loadFailed) return failed;
+      // The files that couldn't load, named from the source's root as the item names them.
+      const ofSource = (file) => path.posix.join(run.workdir, file);
+      const loadFailed = failed.loadFailed.map((entry) => ({ ...entry, file: ofSource(entry.file) }));
+      return { ...failed, failedFiles: failed.failedFiles.map(ofSource), loadFailed };
+    }
     const asked = { session, label: run.label, argv: run.argv, files: named, runArgv, listArgv, cwd, red, ...reported };
-    const answer = await runner.runNamedFiles(connected.length ? { ...asked, connected } : asked);
+    const answer = await runner.runNamedFiles(asked);
     return red ? listingFailedRun(answer, planned, named, cwd) : answer;
   };
   const ran = [];
@@ -441,8 +482,11 @@ async function runNamed(runner, session, runs, files, cwd, red, connected = []) 
       }
     }
     const planned = run.plan(named);
-    // Its runner's name as its results are read (`results like` for a runner of the project's own), and as it ran.
-    const part = { ...answer, label: run.label, files: named, runner: planned.results?.runner || planned.runner, cwd };
+    // Its runner's name as its results are read (`results like` for a runner of the project's own), and as it ran; a
+    // suite's from its Workdir, where its runner prints its paths from.
+    const readAs = planned.results?.runner || planned.runner;
+    const where = run.suite ? { cwd: path.join(cwd, run.workdir), suite: run.suite } : { cwd };
+    const part = { ...answer, label: run.label, files: named, runner: readAs, ...where };
     ran.push({ ...part, ranWith: `${run.label}: ${planned.runner}` });
     left = left.filter((file) => !named.includes(file));
   }
@@ -617,7 +661,8 @@ function newPartFiles(green, current, based) {
     return based.some((entry) => entry.label === label || JSON.stringify(entry.argv) === argv);
   };
   const ranBy = Array.isArray(green.parts) ? green.parts : [green];
-  return ranBy.filter((part) => !onBase(part.label)).flatMap((part) => part.files || []);
+  // A Browser suite's own check (suiteRuns) is no Verification part: the session's Stack routes it on the base too.
+  return ranBy.filter((part) => !part.suite && !onBase(part.label)).flatMap((part) => part.files || []);
 }
 
 /**
@@ -695,6 +740,19 @@ function sweepPlanCheckCopies(session) {
 }
 
 /**
+ * The host's runner with `fields` added to each run it is asked for: its runNamedFiles, and its runSuiteFiles where it
+ * has one (an item's check, `itemCheck`; a fix's proof, `proof`).
+ * @param {CheckRunner} runner
+ * @param {Record<string, unknown>} fields
+ */
+function askingWith(runner, fields) {
+  const asking = { ...runner, runNamedFiles: (request) => runner.runNamedFiles({ ...request, ...fields }) };
+  // readable-check: allow method-probe - optional operation: a host's runner may run a Browser suite's named files
+  if (typeof runner.runSuiteFiles === "function") asking.runSuiteFiles = (request) => runner.runSuiteFiles({ ...request, ...fields });
+  return asking;
+}
+
+/**
  * Checks item `number` of the active plan: runs its named test files red, then green, and records the run. A host's
  * runner with `endPlanCheck` hears when the check ends, once, after its runs, however it ends, and its runs say they
  * are an item's own check (`itemCheck`): it may keep a run's place (its machine, its turn) for the check's next run
@@ -712,7 +770,7 @@ async function checkPlanItem(context, session, number, options = {}) {
   const runner = options.runner ?? NO_CHECK_RUNNER;
   // readable-check: allow method-probe - optional operation: a host's runner may hear when an item's check ends
   if (typeof runner?.endPlanCheck !== "function") return checkItem(context, session, number, options);
-  const itemRuns = { ...runner, runNamedFiles: (request) => runner.runNamedFiles({ ...request, itemCheck: true, item: number }) };
+  const itemRuns = askingWith(runner, { itemCheck: true, item: number });
   try {
     return await checkItem(context, session, number, { ...options, runner: itemRuns });
   } finally {
@@ -733,11 +791,14 @@ async function checkPlanItem(context, session, number, options = {}) {
 async function namedFileRuns(declared, files, runner, browserChecksMs) {
   const { runs: planned, refusal, conflict } = plannedRuns(declared, files);
   if (conflict) return { refusal };
-  const suites = [...browserSuiteFiles(declared, files), ...browserPartFiles(declared, files)];
-  const browserRuns = suites.length && await runsBrowserChecksNow(runner, browserChecksMs) ? planned : [];
-  const browser = browserSuiteRefusal(suites, files, browserRuns);
+  const ofSuites = browserSuiteFiles(declared, files);
+  const suites = [...ofSuites, ...browserPartFiles(declared, files)];
+  // Where the host runs browser checks, a suite's file runs through a Verification check that runs the suite (first: a
+  // project's own browser part), else through the suite's own check (suiteRuns).
+  const ownRuns = suites.length && await runsBrowserChecksNow(runner, browserChecksMs) ? suiteRuns(ofSuites, runner) : null;
+  const browser = browserSuiteRefusal(suites, files, ownRuns ? [...planned, ...ownRuns] : []);
   if (browser) return { refusal: browser };
-  const runs = suiteRoutedRuns(suites, planned);
+  const runs = [...suiteRoutedRuns(suites, planned), ...(ownRuns || [])];
   return runs.length ? { runs } : { refusal };
 }
 
@@ -1070,8 +1131,8 @@ async function recordNamedCheck(context, session, check) {
 
 export {
   BROWSER_CHECKS_ANSWER_MS, CURRENT_STACK, NOTHING_PROVEN_FIX, NO_CHECK_RUNNER, SOURCE_UNREAD, TERMINALS_CHECK_RUNNER_TOKEN,
-  assertCheckRunner, checkPlanItem, commitHolds, connectedCopiesOf, loadFailedOf, namedCheckRecord, namedChecksPassed, namedFileRuns,
-  playwrightTestDir, plannedRuns, readStackChecks, recordNamedCheck, refuseStaleChecks, runBeforeChange, runNamed,
+  askingWith, assertCheckRunner, checkPlanItem, commitHolds, connectedCopiesOf, loadFailedOf, namedCheckRecord, namedChecksPassed,
+  namedFileRuns, playwrightTestDir, plannedRuns, readStackChecks, recordNamedCheck, refuseStaleChecks, runBeforeChange, runNamed,
   runsBrowserChecksNow, sourceUnread, staleItems, sweepPlanCheckCopies, treeIdentity, unreadRefusal, vitestInclude,
   wholeCheckRefusal, withPreChangeWorktree
 };

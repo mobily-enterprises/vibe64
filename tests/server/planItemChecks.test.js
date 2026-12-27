@@ -814,6 +814,76 @@ test("an item of a spec and a Node test runs each through its own Verification c
   assert.equal(result.label, "application, e2e");
 });
 
+// F91, 27 Dec 2026: a project whose Stack declares its specs only as a Browser suite (its Verification runs no
+// Playwright) had every spec refused, though its host ran browser checks on test machines: a host whose runner runs a
+// suite's named files (`runSuiteFiles`) runs them through the suite's own command, red and green, as any file.
+const SUITE_SCRIPTS = { verify: "jskit test", "test:e2e": "playwright test" };
+const SUITE_ONLY_STACK = {
+  verification: [{ label: "application", argv: ["npm", "run", "verify"] }], testFiles: [], scripts: SUITE_SCRIPTS,
+  browserSuites: [{ id: "e2e", workdir: ".", argv: ["npm", "run", "test:e2e"], target: "test-app", scripts: SUITE_SCRIPTS, testDir: "tests/e2e" }]
+};
+/** A host's runner that runs browser checks (`browserChecks`) and a suite's named files, keeping what each route was asked. */
+function suiteRunner({ browserChecks = true } = {}) {
+  const runner = Object.assign(fakeRunner(), { runsBrowserChecks: async () => browserChecks, nodeAsks: [], suiteAsks: [] });
+  const ran = runner.runNamedFiles;
+  runner.runNamedFiles = (request) => {
+    runner.nodeAsks.push(request.files);
+    return ran(request);
+  };
+  runner.runSuiteFiles = (request) => {
+    runner.suiteAsks.push(request);
+    return ran(request);
+  };
+  return runner;
+}
+const SPEC_RUN = ["npm", "run", "test:e2e", "--", "tests/e2e/form.spec.ts"];
+
+test("a host that runs a Browser suite's named files runs an item's spec through the suite's own command, red on the base and green on the tree", async (t) => {
+  const runner = suiteRunner();
+  const { f, check } = await world(t, "`tests/e2e/form.spec.ts`", { stack: SUITE_ONLY_STACK, runner });
+  await specOnBase(f);
+  const { check: result } = await check(1);
+  assert.equal(result.passed, true, JSON.stringify(result));
+  assert.equal(result.browserSuite, undefined);
+  assert.deepEqual(runner.suiteAsks.map(({ suite, workdir, files, red, runArgv, listArgv, resultsArgv, cwd }) =>
+    [suite, workdir, files, red, runArgv, listArgv, resultsArgv, cwd.includes(`${path.sep}check-copies${path.sep}`)]), [false, true].map((red) => [
+    "e2e", ".", ["tests/e2e/form.spec.ts"], red, SPEC_RUN, ["npm", "run", "--silent", "--ignore-scripts", "test:e2e", "--", "--list", "tests/e2e/form.spec.ts"],
+    ["npm", "run", "test:e2e", "--", "--reporter=list", "tests/e2e/form.spec.ts"], red
+  ]), "green on the tree, then red on the base, each through the suite");
+  assert.deepEqual(runner.nodeAsks, [], "the Verification's Node runner never gets the spec");
+  assert.deepEqual([result.label, result.ranWith, result.exit, result.red.exit], ["suite e2e", "suite e2e: playwright test", 0, 1]);
+});
+
+test("a host that runs no browser checks now never runs a suite's spec, though its runner could", async (t) => {
+  const runner = suiteRunner({ browserChecks: false });
+  const { f, check } = await world(t, "`tests/e2e/form.spec.ts`", { stack: SUITE_ONLY_STACK, runner });
+  await specOnBase(f);
+  const { check: refused } = await check(1);
+  assert.deepEqual([refused.passed, refused.browserSuite], [false, "e2e"]);
+  assert.match(refused.reason, /^tests\/e2e\/form\.spec\.ts is a test of the browser suite `e2e` \(test target `test-app`\)/u);
+  assert.deepEqual([runner.suiteAsks, runner.nodeAsks], [[], []], "nothing ran");
+});
+
+test("an item of a suite's spec and a Node test runs each through its own route: the spec through the suite, the test through its part", async (t) => {
+  const runner = suiteRunner();
+  const { f, check } = await world(t, "`tests/e2e/form.spec.ts`, `tests/form.test.js`", { stack: SUITE_ONLY_STACK, runner });
+  await specOnBase(f);
+  const { check: result } = await check(1);
+  assert.equal(result.passed, true, JSON.stringify(result));
+  assert.deepEqual(runner.nodeAsks, [["tests/form.test.js"], ["tests/form.test.js"]], "the Node part never gets the spec");
+  assert.deepEqual(runner.suiteAsks.map(({ files, red }) => [files, red]), [[["tests/e2e/form.spec.ts"], false], [["tests/e2e/form.spec.ts"], true]]);
+  assert.deepEqual([result.label, result.ranWith], ["application, suite e2e", "application: jskit test; suite e2e: playwright test"]);
+});
+
+test("a Verification check that runs the suite still takes its spec, the suite's own route unasked", async (t) => {
+  const runner = suiteRunner();
+  const { f, check } = await world(t, "`tests/e2e/form.spec.ts`", { stack: BROWSER_STACK, runner });
+  await specOnBase(f);
+  const { check: result } = await check(1);
+  assert.equal(result.passed, true, JSON.stringify(result));
+  assert.deepEqual([result.label, runner.suiteAsks.length, runner.nodeAsks.length], ["e2e", 0, 2]);
+});
+
 // Review R15: the runner's runsBrowserChecks is a method, asked once by each item check that names a suite's files, so
 // machines added or removed since the editor started count, and a host whose answer hangs costs the check a bounded wait.
 /** A runner whose runsBrowserChecks answers as `answer()` does, counting its calls. */

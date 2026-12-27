@@ -99,3 +99,19 @@ test("several runners' reports in one output: each reader reads only its own, an
   assert.equal(readTestResults({ runner: "jskit test + vitest", output: "", files: client.files }).known, false);
   for (const name of ["jskit test + eslint", "vitest + vitest", "pytest + vitest", "vitest +"]) assert.equal(resultsReader(name), null, name);
 });
+
+// F91, 27 Dec 2026: a browser suite's tests of a minute or more end their list report line with minutes, `(1.6m)`, as
+// Playwright prints them; that time was read as part of the test's name, so one test's name changed with its time and a
+// harness proof's before and after named different tests. Shaped as JSKIT's browser tests print the report (its
+// `[test-time]` lines, a two-digit run's spacing), from a project's real runs.
+test("Playwright's list report names a test that ran for minutes by its title alone, whatever its time", () => {
+  const files = ["tests/e2e/panel.spec.ts"];
+  const titles = ["the panel opens with a pass", "the panel works with the keyboard", "the panel's services and terminal"];
+  const report = (times) => `\nRunning 3 tests using 2 workers\n\n${titles.map((title, index) =>
+    `  ✓   ${index + 1} tests/e2e/panel.spec.ts:${index * 90 + 52}:1 › ${title} (${times[index]})`).join("\n")}\n\n`
+    + `[test-time] Slowest 3 of 3 tests:\n[test-time]   96.2 s  tests/e2e/panel.spec.ts:52 ${titles[0]}\n  3 passed (4.3m)\n`;
+  const expected = known(titles.map((title) => passed(files[0], title)));
+  for (const times of [["1.6m", "45.1s", "2.0m"], ["58.9s", "1.1m", "1.2h"], ["812ms", "1.0m", "59.9s"]]) {
+    assert.deepEqual(readTestResults({ runner: "playwright test", output: report(times), files, cwd: "/work/tree" }), expected, times.join(", "));
+  }
+});

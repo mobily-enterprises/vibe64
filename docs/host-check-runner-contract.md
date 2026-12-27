@@ -28,8 +28,8 @@ import {
 - The host's feature **provides** its runner under `TERMINALS_CHECK_RUNNER_TOKEN`.
   The terminals feature takes it as an optional capability and checks it with
   `assertCheckRunner` at setup: an object with the functions `runNamedFiles`
-  and `runWhole`, and optionally `endPlanCheck`, `runQuickCheck` and
-  `runsBrowserChecks`, or nothing.
+  and `runWhole`, and optionally `endPlanCheck`, `runQuickCheck`,
+  `runsBrowserChecks` and `runSuiteFiles`, or nothing.
 - The terminals feature **provides** the check policy under
   `TERMINALS_CHECK_POLICY_TOKEN`. The host's feature requires it (or takes it
   as optional) and calls it from its own `vibe64-helper check` group.
@@ -145,11 +145,12 @@ nothing else changes.
 ### `runsBrowserChecks()`, optional
 
 Answers a promise of `true` when the host runs a Browser suite's test files
-that a Verification check runs now, on a test machine with a browser and the
-check's own databases, and `false` otherwise: a host with test machines
+now (through a Verification check that runs the suite, or with
+`runSuiteFiles` through the suite's own command), on a test machine with a
+browser and the check's own databases, and `false` otherwise: a host with test machines
 answers whether one takes the workspace's checks now, since machines come and
-go. Vibe64 calls it once in each item's check that names a Browser suite's
-file, and never in one that names none. A call that throws, rejects or hasn't
+go. Vibe64 calls it once in each item's check or fix proof that names a Browser
+suite's file, and never in one that names none. A call that throws, rejects or hasn't
 answered after 10 seconds counts as `false`. A runner without it runs no
 browser test file.
 
@@ -165,8 +166,38 @@ base without a run, as any new file. A check of named files is never split
 into shards: a part `## Test files` declares sharded (`Shards of`) runs its
 declared command with the files, as a narrowed part of a whole run does.
 
+When no Verification check runs the suite (the Stack declares its specs only
+under `## Browser suites`), a runner with `runSuiteFiles` runs them through
+the suite's own command (below).
+
 Otherwise the item's check runs nothing and records why (`browserSuite`), with
 the by-hand fix.
+
+### `runSuiteFiles(request)`, optional
+
+Runs exactly the named test files of one Stack Browser suite through the
+suite's own command (its `Run`, in its `Workdir`), as `runNamedFiles` runs a
+Verification check's: Vibe64 asks it only while `runsBrowserChecks()` answers
+`true`, for a suite's file that no Verification check runs, in an item's check
+and a pass's fix proof alike, green and red. Its `request` holds `session`,
+`cwd`, `red`, `connected`, `itemCheck`, `item` and `proof` as `runNamedFiles`'
+does, and:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `suite` | string | The suite's id in the Stack's `## Browser suites`. |
+| `workdir` | string | The suite's Workdir, relative to `cwd`, where its command runs. |
+| `files` | string[] | The test files, relative to `workdir`, as the suite's command takes them after it. |
+| `runArgv` | string[] | The suite's command with the files after it (`namedFilesPlan`). |
+| `resultsArgv` | string[], optional | `runArgv` with its runner's per-test report options (Playwright's `--reporter=list`): run it in place of `runArgv` and answer its whole `output`. |
+| `listArgv` | string[] \| null | The runner's own listing (Playwright's `--list`), run first in `workdir`: run the files only when it lists exactly them. |
+
+It runs on the host's test machine, never where the session's own commands
+run, so the suite's own servers start from the tree under test (JSKIT's local
+browser mode builds it), never a test target's: a change reverted on the red
+side reaches what the spec drives. It answers as `runNamedFiles` does, a
+refused listing's `listing` included; Vibe64 reads the run's paths from
+`workdir`.
 
 ### `runQuickCheck(request)`, optional
 

@@ -155,9 +155,16 @@
  * @property {(request: { session: object, item: number }) => (void | Promise<void>)} [endPlanCheck] told once when item
  *   `item`'s own check ends, after its runs: the place its runs kept for the check's next run goes. Checks of different
  *   items of one session run at once, so a kept place is the item's, never the whole session's
- * @property {() => Promise<boolean>} [runsBrowserChecks] answers true when it runs a Browser suite's test files that a
- *   Verification check runs (on a test machine) now: an item's check that names such files asks it once, and runs them
- *   as any file; without the method, or when it throws or answers after 10 s, they are refused
+ * @property {() => Promise<boolean>} [runsBrowserChecks] answers true when it runs a Browser suite's test files (on a
+ *   test machine) now, through a Verification check that runs the suite or, with runSuiteFiles, the suite's own
+ *   command: an item's check or a fix's proof that names such files asks it once, and runs them as any file; without
+ *   the method, or when it throws or answers after 10 s, they are refused
+ * @property {(request: { session: object, suite: string, workdir: string, files: string[], runArgv: string[],
+ *   listArgv: string[] | null, resultsArgv?: string[], cwd: string, red: boolean, itemCheck?: boolean, item?: number,
+ *   proof?: boolean, connected?: { name: string, path: string }[] }) => Promise<CheckRun>} [runSuiteFiles] runs a
+ *   Browser suite's named `files` (from its `workdir`, inside `cwd`) through the suite's own command, as
+ *   runNamedFiles runs a Verification check's: its runner's listing must name exactly them, and its whole output is
+ *   answered; asked only while runsBrowserChecks answers true
  * @property {() => Promise<{ atOnce: number }>} [helperConcurrency] how many helpers the host's machine runs at once
  *   (a host's, from its task and CPU limits): a request with Work in parallel on asks for up to that many at once;
  *   without the method, or when it throws, answers after 2 s or with no whole number of at least 1, it asks for all at

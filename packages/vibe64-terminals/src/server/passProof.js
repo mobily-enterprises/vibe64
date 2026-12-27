@@ -22,7 +22,7 @@ import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { readTestResults } from "@local/vibe64-genesis/server";
 import { sourceGit } from "./afterPlanBase.js";
 import {
-  BROWSER_CHECKS_ANSWER_MS, CURRENT_STACK, NOTHING_PROVEN_FIX, NO_CHECK_RUNNER, commitHolds, namedFileRuns, readStackChecks,
+  BROWSER_CHECKS_ANSWER_MS, CURRENT_STACK, NOTHING_PROVEN_FIX, NO_CHECK_RUNNER, askingWith, commitHolds, namedFileRuns, readStackChecks,
   runBeforeChange, runNamed, sourceUnread, unreadRefusal, withPreChangeWorktree
 } from "./planItemChecks.js";
 import { judgeRun, runResults } from "./runVerdict.js";
@@ -97,7 +97,7 @@ function proofStart(session, runner) {
   if (!runner) {
     return { refusal: { reason: "This host runs no checks for Vibe64, so no recorded run can prove the fix.", fix: "a host that runs checks (vibe64-helper check) records them" } };
   }
-  return { sourceRoot, proofRunner: { ...runner, runNamedFiles: (request) => runner.runNamedFiles({ ...request, proof: true }) } };
+  return { sourceRoot, proofRunner: askingWith(runner, { proof: true }) };
 }
 
 /**
