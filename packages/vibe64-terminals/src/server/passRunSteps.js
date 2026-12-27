@@ -227,9 +227,32 @@ function createPassRunSteps({ passRun, records, delivery, planChecks, routingSta
     }
   }
 
+  /**
+   * A pass's implementation turn that ended without reporting its run finished (no report, or a wait), while Genesis's
+   * status says it is: every ledger file read, none waiting for the person, `read` written and no finding open, and a
+   * clean tree, the checks refuseReport makes of a report. Vibe64 then carries the run on as that report would
+   * (afterFinishedReport: `fixed`, once, then its Review and Deslop), whatever started the turn: the person's message,
+   * their answer to a numbered question, Colleague's, or Continue (F95, F74, 27 Dec 2026: passes whose turns wrote that
+   * every finding was proven or dismissed and Vibe64 ran Review and Deslop next, with no report, sat ended with nothing
+   * driving the run). Answers whether it did; a status Genesis or Git can't give, or a run no longer the request's,
+   * leaves the turn's end as it was.
+   */
+  async function settledAtTurnEnd(context, state) {
+    if (state.stage !== "implementation" || state.planReview) return false;
+    const run = passRunOf(state);
+    const [status, tracked] = await Promise.all([
+      passRun.status(context, { pass: run.pass }).catch(() => null),
+      uncommittedTracked(context.session).catch(() => null)
+    ]);
+    if (status?.run?.runId !== run.runId || !passMarkers(status).has("read") || unfinishedRun(status) || !tracked ||
+        uncommittedRefusal(tracked)) return false;
+    return true;
+  }
+
   return Object.freeze({
     refuseReport,
-    afterFinishedReport
+    afterFinishedReport,
+    settledAtTurnEnd
   });
 }
 

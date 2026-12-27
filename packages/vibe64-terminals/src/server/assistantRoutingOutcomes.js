@@ -12,6 +12,7 @@ import {
 } from "@local/vibe64-runtime/shared/conversationQuestions";
 import {
   QUEUED_START_STAGE,
+  outcomeMismatch,
   read,
   endWithPlan,
   failure,
@@ -323,10 +324,11 @@ async function wordsAfterQuestion(records, context, state, turnId) {
  * (assistantRequestState.js requestView). A request that asks only for a reply (a chat's own work beside no plan, at
  * any level and in Auto alike) ends with its turn: an ordinary reply, or one that says how its turn ended.
  * @param {{ save: Function }} records
- * @param {{ run: { state?: string }, reported: object | null, plan: object | null, works: boolean }} turn
+ * @param {{ run: { state?: string }, reported: object | null, plan: object | null, works: boolean,
+ *   passSteps: { settledAtTurnEnd: Function } }} turn
  * @returns {Promise<object | null>}
  */
-async function outcomeToActOn(records, context, state, { run, reported, plan, works }) {
+async function outcomeToActOn(records, context, state, { run, reported, plan, works, passSteps }) {
   if (state.stopped) {
     if (works) {
       await endPlanRequest(records, context, state);
@@ -339,6 +341,13 @@ async function outcomeToActOn(records, context, state, { run, reported, plan, wo
   const outcome = reported && (plan?.revision || null) === reported.planRevision &&
     (plan?.progressRevision || null) === reported.progressRevision ? reported : null;
   if (outcome) return outcome;
+  // A pass's implementation turn that reported nothing, its run settled as Genesis's status shows it, goes on as its
+  // report of the run finished would, whatever started the turn (passRunSteps.js settledAtTurnEnd; F95, F74).
+  if (!reported && run.state === "completed" && isPassRequest(state) &&
+      await finalReplyConfirmed(context.runtime.store, context.session.sessionId, state) &&
+      await passSteps.settledAtTurnEnd(context, state)) {
+    return { decision: "complete", explanation: "Genesis's status shows the run read and every finding settled.", turnId: state.turnId };
+  }
   if (!requestReports(state, works)) {
     moveRequest(state, "reply");
     if (run.state !== "completed") state.error = `The ${state.stage || "AI's"} turn ${run.state || "stopped"}. Send a message to go on.`;
@@ -647,7 +656,7 @@ function createAssistantRoutingOutcomes({
       if (!state || !state.workflow || state.stopped ||
           state.status !== REQUEST_OPEN || state.delivery !== "accepted" || input.messageId !== state.messageId ||
           input.turnId !== state.turnId || input.stage !== state.stage || (input.status !== undefined && input.status !== status)) {
-        throw failure("The workflow outcome does not match the active request and turn.", "vibe64_assistant_workflow_outcome_mismatch");
+        throw failure(outcomeMismatch(state), "vibe64_assistant_workflow_outcome_mismatch");
       }
       await decisions.validateDecision(context, state, Boolean(state.followup));
       const native = await agent.sessionState(sessionId, context);
@@ -898,7 +907,7 @@ function createAssistantRoutingOutcomes({
         else checking = await planChecks.beginPlanCheck(context, state);
         return;
       }
-      const outcome = await outcomeToActOn(records, context, state, { run, reported, plan, works });
+      const outcome = await outcomeToActOn(records, context, state, { run, reported, plan, works, passSteps });
       if (!outcome) return;
       // A report beside a plan that waits outside the chat is the AI's latest word on that wait (outsideWaitAfter).
       if (!works) await records.replaceOutsideWait(context, outsideWaitAfter(outcome));

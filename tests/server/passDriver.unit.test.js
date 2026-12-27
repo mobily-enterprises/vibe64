@@ -372,3 +372,110 @@ test("a pass's outcome reads Genesis's status once, and answers once that one re
   await outcome;
   assert.equal(reads, 1, "one status read per outcome");
 });
+
+// F95 and F74 (live, 27 Dec 2026): a pass's turn ended with every finding proven or dismissed and its ledger read, its
+// final reply saying Vibe64 runs Review and Deslop next, but no report of the run finished reached Vibe64 (the turn
+// started from the person's answer to the pass's numbered question; two UX passes never reported at all): a pass
+// request asks for no plan's report, so its turn's end took the reply as the request's end, and nothing drove the run.
+// At a pass's implementation turn's end Vibe64 reads Genesis's status itself and moves the run on.
+const FINISHED_WORDS = "The fix step is finished: every finding is proven or dismissed, and Vibe64 runs Review and Deslop next.";
+
+/** The turn ends with `text` as its final reply and nothing reported for it. */
+async function endUnreported(f, text = FINISHED_WORDS) {
+  const state = f.state();
+  f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: state.messageId, text: "Carry on." },
+    assistant: { text }, messages: [{ role: "user", messageId: state.messageId, text: "Carry on." }, { role: "assistant", text }] }];
+  await f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "completed", providerTurnId: state.turnId } } },
+    f.context);
+}
+
+/** The pass's turn ends asking the person a numbered question, and Colleague answers it as its answer_question sends it. */
+async function askAndAnswer(f) {
+  await endUnreported(f, "I need one thing from you.\n\n[1] Shall I dismiss the generated files' finding?");
+  assert.deepEqual([f.state().status, f.state().awaitingAnswer], ["complete", true], "the question ended the request");
+  await f.service.send("session-1", { messageId: "mcp-answer-1", message: "Shall I dismiss the generated files' finding?\nyes",
+    submissionKind: "send", turnMetadata: { orchestrator: true } }, f.context);
+}
+
+test("a pass turn started by answering its numbered question that ends with every finding settled goes on to Review", async (t) => {
+  const { f, genesis } = await passFixture(t);
+  const run = await sendPass(f);
+  await askAndAnswer(f);
+  assert.deepEqual([f.state().messageId, f.state().passRun?.runId], ["mcp-answer-1", run.runId], "the answer carries the run on");
+  await readAndFix(f, genesis);
+  const sent = f.sends.length;
+  await endUnreported(f);
+  assert.deepEqual(stepsWritten(genesis), ["fixed"], "Vibe64 wrote fixed itself");
+  assert.deepEqual([f.state().stage, f.state().planReview, f.state().status], ["review", true, "working"]);
+  assert.equal(f.sends.length, sent + 1, "the run's Review and Deslop went as Vibe64's own turn");
+  assert.match(f.sends.at(-1).input.message, /Security pass's Review and Deslop/u);
+});
+
+test("a pass turn that ends unreported with every finding settled and reading done is recorded fixed and moves on", async (t) => {
+  const { f, genesis } = await passFixture(t);
+  await sendPass(f);
+  await genesis.tick(f.context, { files: FILES, by: "host:vibe64" });
+  const proven = await genesis.fixAdd(f.context, { summary: "Check the owner on delete", tests: ["tests/a.test.js"], files: ["src/a.js"] });
+  genesis.head = await f.source.commit("Check the owner on delete");
+  await genesis.fixCheck(f.context, { n: proven.n, commit: genesis.head, red: { exit: 1, ref: "red-1" }, green: { exit: 0, ref: "green-1" } });
+  const dismissed = await genesis.fixAdd(f.context, { summary: "Rename a helper", tests: ["tests/b.test.js"] });
+  await genesis.fixDismiss(f.context, { n: dismissed.n, reason: "Not a defect." });
+  await endUnreported(f);
+  assert.deepEqual(stepsWritten(genesis), ["fixed"]);
+  assert.equal(f.state().stage, "review", "the Review and Deslop started");
+});
+
+test("a pass turn that ends unreported with a finding open, a file unread or uncommitted changes does not move on", async (t) => {
+  for (const unsettled of ["unread", "open", "uncommitted"]) {
+    const { f, genesis } = await passFixture(t);
+    await sendPass(f);
+    await genesis.tick(f.context, { files: unsettled === "unread" ? ["src/a.js"] : FILES, by: "host:vibe64" });
+    if (unsettled === "open") await genesis.fixAdd(f.context, { summary: "Check the owner on delete", tests: ["tests/a.test.js"] });
+    if (unsettled === "uncommitted") await writeFile(`${f.source.source}/form.js`, "export const form = { uncommitted: true };\n");
+    const sent = f.sends.length;
+    await endUnreported(f);
+    assert.deepEqual(stepsWritten(genesis), [], `${unsettled}: nothing written`);
+    assert.equal(f.sends.length, sent, `${unsettled}: no turn sent`);
+    assert.equal(f.state().status, "complete", `${unsettled}: the turn's reply ends the request, as before`);
+    assert.equal(f.state().stage, "implementation", `${unsettled}: no review`);
+  }
+});
+
+test("a pass turn's end moves its settled run on once: its Review and Deslop's own end writes no second fixed", async (t) => {
+  const { f, genesis } = await passFixture(t);
+  await sendPass(f);
+  await readAndFix(f, genesis);
+  await endUnreported(f);
+  const sent = f.sends.length;
+  // The same turn's end, heard twice (a reconnect), and the review's turn ending without its report.
+  await f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "completed", providerTurnId: "turn-1" } } },
+    f.context);
+  await endUnreported(f, "Reviewed.");
+  assert.deepEqual(stepsWritten(genesis), ["fixed"], "fixed once, and no reviewed without the review's report");
+  assert.equal(f.sends.length, sent, "no second Review and Deslop");
+});
+
+// F95 (live, 27 Dec 2026): the turn started from the answer first reported complete with the question's turn's identity,
+// read there and still in its conversation, and was refused with nothing naming the identity that counts; its report
+// with the current identity went through. The refusal names it, and the accepted report goes on at the turn's end.
+test("a pass turn started from an answer that reports with the question's turn's identity hears this turn's, then goes on", async (t) => {
+  const { f, genesis } = await passFixture(t);
+  await sendPass(f);
+  const asked = { messageId: f.state().messageId, turnId: f.state().turnId };
+  await askAndAnswer(f);
+  await readAndFix(f, genesis);
+  const current = f.state();
+  assert.notEqual(current.turnId, asked.turnId, "the answer's own turn");
+  await assert.rejects(reportOutcome(f, "complete", { messageId: asked.messageId, turnId: asked.turnId }), (error) => {
+    assert.equal(error.code, "vibe64_assistant_workflow_outcome_mismatch");
+    assert.ok(error.message.includes(`This turn's workflow identity is ${JSON.stringify({ messageId: "mcp-answer-1",
+      turnId: current.turnId, stage: "implementation" })}`), error.message);
+    return true;
+  });
+  assert.deepEqual(stepsWritten(genesis), [], "the refused report wrote nothing");
+  const sent = f.sends.length;
+  await finish(f, "complete");
+  assert.deepEqual(stepsWritten(genesis), ["fixed"]);
+  assert.equal(f.sends.length, sent + 1, "the Review and Deslop started at the turn's end");
+  assert.equal(f.state().stage, "review");
+});

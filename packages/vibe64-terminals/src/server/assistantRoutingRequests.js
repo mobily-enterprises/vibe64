@@ -269,6 +269,21 @@ const fromAnotherSession = (input) => Boolean(input?.turnMetadata?.projectMessag
 const fromColleague = (input) => Boolean(input?.turnMetadata?.orchestrator);
 
 /**
+ * Why a report is refused as not the active request's and turn's, naming the open request's identity once its turn is
+ * accepted, so the turn reports with it at once (F95, 27 Dec 2026: a turn started from the person's answer to a numbered
+ * question reported with the question's turn's identity, read in that earlier turn and still in its conversation, and
+ * was refused with nothing to say which one counts). With no turn of an open request accepted, there is none to name.
+ * @param {object | null} state the session's request
+ */
+function outcomeMismatch(state) {
+  const words = "The workflow outcome does not match the active request and turn.";
+  if (!state || state.status !== REQUEST_OPEN || state.stopped || state.delivery !== "accepted" || !state.turnId) return words;
+  const identity = JSON.stringify({ messageId: state.messageId, turnId: state.turnId, stage: state.stage });
+  return `${words} This turn's workflow identity is ${identity}: an identity read in an earlier turn no longer counts. ` +
+    "Report again with this one.";
+}
+
+/**
  * Whether finished work is saved automatically now: the chat's Automatically
  * save changes switch. Unreadable preferences save nothing.
  */
@@ -445,6 +460,7 @@ export {
   prepareCopiedAssistantRouting,
   read,
   readCancelled,
+  outcomeMismatch,
   receiptTurnId,
   recentVisibleMessages,
   routingOutcomeInstructions,
