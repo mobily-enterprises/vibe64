@@ -224,14 +224,16 @@ test("a stand-in's answer is never returned to a real call, nor Genesis's to a s
   assert.equal(inspector.runs, 1);
 });
 
-test("a genesis/stack.md that links to another file is read again when that file changes", async (t) => {
+test("a genesis/stack.md that links to another file is refused, every time, and never answered from the cache", async (t) => {
+  // Genesis 1.11.2 reads genesis/stack.md only as a regular file (FILE_NOT_REGULAR); before, it followed the link, and
+  // this test proved the cache read it again when the link's target changed. The cache must still never answer a
+  // linked Stack from an earlier read: each inspection asks Genesis, which refuses it.
   const { projectRoot, options } = await genesisProject(t);
   await writeFile(path.join(projectRoot, "stack-source.md"), stack("nodejs"));
   await rm(path.join(projectRoot, "genesis/stack.md"));
   await symlink("../stack-source.md", path.join(projectRoot, "genesis/stack.md"));
-  assert.deepEqual((await inspectGenesisEnvironment(options)).components, ["nodejs"]);
+  await assert.rejects(inspectGenesisEnvironment(options), { code: "FILE_NOT_REGULAR" });
 
-  // The link itself is unchanged: only its target's signature tells the rewrite apart.
   await writeFile(path.join(projectRoot, "stack-source.md"), stack("python"));
-  assert.deepEqual((await inspectGenesisEnvironment(options)).components, ["python"]);
+  await assert.rejects(inspectGenesisEnvironment(options), { code: "FILE_NOT_REGULAR" });
 });
