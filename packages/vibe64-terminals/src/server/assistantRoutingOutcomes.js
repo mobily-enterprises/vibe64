@@ -36,6 +36,7 @@ import { isPassRequest } from "./passRequests.js";
 import { strayPassRun } from "./passRequestAdmission.js";
 import { readPassCheck } from "./passCheckState.js";
 import { NO_PASS_CHECK_WAKE } from "./passCheckWake.js";
+import { NO_PASS_CONVERSATION_ZAP } from "./passConversationZap.js";
 import { createPassRunSteps } from "./passRunSteps.js";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
@@ -518,6 +519,17 @@ async function wakeWaitingPass({ routingState, admission, open, exclusive, passC
 }
 
 /**
+ * A pass request's next step held back from a conversation at the zap's size: the request ends, and the turn's end zaps
+ * the conversation and carries the pass on in a fresh one (passConversationZap.js). Answers whether it held the step.
+ */
+async function heldForPassZap({ records, passConversationZap }, context, state) {
+  if (!isPassRequest(state) || !await passConversationZap.dueBeforeNextStep(context)) return false;
+  moveRequest(state, "finish");
+  await records.save(context, state);
+  return true;
+}
+
+/**
  * What follows a workflow turn: the outcome its agent reports, the next automatic step, and the
  * reconciliation of a request that a restart interrupted.
  * @param {object} dependencies
@@ -549,6 +561,10 @@ async function wakeWaitingPass({ routingState, admission, open, exclusive, passC
  *   waiting: Function }} [dependencies.passCheckWake] a pass's wait for the fix checks Vibe64 runs, recorded as its turn
  *   ends with wait and carried on once they have ended, and a pass's final check that went stale, run again once the
  *   tree is quiet (passCheckWake.js)
+ * @param {{ dueBeforeNextStep: Function, claimAtTurnEnd: Function, zapClaimed: Function, resumeAfterRestart: Function }}
+ *   [dependencies.passConversationZap] Vibe64's own zap of a pass's full conversation at a turn's end, after the turn-end
+ *   lock (the zap takes its own), the brief that carries the pass on, and, at reconcile, the finish after a restart of
+ *   a zap an earlier editor left (passConversationZap.js)
  * @param {object} dependencies.passRun Genesis's pass runs (genesisPassRun.js), which a pass request drives
  *   (passRunSteps.js), or NO_PASS_RUNS
  */
@@ -569,6 +585,7 @@ function createAssistantRoutingOutcomes({
   continueQueuedStart,
   masterPassOwedAtTurnEnd,
   passCheckWake = NO_PASS_CHECK_WAKE,
+  passConversationZap = NO_PASS_CONVERSATION_ZAP,
   passRun
 }) {
   /**
@@ -612,7 +629,8 @@ function createAssistantRoutingOutcomes({
     passCheckWake
   });
   // A pass request's steps after its AI reports the run finished (passRunSteps.js).
-  const passSteps = createPassRunSteps({ passRun, records, delivery, planChecks, routingState });
+  const zapDue = passConversationZap.dueBeforeNextStep;
+  const passSteps = createPassRunSteps({ passRun, records, delivery, planChecks, routingState, zapDue });
 
   /**
    * The active agent declares an outcome; this does not dispatch while its turn runs. Its identity is the workflow a
@@ -971,6 +989,8 @@ function createAssistantRoutingOutcomes({
         completed = saveAfter(context, state);
         return;
       }
+      // A pass's next step never goes into a conversation at the zap's size: this turn's end zaps it (passConversationZap.js).
+      if (await heldForPassZap({ records, passConversationZap }, context, state)) return;
       await records.prepareFollowup(context, state, nextStage);
       await records.save(context, moveRequest(state, "nextStep"));
       await records.writeNotice(context, state, assistantRoutingOutcomeNotice(state));
@@ -983,12 +1003,14 @@ function createAssistantRoutingOutcomes({
       }
     };
     let owedFinish = null;
+    let zap = null;
     await exclusiveAtTurnEnd(sessionId, routingOptions, async context => {
       await endTurn(context);
       if (!admission.isClosing() && !routingState.running.has(records.keyFor(sessionId, context))) {
         owedFinish = await planChecks.owedAtTurnEnd(context);
         await masterPassOwedAtTurnEnd(context);
         await passCheckWake.owedAtTurnEnd(context);
+        zap = await passConversationZap.claimAtTurnEnd(context);
       }
     });
     // Under the lock, a final check a turn of the person's ran beside starts what it owes (its automatic fix or report
@@ -1000,6 +1022,7 @@ function createAssistantRoutingOutcomes({
     if (joined) await admission.answerJoined(sessionId, routingOptions);
     await planChecks.afterCheck(sessionId, completed);
     await planChecks.afterCheck(sessionId, owedFinish);
+    if (zap) await passConversationZap.zapClaimed(sessionId, zap, routingOptions);
     return checking;
   }
 
@@ -1129,6 +1152,7 @@ function createAssistantRoutingOutcomes({
       planChecks.startPlanCheck(sessionId, begun);
     }
     if (!outcome) await wakeWaitingPass({ routingState, admission, open, exclusive, passCheckWake }, sessionId, options);
+    await passConversationZap.resumeAfterRestart(sessionId, options);
   }
 
   return Object.freeze({

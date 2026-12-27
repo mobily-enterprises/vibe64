@@ -57,6 +57,9 @@ function zapNotice(handover) {
 const GB = 1024 ** 3;
 const CONVERSATION_SIZE_WARNING_BYTES = GB;
 const CONVERSATION_SIZE_BLOCK_BYTES = 2 * GB;
+// A session whose pass run is open is zapped by Vibe64 itself between turns from 90% of the limit, so its pass never
+// waits at the limit for a person (vibe64-terminals' passConversationZap.js, F50, 26 Dec 2026).
+const CONVERSATION_SIZE_ZAP_BYTES = Math.floor(CONVERSATION_SIZE_BLOCK_BYTES * 0.9);
 
 /**
  * A conversation's size in the chat's words, in GB with one decimal.
@@ -85,15 +88,38 @@ const CONVERSATION_SIZE_BLOCK_WAITING = CONVERSATION_SIZE_BLOCK.replaceAll("**",
 const CONVERSATION_SIZE_STOPPED = "Stopped by Vibe64: this AI conversation reached 2 GB. Your files and chat are kept; " +
   "press **Zap context** to continue in a fresh conversation.";
 
+/**
+ * The chat's notice when Vibe64 zapped a pass's full conversation itself and carries the pass on in a fresh one.
+ * @param {string} title the pass
+ * @param {number} bytes the conversation's measured size
+ */
+function passZapCarriedNotice(title, bytes) {
+  return `This AI conversation reached ${conversationSizeText(bytes)}, so Vibe64 zapped it and carries ${title} on in a fresh ` +
+    "conversation. The old one is saved, compressed, in Project files → Project Backups for 14 days.";
+}
+
+/**
+ * The chat's notice when Vibe64 couldn't zap a pass's full conversation itself: the person's Zap context is needed.
+ * @param {string} reason why the zap failed, without a closing stop
+ */
+function passZapFailedNotice(reason) {
+  return `Vibe64 couldn't zap this AI conversation by itself to carry the pass on: ${reason}. Press **Zap context** to ` +
+    "continue in a fresh conversation.";
+}
+
 export {
   CONVERSATION_SIZE_BLOCK,
   CONVERSATION_SIZE_BLOCK_BYTES,
   CONVERSATION_SIZE_BLOCK_WAITING,
   CONVERSATION_SIZE_STOPPED,
   CONVERSATION_SIZE_WARNING_BYTES,
+  CONVERSATION_SIZE_ZAP_BYTES,
   ZAP_HANDOVER_PREFIX,
+  conversationSizeText,
   conversationSizeWarning,
   isZapHandover,
+  passZapCarriedNotice,
+  passZapFailedNotice,
   zapHandover,
   zapHandoverTime,
   zapNotice,

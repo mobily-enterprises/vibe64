@@ -66,6 +66,7 @@ function createServiceState({ readClaudeAccountStatus }) {
       // vibe64-helper's own groups that other packages run (registerBuiltInHelperCommandGroup), such as browser.
       builtInHelperCommandGroups: /** @type {readonly import("./types.js").HelperCommandGroup[]} */ (Object.freeze([])),
       colleagueTurnRunning: /** @type {((projectSlug: string) => Promise<boolean>) | null} */ (null),
+      conversationLimit: /** @type {{ measure: Function, messageWaiting: Function } | null} */ (null),
       databaseToolsProvider: null,
       problemReports: null,
       secretQuestions: null,

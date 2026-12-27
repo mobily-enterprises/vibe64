@@ -108,6 +108,28 @@ message, checking every two seconds until the conversation it would continue
 changes (Zap context) or measures below 2 GB, and is then sent. Shutdown
 refuses a waiting message unsent, as for preparation.
 
+A pass never waits at that limit (`passConversationZap.js`, F50): while
+Genesis's status shows a pass run open, routing zaps the conversation itself at
+a Main chat turn's end, never during a turn, once it measures
+`CONVERSATION_SIZE_ZAP_BYTES` (90% of the limit). A pass request's next step is
+then not sent (its request finishes), its Review and Deslop and final check too
+(`passRunSteps.js` heldForZap, the request naming the step in `zapNext`, which
+the brief names next), and a turn the size watch stopped at 2 GB ends the same
+way. Under the turn-end lock it claims the zap in the session's
+trusted record `pass_conversation_zap`, once per conversation (a claim whose
+editor ended is taken over with its operation id); after the lock it runs Zap
+context's own `zapAgentConversation` as the person whose request it follows,
+then, under the lock again, sends one brief as a request of Vibe64's own
+(`ownRequest`, as `masterPassNextPass.js` does) carrying the open run on with
+the pass's status text and the last turn's words, its delivery rendering the
+pass's Genesis task. A newer request, one under way, or a held message still
+waiting (`heldMessageWaiting`) carries the pass on instead; a failed zap leaves
+the chat's Zap context message with its reason. A claim an editor left before
+its brief is finished at startup: recovery visits the session (`passZapClaimed`,
+serviceTurnRecovery.js) and the chat's reconcile takes it over with its
+operation id (`resumeAfterRestart`). The sessions feature hands the
+host's measure to routing with `terminals.setConversationLimit`.
+
 Routing's admission section is the boundary of a definite rejection. A new
 message refused there, including a busy agent-write lock, an explicit Deslop
 during an open goal or an unavailable route, carries `delivery: "not-sent"`, and
@@ -1949,6 +1971,8 @@ shown and its queue read, whichever host showed the snackbar.
 - `packages/vibe64-sessions/src/server/heldMessages.js`
 - `packages/vibe64-sessions/src/server/conversationSize.js`
 - `tests/server/conversationSizeLimit.unit.test.js`
+- `packages/vibe64-terminals/src/server/passConversationZap.js`
+- `tests/server/passConversationZap.unit.test.js`
 - `packages/vibe64-sessions/src/server/heldMessageRecords.js`
 - `src/lib/vibe64HeldMessage.js`
 - `src/composables/useVibe64MainChatApprovals.js`

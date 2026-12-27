@@ -12,6 +12,7 @@ import { createAssistantRoutingOutcomes } from "./assistantRoutingOutcomes.js";
 import { createAssistantRoutingPlanQueue, pauseQueueForPlan } from "./assistantRoutingPlanQueue.js";
 import { createMasterPassNextPass } from "./masterPassNextPass.js";
 import { STALE_TIMING, createPassCheckWake } from "./passCheckWake.js";
+import { NO_CONVERSATION_LIMIT, createPassConversationZap } from "./passConversationZap.js";
 import { NO_TURN_SHELL_RUNS } from "./wholeSuiteRuns.js";
 import { NO_CHECK_RUNNER } from "./planItemChecks.js";
 import { createAssistantRoutingGoals } from "./assistantRoutingGoals.js";
@@ -162,6 +163,10 @@ function createRequestDispatch({ dispatch, keyFor, checkRunner }) {
  *   passPlanChanged), answering a Master pass's page when it is new to the chat; none by default
  * @param {{ quietMs?: number, boundMs?: number }} [dependencies.passStaleTiming] how long a pass's stale final check
  *   waits for a quiet tree (passCheckWake.js's STALE_TIMING by default)
+ * @param {{ measure: Function, messageWaiting: Function, zap: Function }} [dependencies.conversationLimit] the
+ *   conversation's size as the host measures it, whether a person's message waits at the size gate, and Zap context,
+ *   with which a pass's full conversation is zapped and the pass carried on (passConversationZap.js); none: nothing is
+ *   measured
  */
 function createAssistantRouting({
   systemRoot,
@@ -186,7 +191,8 @@ function createAssistantRouting({
   noteQueuedPlanSender = doNothing,
   passRun = NO_PASS_RUNS,
   passRunChanged = followNoPassRun,
-  passStaleTiming = STALE_TIMING
+  passStaleTiming = STALE_TIMING,
+  conversationLimit = NO_CONVERSATION_LIMIT
 }) {
   const routingState = createAssistantRoutingState({ systemRoot, allowAuto });
   const dispatchRequest = createRequestDispatch({
@@ -320,6 +326,12 @@ function createAssistantRouting({
       followStale: (sessionId) => passCheckWake.followStale(sessionId),
       waiting: (store, sessionId) => passCheckWake.waiting(store, sessionId)
     },
+    passConversationZap: {
+      dueBeforeNextStep: (context) => passConversationZap.dueBeforeNextStep(context),
+      claimAtTurnEnd: (context) => passConversationZap.claimAtTurnEnd(context),
+      zapClaimed: (...args) => passConversationZap.zapClaimed(...args),
+      resumeAfterRestart: (...args) => passConversationZap.resumeAfterRestart(...args)
+    },
     passRun: passRuns
   });
   // The session's plan queue at work: the next queued plan starts by itself (assistantRoutingPlanQueue.js).
@@ -366,6 +378,22 @@ function createAssistantRouting({
     startCheck: (...args) => outcomes.startPlanCheck(...args),
     isClosing: () => admission.isClosing(),
     staleTiming: passStaleTiming
+  });
+  // A pass whose conversation reaches the zap's size is zapped at a turn's end and carried on in a fresh conversation
+  // with one brief, as the person's message carries an open pass on (passConversationZap.js).
+  const passConversationZap = createPassConversationZap({
+    records,
+    delivery,
+    routingState,
+    passRun: passRuns,
+    exclusiveAtTurnEnd: outcomes.exclusiveAtTurnEnd,
+    open,
+    requestUnderWay: planQueue.requestUnderWay,
+    ownRequest: planQueue.ownRequest,
+    refusedStep: (...args) => outcomes.refusedStep(...args),
+    conversationLimit,
+    serverRun,
+    logger
   });
   const goals = createAssistantRoutingGoals({
     records,

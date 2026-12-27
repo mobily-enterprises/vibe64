@@ -139,6 +139,24 @@ function sessionPasses(sessionAccess, ledgerChanged) {
 }
 
 /**
+ * The sessions owner's conversation size limit as routing reads it (its measure, a person's message waiting, filled at
+ * its setup) with Zap context: a pass's full conversation is zapped at a turn's end and the pass carried on
+ * (passConversationZap.js). Unfilled, nothing is measured.
+ * @param {import("./types.js").ServiceState} state
+ * @param {() => { zapAgentConversation: Function }} conversations the agent conversations, made after routing, whose
+ *   zapAgentConversation is Zap context
+ */
+function routingConversationLimit(state, conversations) {
+  return {
+    // readable-check: allow optional-call - cycle: vibe64.sessions requires vibe64.terminals
+    measure: async (binding, options) => await state.slots.conversationLimit?.measure(binding, options) ?? null,
+    // readable-check: allow optional-call - cycle: vibe64.sessions requires vibe64.terminals
+    messageWaiting: async (sessionId, store) => await state.slots.conversationLimit?.messageWaiting(sessionId, store) ?? false,
+    zap: (...args) => conversations().zapAgentConversation(...args)
+  };
+}
+
+/**
  * The host slots the service hands out as they are: the assistant runtime's configuration, the host's person lookups,
  * and the setter seams that break module cycles.
  * @param {ReturnType<typeof createServiceHostSlots>} hostSlots
@@ -150,6 +168,8 @@ function hostSlotSurface(hostSlots) {
     resolvePerson: hostSlots.resolvePerson,
     // readable-check: allow setter-seam - cycle: vibe64.source-editor requires vibe64.terminals
     setSourceEditorProvider: hostSlots.setSourceEditorProvider,
+    // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
+    setConversationLimit: hostSlots.setConversationLimit,
     // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
     setPlanCompleted: hostSlots.setPlanCompleted,
     // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
@@ -265,12 +285,14 @@ function agentAttachmentSurface(agentConversations) {
  * What the routing's pass requests run on (passes out of plans, 26 Dec 2026): Genesis's pass runs, through its own CLI
  * (genesisPassRun.js), and the session's pass-run pages, which follow each step of a pass run Vibe64 writes. A pass's
  * finish commits its record naming the session's speaker, as every commit in its source does
- * (sessionCommitIdentityRecord.js). The command services are made before the routing.
+ * (sessionCommitIdentityRecord.js). The command services are made before the routing. A pass's full conversation is
+ * zapped at a turn's end and the pass carried on (`conversationLimit`, routingConversationLimit).
  * @param {{ passRunPages: { passPlanChanged: Function } }} commands
+ * @param {ReturnType<typeof routingConversationLimit>} conversationLimit
  */
-function passRunning(commands) {
+function passRunning(commands, conversationLimit) {
   const passRun = createGenesisPassRun();
-  return { passRun, passRunChanged: (change) => commands.passRunPages.passPlanChanged(change) };
+  return { passRun, passRunChanged: (change) => commands.passRunPages.passPlanChanged(change), conversationLimit };
 }
 
 /**
@@ -520,7 +542,7 @@ function createService({
     turnShellRuns: createTurnShellRuns(transcriptHomes),
     checkRunner,
     noteQueuedPlanSender,
-    ...passRunning(commands),
+    ...passRunning(commands, routingConversationLimit(state, () => agentConversations)),
     logger,
     agent: sessionAgent,
     exclusive: async (sessionId, options, operation) => {

@@ -83,8 +83,23 @@ function unfinishedRun(status) {
  * @param {import("./types.js").AssistantRoutingDelivery} dependencies.delivery
  * @param {{ beginPassCheck: Function, refusedStep: Function }} dependencies.planChecks the final check
  * @param {{ allowAuto: boolean }} dependencies.routingState whether this chat takes Vibe64's own turns
+ * @param {(context: object) => Promise<boolean>} [dependencies.zapDue] whether the conversation has reached the zap's
+ *   size (passConversationZap.js): the run's next automatic step is then held back for the fresh conversation
  */
-function createPassRunSteps({ passRun, records, delivery, planChecks, routingState }) {
+function createPassRunSteps({ passRun, records, delivery, planChecks, routingState, zapDue = async () => false }) {
+  /**
+   * Holds the run's next automatic step (its Review and Deslop, or its final check) back from a conversation at the
+   * zap's size: the request ends naming the step (`zapNext`), and the turn's end zaps the conversation and sends the
+   * brief, which says that step comes next (passConversationZap.js). Answers whether it held the step.
+   * @param {"review" | "check"} next
+   */
+  async function heldForZap(context, state, next) {
+    if (!await zapDue(context)) return false;
+    Object.assign(moveRequest(state, "finish"), { zapNext: next });
+    await records.save(context, state);
+    return true;
+  }
+
   /** Genesis's status of the request's run, refused when the run it drives is no longer open. */
   async function openStatus(context, state) {
     const run = passRunOf(state);
@@ -192,14 +207,16 @@ function createPassRunSteps({ passRun, records, delivery, planChecks, routingSta
         if (!head) throw failure("The session source has no HEAD to record the review through.", "vibe64_assistant_workflow_pass_no_head");
         await passRun.step(context, { step: "reviewed", through: head });
         Object.assign(state, { planReview: false });
+        if (await heldForZap(context, state, "check")) return null;
         return planChecks.beginPassCheck(context, state);
       }
       if (!markers.has("fixed")) {
         await passRun.step(context, { step: "fixed" });
         markers = passMarkers(await openStatus(context, state));
       }
-      if (markers.has("reviewed")) return planChecks.beginPassCheck(context, state);
-      return startReview(context, state);
+      const next = markers.has("reviewed") ? "check" : "review";
+      if (await heldForZap(context, state, next)) return null;
+      return next === "check" ? planChecks.beginPassCheck(context, state) : startReview(context, state);
     } catch (error) {
       // Genesis's refusal (exit 2) changed nothing, and the run goes on; anything else ends the request, saying why.
       if (error?.statusCode === 409 && String(error.code || "").startsWith("PASS_")) return goOnAfterRefusal(context, state, error, at);

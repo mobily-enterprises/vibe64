@@ -19,6 +19,7 @@ import { stopSessionWork } from "./sessionShutdown.js";
 import { SESSION_ARCHIVE_PREPARATION_TOKEN, assertArchivePreparation, prepareNothingForArchive } from "./sessionArchive.js";
 import { SESSION_CONVERSATION_SIZE_TOKEN, assertConversationSizeMeasure, measureNothing } from "./conversationSize.js";
 import { createConversationSizeWatch } from "./conversationSizeWatch.js";
+import { heldMessageWaiting } from "./heldMessageRecords.js";
 import {
   SESSION_RENEWAL_ACTOR_RESOLVER_TOKEN,
   assertRenewalActorResolver,
@@ -157,6 +158,15 @@ const Vibe64SessionsFeature = defineFeature({
       }
     });
     conversationSizeWatches.set(sessions, conversationSizeWatch);
+    // A pass's conversation at its limit is zapped at a turn's end and the pass carried on, unless a person's message
+    // waits to carry it on (vibe64-terminals' passConversationZap.js). Shutdown clears it.
+    if (conversationSize) {
+      // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
+      terminals.setConversationLimit({
+        measure: conversationSize,
+        messageWaiting: (sessionId, store) => heldMessageWaiting(store, sessionId)
+      });
+    }
     return { sessions };
   },
   actions({ sessions }) {
@@ -187,6 +197,8 @@ const Vibe64SessionsFeature = defineFeature({
   async shutdown({ project, terminals }, { outputs }) {
     slotReleases.get(outputs.sessions)();
     conversationSizeWatches.get(outputs.sessions).close();
+    // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
+    terminals.setConversationLimit(null);
     // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.project
     project.setTemplateApplicationObserver(null);
     try {

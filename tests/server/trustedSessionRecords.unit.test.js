@@ -237,11 +237,12 @@ test("the upgrade moves every trusted record as it is, by rename, and leaves a l
   // Every name the upgrade moves is one the store reads from the private state, and every other trusted record is one
   // that joined later: plan_queue_queuers, with no values to move, whose plans queued before it ask to be queued again,
   // session_git_commit_identity, new with no values to move, written with the session's next speaker, pass_fix_checks,
-  // new with no values to move (passCheckWake.js), and those a later move of its own took in (LATER_RECORD_MOVES).
+  // new with no values to move (passCheckWake.js), pass_conversation_zap, new with no values to move
+  // (passConversationZap.js), and those a later move of its own took in (LATER_RECORD_MOVES).
   const published = readFileSync(new URL("../../packages/vibe64-core/src/server/stateUpgrades/20261203-trusted-records.js", import.meta.url), "utf8");
   const movedNames = [...published.matchAll(/^ {2}"([a-z_]+)",?$/gmu)].map((match) => match[1]);
   const joinedLater = [
-    "plan_queue_queuers", "session_git_commit_identity", "pass_fix_checks",
+    "plan_queue_queuers", "session_git_commit_identity", "pass_fix_checks", "pass_conversation_zap",
     ...LATER_RECORD_MOVES.flatMap((move) => move.sessionNames || [])
   ];
   assert.deepEqual(movedNames, TRUSTED_SESSION_RECORDS.filter((name) => !joinedLater.includes(name)).sort());

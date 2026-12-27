@@ -72,6 +72,9 @@ const SESSION_GIT_COMMAND_ACTOR_RECORDS = Object.freeze([
  * - pass_fix_checks: the fix checks Vibe64 runs for a pass and a pass's wait for them, on whose end Vibe64 carries the
  *   pass on as the person whose request waited, and a pass's final check that went stale, which Vibe64 runs again or
  *   carries the pass on after (Terminals' passCheckWake.js); new, so it needs no upgrade;
+ * - pass_conversation_zap: Vibe64's own zap of a pass's full AI conversation, once per conversation, after which it
+ *   carries the pass on as the person whose request it follows (Terminals' passConversationZap.js); new, so it needs no
+ *   upgrade;
  * - problem_consents: a host's questions about a reported problem, each of which the person's allow grants the host;
  * - session_git_identities: everyone the session's commits named (Terminals' codexGitCommandIdentity.js), whose commits
  *   its pushes with the session's GitHub token may publish;
@@ -99,6 +102,7 @@ const TRUSTED_SESSION_RECORDS = Object.freeze([
   "github_repository",
   "main_chat_approvals",
   "opencode_turn_people",
+  "pass_conversation_zap",
   "pass_fix_checks",
   "plan_queue_queuers",
   "problem_consents",

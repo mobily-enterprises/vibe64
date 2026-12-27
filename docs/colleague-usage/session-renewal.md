@@ -57,6 +57,12 @@ conversation." Your next message then waits as above. The same works with
 Claude, Codex and OpenCode. Colleague can explain
 this but does not zap for you.
 
+While a pass's run is open, Vibe64 zaps by itself instead, between turns from
+about 1.8 GB (90% of the limit) and as a turn stopped at 2 GB ends, and carries
+the pass on in the fresh conversation with one message: see
+[Run a pass on your app](passes.md#when-the-ai-conversation-gets-too-large-during-a-pass).
+You press **Zap context** only when that zap fails; the chat then says why.
+
 Where the host saves it, the conversation Zap context or Renew left behind is
 compressed into one file in **Dashboard → Project files → Project Backups**,
 `ai-history-<session id>-<date>-<time>.tar.zst`, with its readable chat

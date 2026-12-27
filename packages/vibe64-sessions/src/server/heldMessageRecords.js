@@ -98,4 +98,16 @@ function createHeldMessageRecords(project) {
   });
 }
 
-export { createHeldMessageRecords, HELD_MESSAGES_METADATA, RESTARTED as HELD_MESSAGE_RESTARTED };
+/**
+ * Whether a held message of the session's still waits to reach its assistant, as its records say, whichever editor
+ * holds it: Vibe64's own carry-on of a pass after its zap leaves the pass to that message (passConversationZap.js).
+ * @param {{ readMetadataValue: Function }} store the session's store
+ * @param {string} sessionId
+ */
+async function heldMessageWaiting(store, sessionId) {
+  const now = Date.now();
+  return parseEntries(await store.readMetadataValue(sessionId, HELD_MESSAGES_METADATA))
+    .some(entry => entry.status === "waiting" && now - Date.parse(entry.at) < KEPT_MS);
+}
+
+export { createHeldMessageRecords, heldMessageWaiting, HELD_MESSAGES_METADATA, RESTARTED as HELD_MESSAGE_RESTARTED };

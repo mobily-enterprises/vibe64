@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { nativeConversationBindings } from "@local/vibe64-terminals/server/nativeConversationBindings";
+import { continuedConversation } from "@local/vibe64-terminals/server/nativeConversationBindings";
 import {
   CONVERSATION_SIZE_BLOCK,
   CONVERSATION_SIZE_BLOCK_BYTES,
@@ -28,21 +28,6 @@ function assertConversationSizeMeasure(measure) {
   if (measure && typeof measure !== "function") {
     throw new TypeError("A session's conversation size measure must be a function or null.");
   }
-}
-
-/**
- * The native conversation the session's next message continues, or null when it starts a fresh one: none was started
- * yet, or Zap context (or another replacement) is ready for the next message.
- * @param {{ metadata?: Record<string, string> }} session
- */
-function continuedConversation(session) {
-  const metadata = session.metadata || {};
-  if (JSON.parse(metadata.assistant_changeover || "null")?.replacement?.status === "ready") return null;
-  const engineId = metadata.agent_identity_provider;
-  const conversationId = metadata.agent_identity_conversation_id;
-  if (!engineId || !conversationId) return null;
-  return nativeConversationBindings(session).find((binding) => !binding.retired &&
-    binding.engineId === engineId && binding.conversationId === conversationId) || null;
 }
 
 /**

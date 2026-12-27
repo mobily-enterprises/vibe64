@@ -342,6 +342,39 @@ error, an overloaded AI service, a sign-out, a usage limit, the AI account
 changing and your **Stop** are never resumed by themselves. An ordinary
 request, which runs no pass, is not resumed either: send a message to go on.
 
+### When the AI conversation gets too large during a pass
+
+A pass never waits for you at the AI conversation's size limit (see
+[Renew a session](session-renewal.md#when-the-ai-conversation-gets-too-large)).
+Where the host measures the conversation, Vibe64 zaps it by itself while a
+pass's run is open, always between turns and never during one: once it passes
+90% of the limit (about 1.8 GB), the pass's next step goes to a fresh
+conversation instead of the full one, its Review and Deslop and its final check
+included, and a turn stopped at 2 GB is zapped as it ends. The chat shows the zap's notice, then **This AI conversation reached
+<size>, so Vibe64 zapped it and carries <pass> on in a fresh conversation.**,
+and the pass goes on with one message from Vibe64 (**Carry on <pass> in a fresh
+conversation**). That message tells the fresh conversation which pass and step
+it is at, the pass's status as `vibe64-helper pass status` gives it (unread
+files, findings proven, open or dismissed) and what the last turn was doing;
+the pass's own procedure comes with it, as at the pass's start. When the step
+held back was the Review and Deslop or the final check, the message names it:
+the fresh conversation's AI checks the status and reports the pass finished,
+and Vibe64 then runs that step there. It carries the same run on, as the person
+whose request it follows. If the editor restarts between the zap and that
+message (an update, say), it finishes the zap and sends the message as it
+starts again, once.
+
+Each time the conversation crosses the limit it is zapped once and carried on
+once, whichever editor serves the session and after a restart too. A message of
+yours that waits at the limit, or that you sent as the turn ended, carries the
+pass on itself, so Vibe64 sends no second one. With no pass run open nothing is
+zapped for you: press **Zap context** as usual. If the zap itself fails, the
+chat keeps its **Zap context** message and adds **Vibe64 couldn't zap this AI
+conversation by itself to carry the pass on: <reason>. Press Zap context to
+continue in a fresh conversation.** Resolve the reason if it names one (a goal
+still running, say), then press **Zap context** and send a message to carry
+the pass on.
+
 ### Leave a file out
 
 A pass has no parts, so nothing is accepted "as it is": its files are on its

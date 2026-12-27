@@ -83,6 +83,19 @@ function createServiceHostSlots({ state }) {
   }
 
   /**
+   * Fills or, at its owner's shutdown, clears the sessions owner's conversation size limit as routing reads it: the
+   * host's measure of a native conversation, and whether a person's held message waits to reach its assistant. With it,
+   * a pass's full conversation is zapped at a turn's end and the pass carried on (passConversationZap.js).
+   * @param {{ measure: Function, messageWaiting: Function } | null} limit
+   */
+  function setConversationLimit(limit) {
+    if (limit !== null && typeof limit !== "object") {
+      throw new TypeError("The conversation limit must be an object or null.");
+    }
+    state.slots.conversationLimit = limit;
+  }
+
+  /**
    * Fills or, at its owner's shutdown, clears the session's own Update, which `vibe64-helper session update` runs.
    * @param {Function | null} handler
    */
@@ -201,6 +214,8 @@ function createServiceHostSlots({ state }) {
     setSecretQuestions,
     // readable-check: allow setter-seam - cycle: vibe64.pages requires vibe64.terminals
     setPagesProvider,
+    // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
+    setConversationLimit,
     // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
     setPlanCompleted,
     // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals

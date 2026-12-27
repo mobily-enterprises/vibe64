@@ -366,6 +366,7 @@ test("project and sessions register routes and captured actions during setup", a
     project: { setTemplateApplicationObserver(observer) { cleared.push(["templateApplicationObserver", observer]); } },
     terminals: {
       async invalidateAgentRuntimes(input) { invalidations.push(input); return { ok: true }; },
+      setConversationLimit(limit) { cleared.push(["conversationLimit", limit]); },
       setPlanCompleted(handler) { cleared.push(["planCompleted", handler]); },
       setSessionSave(handler) { cleared.push(["sessionSave", handler]); },
       setSessionStart(handler) { cleared.push(["sessionStart", handler]); },
@@ -373,7 +374,7 @@ test("project and sessions register routes and captured actions during setup", a
     }
   }, { outputs: sessionOutputs });
   assert.deepEqual(invalidations, [{ reason: "server-shutdown" }]);
-  assert.deepEqual(cleared, [["templateApplicationObserver", null], ["planCompleted", null], ["sessionUpdate", null], ["sessionSave", null], ["sessionStart", null]]);
+  assert.deepEqual(cleared, [["conversationLimit", null], ["templateApplicationObserver", null], ["planCompleted", null], ["sessionUpdate", null], ["sessionSave", null], ["sessionStart", null]]);
 });
 
 test("sessions start standalone renewal recovery without blocking Feature boot", async () => {

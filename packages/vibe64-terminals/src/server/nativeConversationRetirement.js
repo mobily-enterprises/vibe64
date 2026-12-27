@@ -113,7 +113,24 @@ async function prepareCodexModelRouting(sessionId, _selection, { runtime, sessio
   session.metadata.codex_routing_home_provider = "openai";
 }
 
+/**
+ * The native conversation the session's next message continues, or null when it starts a fresh one: none was started
+ * yet, or Zap context (or another replacement) is ready for the next message. The conversation size limits measure it
+ * (vibe64-sessions' conversationSize.js, and passConversationZap.js).
+ * @param {{ metadata?: Record<string, string> }} session
+ */
+function continuedConversation(session) {
+  const metadata = session.metadata || {};
+  if (JSON.parse(metadata.assistant_changeover || "null")?.replacement?.status === "ready") return null;
+  const engineId = metadata.agent_identity_provider;
+  const conversationId = metadata.agent_identity_conversation_id;
+  if (!engineId || !conversationId) return null;
+  return nativeConversationBindings(session).find((binding) => !binding.retired &&
+    binding.engineId === engineId && binding.conversationId === conversationId) || null;
+}
+
 export {
+  continuedConversation,
   conversationRecordBindings,
   isNativeConversationBindingKey,
   nativeConversationBindings,
