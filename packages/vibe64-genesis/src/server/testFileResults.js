@@ -21,20 +21,68 @@ const COLOURS = /\u001b\[[0-9;]*m/gu;
 const linesOf = (output) => String(output ?? "").replace(COLOURS, "").split(/\r?\n/u);
 const posix = (file) => String(file).replaceAll("\\", "/");
 
-/** A path a runner printed, as the check's own: relative to `cwd`, POSIX, without `./`, `file://` or `:line:col`. */
-function ownFile(printed, cwd) {
-  const text = String(printed).trim().replace(/(?::\d+){1,2}$/u, "");
-  const plain = posix(text.startsWith("file://") ? fileURLToPath(text) : text);
-  const folder = posix(cwd || "");
-  const relative = path.posix.isAbsolute(plain) && folder ? path.posix.relative(folder, plain) : plain;
-  return path.posix.normalize(relative).replace(/^\.\//u, "");
+// A Windows path's drive (`C:/`), absolute as a POSIX root is.
+const DRIVE = /^[a-z]:\//iu;
+const absolute = (file) => path.posix.isAbsolute(file) || DRIVE.test(file);
+
+/** A `file://` URL as its path; one that names no path of this system's is kept as written. */
+function plainPath(text) {
+  if (!text.startsWith("file://")) return text;
+  try {
+    return fileURLToPath(text);
+  } catch {
+    return text.slice("file://".length);
+  }
 }
 
-/** The named file a printed path is: the same path, or a tail of it (a runner's paths from its own test folder). */
+/**
+ * A path a runner printed, as the check's own: relative to `cwd` when it is inside it, POSIX, without `./`, `file://`
+ * or `:line:col`. A path outside `cwd`, or absolute with no `cwd`, stays absolute: the run's tree was elsewhere.
+ */
+function ownFile(printed, cwd) {
+  const text = String(printed).trim().replace(/(?::\d+){1,2}$/u, "");
+  const plain = posix(plainPath(text));
+  const folder = posix(cwd || "");
+  if (path.posix.isAbsolute(plain) && path.posix.isAbsolute(folder)) {
+    const relative = path.posix.relative(folder, plain);
+    if (relative && relative !== ".." && !relative.startsWith("../")) return relative;
+  }
+  return path.posix.normalize(plain).replace(/^\.\//u, "");
+}
+
+/** A printed path two named files could both be: refused by readTestResults as a report it can't account for. */
+class AmbiguousFile extends Error {}
+
+/**
+ * The named file a printed path is (F70, 27 Dec 2026). A fix check runs on a test machine, in a tree whose folder isn't
+ * the editor's `cwd`, and often from a part's own folder (`public/`): jskit test's JUnit report names each file by its
+ * absolute path there, vitest and Playwright relative to their own folder, while the named files are relative to the
+ * project's tree. So a printed path is the named file it is exactly, else the one it ends with (an absolute path in the
+ * run's tree) or that ends with it (a path from the part's folder), on whole folders. When two named files could be it,
+ * it is refused (AmbiguousFile), never given to the first; when none, it is its own path, a file none of them is.
+ */
 function namedFile(printed, files, cwd) {
   const own = ownFile(printed, cwd);
-  const named = files.map((file) => ownFile(file, cwd));
-  return named.find((file) => file === own) || named.find((file) => file.endsWith(`/${own}`)) || own;
+  const named = [...new Set(files.map((file) => ownFile(file, cwd)))];
+  if (named.includes(own)) return own;
+  const tail = (longer, shorter) => longer.endsWith(`/${shorter}`);
+  const matches = named.filter((file) => (absolute(own) ? tail(own, file) : tail(file, own)));
+  if (matches.length > 1) throw new AmbiguousFile(`its report's ${own} could be any of ${matches.join(", ")}`);
+  return matches[0] ?? own;
+}
+
+/**
+ * The named file a test named by a path is, as node names a file that held no node:test test: one a path (a `/` in it)
+ * is matched as namedFile matches; any other only exactly, so a test called `a.test.js` is no file's.
+ */
+function wrapperFile(name, named, cwd) {
+  if (!name.includes("/")) return named.find((file) => ownFile(name, cwd) === file);
+  try {
+    const file = namedFile(name, named, cwd);
+    return named.includes(file) ? file : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 const unreadable = (reason) => ({ known: false, reason, tests: [] });
@@ -95,7 +143,7 @@ function nodeSpecResults({ output, files, cwd }) {
   }
   const named = files.map((file) => ownFile(file, cwd));
   // A file reported as a test of its own (its path as the name): it held no node:test test.
-  const wrapperOf = (test) => (test.top ? named.find((file) => ownFile(test.name, cwd) === file) : undefined);
+  const wrapperOf = (test) => (test.top ? wrapperFile(test.name, named, cwd) : undefined);
   const read = [];
   for (const test of tests) {
     const wrapper = wrapperOf(test);
@@ -150,7 +198,7 @@ function nodeJunitResults({ output, files, cwd }) {
       const attrs = Object.fromEntries([...attributes.matchAll(JUNIT_ATTRIBUTE)].map(([, key, value]) => [key, unescapeXml(value)]));
       const outcome = /<failure\b/u.test(inner) ? "failed" : /<skipped\b/u.test(inner) ? "skipped" : "passed";
       const name = attrs.name ?? "";
-      const wrapper = named.find((file) => ownFile(name, cwd) === file);
+      const wrapper = wrapperFile(name, named, cwd);
       if (wrapper && outcome !== "failed") continue;
       const printed = attrs.file || wrapper;
       if (!printed) return unreadable(`node's JUnit report names no file for the test "${name}"`);
@@ -320,7 +368,12 @@ function readTestResults({ runner, output = "", files = [], cwd = "", reportText
   if (!entry) return unreadable(`Vibe64 can't tell which tests ${runner || "its runner"} ran: it reads no report of that runner's`);
   if (!entry.proof) return unreadable(`${runner}: ${LINTER}`);
   const named = (Array.isArray(files) ? files : []).map(String);
-  return entry.read({ output: typeof reportText === "string" ? reportText : String(output ?? ""), files: named, cwd: String(cwd || "") });
+  try {
+    return entry.read({ output: typeof reportText === "string" ? reportText : String(output ?? ""), files: named, cwd: String(cwd || "") });
+  } catch (error) {
+    if (error instanceof AmbiguousFile) return unreadable(error.message);
+    throw error;
+  }
 }
 
 // A listing that failed because a named file can't load (F67, 27 Dec 2026: a pass's red side ran "nothing" when its spec
