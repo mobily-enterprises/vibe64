@@ -66,16 +66,24 @@ function createRecordedCheckRunner(runner, { records, stack = readStackChecks })
     const before = await quiet(records.consult({ ...check, narrowable, command, files }));
     // A run before the change (`red`: an item's, or a pass's fix check's) is never answered by a stored pass: its pass is
     // the failure its check refuses, and only a run of it now says whether it still passes (F18b, 26 Dec 2026: a red run
-    // on a fix's parent that once passed answered every retry of the fix check at once, and no run of it showed).
-    if (before?.answer && request.red !== true) return passAnswer(before.answer);
+    // on a fix's parent that once passed answered every retry of the fix check at once, and no run of it showed). Nor is
+    // a fix proof's run (`proof`, passProof.js): only a run now, read test by test, proves a fix (F44). A pass that
+    // answers says its files are the records' to vouch for (`vouched`), so its verdict reads no output (runVerdict.js).
+    if (before?.answer && request.red !== true && request.proof !== true) return { ...passAnswer(before.answer), vouched: [...files] };
     const failed = before?.narrow ? files.filter((file) => before.narrow.files.some((name) => sameFile(file, name))) : [];
     const narrowed = failed.length > 0 && failed.length < files.length ? before.narrow : null;
     // The failed files alone, planned as the plan plans a run of files (planItemChecks.js's plannedRuns).
-    const replanned = narrowed && namedFilesPlan({ argv: command, files: failed, scripts, listWith: testFiles?.listWith || null });
+    const replanned = narrowed && namedFilesPlan({
+      argv: command, files: failed, scripts, listWith: testFiles?.listWith || null, resultsLike: testFiles?.resultsLike || null
+    });
+    const resultsArgv = replanned?.resultsArgv ? { resultsArgv: replanned.resultsArgv } : {};
     const asked = replanned && !replanned.refusal
-      ? { ...request, files: failed, runArgv: replanned.runArgv, listArgv: replanned.listArgv }
+      ? { ...request, files: failed, runArgv: replanned.runArgv, listArgv: replanned.listArgv, ...resultsArgv }
       : request;
-    const answer = withFailedFiles(await runner.runNamedFiles(asked), { runnerCommand: command, scripts, cwd, asked: check.argv });
+    const ran = withFailedFiles(await runner.runNamedFiles(asked), { runnerCommand: command, scripts, cwd, asked: check.argv });
+    // The files only what failed left out: their pass is the records', vouched for as a stored pass's are.
+    const narrowedAway = asked !== request && ran && !ran.refusal;
+    const answer = narrowedAway ? { ...ran, vouched: files.filter((file) => !asked.files.includes(file)) } : ran;
     if (!answer?.refusal && Number.isInteger(answer?.exit)) {
       await quiet(records.record({ ...check, key: before?.key }, {
         command: answer.command,

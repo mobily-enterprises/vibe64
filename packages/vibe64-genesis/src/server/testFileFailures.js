@@ -1,6 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { linesOf } from "./testFileResults.js";
 import { namedFilesPlan, runnerOf } from "./testFileRunners.js";
 
 /**
@@ -18,10 +19,6 @@ import { namedFilesPlan, runnerOf } from "./testFileRunners.js";
  * runs whole again. So does a whole check of a command of several parts (`jskit verify`): its files are one part's.
  */
 
-// Terminal colours, which runners put around their summaries.
-// eslint-disable-next-line no-control-regex
-const COLOURS = /\u001b\[[0-9;]*m/gu;
-const linesOf = (output) => String(output ?? "").replace(COLOURS, "").split(/\r?\n/u);
 const escapeRegExp = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 // PCRE (PHPUnit's --filter): every character but a word's escaped, the delimiter included.
 const escapePcre = (text) => String(text).replace(/[^A-Za-z0-9_]/gu, "\\$&");

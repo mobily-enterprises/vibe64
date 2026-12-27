@@ -225,7 +225,11 @@ the commit before the fix, with the fix's tests laid on it, and pass at the
 fix, both run as the fix's Stack declares. The result says which way it ran
 and why: each run's reference ends with `current-tree on HEAD <commit>` (and
 `with <fix> reverted` for the failing run) or `fallback-commit-pair`, naming
-the commits and what Git said. Only then is the finding proven, and the AI
+the commits and what Git said. Vibe64 reads each run's result from the tests
+it ran, never from its exit alone: a run whose runner ran none of the
+finding's tests, or whose results it can't read, is refused with "runner
+<runner> ran none of <files>" (or why its results can't be read), and nothing
+goes to the finding. Only then is the finding proven, and the AI
 never reports those results itself. Only commits count: the check is refused
 while a tracked file has uncommitted changes, when the commit or HEAD doesn't
 hold the finding's tests, and when the commit isn't one of the pass's own

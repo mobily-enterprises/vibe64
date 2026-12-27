@@ -309,3 +309,42 @@ test("a plan for tests refuses a part that lints, naming its linter, while a lin
   const tests = namedFilesPlan({ argv: ["node", "--test"], files, tests: true });
   assert.deepEqual([tests.runner, tests.runArgv, tests.lints], ["node --test", ["node", "--test", "tests/a.test.js"], undefined]);
 });
+
+// F44, 26 Dec 2026: a plan item's or a fix's run reads which tests ran from its runner's per-test report, so a runner of
+// the project's own (listed with its options) declares whose report it prints and whose report options it hands on;
+// without it, no report is read and those runs refuse its files, never a silent pass.
+test("a runner of the project's own declares results like a table runner, whose report options its plan's resultsArgv carries", () => {
+  assert.deepEqual(parseVibe64TestFilesLines(["- Files of `application`, listed with `--list`, results like `jskit test`: `node` `tooling/run-tests.mjs`"]),
+    [{ label: "application", argv: ["node", "tooling/run-tests.mjs"], listWith: ["--list"], resultsLike: "jskit test" }]);
+  assert.throws(() => parseVibe64TestFilesLines(["- Files of `application`, listed with `--list`, results like `pytest`: `node` `run.mjs`"]),
+    /Results like names a test runner whose report Vibe64 reads: node --test, jskit test, vitest, playwright test/u);
+  assert.throws(() => parseVibe64TestFilesLines(["- Files of `lint`, listed with `--list`, results like `eslint`: `node` `run.mjs`"]),
+    /Results like names a test runner whose report Vibe64 reads/u);
+  assert.throws(() => parseVibe64TestFilesLines(["- Files of `unit`, results like `jskit test`: `node` `run.mjs`"]),
+    /Results like belongs to a runner of the project's own/u);
+  const declared = namedFilesPlan({ argv: ["node", "tooling/run-tests.mjs"], files: ["tests/a.test.js"], listWith: ["--list"], resultsLike: "jskit test" });
+  assert.equal(declared.runner, "the project's own runner");
+  assert.deepEqual([declared.results.runner, declared.results.known, declared.results.proof], ["jskit test", true, true]);
+  assert.deepEqual(declared.resultsArgv, ["node", "tooling/run-tests.mjs", "--test-reporter=spec", "--test-reporter-destination=stdout",
+    "--test-reporter=junit", "--test-reporter-destination=stderr", "tests/a.test.js"]);
+  assert.deepEqual(declared.runArgv, ["node", "tooling/run-tests.mjs", "tests/a.test.js"], "a plain check of the files runs as it did");
+  const undeclared = namedFilesPlan({ argv: ["node", "tooling/run-tests.mjs"], files: ["tests/a.test.js"], listWith: ["--list"] });
+  assert.equal(undeclared.results.known, false, "no report of an undeclared runner's is read");
+});
+
+// 27 Dec 2026: a runner of the project's own that runs each file with its own runner (public Vibe64's part: server
+// files with jskit test, client files with vitest) names them all; each one's report options are handed on.
+test("a runner of the project's own may declare results like several runners, each named once, whose reports differ", () => {
+  const line = "- Files of `public Vibe64`, listed with `--list`, results like `jskit test` `vitest`: `node` `tooling/public-checks.mjs`";
+  assert.deepEqual(parseVibe64TestFilesLines([line]),
+    [{ label: "public Vibe64", argv: ["node", "tooling/public-checks.mjs"], listWith: ["--list"], resultsLike: "jskit test + vitest" }]);
+  for (const [runners, refusal] of [["`jskit test` `node --test`", /print one report, so name one/u], ["`vitest` `vitest`", /names each runner once/u],
+    ["`vitest` `eslint`", /names test runners whose report Vibe64 reads/u], ["`vitest` `pytest`", /names test runners whose report Vibe64 reads/u]]) {
+    assert.throws(() => parseVibe64TestFilesLines([`- Files of \`p\`, listed with \`--list\`, results like ${runners}: \`node\` \`run.mjs\``]), refusal, runners);
+  }
+  const plan = namedFilesPlan({ argv: ["node", "tooling/public-checks.mjs"], files: ["tests/a.test.js", "tests/client/b.vitest.js"], listWith: ["--list"],
+    resultsLike: "jskit test + vitest" });
+  assert.deepEqual([plan.results.runner, plan.results.known, plan.results.proof], ["jskit test + vitest", true, true]);
+  assert.deepEqual(plan.resultsArgv, ["node", "tooling/public-checks.mjs", "--test-reporter=spec", "--test-reporter-destination=stdout",
+    "--test-reporter=junit", "--test-reporter-destination=stderr", "--reporter=verbose", "tests/a.test.js", "tests/client/b.vitest.js"]);
+});

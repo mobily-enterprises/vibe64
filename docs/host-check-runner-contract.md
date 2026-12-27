@@ -52,12 +52,14 @@ Its `request` holds:
 | `argv` | string[] | The check's command for named files: its `## Test files` entry, or else its Verification command. |
 | `files` | string[] | The test files, relative to the session source's root, sorted as the item names them. A name the session's source doesn't hold may still be a file of the check: a runner's own name for a file of another checkout (a connected repository's tests, say). A check whose runner lists its files decides by its listing; one whose runner takes its operands as they are refuses it as missing. |
 | `runArgv` | string[] | The command that runs exactly those files (`namedFilesPlan` in `@local/vibe64-genesis/server`): `argv` with the files after it (after `--` for an npm script). |
+| `resultsArgv` | string[], optional | `runArgv` with the options its runner's per-test report needs (node's JUnit report on stderr, vitest's verbose report, Playwright's list report; `namedFilesPlan`'s `resultsArgv`). Run it in place of `runArgv` where given, and answer its whole `output`: Vibe64 reads the run's verdict from that report. |
 | `listArgv` | string[] \| null | The runner's own listing, which runs no test: run it first, and run `runArgv` only when it lists exactly `files`. Null: the runner takes exactly the operands it is given (`node --test`), so they are its listing. |
 | `cwd` | string | The absolute folder to run in: the session source's root, or the before-change worktree beside it, in the session's `check-copies` (below). |
 | `red` | boolean | True for the before-change run: Vibe64 expects it to fail. |
 | `connected` | `{ name, path }[]`, optional | Red runs only: the session's connected copies as they were when the plan began, each a worktree Vibe64 made beside the source (below). Run with each `path` in place of the session's copy of that `name` (`connected/<name>` beside the source), as that copy would be sent and laid out; a copy it doesn't name is used as it is. |
 | `itemCheck` | boolean, optional | True for a run of an item's own check, sent only to a runner that has `endPlanCheck` (below). |
 | `item` | integer, optional | The item's number (1 for the first), sent with `itemCheck`. |
+| `proof` | boolean, optional | True for a pass's fix check's runs (`vibe64-helper pass fix check`). Vibe64 never answers such a run from a stored pass; a host runs it as any other. |
 | `onStarted` | function, optional | Call it with the run's id (the `runId` it will answer) as soon as the host has made the run, before it waits or runs: a plan check that answers before its runs end names the checks it is still running. A host that never calls it still works; the answer then names no check. |
 
 It answers one of:
@@ -75,10 +77,15 @@ It answers one of:
     it named none. Never a guess: a run that failed before naming a file (a
     setup step, a crash, a time limit) answers `[]`. When the answer carries
     `output`, Vibe64 reads the failed files from it itself and this is not read.
-  - `output` (string, optional): a failed run's last 256 KiB of output. Vibe64
-    reads what failed from it with the runner's own knowledge (below), so an
-    item's run on the session's tree whose last run failed runs only the files
-    that failed. Without it, a failed item's run runs whole again.
+  - `output` (string): the run's last 256 KiB of output, passed or failed.
+    Vibe64 reads the run's verdict from the tests it names, never from `exit`
+    alone: red holds only when a named test ran and failed, green only when
+    every named file ran a test and all passed, and a run that ran none of the
+    named tests ("runner <runner> ran none of <files>"), or whose results can't
+    be read (no `output`), proves nothing, so the item stays **Built** and a
+    fix check is refused. Vibe64 also reads what failed from it with the
+    runner's own knowledge (below), so an item's run on the session's tree
+    whose last run failed runs only the files that failed.
 - `{ refusal: { reason, fix, listed } }`, nothing ran: the listing did not list
   exactly `files`, a file is missing, or the host can't run the check. When the
   listing names only some of `files`, `listed` (optional, string[]) names those

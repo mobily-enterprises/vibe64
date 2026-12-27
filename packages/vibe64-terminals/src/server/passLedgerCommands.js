@@ -5,10 +5,10 @@
 // Vibe64's read tracker saw an agent of the session receive whole since the run started (passLedgerReads.js), never
 // a file the AI names alone; every change the AI asks for goes as `host:vibe64`, so a file it leaves out waits for the
 // person's own decision in the chat's Passes; and a fix check's red and green are Vibe64's own runs on the host's check
-// runner (passFixCheckRuns.js runFixTests), whose results Genesis judges. Starting a run and its later steps (start, step,
-// review, verify, finish) are Vibe64's to drive: asked for them, the command refuses, saying so. Genesis's refusals
-// (PASS_*) reach the AI as they are. The command line is parsed on the server, so every refusal of it names what the
-// command takes.
+// runner (passProof.js provePass, each run judged by the tests it ran), whose results Genesis judges. Starting a run and
+// its later steps (start, step, review, verify, finish) are Vibe64's to drive: asked for them, the command refuses,
+// saying so. Genesis's refusals (PASS_*) reach the AI as they are. The command line is parsed on the server, so every
+// refusal of it names what the command takes.
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { agentControlIdentitySource } from "@local/vibe64-execution/server";
@@ -19,7 +19,7 @@ import { planError } from "./assistantWorkPlanFiles.js";
 import { usageError } from "./commandUsageError.js";
 import { BY_VIBE64, createGenesisPassRun } from "./genesisPassRun.js";
 import { ledgerLineRanges, passLedgerReads } from "./passLedgerReads.js";
-import { FIX_ON_CURRENT_TREE, runFixTests } from "./passFixCheckRuns.js";
+import { FIX_ON_CURRENT_TREE, provePass } from "./passProof.js";
 import { NO_CHECK_RUNNER, SOURCE_UNREAD, commitHolds } from "./planItemChecks.js";
 import { plural } from "./readCoverage/agentCoverageCommand.js";
 
@@ -295,13 +295,14 @@ async function inHistory(sourceRoot, ancestor, commit) {
  * A fix check, as Genesis's own checks a fix: finding `n`'s tests (from status) run on the session's current tree, so
  * the run's later fixes it depends on count on both sides (F55, 27 Dec 2026): green on a worktree of HEAD, red on one of
  * HEAD with the fix commit's changes to every file but the tests and Stack reverted, or, when those don't revert cleanly
- * there, green at the fix commit and red on its parent with the fix's tests laid on (passFixCheckRuns.js runFixTests, on
- * the host's check runner). Both runs go to Genesis as Vibe64's evidence (fixCheck), which judges them, each ref naming
+ * there, green at the fix commit and red on its parent with the fix's tests laid on (passProof.js provePass, on the
+ * host's check runner). Both runs go to Genesis as Vibe64's evidence (fixCheck), which judges them, each ref naming
  * the mode and the commits it ran on. Nothing uncommitted is the fix's: the check is refused while a tracked file is
  * changed, and the commit must hold every one of the finding's tests, as HEAD must, have a parent, and be one of the
  * run's own commits, after its start commit (from status) and in HEAD's history, so no commit from before the run, or
- * the tree's uncommitted files, stand for a fix (26 Dec 2026). A run that ran nothing, or tests that fail on the green
- * side, are refused here, with no evidence sent.
+ * the tree's uncommitted files, stand for a fix (26 Dec 2026). A run's verdict is read from the tests it ran,
+ * never its exit (F44): one that ran none of the finding's tests, or whose results can't be read, refuses the check
+ * unrun; a run that ran nothing, or tests that fail on the green side, are refused here, with no evidence sent.
  * @param {{ passRun: object, context: object, session: object, checks: object }} door
  * @param {{ n: number, commit: string }} input
  */
@@ -347,10 +348,11 @@ async function checkFix({ passRun, context, session, checks }, { n, commit }) {
     throw planError(`The session's HEAD (${short(head)}) doesn't hold ${gone.join(", ")}, of finding ${n}'s tests: a later ` +
       "commit removed them. Commit them again, then check again.", "vibe64_pass_fix_tests_missing", { n, commit: sha, head, missing: gone });
   }
-  const ran = await runFixTests(session, tests, { commit: sha, parent, head }, checks);
+  const ran = await provePass(session, tests, { commit: sha, parent, head }, checks);
   if (ran.refusal) {
-    const { reason, fix } = ran.refusal;
-    throw planError(`Finding ${n}'s tests ran nothing: ${reason}${fix ? ` (${fix})` : ""}.`, "vibe64_pass_fix_check_unrun", { n, reason, fix });
+    const { reason, fix, code } = ran.refusal;
+    const params = { n, reason, fix, ...(code ? { refusal: code } : {}) };
+    throw planError(`Finding ${n}'s tests ran nothing: ${reason}${fix ? ` (${fix})` : ""}.`, "vibe64_pass_fix_check_unrun", params);
   }
   const { green, red, mode, fallback } = ran;
   const onTree = mode === FIX_ON_CURRENT_TREE;
@@ -359,7 +361,9 @@ async function checkFix({ passRun, context, session, checks }, { n, commit }) {
   const redAt = onTree ? `on HEAD ${short(head)} with ${short(sha)} reverted` : `on ${short(parent)} with ${short(sha)}'s tests`;
   const why = onTree ? "" : ` (${mode}: ${short(sha)} doesn't revert cleanly on HEAD ${short(head)}: ${fallback})`;
   if (!red) {
-    const outcome = Number.isInteger(green.exit) ? `exited ${green.exit}` : "gave no result";
+    // A run that exited 0 whose tests say they failed fails as one that exited otherwise.
+    const said = ran.verdicts.green.refusal?.reason;
+    const outcome = said && green.exit === 0 ? `failed: ${said}` : Number.isInteger(green.exit) ? `exited ${green.exit}` : "gave no result";
     throw planError(`Finding ${n}'s tests fail ${greenAt}${why}: ${green.command} ${outcome} (check ${green.runId}). Make them pass, commit, ` +
       "and check again.", "vibe64_pass_fix_not_green", { n, exit: green.exit ?? null, ref: String(green.runId ?? ""), mode, head });
   }
@@ -368,6 +372,13 @@ async function checkFix({ passRun, context, session, checks }, { n, commit }) {
   if (!Number.isInteger(red.exit) && !unrun.length) {
     const message = `Finding ${n}'s run before the fix (${redAt}) gave no result: ${red.command} answered no exit.`;
     throw planError(message, "vibe64_pass_fix_check_unrun", { n });
+  }
+  // A run that failed whose tests all passed (its exit from something else than them) is no failing test (F44).
+  const redVerdict = ran.verdicts.red;
+  if (!unrun.length && redVerdict && !redVerdict.ok && red.exit !== 0) {
+    throw planError(`Finding ${n}'s tests pass before the fix (${redAt}): ${red.command} exited ${red.exit}, but ` +
+      `${redVerdict.refusal?.reason || "none of its tests failed"} (check ${red.runId}). Make them fail without the fix, commit, and ` +
+      "check again.", "vibe64_pass_fix_not_red", { n, exit: red.exit, ref: String(red.runId ?? "") });
   }
   const redExit = Number.isInteger(red.exit) && red.exit !== 0 ? red.exit : unrun.length ? 1 : red.exit;
   // Each reference names its runs, then the runner and Verification part each ran with (`ran unit: node --test`), then
@@ -379,7 +390,10 @@ async function checkFix({ passRun, context, session, checks }, { n, commit }) {
   const evidence = { n, commit: sha, red: { exit: redExit, ref: String(redRef) }, green: { exit: green.exit, ref: String(greenRef) } };
   // Genesis answers with the finding as it now is, proven with its proof.
   const answer = await passRun.fixCheck(context, evidence);
-  return { ...answer, ...evidence, mode, head, base: onTree ? head : parent, ...(onTree ? {} : { parent, fallback }) };
+  // A part judged by its exit because its entry declares no `results like` says so on the result (runVerdict.js).
+  const notes = [...new Set([...ran.verdicts.green.notes || [], ...ran.verdicts.red?.notes || []])];
+  const where = { mode, head, base: onTree ? head : parent, ...(onTree ? {} : { parent, fallback }) };
+  return { ...answer, ...evidence, ...where, ...(notes.length ? { notes } : {}) };
 }
 
 /**
@@ -553,6 +567,7 @@ function passCommandText(name, result) {
       : `${state} The fix doesn't revert cleanly on the session's HEAD (${short(result.head)}): ${result.fallback}. So its ` +
         `tests ran before the fix (on ${short(result.base)}), exiting ${result.red.exit} (${result.red.ref}); at it, ` +
         `${result.green.exit} (${result.green.ref}).`);
+    for (const note of result.notes || []) lines.push(`Note: ${note}.`);
   }
   if (name === "fix dismiss") lines.push(`Finding ${result.n ?? ""} dismissed: ${result.reason || ""}`.trim());
   return lines.join("\n");

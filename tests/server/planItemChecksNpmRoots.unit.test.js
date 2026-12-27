@@ -6,6 +6,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 import { fixture, planCommands, publishPlanFixture } from "../fixtures/assistantRouting.js";
 import { readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { testRunOutput } from "../fixtures/testRunOutput.js";
 
 // A plan item's run before its change runs in a worktree of the base commit, which has no installed packages of its
 // own: it gets the session's. A source can hold several npm roots (an app beside a library, each with its own
@@ -22,14 +23,15 @@ function runner() {
   const seen = [];
   return {
     seen,
-    async runNamedFiles({ argv, cwd, red }) {
+    async runNamedFiles({ argv, cwd, red, files }) {
       if (red) {
         for (const root of ROOTS) {
           seen.push(await readFile(path.join(cwd, root, "node_modules", "tool", "index.js"), "utf8").catch(() => null));
         }
       }
       const passes = (await readFile(path.join(cwd, "form.js"), "utf8")).includes("required");
-      return { command: argv.join(" "), counts: { pass: passes ? 1 : 0, fail: passes ? 0 : 1 }, exit: passes ? 0 : 1, runId: "run" };
+      return { command: argv.join(" "), counts: { pass: passes ? 1 : 0, fail: passes ? 0 : 1 }, exit: passes ? 0 : 1, runId: "run",
+        output: testRunOutput({ files, passes }) };
     },
     async runWhole() {
       return { command: "verify", counts: { pass: 1, fail: 0 }, exit: 0, runId: "whole" };

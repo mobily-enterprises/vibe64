@@ -1,6 +1,7 @@
 import {
   backtickedArguments, invalidStackOperation, isExplicitlyEmptyStackSection, processArguments, stackOperationSpecMessage
 } from "./stackOperation.js";
+import { SEVERAL, severalRunnersProblem } from "./testFileResults.js";
 
 /**
  * `## Test files`: for a check the Stack's `## Verification` declares, the runner's own command that runs only the files
@@ -9,7 +10,13 @@ import {
  * its Verification command. It is the runner's normal command line, as on a laptop or in CI: nothing in it needs Vibe64.
  * How each runner lists the files before they run is Vibe64's own knowledge (testFileRunners.js), or, for a runner of the
  * project's own, the entry's `listed with` options: given them and the files, it prints the files it would run, one per
- * line, then `Total: N file(s)`, running no test, as `jskit test --list` does.
+ * line, then `Total: N file(s)`, running no test, as `jskit test --list` does. Its `results like` names the runner of
+ * Vibe64's table whose per-test report it prints and whose report options it hands on (`jskit test`, whose options a
+ * wrapper passes to it), or several (`jskit test` `vitest`, a runner of the project's own that runs each file with its
+ * own runner, each runner's report options handed on and each report read by its own reader): a plan item's or a fix's
+ * run of its files reads which tests ran from that report
+ * (testFileResults.js). Without it, Vibe64 can't tell which tests such a runner ran: those runs are judged by its exit,
+ * as a runner Vibe64 reads no report of is, and their verdict says so.
  *
  * A `Shards of` entry splits a Verification part a whole run runs into shards, one check each: the runner's own argument
  * that runs one shard (`--shard={k}/{n}`), and the most shards it may be split into. Genesis owns `## Verification`'s
@@ -29,7 +36,8 @@ const TEST_FILES_ENTRY_FORMS = Object.freeze([
   "- Files of `verification-label`: `command` `argument`...",
   "- Files of `verification-label`, listed with `--option`...: `command` `argument`...",
   "- Shards of `verification-label`: sharded `--option={k}/{n}` up to <max>",
-  "- Lint of `verification-label`: `command` `argument`..."
+  "- Lint of `verification-label`: `command` `argument`...",
+  "- Files of `verification-label`, listed with `--option`..., results like `runner`...: `command` `argument`..."
 ]);
 const SHARD_ENTRY = /^- Shards of `([^`\r\n]+)`:[ \t]+sharded[ \t]+`([^`\r\n]+)`[ \t]+up to[ \t]+([1-9]\d*)$/u;
 
@@ -60,7 +68,7 @@ function lintEntry(source, line) {
 
 /**
  * @param {string[]} lines the section's lines
- * @returns {{ entries: { label: string, argv: string[], listWith?: string[] }[],
+ * @returns {{ entries: { label: string, argv: string[], listWith?: string[], resultsLike?: string }[],
  *   shards: { label: string, shard: { argument: string, max: number }, line: number }[],
  *   lints: { label: string, argv: string[], line: number }[],
  *   labels: { kind: "Files" | "Shards" | "Lint", label: string, line: number }[] }} labels: every entry's, in order
@@ -90,17 +98,24 @@ function parseTestFilesSection(lines) {
       labels.push({ kind: "Shards", label: entry.label, line });
       continue;
     }
-    const match = source.match(/^- Files of `([^`\r\n]+)`(?:, listed with ((?:`[^`\r\n]+`[ \t]*)+))?:[ \t]+(.+)$/u);
+    const match = source.match(/^- Files of `([^`\r\n]+)`(?:, listed with ((?:`[^`\r\n]+`[ \t]*)+?))?(?:,? results like ((?:`[^`\r\n]+`[ \t]*)+?))?:[ \t]+(.+)$/u);
     if (!match) invalidStackOperation(CODE, LOCATION, `Use: ${TEST_FILES_ENTRY_FORMS.join(" or ")}`, line);
     if (entries.some(({ label }) => label === match[1])) invalidStackOperation(CODE, LOCATION, "Duplicate Verification label.", line);
     const listWith = match[2] ? backtickedArguments(match[2].trim(), CODE, LOCATION, "Listed with", line) : null;
     if (listWith?.some((value) => !value.startsWith("-"))) {
       invalidStackOperation(CODE, LOCATION, "Listed with takes the runner's own listing options, each starting with -.", line);
     }
+    const runners = match[3] ? backtickedArguments(match[3].trim(), CODE, LOCATION, "Results like", line) : [];
+    // Several runners are one name, ` + ` between them (testFileResults.js resultsReader): each reads its own report.
+    const resultsLike = runners.length ? runners.join(SEVERAL) : null;
+    if (resultsLike && !listWith) invalidStackOperation(CODE, LOCATION, "Results like belongs to a runner of the project's own: one listed with its options.", line);
+    const problem = resultsLike && severalRunnersProblem(runners);
+    if (problem) invalidStackOperation(CODE, LOCATION, problem, line);
     entries.push({
       label: match[1],
-      argv: processArguments(match[3], CODE, LOCATION, "A Test files command", line),
-      ...(listWith ? { listWith } : {})
+      argv: processArguments(match[4], CODE, LOCATION, "A Test files command", line),
+      ...(listWith ? { listWith } : {}),
+      ...(resultsLike ? { resultsLike } : {})
     });
     labels.push({ kind: "Files", label: match[1], line });
   }
@@ -110,7 +125,7 @@ function parseTestFilesSection(lines) {
 
 /**
  * @param {string[]} lines the section's lines
- * @returns {{ label: string, argv: string[], listWith?: string[] }[]} its `Files of` entries
+ * @returns {{ label: string, argv: string[], listWith?: string[], resultsLike?: string }[]} its `Files of` entries
  */
 const parseVibe64TestFilesLines = (lines) => parseTestFilesSection(lines).entries;
 

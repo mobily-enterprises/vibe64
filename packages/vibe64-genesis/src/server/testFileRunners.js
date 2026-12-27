@@ -1,5 +1,7 @@
 import path from "node:path";
 
+import { resultsReader } from "./testFileResults.js";
+
 /**
  * How a check's runner takes named files and says which files it would run without running a test: what a host runs for
  * a check of named files (`vibe64-helper check -- <check> -- <files>` in a session), and the listing it asks first,
@@ -247,40 +249,64 @@ function listingArgv(runner, { tokens, script }, at, take) {
   return script ? [...script.manager.exec, ...listed] : listed;
 }
 
+const OWN_RUNNER = "the project's own runner";
+
+/**
+ * How the run's per-test results are read (testFileResults.js): `results`, the runner's reader ({ runner, proof, args,
+ * report }: `proof` false for a linter, whose run never proves a fix; `known` false for a runner with no reader, whose
+ * run can't say which tests ran), and `resultsArgv`, the run's command with the reader's `args` just before the files
+ * (vitest's --reporter=verbose, Playwright's --reporter=list): runArgv itself stays the runner's command as it was.
+ * @param {string} runner the runner table's name
+ * @param {string[]} runArgv the run's command, the files last
+ * @param {number} at where the files start in it
+ */
+function resultsOf(runner, runArgv, at) {
+  const reader = resultsReader(runner);
+  const args = reader ? [...reader.args] : [];
+  return {
+    results: { runner, known: Boolean(reader), proof: reader ? reader.proof : true, args, report: reader?.report || "" },
+    resultsArgv: [...runArgv.slice(0, at), ...args, ...runArgv.slice(at)]
+  };
+}
+
 /**
  * A runner of the project's own, whose Test files entry says how it lists (`listed with`): given those options and the
  * files, it prints the files it would run, one per line, then `Total: N file(s)`, running no test, as `jskit test
  * --list` does. A script lists through itself, its options after its `--`, so npm never takes them.
  */
-function declaredPlan(command, named, listWith) {
+function declaredPlan(command, named, listWith, resultsLike) {
   const call = scriptCall(command);
   const dashes = handsOnAfterDashes(command) ? ["--"] : [];
   const listCommand = call ? [...call.manager.run(call.name), ...call.args] : [...command, ...dashes];
   return {
-    runner: "the project's own runner",
+    runner: OWN_RUNNER,
     runArgv: [...command, ...dashes, ...named],
     listArgv: [...listCommand, ...listWith, ...named],
-    read: (output) => totalLine(output)
+    read: (output) => totalLine(output),
+    // Its results are read as the table runner's its entry declares they follow (`results like`), else by its exit.
+    ...resultsOf(resultsLike || OWN_RUNNER, [...command, ...dashes, ...named], [...command, ...dashes].length)
   };
 }
 
 /**
  * How a check runs the named files, and how its runner lists them first.
- * @param {{ argv: string[], files: string[], scripts?: Record<string, string>, listWith?: string[] }} input argv: the
+ * @param {{ argv: string[], files: string[], scripts?: Record<string, string>, listWith?: string[], resultsLike?: string }} input argv: the
  *   command that runs the check's files (its Test files entry, else its Verification command); files: the names,
  *   relative to the check's folder; scripts: package.json's, where the command is a package manager's script;
  *   listWith: the entry's `listed with` options, for a runner of the project's own; lint: argv is a `Lint of` entry's,
  *   which only a linter may run; tests: the run proves tests (a fix's or a plan item's red and green), which only a test
- *   runner may run: a linter's part is refused, with `lints` its linter's name beside the refusal
+ *   runner may run: a linter's part is refused, with `lints` its linter's name beside the refusal; resultsLike: the
+ *   table runner whose per-test report a runner of the project's own prints (its entry's `results like`), so its plan's
+ *   `results` read as that runner's
  * @returns {{ runner: string, runArgv: string[], listArgv: string[] | null,
  *   read: (output: string, context: { cwd: string }) => { files: string[] } | { total: number } | null }
  *   | { refusal: { reason: string, fix: string }, lints?: string }} listArgv null: the runner runs exactly the files it
  *   is given, so they are its listing; read gives null for output that is no listing of the runner's
  */
-function namedFilesPlan({ argv, files, scripts = {}, listWith = null, lint = false, tests = false }) {
+function namedFilesPlan({ argv, files, scripts = {}, listWith = null, lint = false, tests = false, resultsLike = null }) {
   const command = (Array.isArray(argv) ? argv : []).map(String);
   const named = (Array.isArray(files) ? files : []).map(String);
-  if (Array.isArray(listWith) && listWith.length > 0 && !lint) return declaredPlan(command, named, listWith.map(String));
+  if (Array.isArray(listWith) && listWith.length > 0 && !lint) return declaredPlan(command, named, listWith.map(String), resultsLike);
   const resolved = resolveCommand(command, scripts);
   if (resolved.problem) return { refusal: { reason: resolved.problem, fix: lint ? LINT_FIX : FIX } };
   const where = resolved.text ? `${resolved.shown} runs \`${resolved.text}\`: ` : "";
@@ -309,11 +335,13 @@ function namedFilesPlan({ argv, files, scripts = {}, listWith = null, lint = fal
   const take = runner.take(named);
   const listArgv = listingArgv(runner, resolved, at, take);
   if (listArgv?.problem) return { refusal: { reason: `${where}${listArgv.problem}`, fix: FIX } };
+  const before = [...command, ...(resolved.dashes ? ["--"] : [])];
   return {
     runner: runner.name,
-    runArgv: [...command, ...(resolved.dashes ? ["--"] : []), ...take],
+    runArgv: [...before, ...take],
     listArgv,
-    read: (output, { cwd = "" } = {}) => (runner.read ? runner.read(output, { cwd, files: named }) : filesOf(named, ""))
+    read: (output, { cwd = "" } = {}) => (runner.read ? runner.read(output, { cwd, files: named }) : filesOf(named, "")),
+    ...resultsOf(runner.name, [...before, ...take], before.length)
   };
 }
 

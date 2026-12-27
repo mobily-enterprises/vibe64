@@ -20,7 +20,7 @@ import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { LINTER_NAMES, namedFilesPlan } from "../packages/vibe64-genesis/src/server/testFileRunners.js";
-import { FIX_COMMIT_PAIR, FIX_ON_CURRENT_TREE } from "../packages/vibe64-terminals/src/server/passFixCheckRuns.js";
+import { FIX_COMMIT_PAIR, FIX_ON_CURRENT_TREE } from "../packages/vibe64-terminals/src/server/passProof.js";
 import { readStackChecks } from "../packages/vibe64-terminals/src/server/planItemChecks.js";
 
 const LINTERS = LINTER_NAMES.split(", ");

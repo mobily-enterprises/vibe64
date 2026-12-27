@@ -8,6 +8,7 @@ import test from "node:test";
 import { createGenesisPassRun } from "../../packages/vibe64-terminals/src/server/genesisPassRun.js";
 import { createAgentPassCommand, passCommandSource } from "../../packages/vibe64-terminals/src/server/passLedgerCommands.js";
 import { makePassRepo, standInRunGenesis } from "../fixtures/genesisPassStandIn.js";
+import { testRunOutput } from "../fixtures/testRunOutput.js";
 
 // 26 Dec 2026: passes came out of plans, and Genesis owns a pass's state. `vibe64-helper pass` is the AI's door to it,
 // through the adapter (genesisPassRun.js, a fake here): a tick submits only the files Vibe64's read tracker saw read
@@ -347,7 +348,11 @@ function formRunner() {
       const scratch = await readFile(path.join(cwd, "src", "scratch.js")).then(() => true, () => false);
       runs.push({ cwd, red, files, form, argv, tests, scratch });
       const passes = form.includes("required");
-      return { command: [...argv, ...files].join(" "), counts: { pass: passes ? 1 : 0, fail: passes ? 0 : 1 }, exit: passes ? 0 : 1, runId: red ? "red-7" : "green-7" };
+      // Each part's runner prints its own report (THREE_RUNNERS: test:client is vitest, test:e2e Playwright).
+      const words = argv.join(" ");
+      const runner = /test:client|vitest/u.test(words) ? "vitest" : /test:e2e|playwright/u.test(words) ? "playwright" : "node";
+      return { command: [...argv, ...files].join(" "), counts: { pass: passes ? 1 : 0, fail: passes ? 0 : 1 }, exit: passes ? 0 : 1, runId: red ? "red-7" : "green-7",
+        output: testRunOutput({ files, passes, runner }) };
     },
     async runWhole() {
       return { command: "verify", counts: { pass: 1, fail: 0 }, exit: 0, runId: "whole" };
@@ -665,7 +670,8 @@ function bootRunner() {
       const tests = await readFile(path.join(cwd, "tests", "form.test.js"), "utf8").catch(() => null);
       runs.push({ red, files, boots, required, tests });
       const passes = boots && required;
-      return { command: [...argv, ...files].join(" "), counts: null, exit: passes ? 0 : 1, runId: red ? "red-8" : "green-8" };
+      return { command: [...argv, ...files].join(" "), counts: null, exit: passes ? 0 : 1, runId: red ? "red-8" : "green-8",
+        output: testRunOutput({ files, passes }) };
     },
     async runWhole() {
       return { command: "verify", counts: null, exit: 0, runId: "whole" };
@@ -750,6 +756,70 @@ test("fix check refuses with no evidence sent: tests failing at the fix, an unkn
   await assert.rejects(f.run(["fix", "check", "1", "--commit", "f".repeat(40)], checks), { code: "vibe64_pass_command_commit_unknown" });
   await assert.rejects(f.run(["fix", "check", "2", "--commit", head], checks), { code: "vibe64_pass_finding_missing" });
   await assert.rejects(f.run(["fix", "check", "1", "--commit", head], { checkStack: async () => STACK }), { code: "vibe64_pass_fix_check_unrun" });
+  assert.equal(f.fake.of("fixCheck").length, 0);
+});
+
+// F44, 26 Dec 2026: a fix check's runs were judged by their exit, so a run that ran none of the finding's tests read as
+// a pass at the fix and as "red exited 0" (F42), or a red run that failed for something else than its tests as the
+// failure Genesis takes. Each run's verdict is read from the tests it ran.
+test("fix check refuses a run that ran none of the finding's tests, and a red run that failed with every test passing, sending nothing", async (t) => {
+  const run = { ...RUN };
+  const f = await fixture(t, { run, findings: [BLANK_NAME] });
+  const [parent, fix] = await commits(f, [
+    { message: "Before the fix", files: { "src/form.js": "export const form = { name: 'optional' };\n", "tests/form.test.js": "// a blank name is refused\n" } },
+    { message: "Refuse a blank name", files: { "src/form.js": "export const form = { name: 'required' };\n" } }
+  ]);
+  run.startCommit = parent;
+  /** formRunner, its red runs answered as `red` says. */
+  const redAnswers = (red) => {
+    const base = formRunner();
+    return { runs: base.runs, runWhole: base.runWhole, async runNamedFiles(request) {
+      const answer = await base.runNamedFiles(request);
+      return request.red ? red(answer) : answer;
+    } };
+  };
+  const none = redAnswers((answer) => ({ ...answer, exit: 0, output: testRunOutput({ files: [], passes: true }) }));
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", fix], { checkRunner: none, checkStack: async () => STACK }), (error) => {
+    assert.equal(error.code, "vibe64_pass_fix_check_unrun");
+    assert.match(error.message, /^Finding 1's tests ran nothing: on HEAD with the fix reverted, runner node --test ran none of tests\/form\.test\.js/u);
+    return true;
+  });
+  const passed = redAnswers((answer) => ({ ...answer, exit: 1, output: testRunOutput({ files: ["tests/form.test.js"], passes: true }) }));
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", fix], { checkRunner: passed, checkStack: async () => STACK }),
+    { code: "vibe64_pass_fix_not_red", message: new RegExp(`^Finding 1's tests pass before the fix \\(on HEAD ${fix.slice(0, 12)} with ${fix.slice(0, 12)} reverted\\): `, "u") });
+  assert.equal(f.fake.of("fixCheck").length, 0, "no evidence went to Genesis");
+});
+
+test("fix check refuses a finding with no tests, a commit outside the session's history, and a red run with no exit", async (t) => {
+  const run = { ...RUN };
+  const f = await fixture(t, { run, findings: [BLANK_NAME, { ...BLANK_NAME, n: 2, tests: [] }] });
+  const [, parent, fix] = await commits(f, [
+    { message: "Root", files: { "README.md": "shop\n" } },
+    { message: "Before the fix", files: { "src/form.js": "export const form = { name: 'optional' };\n", "tests/form.test.js": "// a blank name is refused\n" } },
+    { message: "Refuse a blank name", files: { "src/form.js": "export const form = { name: 'required' };\n" } }
+  ]);
+  run.startCommit = parent;
+  const runner = formRunner();
+  const checks = { checkRunner: runner, checkStack: async () => STACK };
+  await assert.rejects(f.run(["fix", "check", "2", "--commit", fix], checks), { code: "vibe64_pass_finding_tests_missing", message: "Finding 2 names no tests to check." });
+  // A commit on a branch the session's HEAD never reached.
+  git(f.sourceRoot, "checkout", "-q", "-b", "elsewhere", parent);
+  await writeFile(path.join(f.sourceRoot, "src", "form.js"), "export const form = { name: 'elsewhere' };\n");
+  git(f.sourceRoot, "commit", "-qam", "Elsewhere");
+  const elsewhere = git(f.sourceRoot, "rev-parse", "HEAD");
+  git(f.sourceRoot, "checkout", "-q", "-");
+  git(f.sourceRoot, "checkout", "-q", fix);
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", elsewhere], checks), { code: "vibe64_pass_fix_commit_outside" });
+  // A red run that answered no exit gave no result.
+  const noExit = { runs: runner.runs, runWhole: runner.runWhole, async runNamedFiles(request) {
+    const answer = await runner.runNamedFiles(request);
+    if (!request.red) return answer;
+    const { exit: _exit, ...rest } = answer;
+    return rest;
+  } };
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", fix], { checkRunner: noExit, checkStack: async () => STACK }),
+    { code: "vibe64_pass_fix_check_unrun",
+      message: new RegExp(`^Finding 1's run before the fix \\(on HEAD ${fix.slice(0, 12)} with ${fix.slice(0, 12)} reverted\\) gave no result: .* answered no exit\\.$`, "u") });
   assert.equal(f.fake.of("fixCheck").length, 0);
 });
 

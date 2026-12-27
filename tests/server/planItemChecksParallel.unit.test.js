@@ -9,6 +9,7 @@ import path from "node:path";
 import test from "node:test";
 import { fixture, planCommands, publishPlanFixture } from "../fixtures/assistantRouting.js";
 import { readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { testRunOutput } from "../fixtures/testRunOutput.js";
 import { workPlanInstructions } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js";
 
 const PLAN = "Status: active\n# Two forms\n\nBoth forms refuse a blank name.\n\n" +
@@ -45,7 +46,8 @@ function runner() {
       })]);
       clearTimeout(timer);
       running -= 1;
-      return { command: request.runArgv.join(" "), counts: { passed: 1 }, exit: 0, runId: `run-${request.files.join()}` };
+      return { command: request.runArgv.join(" "), counts: { passed: 1 }, exit: 0, runId: `run-${request.files.join()}`,
+        output: testRunOutput({ files: request.files, passes: true }) };
     },
     async runWhole() {
       return { command: "npm run verify", counts: null, exit: 0, runId: "whole-1" };

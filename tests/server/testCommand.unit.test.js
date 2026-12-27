@@ -260,6 +260,55 @@ test("npm run test:full runs named server test files with the suite's setup, and
   assert.match(refused.stderr, /package\.json is none/u);
 });
 
+// A check reads which tests a run of named files ran from the runner's own per-test report (node's JUnit report beside its
+// spec report, vitest's verbose report), so each single-run command takes its runner's reporters before the files.
+test("npm run test:full takes node's reporters before named files, adding each it lacks to the suite's own", () => {
+  const files = ["tests/server/a.test.js"];
+  const junit = ["--test-reporter=junit", "--test-reporter-destination=stderr"];
+  assert.deepEqual(serverTestOptions(["--test-reporter=spec", "--test-reporter-destination=stdout", ...junit, ...files]),
+    { files, reporters: [["spec", "stdout"], ["junit", "stderr"]] });
+  for (const argv of [
+    junit, // no file
+    ["--list", ...junit, ...files],
+    [...files, ...junit], // after the files
+    ["--test-reporter=junit", ...files], // no destination
+    ["--test-reporter=junit", "--test-reporter-destination=report.xml", ...files], // a file, not a stream
+    ["--test-reporter=./mine.mjs", "--test-reporter-destination=stderr", ...files],
+    ["--shard=1/2", ...junit]
+  ]) {
+    assert.equal(serverTestOptions(argv), null, argv.join(" "));
+  }
+  const { args } = serverTestRun({}, loadTimeBudgets("server"), serverTestOptions(["--test-reporter=spec",
+    "--test-reporter-destination=stdout", ...junit, ...files]));
+  const pairs = args.filter((arg) => arg.startsWith("--test-reporter"));
+  // spec on stdout once, the time budget reporter kept, the JUnit report added.
+  assert.deepEqual(pairs, ["--test-reporter=spec", "--test-reporter-destination=stdout",
+    "--test-reporter=./tooling/test-time-budget-reporter.mjs", "--test-reporter-destination=stderr", ...junit]);
+  assert.deepEqual(args.slice(-1), files);
+  assert.deepEqual(serverTestRun({}, loadTimeBudgets("server"), { files }).args.filter((arg) => arg.startsWith("--test-reporter")),
+    pairs.slice(0, 4), "no reporters given: the suite's own");
+});
+
+test("npm run test:client:file takes vitest's reporters before its file, keeping the config's time budget reporter", async () => {
+  const { TIME_BUDGET_REPORTER, clientFileArgs, clientFileOptions } = await import("../../tooling/run-targeted-client-tests.mjs");
+  const file = "tests/client/a.vitest.js";
+  assert.deepEqual(clientFileOptions([file]), { target: file, reporters: [] });
+  assert.deepEqual(clientFileOptions(["--reporter=verbose", file]), { target: file, reporters: ["--reporter=verbose"] });
+  for (const argv of [[file, "--reporter=verbose"], ["--reporter=json", file], ["--reporter=verbose", "--reporter=verbose", file],
+    ["--grep=x", file], [file, "tests/client/b.vitest.js"]]) {
+    assert.equal(clientFileOptions(argv), null, argv.join(" "));
+  }
+  assert.deepEqual(clientFileArgs("vitest.mjs", clientFileOptions([file])), ["vitest.mjs", "run", file]);
+  assert.deepEqual(clientFileArgs("vitest.mjs", clientFileOptions(["--reporter=verbose", file])),
+    ["vitest.mjs", "run", "--reporter=verbose", `--reporter=${TIME_BUDGET_REPORTER}`, file]);
+  // The reporter vite.config.mjs's reporters hold beside `default`, which a reporter on the command line replaces.
+  const config = await readFile(fileURLToPath(new URL("../../vite.config.mjs", import.meta.url)), "utf8");
+  assert.ok(config.includes(`reporters: ["default", "${TIME_BUDGET_REPORTER}"]`));
+  const refused = outsideRunner(["tooling/run-targeted-client-tests.mjs", "--reporter=json", file]);
+  assert.equal(refused.status, 1, refused.stderr);
+  assert.match(refused.stderr, /Pass exactly one client test file: /u);
+});
+
 test("CI runs the server suite in shards that together run every file once", async (t) => {
   assert.deepEqual(serverTestOptions([]), {});
   assert.deepEqual(serverTestOptions(["--shard=2/4"]), { shard: "2/4" });

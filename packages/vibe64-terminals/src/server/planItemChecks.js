@@ -12,9 +12,10 @@
 // doesn't know, or a host with no check runner, leaves the item Built with the reason and the fix. A check that passed
 // on the same tree is never run again: its record comes back (the project's check records, checkRecords.js). A pass
 // stays the item's proof after later changes (staleItems); checked again on a changed tree, an item whose test files are
-// as they were reuses its earlier run before the change and runs only green. A pass's fix check (`vibe64-helper pass fix
-// check`, passLedgerCommands.js) runs a finding's tests through the same routing, worktrees and red run
-// (passFixCheckRuns.js runFixTests), and records nothing here: Genesis judges and keeps its result.
+// as they were reuses its earlier run before the change and runs only green. Each run's verdict is read from the tests it
+// ran, never its exit (runVerdict.js's judgeRun): a run that ran none of the item's tests proves nothing. A pass's fix
+// check (`vibe64-helper pass fix check`, passLedgerCommands.js) runs a finding's tests through the same routing and runs
+// (passProof.js), and records nothing here: Genesis judges and keeps its result.
 //
 // The host runs the checks (its `vibe64-helper check` machinery, on a test machine or where the session is); Vibe64
 // supplies the host's check with what it must refuse: the whole Verification while a plan is in Implementation
@@ -37,6 +38,7 @@ import { planRunState } from "../shared/planState.js";
 import { currentItemChecks, readItemChecks, readPlanState, readWorkPlan, writeItemCheck } from "./assistantWorkPlan.js";
 import { commitNamed, planStartCommit, planStartCopies, sourceGit } from "./afterPlanBase.js";
 import { createCheckRecords, treeIdentityOf } from "./checkRecords.js";
+import { judgeRun } from "./runVerdict.js";
 
 /** @typedef {import("./types.js").CheckRunner} CheckRunner */
 
@@ -345,20 +347,24 @@ function plannedRuns(stack, files) {
     const entry = (stack.testFiles || []).find((candidate) => candidate.label === part.label);
     const command = entry?.argv || part.argv;
     const owns = ownedFiles(part, command, scripts);
-    return { label: part.label, command, listWith: entry?.listWith || null, explicit: Boolean(owns), owns: owns || (() => false) };
+    const declared = { listWith: entry?.listWith || null, resultsLike: entry?.resultsLike || null };
+    return { label: part.label, command, ...declared, explicit: Boolean(owns), owns: owns || (() => false) };
   });
+  // Each file's owner, resolved once before anything runs: the one part whose runner's config places it, or none.
+  const owner = new Map();
   for (const file of files) {
     const owners = parts.filter(({ owns }) => owns(file)).map(({ label }) => label);
     if (owners.length > 1) {
       const reason = `${file} is a test file of both ${owners.slice(0, -1).join(", ")} and ${owners.at(-1)}, by their runners' own configs`;
       return { runs: [], conflict: true, refusal: { reason, fix: "make the runners' configs (Playwright's testDir, Vitest's include) place each test file in one part" } };
     }
+    if (owners.length === 1) owner.set(file, owners[0]);
   }
-  const ownerOf = (file) => parts.find(({ owns }) => owns(file))?.label;
-  for (const { label, command, listWith, explicit, owns } of parts) {
-    const named = (given) => namedFilesPlan({ argv: command, files: given, scripts, listWith, tests: true });
+  const ownerOf = (file) => owner.get(file);
+  for (const { label, command, listWith, resultsLike, explicit } of parts) {
+    const named = (given) => namedFilesPlan({ argv: command, files: given, scripts, listWith, resultsLike, tests: true });
     const plan = (given) => {
-      const others = given.filter((file) => (explicit ? !owns(file) : Boolean(ownerOf(file))));
+      const others = given.filter((file) => (explicit ? ownerOf(file) !== label : Boolean(ownerOf(file))));
       if (!others.length) return named(given);
       const whose = explicit ? `not a test file of ${label}` : `a test file of ${[...new Set(others.map(ownerOf))].join(", ")}, not of ${label}`;
       return { refusal: { reason: `${others.join(", ")}: ${whose}`, fix: "" } };
@@ -384,6 +390,13 @@ function countsOf(ran) {
   return sum;
 }
 
+/** A check's own end in a run of several, the failed files its output named, and what its verdict is read with. */
+function partOf(run) {
+  const { label, command, exit, runId, failedFiles, files, ranWith, runner, cwd, output, report, vouched } = run;
+  const kept = Object.entries({ output, report, vouched }).filter(([, value]) => value !== undefined);
+  return { label, command, exit, runId, failedFiles, files, ranWith, runner, cwd, ...Object.fromEntries(kept) };
+}
+
 /**
  * Runs each file with the Verification check whose runner lists it, each check once with its own files (6 Dec 2026):
  * a check is asked with the files no earlier one took; when its listing names only some of them, the host's refusal
@@ -391,15 +404,20 @@ function countsOf(ran) {
  * for a reason of its own (it listed them and ran nothing, or never said which it lists), by that refusal. One check's answer is
  * as the host gave it; several are one: their commands, the first exit that isn't 0 (null for a check that answered
  * none, which fails as one check's answer with none does), their counts and their run ids. `ranWith` names each
- * check's label and runner (`unit: node --test`), joined by `; `.
+ * check's label and runner (`unit: node --test`), joined by `; `. Which check a file goes to is plannedRuns's, resolved
+ * once by ownership: a file a part's runner owns is asked of that part alone, never offered on to another when its run
+ * ran none of it (that run proves nothing, and its verdict says so). Each check's answer keeps what its verdict is read
+ * with (runVerdict.js): its files, its runner's name, its label, its folder and its output.
  */
 async function runNamed(runner, session, runs, files, cwd, red, connected = []) {
   const ask = (run, named) => {
     const planned = run.plan(named);
     // Files the check's runner doesn't take are refused here, as a host's listing would, saying which it does take.
     if (planned.refusal) return { refusal: { ...planned.refusal, listed: named.filter((file) => !run.plan([file]).refusal) } };
-    const { runArgv, listArgv } = planned;
-    const asked = { session, label: run.label, argv: run.argv, files: named, runArgv, listArgv, cwd, red };
+    const { runArgv, listArgv, resultsArgv } = planned;
+    // `resultsArgv`: runArgv with the options its runner's per-test report needs (testFileRunners.js), which the host runs.
+    const reported = resultsArgv ? { resultsArgv } : {};
+    const asked = { session, label: run.label, argv: run.argv, files: named, runArgv, listArgv, cwd, red, ...reported };
     return runner.runNamedFiles(connected.length ? { ...asked, connected } : asked);
   };
   const ran = [];
@@ -423,7 +441,10 @@ async function runNamed(runner, session, runs, files, cwd, red, connected = []) 
         continue;
       }
     }
-    ran.push({ ...answer, label: run.label, files: named, ranWith: `${run.label}: ${run.plan(named).runner}` });
+    const planned = run.plan(named);
+    // Its runner's name as its results are read (`results like` for a runner of the project's own), and as it ran.
+    const part = { ...answer, label: run.label, files: named, runner: planned.results?.runner || planned.runner, cwd };
+    ran.push({ ...part, ranWith: `${run.label}: ${planned.runner}` });
     left = left.filter((file) => !named.includes(file));
   }
   if (left.length > 0) {
@@ -445,9 +466,7 @@ async function runNamed(runner, session, runs, files, cwd, red, connected = []) 
     exit: failing ? failing.exit ?? null : 0,
     runId: ran.map((run) => run.runId).join(" "),
     ranWith: ran.map((run) => run.ranWith).join("; "),
-    // Each check's own end and the failed files its output named.
-    parts: ran.map(({ label, command, exit, runId, failedFiles, files, ranWith }) =>
-      ({ label, command, exit, runId, failedFiles, files, ranWith }))
+    parts: ran.map(partOf)
   };
 }
 
@@ -569,9 +588,12 @@ async function newOnBase(sourceRoot, base, files, from = null, git = sourceGit) 
   return absent;
 }
 
-/** Whether an item's red record shows its tests failing before the change: a run that failed, or a file new in the plan. */
-const redFailed = (red) => Boolean(red) && !red.refusal &&
-  (red.newOnBase?.length > 0 || red.newPartOnBase?.length > 0 || (Number.isInteger(red.exit) && red.exit !== 0));
+/** Whether a run before the change has files that fail there without a run: new in the change, or of a part it lacks. */
+const unrunOnBase = (red) => red?.newOnBase?.length > 0 || red?.newPartOnBase?.length > 0;
+
+// What a run that ran none of its named tests, or whose results can't be read, is told to do (runVerdict.js).
+const NOTHING_PROVEN_FIX = "make the Stack's runner for these files run their tests and print a report Vibe64 reads (vibe64-helper "
+  + "spec test-files), or name only files a part runs, then check again";
 
 /**
  * The files whose Verification part the base's own Stack doesn't declare, by its label or its command (7 Dec 2026: a
@@ -847,9 +869,10 @@ async function namedFileRuns(declared, files, runner, browserChecksMs) {
  * The run before the change: `files` on a worktree of `base` beside the source (withPreChangeWorktree), routed as the
  * green run was, with the files and Stack as the session has them, or as commit `from` holds them (a pass's fix). A
  * file `base` doesn't hold (new in the change), or whose Verification part `base`'s Stack doesn't declare, fails there
- * without a run (`newOnBase`, `newPartOnBase`). Answers what ran (`command`, `counts`, `exit`, `runId`, `dependencies`
- * when the base's lockfiles differ), with `base` and the connected copies' starts, or `{ refusal, dependencies? }` when
- * its run ran nothing. The one red run an item's check and a pass's fix check share.
+ * without a run (`newOnBase`, `newPartOnBase`). Answers what ran (`command`, `counts`, `exit`, `runId`, `verdict`: what
+ * its tests say (runVerdict.js's judgeRun), null when it answered no exit; `dependencies` when the base's lockfiles
+ * differ), with `base` and the connected copies' starts, or `{ refusal, dependencies? }` when its run ran nothing.
+ * The one red run an item's check and a pass's fix check share.
  * @param {{ runner: CheckRunner, session: object, runs: object[], files: string[], green: object, declared: object,
  *   stack: (sourceRoot: string) => Promise<object>, base: string, starts?: { name: string, path: string, commit: string }[],
  *   from?: string | null, git?: typeof sourceGit }} input `git`: the source's Git reads (afterPlanBase.js's sourceGit)
@@ -872,8 +895,10 @@ async function beforeChange({ runner, session, runs, files, green, declared, sta
   const red = existing.length === 0 ? null : await withPreChangeWorktree(sourceRoot, base, existing, runRed, stack, starts, from, git);
   const differ = red?.dependencies ? { dependencies: red.dependencies } : {};
   if (red?.refusal) return { refusal: red.refusal, ...differ };
+  // Its verdict, read from the tests it ran (runVerdict.js), for a run that answered an exit; null for none.
+  const verdict = red && Number.isInteger(red.exit) ? judgeRun(red, "red") : null;
   const ranRed = red
-    ? { command: red.command, counts: red.counts ?? null, exit: red.exit, runId: red.runId, ranWith: red.ranWith, ...differ } : {};
+    ? { command: red.command, counts: red.counts ?? null, exit: red.exit, runId: red.runId, ranWith: red.ranWith, verdict, ...differ } : {};
   const onStart = starts.length ? { connected: starts.map(({ name, commit }) => ({ name, commit })) } : {};
   const unrun = { ...(absent.length ? { newOnBase: absent } : {}), ...(newPart.length ? { newPartOnBase: newPart } : {}) };
   return { ...ranRed, ...unrun, base, ...onStart };
@@ -933,13 +958,22 @@ async function checkItem(context, session, number, {
   const { label, command, exit, runId } = green;
   const ran = { label, command, counts: green.counts ?? null, exit, runId, ranWith: green.ranWith, tree, fileDigests: digests };
   if (green.exit !== 0) return save({ passed: false, ...ran, reason: `Its tests fail: ${green.command} exited ${green.exit}.`, fix: "" });
+  // What the green run's tests say, never its exit alone: one that ran none of them proves nothing (F44).
+  const greenVerdict = judgeRun(green, "green");
+  if (!greenVerdict.ok) {
+    return save(greenVerdict.proven
+      ? { passed: false, ...ran, reason: `Its tests fail: ${greenVerdict.refusal.reason}.`, fix: "" }
+      : { passed: false, ...ran, reason: `Its run on the session's tree proves nothing: ${greenVerdict.refusal.reason}.`, fix: NOTHING_PROVEN_FIX });
+  }
   const base = await planStartCommit(session) || await commitNamed(sourceRoot, "HEAD");
   const short = base.slice(0, 12);
   // Each connected repository as it was where the plan began, as the source is (ticket #88, 14 Dec 2026).
   const starts = await planStartCopies(session, base);
   // The earlier pass's run before the change still holds while its base, the connected copies' starts, the test files
-  // and what routes and installs them are as they were then.
-  if (earlier?.red?.base === base && sameStarts(earlier.red.connected, starts) && sameDigests(files, earlier.fileDigests, digests)) {
+  // and what routes and installs them are as they were then, and only when its verdict was read from its tests
+  // (`judged`, F44): a pass recorded from an exit alone runs red again.
+  if (earlier?.red?.judged === true && earlier.red.base === base && sameStarts(earlier.red.connected, starts)
+    && sameDigests(files, earlier.fileDigests, digests)) {
     return save({ passed: true, ...ran, red: earlier.red, redReusedFrom: earlier.redReusedFrom || earlier.at });
   }
   let before;
@@ -954,18 +988,30 @@ async function checkItem(context, session, number, {
     const also = before.dependencies ? ` (${before.dependencies})` : "";
     return save({ passed: false, ...ran, red: before, reason: `Its run before the change (on ${short}) ran nothing: ${reason}${also}`, fix });
   }
-  if (!redFailed(before)) {
-    // A run that answered no exit (one check's, or one of several) gave no result, as on the green side: it never says
-    // the tests pass before the change.
-    if (before.command !== undefined && !Number.isInteger(before.exit)) {
-      return save({
-        passed: false,
-        ...ran,
-        red: before,
-        reason: `Its run before the change (on ${short}) gave no result: ${before.command} answered no exit.`,
-        fix: "run the item's check again"
-      });
-    }
+  const unrun = unrunOnBase(before);
+  // A run that answered no exit (one check's, or one of several) gave no result, as on the green side: it never says
+  // the tests pass before the change.
+  if (before.command !== undefined && !Number.isInteger(before.exit) && !unrun) {
+    return save({
+      passed: false,
+      ...ran,
+      red: before,
+      reason: `Its run before the change (on ${short}) gave no result: ${before.command} answered no exit.`,
+      fix: "run the item's check again"
+    });
+  }
+  // What the run's tests say, never its exit: a run that ran none of them, or can't be read, proves nothing (F44).
+  const redVerdict = before.verdict || null;
+  if (redVerdict && !redVerdict.proven) {
+    return save({
+      passed: false,
+      ...ran,
+      red: before,
+      reason: `Its run before the change (on ${short}) proves nothing: ${redVerdict.refusal.reason}.`,
+      fix: NOTHING_PROVEN_FIX
+    });
+  }
+  if (!unrun && !redVerdict?.ok) {
     return save({
       passed: false,
       ...ran,
@@ -974,7 +1020,9 @@ async function checkItem(context, session, number, {
       fix: "make the item's tests fail without its change"
     });
   }
-  return save({ passed: true, ...ran, red: before });
+  // A part judged by its exit because its entry declares no `results like` says so on the record (runVerdict.js).
+  const notes = [...new Set([...greenVerdict.notes || [], ...redVerdict?.notes || []])];
+  return save({ passed: true, ...ran, red: { ...before, judged: true }, ...(notes.length ? { notes } : {}) });
 }
 
 /**
@@ -1137,9 +1185,9 @@ async function recordNamedCheck(context, session, check) {
 }
 
 export {
-  NO_CHECK_RUNNER, SOURCE_UNREAD, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, checkPlanItem, commitHolds, connectedCopiesOf,
-  BROWSER_CHECKS_ANSWER_MS, CURRENT_STACK, namedCheckRecord, namedChecksPassed, namedFileRuns, runBeforeChange, sourceUnread,
-  unreadRefusal, withPreChangeWorktree,
-  playwrightTestDir, plannedRuns, vitestInclude, readStackChecks, recordNamedCheck, redFailed, refuseStaleChecks, runNamed,
-  runsBrowserChecksNow, staleItems, sweepPlanCheckCopies, treeIdentity, wholeCheckRefusal
+  BROWSER_CHECKS_ANSWER_MS, CURRENT_STACK, NOTHING_PROVEN_FIX, NO_CHECK_RUNNER, SOURCE_UNREAD, TERMINALS_CHECK_RUNNER_TOKEN,
+  assertCheckRunner, checkPlanItem, commitHolds, connectedCopiesOf, namedCheckRecord, namedChecksPassed, namedFileRuns,
+  playwrightTestDir, plannedRuns, readStackChecks, recordNamedCheck, refuseStaleChecks, runBeforeChange, runNamed,
+  runsBrowserChecksNow, sourceUnread, staleItems, sweepPlanCheckCopies, treeIdentity, unreadRefusal, vitestInclude,
+  wholeCheckRefusal, withPreChangeWorktree
 };

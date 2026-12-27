@@ -15,6 +15,7 @@ import {
   NO_CHECK_RUNNER, assertCheckRunner, namedCheckRecord, playwrightTestDir, recordNamedCheck, sweepPlanCheckCopies, wholeCheckRefusal
 } from "../../packages/vibe64-terminals/src/server/planItemChecks.js";
 import { rememberAfterPlanBase } from "../../packages/vibe64-terminals/src/server/afterPlanBase.js";
+import { reportOf, testRunOutput } from "../fixtures/testRunOutput.js";
 
 // An item is "Built, tests pass" only from a run Vibe64 recorded: `vibe64-helper plan check --item N` runs the test
 // files the item's Tests line names through the host's check runner, red on the commit before the plan's changes and
@@ -42,7 +43,8 @@ function fakeRunner({ always = null } = {}) {
       for (const file of files) await readFile(path.join(cwd, file), "utf8");
       runs.push({ runArgv, listArgv, red, cwd, worktree: cwd.includes(`${path.sep}check-copies${path.sep}`) });
       const passes = always ?? form.includes("required");
-      return { command: runArgv.join(" "), counts: { pass: passes ? 1 : 0, fail: passes ? 0 : 1 }, exit: passes ? 0 : 1, runId: `run-${runs.length}` };
+      return { command: runArgv.join(" "), counts: { pass: passes ? 1 : 0, fail: passes ? 0 : 1 }, exit: passes ? 0 : 1, runId: `run-${runs.length}`,
+        output: testRunOutput({ files, passes, runner: reportOf(runArgv) }) };
     },
     async runWhole() {
       return { command: "npm run verify", counts: { pass: 1, fail: 0 }, exit: 0, runId: "whole-1" };
@@ -174,11 +176,12 @@ async function connectedWorld(t, { recorded }) {
   // The host's runner: the test passes where the copy it runs with refuses a blank name.
   const runs = [];
   const runner = {
-    async runNamedFiles({ runArgv, red, connected }) {
+    async runNamedFiles({ runArgv, red, connected, files }) {
       const used = connected?.find((entry) => entry.name === "lib")?.path || copy;
       const passes = (await readFile(path.join(used, "lib.js"), "utf8")).includes("required");
       runs.push({ red, used });
-      return { command: runArgv.join(" "), counts: { pass: passes ? 1 : 0, fail: passes ? 0 : 1 }, exit: passes ? 0 : 1, runId: `run-${runs.length}` };
+      return { command: runArgv.join(" "), counts: { pass: passes ? 1 : 0, fail: passes ? 0 : 1 }, exit: passes ? 0 : 1, runId: `run-${runs.length}`,
+        output: testRunOutput({ files, passes }) };
     },
     async runWhole() {
       return { command: "npm run verify", counts: { pass: 1, fail: 0 }, exit: 0, runId: "whole-1" };
@@ -540,6 +543,58 @@ test("a red run that ran nothing says why on the item, naming the run before the
   assert.match(result.check.reason, /^Its run before the change \(on [a-f0-9]{12}\) ran nothing: the test machine is gone$/u);
   assert.equal(result.check.fix, "start one");
   assert.deepEqual((await itemStatus(f)).map((entry) => [entry.item, entry.passed, entry.reason]), [[1, false, result.check.reason]]);
+});
+
+// F44, 26 Dec 2026: an item's runs were judged by their exit, so a runner that ran none of its tests (F42: `node --test`
+// given a vitest file exits 0) passed green, or failed nothing before the change. Each run's verdict is read from the
+// tests it ran: one that ran none of them, or whose results can't be read, proves nothing, whatever it exited.
+/** fakeRunner, but the runs `which` picks run none of the item's tests and exit `exit`, or answer no output. */
+function emptyRuns(which, { exit = 0, silent = false } = {}) {
+  const base = fakeRunner();
+  return { runs: base.runs, runWhole: base.runWhole, async runNamedFiles(request) {
+    const answer = await base.runNamedFiles(request);
+    if (!which(request)) return answer;
+    const { output: _output, ...rest } = answer;
+    return silent ? { ...rest, exit } : { ...rest, exit, output: testRunOutput({ files: [], passes: exit === 0 }) };
+  } };
+}
+
+test("an item's green run that ran none of its tests proves nothing, though it exited 0, and no red run follows", async (t) => {
+  const runner = emptyRuns((request) => !request.red);
+  const { f, check } = await world(t, "`tests/form.test.js`", { runner, onBase: ["tests/form.test.js"] });
+  const result = (await check(1)).check;
+  assert.equal(result.passed, false, JSON.stringify(result));
+  assert.equal(result.reason, "Its run on the session's tree proves nothing: runner node --test ran none of tests/form.test.js.");
+  assert.match(result.fix, /## Test files|spec test-files/u);
+  assert.deepEqual(runner.runs.map((run) => run.red), [false], "no run before the change");
+  assert.equal((await readWorkPlanPage(f.context)).current.step.tested, 0);
+});
+
+test("an item's red run that ran none of its tests proves nothing, whatever it exited, and never reads as failing before the change", async (t) => {
+  for (const exit of [0, 1]) {
+    const runner = emptyRuns((request) => request.red, { exit });
+    const { f, check } = await world(t, "`tests/form.test.js`", { runner, onBase: ["tests/form.test.js"] });
+    const result = (await check(1)).check;
+    assert.equal(result.passed, false, JSON.stringify(result));
+    assert.match(result.reason, /^Its run before the change \(on [0-9a-f]{12}\) proves nothing: runner node --test ran none of tests\/form\.test\.js\.$/u);
+    assert.doesNotMatch(result.reason, /pass before the change too/u);
+    assert.equal((await readWorkPlanPage(f.context)).current.step.tested, 0);
+  }
+});
+
+test("an item's run whose results can't be read proves nothing: its exit alone is no verdict", async (t) => {
+  const runner = emptyRuns((request) => request.red, { exit: 1, silent: true });
+  const { check } = await world(t, "`tests/form.test.js`", { runner, onBase: ["tests/form.test.js"] });
+  const result = (await check(1)).check;
+  assert.equal(result.passed, false, JSON.stringify(result));
+  assert.match(result.reason, /^Its run before the change \(on [0-9a-f]{12}\) proves nothing: /u);
+});
+
+test("an item check names the item it can't check: one the plan doesn't have, or one with no Tests line", async (t) => {
+  const { check, runner } = await world(t, "`tests/form.test.js`");
+  await assert.rejects(check(9), { code: "vibe64_plan_check_item_missing" });
+  await assert.rejects(check(2), { code: "vibe64_plan_check_tests_missing", message: /^Item 2 names no tests: /u });
+  assert.equal(runner.runs.length, 0);
 });
 
 test("a refactor item has no red run of its own: Tests: refactor is exempt, and it is full-ticked with a Checked line by hand", async (t) => {

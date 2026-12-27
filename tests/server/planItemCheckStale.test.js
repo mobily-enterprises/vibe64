@@ -12,6 +12,7 @@ import { MANUAL_PROOF_FORM } from "../../packages/vibe64-terminals/src/shared/as
 import { workPlanInstructions } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js";
 import { rememberAfterPlanBase } from "../../packages/vibe64-terminals/src/server/afterPlanBase.js";
 import { staleItems } from "../../packages/vibe64-terminals/src/server/planItemChecks.js";
+import { testRunOutput } from "../fixtures/testRunOutput.js";
 
 // The owner's decision, 24 Dec 2026: the fixer's own recorded red-then-green run is the item's proof, and Vibe64 no
 // longer demands a separate plan check per item before handoff. A recorded pass stays the item's proof after later
@@ -42,7 +43,8 @@ function fakeRunner() {
       for (const file of files) await readFile(path.join(cwd, file), "utf8");
       runs.push({ red });
       const passes = form.includes("required");
-      return { command: runArgv.join(" "), counts: { pass: passes ? 1 : 0, fail: passes ? 0 : 1 }, exit: passes ? 0 : 1, runId: `run-${runs.length}` };
+      return { command: runArgv.join(" "), counts: { pass: passes ? 1 : 0, fail: passes ? 0 : 1 }, exit: passes ? 0 : 1, runId: `run-${runs.length}`,
+        output: testRunOutput({ files, passes }) };
     },
     async runWhole() {
       return { command: "npm run verify", counts: { pass: 1, fail: 0 }, exit: 0, runId: "whole-1" };

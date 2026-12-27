@@ -7,7 +7,8 @@ import test from "node:test";
 import { sourceGit } from "../../packages/vibe64-terminals/src/server/afterPlanBase.js";
 import { createCheckRecords } from "../../packages/vibe64-terminals/src/server/checkRecords.js";
 import { createRecordedCheckRunner } from "../../packages/vibe64-terminals/src/server/checkRunnerRecords.js";
-import { runFixTests } from "../../packages/vibe64-terminals/src/server/passFixCheckRuns.js";
+import { provePass as runFixTests } from "../../packages/vibe64-terminals/src/server/passProof.js";
+import { testRunOutput } from "../fixtures/testRunOutput.js";
 
 // F18, 26 Dec 2026: a pass's fix check whose spec the fix changes answered red exit 0 on the fix's parent. Whether the fix
 // commit, or its parent, holds a test file is a Git read of the session's source, and on a managed host those reads go
@@ -73,7 +74,8 @@ async function world(t, { laterForm = true } = {}) {
       const lied = red && state.lies > 0;
       if (lied) state.lies -= 1;
       const passes = lied || form.includes(spec.replace("// expects ", "").trim());
-      return { command: [...argv, ...files].join(" "), counts: null, exit: passes ? 0 : 1, runId: `${red ? "red" : "green"}-${state.ran}` };
+      return { command: [...argv, ...files].join(" "), counts: null, exit: passes ? 0 : 1, runId: `${red ? "red" : "green"}-${state.ran}`,
+        output: testRunOutput({ files, passes }) };
     },
     async runWhole() {
       return { command: "verify", counts: null, exit: 0, runId: "whole" };

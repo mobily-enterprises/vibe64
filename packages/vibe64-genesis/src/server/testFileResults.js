@@ -1,0 +1,362 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+/**
+ * Which tests a check of named files ran, read per test from its runner's own report, and whether that run proves a fix:
+ * a fix check's verdict is what ran, never the run's exit code alone (F44, 26 Dec 2026: a fix check whose run linted its
+ * test file, or gave it to a runner that ran none of its tests, answered "red run exited 0" or passed green with no test
+ * run). Each runner of the runner table (testFileRunners.js) has one entry here, saying how its run of named files gives
+ * per-test results: a report its command line carries, which names each test with its file and outcome
+ * (testFileRunners.js puts its options in the plan's `results` `args` and `resultsArgv`: node's JUnit report on stderr
+ * beside its spec report for `node --test` and `jskit test`, vitest's verbose report, Playwright's list report). Every
+ * command the runner table plans can carry them: it is the runner's own, or a package script that hands them on. A runner with no entry,
+ * or a report its reader can't account for, is "can't tell which tests ran": the files are refused by name, never
+ * guessed at. A linter runs no test, so it never proves a fix, whatever it answers.
+ */
+
+// Terminal colours, which runners put around their reports.
+// eslint-disable-next-line no-control-regex
+const COLOURS = /\u001b\[[0-9;]*m/gu;
+/** A runner's output as lines, without its colours (testFileFailures.js reads failures so too). */
+const linesOf = (output) => String(output ?? "").replace(COLOURS, "").split(/\r?\n/u);
+const posix = (file) => String(file).replaceAll("\\", "/");
+
+/** A path a runner printed, as the check's own: relative to `cwd`, POSIX, without `./`, `file://` or `:line:col`. */
+function ownFile(printed, cwd) {
+  const text = String(printed).trim().replace(/(?::\d+){1,2}$/u, "");
+  const plain = posix(text.startsWith("file://") ? fileURLToPath(text) : text);
+  const folder = posix(cwd || "");
+  const relative = path.posix.isAbsolute(plain) && folder ? path.posix.relative(folder, plain) : plain;
+  return path.posix.normalize(relative).replace(/^\.\//u, "");
+}
+
+/** The named file a printed path is: the same path, or a tail of it (a runner's paths from its own test folder). */
+function namedFile(printed, files, cwd) {
+  const own = ownFile(printed, cwd);
+  const named = files.map((file) => ownFile(file, cwd));
+  return named.find((file) => file === own) || named.find((file) => file.endsWith(`/${own}`)) || own;
+}
+
+const unreadable = (reason) => ({ known: false, reason, tests: [] });
+
+// node's spec report (node --test, and jskit test, which runs node:test's run() with it): each test as it ends,
+// `✔ name (1.2ms)`, `✖ name (1ms)`, `﹣ name (0.1ms) # SKIP`, a todo's ` # TODO`, indented under its suite's `▶ suite`,
+// whose own end repeats its name at the suite's indent; then `✖ failing tests:` repeating the failures with their
+// `test at <file>:<line>:<col>`, and the counts, `ℹ tests 5`. A file that ran no node:test test is reported as one test
+// named by its path: run as it is, it held no test (a Vitest file under node --test passes so), so it is no test of
+// the file's own when it passes, and its file's failure when it fails (an import that throws).
+const NODE_RESULT = /^( *)([✔✖﹣]) (.+?)(?: \([\d.]+m?s\))?( # (?:SKIP|TODO)\b.*)?$/u;
+const NODE_SUITE = /^( *)▶ (.+)$/u;
+const NODE_FAILING = /^✖ failing tests:\s*$/u;
+const NODE_COUNT = /^ℹ (tests|suites|pass|fail|cancelled|skipped|todo) (\d+)\s*$/u;
+const NODE_TEST_AT = /^\s*test at (\S.*?):\d+:\d+\s*$/u;
+
+function nodeSpecResults({ output, files, cwd }) {
+  const lines = linesOf(output);
+  const counts = {};
+  const tests = [];
+  const open = [];
+  const failingAt = [];
+  let failing = false;
+  for (const line of lines) {
+    const count = NODE_COUNT.exec(line);
+    if (count) {
+      counts[count[1]] = (counts[count[1]] ?? 0) + Number(count[2]);
+      continue;
+    }
+    if (NODE_FAILING.test(line)) {
+      failing = true;
+      continue;
+    }
+    if (failing) {
+      const at = NODE_TEST_AT.exec(line)?.[1];
+      if (at) failingAt.push(ownFile(at, cwd));
+      continue;
+    }
+    const suite = NODE_SUITE.exec(line);
+    if (suite) {
+      open.push({ indent: suite[1].length, name: suite[2].trim() });
+      continue;
+    }
+    const result = NODE_RESULT.exec(line);
+    if (!result) continue;
+    const [, indent, mark, name, directive] = result;
+    const top = open.at(-1);
+    if (top && top.indent === indent.length && top.name === name.trim()) {
+      open.pop();
+      continue;
+    }
+    const outcome = directive ? "skipped" : mark === "✖" ? "failed" : mark === "﹣" ? "skipped" : "passed";
+    tests.push({ name: name.trim(), outcome, top: indent.length === 0 && open.length === 0 });
+  }
+  if (counts.tests === undefined) return unreadable("its output holds no node:test report (no `ℹ tests` count)");
+  if (tests.length !== counts.tests) {
+    return unreadable(`its node:test report counts ${counts.tests} tests but names ${tests.length}`);
+  }
+  const named = files.map((file) => ownFile(file, cwd));
+  // A file reported as a test of its own (its path as the name): it held no node:test test.
+  const wrapperOf = (test) => (test.top ? named.find((file) => ownFile(test.name, cwd) === file) : undefined);
+  const read = [];
+  for (const test of tests) {
+    const wrapper = wrapperOf(test);
+    if (wrapper && test.outcome !== "failed") continue;
+    read.push({ name: test.name, outcome: test.outcome, file: wrapper });
+  }
+  // The report names no file for a test that passed: with one file run, every test is that file's; with more, a
+  // failure's file is its `test at` line, and a pass's is unknown.
+  if (named.length === 1) return { known: true, tests: read.map((test) => ({ file: named[0], name: test.name, outcome: test.outcome })) };
+  if (read.some((test) => !test.file && test.outcome !== "failed")) {
+    return unreadable("node's spec report doesn't say which file a test that passed is in, and more than one file ran");
+  }
+  const failed = read.filter((test) => !test.file);
+  if (failed.length !== failingAt.length) return unreadable("node's spec report doesn't place every failing test in a file");
+  return {
+    known: true,
+    tests: read.map((test) => ({
+      file: test.file || namedFile(failingAt[failed.indexOf(test)], named, cwd),
+      name: test.name,
+      outcome: test.outcome
+    }))
+  };
+}
+
+// node's JUnit report (node --test and jskit test given `--test-reporter=junit --test-reporter-destination=stderr` beside
+// their spec report on stdout, their plan's `results` args): each test `<testcase name="…" classname="…"
+// file="/abs/tests/a.test.js">`, holding `<failure …>` when it failed and `<skipped …>` when skipped or todo; a suite's
+// `<testsuite>` holds its tests; each report ends with `<!-- tests N -->`. jskit test writes one report per run of its
+// (its alone and network files run apart). A file reported as a test of its own (its path as the name) held no
+// node:test test: no test when it passes, its file's failure when it fails, as in the spec report.
+const JUNIT_REPORT = /<testsuites>([\s\S]*?)<\/testsuites>/gu;
+const JUNIT_CASE = /<testcase((?:\s+[\w:-]+="[^"]*")*)\s*(\/>|>([\s\S]*?)<\/testcase>)/gu;
+const JUNIT_ATTRIBUTE = /([\w:-]+)="([^"]*)"/gu;
+const JUNIT_TESTS = /<!-- tests (\d+) -->/u;
+const XML_ENTITIES = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
+const unescapeXml = (text) => text.replace(/&(lt|gt|amp|quot|apos|#\d+|#x[\da-f]+);/giu, (whole, name) => {
+  if (name[0] !== "#") return XML_ENTITIES[name.toLowerCase()] ?? whole;
+  return String.fromCodePoint(name[1].toLowerCase() === "x" ? Number.parseInt(name.slice(2), 16) : Number(name.slice(1)));
+});
+
+function nodeJunitResults({ output, files, cwd }) {
+  const reports = [...String(output).matchAll(JUNIT_REPORT)];
+  if (reports.length === 0) return null;
+  const named = files.map((file) => ownFile(file, cwd));
+  const tests = [];
+  for (const [, body] of reports) {
+    const counted = JUNIT_TESTS.exec(body);
+    if (!counted) return unreadable("a node:test JUnit report holds no `tests` count");
+    let cases = 0;
+    for (const [, attributes, , inner = ""] of body.matchAll(JUNIT_CASE)) {
+      cases += 1;
+      const attrs = Object.fromEntries([...attributes.matchAll(JUNIT_ATTRIBUTE)].map(([, key, value]) => [key, unescapeXml(value)]));
+      const outcome = /<failure\b/u.test(inner) ? "failed" : /<skipped\b/u.test(inner) ? "skipped" : "passed";
+      const name = attrs.name ?? "";
+      const wrapper = named.find((file) => ownFile(name, cwd) === file);
+      if (wrapper && outcome !== "failed") continue;
+      const printed = attrs.file || wrapper;
+      if (!printed) return unreadable(`node's JUnit report names no file for the test "${name}"`);
+      tests.push({ file: namedFile(printed, named, cwd), name, outcome });
+    }
+    if (cases !== Number(counted[1])) return unreadable(`a node:test JUnit report counts ${counted[1]} tests but names ${cases}`);
+  }
+  return { known: true, tests };
+}
+
+/** node's JUnit report where the run printed one, else its spec report. */
+const nodeResults = (input) => nodeJunitResults(input) || nodeSpecResults(input);
+
+// vitest's verbose report (`--reporter=verbose`, its plan's `results` args): each test with its file, ` ✓ tests/a.vitest.js
+// > suite > name 1ms`, ` × …` failed, ` ↓ …` skipped or todo, a project's ` |name| ` before the file; then `Test Files`
+// and `Tests  1 failed | 2 passed | 1 skipped (4)`, whose total is the tests it named. A file that failed to load is
+// ` FAIL  tests/a.vitest.js [ tests/a.vitest.js ]` and counts as its file's failure, unless it held no test at all (`No
+// test suite found in file <path>`, an empty file), which is no test that ran.
+const VITEST_RESULT = /^\s*([✓×↓✗√]) (?:\|[^|]+\| )?(\S+?) > (.+?)(?: (?:\d+(?:\.\d+)?m?s))?(?: \[skipped\])?\s*$/u;
+const VITEST_LOAD_FAIL = /^\s*FAIL\s+(?:\|[^|]+\|\s+)?(\S+) \[ \S+ \]\s*$/u;
+const VITEST_TESTS = /^\s*Tests\s+(.+?)\s+\((\d+)\)\s*$/u;
+const VITEST_NO_FILES = /^No test files found\b/mu;
+const VITEST_NO_SUITE = /No test suite found in file (\S+)/gu;
+
+function vitestResults({ output, files, cwd }) {
+  const lines = linesOf(output);
+  const tests = [];
+  let total = null;
+  const empty = new Set([...String(output).replace(COLOURS, "").matchAll(VITEST_NO_SUITE)].map((match) => namedFile(match[1], files, cwd)));
+  for (const line of lines) {
+    const loadFailed = VITEST_LOAD_FAIL.exec(line);
+    if (loadFailed && empty.has(namedFile(loadFailed[1], files, cwd))) continue;
+    if (loadFailed) {
+      tests.push({ file: namedFile(loadFailed[1], files, cwd), name: "(the file failed to load)", outcome: "failed", load: true });
+      continue;
+    }
+    const result = VITEST_RESULT.exec(line);
+    if (result) {
+      const [, mark, file, name] = result;
+      const outcome = mark === "↓" ? "skipped" : mark === "×" || mark === "✗" ? "failed" : "passed";
+      tests.push({ file: namedFile(file, files, cwd), name, outcome });
+      continue;
+    }
+    const counted = VITEST_TESTS.exec(line);
+    if (counted) total = Number(counted[2]);
+  }
+  const named = tests.filter((test) => !test.load);
+  if (total === null) {
+    // No file it was given, or only files holding no test: it ran none.
+    if ((VITEST_NO_FILES.test(String(output)) || empty.size > 0) && tests.length === 0) return { known: true, tests: [] };
+    if (tests.length > 0 && named.length === 0) return { known: true, tests: tests.map(({ load, ...test }) => test) };
+    return unreadable("its output holds no vitest report (no `Tests` count)");
+  }
+  if (named.length !== total) return unreadable(`vitest counts ${total} tests but its report names ${named.length}`);
+  return { known: true, tests: tests.map(({ load, ...test }) => test) };
+}
+
+// Playwright's list report (`--reporter=list`, its plan's `results` args), each test as it ends: `  ✓  1 [project] ›
+// e2e/a.spec.ts:3:5 › suite › title (5ms)`, `  ✘  2 …` failed, `  -  3 …` skipped, its file from the config's testDir;
+// then `  2 passed (1.2s)`, `  1 failed`, `  1 skipped`, `  1 flaky`, which sum to the tests it named. A retried test is
+// named once per attempt: its last attempt is its outcome.
+const PLAYWRIGHT_RESULT = /^\s+([✓✘-]|ok|x)\s+\d+ (?:\[[^\]]+\] › )?(\S+?):\d+:\d+ › (.+?)(?: \((?:\d+(?:\.\d+)?m?s|retry #\d+)\))*\s*$/u;
+const PLAYWRIGHT_COUNT = /^\s+(\d+) (passed|failed|skipped|flaky|interrupted|did not run)\b/u;
+const PLAYWRIGHT_NO_TESTS = /^Error: No tests found\b/mu;
+
+function playwrightResults({ output, files, cwd }) {
+  const byTest = new Map();
+  const counts = {};
+  for (const line of linesOf(output)) {
+    const count = PLAYWRIGHT_COUNT.exec(line);
+    if (count) {
+      counts[count[2]] = Number(count[1]);
+      continue;
+    }
+    const result = PLAYWRIGHT_RESULT.exec(line);
+    if (!result) continue;
+    const [, mark, file, name] = result;
+    const outcome = mark === "-" ? "skipped" : mark === "✘" || mark === "x" ? "failed" : "passed";
+    const own = namedFile(file, files, cwd);
+    byTest.set(`${own}\0${name}`, { file: own, name, outcome });
+  }
+  const tests = [...byTest.values()];
+  if (Object.keys(counts).length === 0) {
+    if (PLAYWRIGHT_NO_TESTS.test(String(output)) && tests.length === 0) return { known: true, tests: [] };
+    return unreadable("its output holds no Playwright list report (no `passed`/`failed` counts)");
+  }
+  if (counts.interrupted || counts["did not run"]) return unreadable("Playwright's run was cut short: some tests did not run");
+  const total = (counts.passed ?? 0) + (counts.failed ?? 0) + (counts.skipped ?? 0) + (counts.flaky ?? 0);
+  if (tests.length !== total) return unreadable(`Playwright counts ${total} tests but its report names ${tests.length}`);
+  return { known: true, tests };
+}
+
+// node's spec report on stdout, as a run without reporters has it, and its JUnit report, which names each test's file, on
+// stderr: node --test and jskit test pair each reporter with its destination by position.
+const NODE_REPORTERS = Object.freeze(["--test-reporter=spec", "--test-reporter-destination=stdout", "--test-reporter=junit",
+  "--test-reporter-destination=stderr"]);
+
+const LINTER = "a linter runs no test, so its run can't prove a fix";
+
+/**
+ * Each runner's results reader, by the runner table's name. `args`: the options its command line carries for the
+ * report read (testFileRunners.js adds them to the plan); `proof: false`: its run never proves a fix (a linter).
+ */
+const RESULTS_READERS = Object.freeze({
+  "node --test": Object.freeze({ proof: true, args: NODE_REPORTERS, report: "node's JUnit report on stderr, beside its spec report", read: nodeResults }),
+  "jskit test": Object.freeze({ proof: true, args: NODE_REPORTERS, report: "node's JUnit report on stderr, beside its spec report", read: nodeResults }),
+  vitest: Object.freeze({ proof: true, args: Object.freeze(["--reporter=verbose"]), report: "vitest's verbose report", read: vitestResults }),
+  "playwright test": Object.freeze({ proof: true, args: Object.freeze(["--reporter=list"]), report: "Playwright's list report", read: playwrightResults }),
+  eslint: Object.freeze({ proof: false, args: Object.freeze([]), report: LINTER, read: null })
+});
+
+// Several runners one part runs, each with its own files, as a `results like` entry names them (`jskit test + vitest`).
+const SEVERAL = " + ";
+
+/** Each reader's results of one output as one: known when any reader knew its report, its tests all theirs together. */
+function mergedResults(all) {
+  const known = all.filter((results) => results.known);
+  if (known.length === 0) return unreadable(all.map((results) => results.reason).filter(Boolean).join("; "));
+  return { known: true, tests: known.flatMap((results) => results.tests) };
+}
+
+/**
+ * The results reader of a runner name: the table's own, or, for several test runners joined by ` + ` (a part of the
+ * project's own that runs each file with its own runner, as public Vibe64's runs server files with `jskit test` and
+ * client files with vitest), one that hands on each runner's report options and reads each report with its own reader,
+ * each ignoring the others' lines. Null for a name no reader reads.
+ * @param {string} runner
+ */
+function resultsReader(runner) {
+  const name = String(runner || "");
+  if (RESULTS_READERS[name]) return RESULTS_READERS[name];
+  const names = name.split(SEVERAL);
+  if (names.length < 2 || new Set(names).size !== names.length || names.some((one) => RESULTS_READERS[one]?.proof !== true)) return null;
+  const readers = names.map((one) => RESULTS_READERS[one]);
+  return Object.freeze({
+    proof: true,
+    args: Object.freeze(readers.flatMap((reader) => reader.args)),
+    report: readers.map((reader) => reader.report).join("; "),
+    read: (input) => mergedResults(readers.map((reader) => reader.read(input)))
+  });
+}
+
+/**
+ * Why several runners can't be one `results like`, or null: each must be a test runner Vibe64 reads, named once, and
+ * no two may print their report with the same options (node --test's and jskit test's are one report: name one).
+ * @param {string[]} names
+ */
+function severalRunnersProblem(names) {
+  const readable = Object.keys(RESULTS_READERS).filter((name) => RESULTS_READERS[name].proof).join(", ");
+  const which = names.length === 1 ? "a test runner" : "test runners";
+  if (names.some((name) => RESULTS_READERS[name]?.proof !== true)) return `Results like names ${which} whose report Vibe64 reads: ${readable}.`;
+  if (new Set(names).size !== names.length) return "Results like names each runner once.";
+  const options = names.map((name) => JSON.stringify(RESULTS_READERS[name].args));
+  if (new Set(options).size !== options.length) return "Results like names runners whose reports differ: node --test and jskit test print one report, so name one.";
+  return null;
+}
+
+/**
+ * The tests a run of named files ran, from its runner's report.
+ * @param {{ runner: string, output: string, files: string[], cwd?: string, reportText?: string }} input runner: the plan's
+ *   runner name; output: the run's output; files: the named files; reportText: a report file's text, read instead of the
+ *   output where the plan's results say so
+ * @returns {{ known: boolean, reason?: string, tests: { file: string, name: string, outcome: "passed" | "failed" | "skipped" }[] }}
+ */
+function readTestResults({ runner, output = "", files = [], cwd = "", reportText } = {}) {
+  const entry = resultsReader(runner);
+  if (!entry) return unreadable(`Vibe64 can't tell which tests ${runner || "its runner"} ran: it reads no report of that runner's`);
+  if (!entry.proof) return unreadable(`${runner}: ${LINTER}`);
+  const named = (Array.isArray(files) ? files : []).map(String);
+  return entry.read({ output: typeof reportText === "string" ? reportText : String(output ?? ""), files: named, cwd: String(cwd || "") });
+}
+
+const listed = (files) => files.join(", ");
+
+/**
+ * Whether a run of named files proves its side of a fix: red, at least one test of the named files ran and failed;
+ * green, each named file ran at least one test and every one of theirs that ran passed. A run that ran none of the
+ * named files' tests proves neither (`no_named_test_ran`); a report that can't be read, nor does a linter's
+ * (`results_unreadable`, `not_a_test_runner`). ok false without a refusal is a verdict: red that didn't fail, green
+ * that didn't pass (`reason` says which tests).
+ * @param {{ want: "red" | "green", files: string[], results: ReturnType<typeof readTestResults>, runner: string }} input
+ * @returns {{ ok: boolean, reason?: string, refusal?: { code: string, reason: string } }}
+ */
+function fixVerdict({ want, files = [], results, runner }) {
+  const named = [...new Set((Array.isArray(files) ? files : []).map((file) => ownFile(file, "")))];
+  if (RESULTS_READERS[runner]?.proof === false) {
+    return { ok: false, refusal: { code: "not_a_test_runner", reason: `${runner} ran ${listed(named)}: ${LINTER}` } };
+  }
+  if (!results?.known) {
+    const why = results?.reason ? `: ${results.reason}` : "";
+    return { ok: false, refusal: { code: "results_unreadable", reason: `can't tell which tests of ${listed(named)} ran${why}` } };
+  }
+  const ran = results.tests.filter((test) => named.includes(ownFile(test.file, "")) && test.outcome !== "skipped");
+  if (ran.length === 0) {
+    return { ok: false, refusal: { code: "no_named_test_ran", reason: `runner ${runner} ran none of ${listed(named)}` } };
+  }
+  const failed = ran.filter((test) => test.outcome === "failed");
+  if (want === "red") {
+    return failed.length > 0 ? { ok: true } : { ok: false, reason: `every test of ${listed(named)} that ran passed (${ran.length})` };
+  }
+  const idle = named.filter((file) => !ran.some((test) => ownFile(test.file, "") === file));
+  if (idle.length > 0) return { ok: false, refusal: { code: "no_named_test_ran", reason: `runner ${runner} ran none of ${listed(idle)}` } };
+  if (failed.length > 0) {
+    return { ok: false, reason: `${failed.length} of ${ran.length} tests failed: ${failed.slice(0, 5).map((test) => `${test.file} > ${test.name}`).join("; ")}` };
+  }
+  return { ok: true };
+}
+
+export { RESULTS_READERS, SEVERAL, fixVerdict, linesOf, readTestResults, resultsReader, severalRunnersProblem };

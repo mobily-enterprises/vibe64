@@ -6,6 +6,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 import { fixture, planCommands, publishPlanFixture } from "../fixtures/assistantRouting.js";
 import { readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { testRunOutput } from "../fixtures/testRunOutput.js";
 
 // An item's own check tells a host's runner that has endPlanCheck when it ends, once, after its runs, however it ends:
 // a host may keep a run's place (its machine, its turn) for the check's next run until then. Its runs say they are an
@@ -24,7 +25,8 @@ function runner({ ends = true, passes = null } = {}) {
       calls.push({ call: "run", red: request.red, itemCheck: request.itemCheck });
       const form = await readFile(path.join(request.cwd, "form.js"), "utf8");
       const passed = passes ?? form.includes("required");
-      return { command: request.runArgv.join(" "), counts: null, exit: passed ? 0 : 1, runId: `run-${calls.length}` };
+      return { command: request.runArgv.join(" "), counts: null, exit: passed ? 0 : 1, runId: `run-${calls.length}`,
+        output: testRunOutput({ files: request.files, passes: passed }) };
     },
     async runWhole() {
       return { command: "npm run verify", counts: null, exit: 0, runId: "whole-1" };

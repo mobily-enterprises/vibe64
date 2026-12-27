@@ -298,6 +298,11 @@ item, the item stays **Built** and says why and how to fix it, for example:
 
 - the tests pass before the change too, so they prove nothing: make them fail
   without the change;
+- a run proves nothing: its runner ran none of the item's tests ("runner
+  <runner> ran none of <files>"), or Vibe64 can't read its results. Vibe64
+  reads each run's result from the tests it ran, never from its exit alone:
+  make the Stack's runner for those files run them (`## Test files`), or name
+  only files a part runs;
 - the project's test command is no runner Vibe64 can ask which files it would
   run: declare the runner's own command for named files under the Stack's
   `## Test files`;
