@@ -20,6 +20,7 @@
     "./server/helperCommandGroups": "./src/server/helperCommandGroups.js",
     "./server/personActs": "./src/server/personActs.js",
     "./server/hostChecks": "./src/server/hostChecks.js",
+    "./server/browserRunSlots": "./src/server/browserRunSlots.js",
     "./server/previewDiagnosticFiles": "./src/server/previewDiagnosticFiles.js",
     "./server/openedFileWithin": "./src/server/openedFileWithin.js",
     "./server/projectExecutionEnv": "./src/server/projectExecutionEnv.js",

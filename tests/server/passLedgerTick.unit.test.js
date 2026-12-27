@@ -661,6 +661,97 @@ test("fix check runs each named file with the Verification part that owns it: a 
   assert.deepEqual(noBrowser.runs, []);
 });
 
+// F61, 27 Dec 2026: where a fix check's browser spec runs, so a cap on browser runs lands on the path they take. A spec
+// and a node test are two groups, the spec's with its browser part alone, asked of the host as a proof's runs; the
+// host is asked once whether it runs browser checks. One that runs none refuses the whole check by name, the node test too.
+const SPEC_AND_NODE = { ...THREE_RUNNERS, verification: [THREE_RUNNERS.verification[0], THREE_RUNNERS.verification[2]] };
+const SPEC_FILES = ["tests/form.test.js", "tests/e2e/form.spec.js"];
+
+/** formRunner, keeping each request's label and proof mark, and how often it was asked whether it runs browser checks. */
+function browserGateRunner(runsBrowser) {
+  const runner = formRunner();
+  const run = runner.runNamedFiles;
+  runner.asked = 0;
+  runner.requests = [];
+  runner.runNamedFiles = (request) => {
+    runner.requests.push({ label: request.label, proof: request.proof, red: request.red, files: request.files });
+    return run(request);
+  };
+  if (runsBrowser !== undefined) {
+    runner.runsBrowserChecks = async () => {
+      runner.asked += 1;
+      return runsBrowser;
+    };
+  }
+  return runner;
+}
+
+test("fix check of a spec and a node test on a host that runs browser checks: two groups, the spec with its browser part alone", async (t) => {
+  const run = { ...RUN };
+  const f = await fixture(t, { run, findings: [{ ...BLANK_NAME, tests: SPEC_FILES }] });
+  const [parent, fix] = await commits(f, [
+    { message: "Before the fix", files: { "src/form.js": "export const form = { name: 'optional' };\n", ...Object.fromEntries(SPEC_FILES.map((file) => [file, "// test\n"])) } },
+    { message: "Refuse a blank name", files: { "src/form.js": "export const form = { name: 'required' };\n" } }
+  ]);
+  run.startCommit = parent;
+  const runner = browserGateRunner(true);
+  await f.run(["fix", "check", "1", "--commit", fix], { checkRunner: runner, checkStack: async () => SPEC_AND_NODE });
+  const groups = [{ label: "node tests", files: ["tests/form.test.js"] }, { label: "browser tests", files: ["tests/e2e/form.spec.js"] }];
+  assert.deepEqual(runner.requests, [...groups.map((group) => ({ ...group, proof: true, red: false })), ...groups.map((group) => ({ ...group, proof: true, red: true }))]);
+  assert.equal(runner.asked, 1, "asked once, for the proof's one green tree");
+  assert.equal(f.fake.of("fixCheck").length, 1);
+
+  // A host that runs none: the whole check is refused, naming the spec's part and how to prove each file, and nothing runs.
+  const closed = browserGateRunner(false);
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", fix], { checkRunner: closed, checkStack: async () => SPEC_AND_NODE }), (error) => {
+    assert.equal(error.code, "vibe64_pass_fix_check_unrun");
+    assert.match(error.message, /tests\/e2e\/form\.spec\.js is a test of the browser part `browser tests`, which runs only where the host runs browser checks, and this host runs none now\./u);
+    assert.match(error.message, /vibe64-helper playwright test tests\/e2e\/form\.spec\.js.*, and tests\/form\.test\.js with `vibe64-helper check`/u);
+    return true;
+  });
+  assert.deepEqual(closed.requests, [], "the node test doesn't run either");
+  assert.equal(closed.asked, 1);
+  // A host runner with no runsBrowserChecks is one that runs none.
+  const silent = browserGateRunner();
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", fix], { checkRunner: silent, checkStack: async () => SPEC_AND_NODE }),
+    { code: "vibe64_pass_fix_check_unrun", message: /is a test of the browser part `browser tests`/u });
+  assert.deepEqual(silent.requests, []);
+});
+
+// A browser part whose runner is the project's own (listed with its options) and whose Playwright config names no testDir
+// owns no spec: nothing marks the spec a browser test, so the host is never asked whether it runs browser checks, and
+// each part is asked in turn until the host's listing names it.
+test("fix check of a spec no part owns goes to each part in turn, by the host's listings, never asking whether it runs browser checks", async (t) => {
+  const spec = "tests/e2e/form.spec.js";
+  const run = { ...RUN };
+  const f = await fixture(t, { run, findings: [{ ...BLANK_NAME, tests: [spec] }] });
+  const [parent, fix] = await commits(f, [
+    { message: "Before the fix", files: { "src/form.js": "export const form = { name: 'optional' };\n", [spec]: "// test\n" } },
+    { message: "Refuse a blank name", files: { "src/form.js": "export const form = { name: 'required' };\n" } }
+  ]);
+  run.startCommit = parent;
+  const own = {
+    verification: [{ label: "application", argv: ["npm", "run", "verify"] }, { label: "browser", argv: ["npm", "run", "verify:browser"] }],
+    testFiles: [
+      { label: "application", argv: ["node", "tooling/tests.mjs"], listWith: ["--list"] },
+      { label: "browser", argv: ["node", "tooling/tests.mjs", "--browser"], listWith: ["--list"] }
+    ],
+    scripts: { verify: "node tooling/tests.mjs", "verify:browser": "node tooling/tests.mjs --browser" },
+    browserSuites: []
+  };
+  // The host lists the spec only under browser, as its listing would, and refuses it elsewhere saying it lists none.
+  const runner = browserGateRunner(false);
+  const run0 = runner.runNamedFiles;
+  runner.runNamedFiles = (request) => (request.label === "browser" ? run0(request)
+    : (runner.requests.push({ label: request.label, refused: true }), { refusal: { reason: `${request.files.join(", ")} is not a file of ${request.label}`, fix: "", listed: [] } }));
+  await f.run(["fix", "check", "1", "--commit", fix], { checkRunner: runner, checkStack: async () => own });
+  assert.equal(runner.asked, 0, "no browser file, so no question");
+  assert.deepEqual(runner.requests, [
+    { label: "application", refused: true }, { label: "browser", proof: true, red: false, files: [spec] },
+    { label: "application", refused: true }, { label: "browser", proof: true, red: true, files: [spec] }
+  ]);
+});
+
 test("fix check refuses by name a file no Verification part owns, and one two parts own", async (t) => {
   const stray = "tests/server/form.test.js";
   const files = ["tests/client/form.vitest.js", "tests/e2e/form.spec.js", stray];

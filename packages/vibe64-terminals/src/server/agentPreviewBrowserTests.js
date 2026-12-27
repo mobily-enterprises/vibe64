@@ -14,6 +14,7 @@ import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { commandFailure } from "./commandFailure.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
+import { hostBrowserRunSlots } from "./browserRunSlots.js";
 import { projectBrowserWorker, testRunKey } from "./agentPreviewCommandState.js";
 import { prepareSessionTempFolder } from "@local/vibe64-runtime/server/sessionTempFolder";
 
@@ -46,6 +47,8 @@ const PREVIEW_RESTORE_PENDING_NOTE = "\nVibe64 keeps the test target in Preview 
  * @param {RuntimeLogger} dependencies.logger told when a run's own directory could not be removed
  * @param {(projectRoot: string) => Promise<object>} [dependencies.readBrowserSuites] the session source's Stack-declared
  *   browser suites; Genesis's inspection of them when absent
+ * @param {ReturnType<typeof hostBrowserRunSlots>} [dependencies.browserRunSlots] the host's browser slots, which every
+ *   session's run takes one of before it starts (browserRunSlots.js); the host's own shared slots when absent
  */
 function createAgentPreviewBrowserTests({
   state,
@@ -55,7 +58,9 @@ function createAgentPreviewBrowserTests({
   resourceProvider,
   stopManagedExecution,
   logger,
-  readBrowserSuites
+  readBrowserSuites,
+  // readable-check: allow dependency-default - optional operation: a caller that gives no slots takes the host's shared ones
+  browserRunSlots = hostBrowserRunSlots()
 }) {
   /**
    * The session source of the browser worker the command names, as the editor registered it for the project's session
@@ -363,7 +368,25 @@ function createAgentPreviewBrowserTests({
       if (pending && ["starting", "running"].includes(pending.state)) pending.state = "stopping";
     };
     options.signal.addEventListener("abort", stopping, { once: true });
+    // A session's own run takes one of the host's browser slots (browserRunSlots.js) and holds it to its end; a test
+    // command its suite starts runs in its run's slot.
+    let freeSlot = () => {};
     try {
+      if (pending) {
+        const say = options.onOutput || doNothing;
+        const onWait = (line) => {
+          pending.state = "queued";
+          say(`Vibe64 is ${line}\n`);
+        };
+        const slot = await browserRunSlots.take({ signal: options.signal, onWait });
+        if (!slot) {
+          const message = "The browser test was stopped while it waited for a browser slot on this host. Tests were not run.";
+          result = commandFailure(message, "vibe64_managed_playwright_run_cancelled");
+          return result;
+        }
+        freeSlot = slot;
+        if (pending.state === "queued") pending.state = "starting";
+      }
       result = await runRegisteredPlaywrightCommand(sessionId, input, {
         browserWorkers: state.browserWorkers,
         onOutput: options.onOutput,
@@ -402,6 +425,7 @@ function createAgentPreviewBrowserTests({
       result = commandFailure(error.message, error.code || "vibe64_managed_playwright_run_failed");
       return result;
     } finally {
+      freeSlot();
       options.signal.removeEventListener("abort", stopping);
       await endRun(pending, completion, result);
     }
