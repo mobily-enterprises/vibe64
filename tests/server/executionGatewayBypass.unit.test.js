@@ -42,8 +42,11 @@ const DIRECT_EXECUTION_ALLOWLIST = new Map([
   ["packages/vibe64-terminals/src/server/codexGitCommandWrappers.js", {
     "command starter import": { count: 1, reason: "The editor builds its native git client with the C compiler (cc --version, cc, and the built client asked its key), in the editor and never in a session: it compiles the editor's own fixed source and generated header, never session input." }
   }],
-  ["packages/vibe64-terminals/src/server/planItemChecks.js", {
+  ["packages/vibe64-terminals/src/server/planCheckCopies.js", {
     "command starter import": { count: 1, reason: "A plan-check copy's sweep asks `du -sk` what a leftover copy of Vibe64's own takes before removing it, a fixed command over a folder Vibe64 made, in its own process so the editor never walks the copy file by file." }
+  }],
+  ["packages/vibe64-terminals/src/server/planItemChecks.js", {
+    "command starter import": { count: 1, reason: "A plan-check copy mirrors the session's installed dependencies with a fixed `cp -R -P` (hard links, else copies) into a folder Vibe64 made, in its own process so the editor never walks them file by file." }
   }],
   ["packages/vibe64-terminals/src/server/sessionWorkOperationCommand.js", {
     "command starter import": { count: 1, reason: "The session work child is its own process, started through the gateway in the session's execution scope; it runs its stage's fixed Git commands itself, each in its own process group." }

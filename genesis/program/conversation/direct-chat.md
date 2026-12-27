@@ -2099,6 +2099,7 @@ shown and its queue read, whichever host showed the snackbar.
 - `packages/vibe64-terminals/src/shared/planState.js`
 - `packages/vibe64-terminals/src/server/hostChecks.js`
 - `packages/vibe64-terminals/src/server/planItemChecks.js`
+- `packages/vibe64-terminals/src/server/planCheckCopies.js`
 - `tests/server/assistantPlanMachine.test.js`
 - `tests/server/planStatusLine.unit.test.js`
 - `tests/server/assistantNextStep.unit.test.js`
@@ -3814,7 +3815,7 @@ connected repository's tests passed before the change too) with the copy's `node
 runner as `connected` and kept as `red.connected`), and records the run per item in the plan's
 `item-checks.json` with the tree's id (each checkout's content and installed
 dependencies: `treeIdentityOf` in `checkRecords.js`, the tree's part of a check's key). A copy a crash, a restart or a
-failed removal left is removed by `sweepPlanCheckCopies` (before each new copy, and on the host's request), never one a
+failed removal left is removed by `sweepPlanCheckCopies` (`planCheckCopies.js`: before each new copy, and on the host's request), never one a
 running check owns, and never another `.worktrees/` folder. A named file the source holds and the base doesn't is new in the plan
 and counts as failing there without a run (`red.newOnBase`); so does a file whose Verification part (by label or
 command) the base's own Stack, read before the session's is put there, doesn't declare: the green run's parts show
