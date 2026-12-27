@@ -77,7 +77,9 @@ It answers one of:
     it named none. Never a guess: a run that failed before naming a file (a
     setup step, a crash, a time limit) answers `[]`. When the answer carries
     `output`, Vibe64 reads the failed files from it itself and this is not read.
-  - `output` (string): the run's last 256 KiB of output, passed or failed.
+  - `output` (string): the run's whole output, passed or failed: its
+    runner's per-test report begins with the run, so an end of it reads only
+    its last tests.
     Vibe64 reads the run's verdict from the tests it names, never from `exit`
     alone: red holds only when a named test ran and failed, green only when
     every named file ran a test and all passed, and a run that ran none of the

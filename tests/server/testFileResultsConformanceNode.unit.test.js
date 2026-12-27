@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 
+import { readTestResults } from "../../packages/vibe64-genesis/src/server/testFileResults.js";
 import { namedFilesPlan } from "../../packages/vibe64-genesis/src/server/testFileRunners.js";
 import { RUNNER_TEST_MS, bin, fixtureProject, proofRun, runArgv, shown } from "./testFileResultsConformanceHelpers.js";
 
@@ -92,4 +93,108 @@ test("the plan keeps the runner's command as it was; its results command adds th
   // Its spec report is the plain run's, the JUnit report beside it.
   assert.match(reported.output, /✖ total adds the parts/u);
   assert.match(reported.output, /<testcase name="total adds the parts"/u);
+});
+
+// F79 (27 Dec 2026): a fix check of a file with subtests was refused, "counts 4 tests but names 3": node counts a test
+// holding subtests as a test, and its reports show it as a group of them, not as a test. Each report names the tests
+// that hold none, as their file nests them (test()'s subtests, describe/it, hooks), and counts what it names and groups.
+const NESTED = (grandchild) => [
+  'import assert from "node:assert/strict";',
+  'import { after, afterEach, before, beforeEach, describe, it, test } from "node:test";',
+  "before(() => {});",
+  "after(() => {});",
+  'test("plain passes", () => {});',
+  'test("parent", async (t) => {',
+  '  await t.test("child one", () => {});',
+  '  await t.test("child two", async (t2) => {',
+  `    await t2.test("grandchild", () => { assert.equal(${grandchild}, 1); });`,
+  "  });",
+  "});",
+  'describe("outer", () => {',
+  "  beforeEach(() => {});",
+  "  afterEach(() => {});",
+  '  it("outer it", (t) => { t.diagnostic("tests 99"); console.log("logged"); });',
+  '  describe("inner", () => {',
+  '    it("inner it", () => {});',
+  '    it.skip("inner skipped", () => {});',
+  '    it.todo("inner todo");',
+  "  });",
+  "});",
+  'test.todo("plain todo");',
+  'test.todo("a todo that fails", () => { throw new Error("not yet"); });',
+  'test.skip("plain skipped", () => {});',
+  'describe("empty suite", () => {});',
+  ""
+].join("\n");
+const OWN_FAILURE = [
+  'import test from "node:test";',
+  'test("parent fails itself", async (t) => {',
+  '  await t.test("its child passes", () => {});',
+  '  throw new Error("the parent\'s own assertion");',
+  "});",
+  ""
+].join("\n");
+const nested = fixtureProject("results-node-nested", {
+  "tests/nested.test.js": NESTED(1),
+  "tests/nested-red.test.js": NESTED(2),
+  "tests/own-failure.test.js": OWN_FAILURE
+});
+after(() => nested.remove());
+
+const outcomes = (results) => results.tests.map(({ file, name, outcome }) => `${file} ${outcome} ${name}`);
+const NESTED_GREEN = [
+  "passed plain passes", "passed child one", "passed grandchild", "passed outer it", "passed inner it", "skipped inner skipped",
+  "skipped inner todo", "skipped plain todo", "skipped a todo that fails", "skipped plain skipped",
+  // An empty describe holds no test: node's reports name it as a test that passed.
+  "passed empty suite"
+].map((line) => `tests/nested.test.js ${line}`);
+
+for (const { name, argv } of RUNNERS) {
+  test(`${name}: subtests, describes, hooks, skips and todos are each named once, red or green`, { timeout: RUNNER_TEST_MS }, async () => {
+    const [green, red] = await Promise.all([
+      proofRun({ argv, files: ["tests/nested.test.js"], root: nested.root, want: "green" }),
+      proofRun({ argv, files: ["tests/nested-red.test.js"], root: nested.root, want: "red" })
+    ]);
+    assert.deepEqual(green.verdict, { ok: true }, shown(green));
+    assert.deepEqual(outcomes(green.results), NESTED_GREEN, shown(green));
+    assert.deepEqual(red.verdict, { ok: true }, shown(red));
+    assert.deepEqual(outcomes(red.results), NESTED_GREEN.map((line) => line
+      .replace("tests/nested.test.js", "tests/nested-red.test.js").replace("passed grandchild", "failed grandchild")), shown(red));
+  });
+
+  test(`${name}: a report missing a test it counts is refused`, { timeout: RUNNER_TEST_MS }, async () => {
+    const files = ["tests/nested.test.js"];
+    const run = await proofRun({ argv, files, root: nested.root, want: "green" });
+    const output = run.ran.output.replace(/^\s*<testcase name="inner it"[^\n]*\n/mu, "");
+    assert.notEqual(output, run.ran.output);
+    const results = readTestResults({ runner: run.plan.results.runner, output, files, cwd: nested.root });
+    assert.deepEqual(results, { known: false, tests: [],
+      reason: "a node:test JUnit report counts 12 tests and 3 suites but names 10 tests and 4 groups of them" });
+  });
+
+  test(`${name}: a test holding subtests that failed itself is never a pass, nor a red it can't name`, { timeout: RUNNER_TEST_MS }, async () => {
+    const files = ["tests/own-failure.test.js"];
+    const runs = await Promise.all(["red", "green"].map((want) => proofRun({ argv, files, root: nested.root, want })));
+    for (const run of runs) {
+      assert.equal(run.ran.exit, 1, shown(run));
+      assert.equal(run.verdict.refusal?.code, "results_unreadable", shown(run));
+      assert.match(run.verdict.refusal.reason, /counts 1 failed tests but names none that failed: a test holding subtests failed itself/u);
+    }
+  });
+}
+
+test("node's spec report alone names the same tests, and counts what it names and groups", { timeout: RUNNER_TEST_MS }, async () => {
+  const read = async (file) => {
+    const plan = namedFilesPlan({ argv: ["node", "--test"], files: [file] });
+    const ran = await runArgv(plan.runArgv, nested.root);
+    return { ran, results: readTestResults({ runner: "node --test", output: ran.output, files: [file], cwd: nested.root }) };
+  };
+  const [green, own] = await Promise.all([read("tests/nested.test.js"), read("tests/own-failure.test.js")]);
+  assert.doesNotMatch(green.ran.output, /<testsuites>/u);
+  assert.deepEqual(green.results, { known: true, tests: NESTED_GREEN.map((line) => {
+    const [, outcome, name] = /^\S+ (\S+) (.+)$/u.exec(line);
+    return { file: "tests/nested.test.js", name, outcome };
+  }) }, green.ran.output);
+  assert.deepEqual(own.results, { known: false, tests: [],
+    reason: "its node:test report counts 1 failed tests but names none that failed: a test holding subtests failed itself" }, own.ran.output);
 });

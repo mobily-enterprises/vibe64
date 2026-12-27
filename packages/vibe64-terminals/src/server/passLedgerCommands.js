@@ -88,9 +88,11 @@ const PASS_USAGE = [
   "HEAD's tests, and says so. It gives Genesis both runs; fix dismiss drops a finding, saying why.",
   "A fix's --kind is behaviour (the default: the code was wrong and its test shows it), coverage (the code was right but",
   "no test covered it: --break names a patch, git diff output from the source's root, that breaks the code the new tests",
-  "protect and touches no test) or harness (the tests themselves were wrong or slow: same tests, nothing more skipped).",
+  "protect and touches none of them) or harness (the tests themselves were wrong or slow: same tests, nothing more skipped).",
+  "A fix to test code that a guard test (one that reads the test sources) catches is a behaviour fix naming the guard as",
+  "its --test: when the fix changes none of its tests, every file it changed, test files too, is reverted for the red run.",
   "fix check proves a coverage fix on HEAD: its tests fail with the recorded break laid on and pass without it; a break",
-  "that touches a test, or no longer applies to HEAD, is refused before any run: record a new break. It proves a harness",
+  "that touches one of its tests, or no longer applies to HEAD, is refused before any run: record a new break. It proves a harness",
   "fix when its tests pass on the fix's parent and on HEAD, the same tests, no more skipped.",
   "Vibe64 starts the run and runs its later steps itself (start, step, review, verify, finish): you never run them.",
   "Paths are from the source's root."
@@ -411,8 +413,8 @@ function notGreenError(n, { green, verdicts, mode, head }, at) {
  * A coverage fix's check (the contract's addendum 1, F69, 27 Dec 2026), once checkFix has checked the commit and the
  * tests: finding's tests on HEAD with its recorded break laid on (keptBreak) and without it (passProof.js
  * proveCoverage), both given to Genesis with their per-test results and the break's digest, which Genesis judges (red
- * that didn't fail is its PASS_FIX_NOT_RED). A break that touches a test, or no longer applies to HEAD, is refused before
- * any run, saying why.
+ * that didn't fail is its PASS_FIX_NOT_RED). A break that touches one of the finding's tests, or no longer applies to HEAD,
+ * is refused before any run, saying why.
  */
 async function checkCoverage({ passRun, context, session, checks }, { finding, tests, sha, head }) {
   const { n } = finding;

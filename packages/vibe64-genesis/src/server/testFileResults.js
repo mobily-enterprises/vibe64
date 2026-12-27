@@ -87,13 +87,36 @@ function wrapperFile(name, named, cwd) {
 
 const unreadable = (reason) => ({ known: false, reason, tests: [] });
 
+/**
+ * Whether a node:test report names every test it counts, or why not (F79, 27 Dec 2026: a fix check of a file with
+ * subtests was refused, "counts 4 tests but names 3"). node counts as `tests` every test, a test holding subtests too,
+ * and as `suites` every describe; its reports name each test holding none (an empty describe so too) and show each test
+ * or describe holding some as a group of them: a spec report's `▶ name`, a JUnit `<testsuite>`. So what a report names
+ * and groups together is what it counts; a report missing a test, or one cut short, isn't. A test holding subtests that
+ * failed itself, while every subtest passed, is counted as failed in no test either report names (JUnit shows no
+ * failure of a group's own): a report that counts a failure and names no test that failed can't say which test it was.
+ */
+function nodeCountsProblem(report, { counts, named, groups, failing }) {
+  const total = counts.tests + (counts.suites ?? 0);
+  if (named + groups !== total) {
+    return `${report} counts ${counts.tests} tests and ${counts.suites ?? 0} suites but names ${named} tests and ${groups} groups of them`;
+  }
+  const failed = (counts.fail ?? 0) + (counts.cancelled ?? 0);
+  if (failing === 0 && failed > 0) {
+    return `${report} counts ${failed} failed tests but names none that failed: a test holding subtests failed itself`;
+  }
+  return null;
+}
+
 // node's spec report (node --test, and jskit test, which runs node:test's run() with it): each test as it ends,
-// `✔ name (1.2ms)`, `✖ name (1ms)`, `﹣ name (0.1ms) # SKIP`, a todo's ` # TODO`, indented under its suite's `▶ suite`,
-// whose own end repeats its name at the suite's indent; then `✖ failing tests:` repeating the failures with their
-// `test at <file>:<line>:<col>`, and the counts, `ℹ tests 5`. A file that ran no node:test test is reported as one test
-// named by its path: run as it is, it held no test (a Vitest file under node --test passes so), so it is no test of
-// the file's own when it passes, and its file's failure when it fails (an import that throws).
-const NODE_RESULT = /^( *)([✔✖﹣]) (.+?)(?: \([\d.]+m?s\))?( # (?:SKIP|TODO)\b.*)?$/u;
+// `✔ name (1.2ms)`, `✖ name (1ms)`, `﹣ name (0.1ms) # SKIP`, a todo's ` # TODO` (`⚠ name (1ms) # TODO` when it failed,
+// which node counts as a todo, not a failure), indented under its group's `▶ group` (a describe, or a test holding
+// subtests), whose own end repeats its name at the group's indent; then `✖ failing tests:` repeating the failures (a
+// failed todo's too: a run of several files that lists one is refused) with their `test at <file>:<line>:<col>`, and
+// the counts, `ℹ tests 5`. A file that ran no node:test test is reported as one test named by its path: run as it is,
+// it held no test (a Vitest file under node --test passes so), so it is no test of the file's own when it passes, and
+// its file's failure when it fails (an import that throws).
+const NODE_RESULT = /^( *)([✔✖﹣⚠]) (.+?)(?: \([\d.]+m?s\))?( # (?:SKIP|TODO)\b.*)?$/u;
 const NODE_SUITE = /^( *)▶ (.+)$/u;
 const NODE_FAILING = /^✖ failing tests:\s*$/u;
 const NODE_COUNT = /^ℹ (tests|suites|pass|fail|cancelled|skipped|todo) (\d+)\s*$/u;
@@ -106,6 +129,7 @@ function nodeSpecResults({ output, files, cwd }) {
   const open = [];
   const failingAt = [];
   let failing = false;
+  let groups = 0;
   for (const line of lines) {
     const count = NODE_COUNT.exec(line);
     if (count) {
@@ -124,6 +148,7 @@ function nodeSpecResults({ output, files, cwd }) {
     const suite = NODE_SUITE.exec(line);
     if (suite) {
       open.push({ indent: suite[1].length, name: suite[2].trim() });
+      groups += 1;
       continue;
     }
     const result = NODE_RESULT.exec(line);
@@ -134,13 +159,13 @@ function nodeSpecResults({ output, files, cwd }) {
       open.pop();
       continue;
     }
-    const outcome = directive ? "skipped" : mark === "✖" ? "failed" : mark === "﹣" ? "skipped" : "passed";
+    const outcome = directive ? "skipped" : mark === "✖" || mark === "⚠" ? "failed" : mark === "﹣" ? "skipped" : "passed";
     tests.push({ name: name.trim(), outcome, top: indent.length === 0 && open.length === 0 });
   }
   if (counts.tests === undefined) return unreadable("its output holds no node:test report (no `ℹ tests` count)");
-  if (tests.length !== counts.tests) {
-    return unreadable(`its node:test report counts ${counts.tests} tests but names ${tests.length}`);
-  }
+  const failingTests = tests.filter((test) => test.outcome === "failed").length;
+  const problem = nodeCountsProblem("its node:test report", { counts, named: tests.length, groups, failing: failingTests });
+  if (problem) return unreadable(problem);
   const named = files.map((file) => ownFile(file, cwd));
   // A file reported as a test of its own (its path as the name): it held no node:test test.
   const wrapperOf = (test) => (test.top ? wrapperFile(test.name, named, cwd) : undefined);
@@ -170,14 +195,19 @@ function nodeSpecResults({ output, files, cwd }) {
 
 // node's JUnit report (node --test and jskit test given `--test-reporter=junit --test-reporter-destination=stderr` beside
 // their spec report on stdout, their plan's `results` args): each test `<testcase name="…" classname="…"
-// file="/abs/tests/a.test.js">`, holding `<failure …>` when it failed and `<skipped …>` when skipped or todo; a suite's
-// `<testsuite>` holds its tests; each report ends with `<!-- tests N -->`. jskit test writes one report per run of its
-// (its alone and network files run apart). A file reported as a test of its own (its path as the name) held no
-// node:test test: no test when it passes, its file's failure when it fails, as in the spec report.
+// file="/abs/tests/a.test.js">`, holding `<failure …>` when it failed and `<skipped …>` when skipped or todo (a todo that
+// failed holds both, and is a todo, as node counts it); a describe's or a test's subtests are a `<testsuite>` of theirs,
+// nested as they are; each report ends with its counts, `<!-- tests N -->`, `<!-- suites N -->`, `<!-- fail N -->`.
+// jskit test writes one report per run of its (its alone and network files run apart). A file reported as a test of
+// its own (its path as the name) held no node:test test: no test when it passes, its file's failure when it fails, as
+// in the spec report.
 const JUNIT_REPORT = /<testsuites>([\s\S]*?)<\/testsuites>/gu;
 const JUNIT_CASE = /<testcase((?:\s+[\w:-]+="[^"]*")*)\s*(\/>|>([\s\S]*?)<\/testcase>)/gu;
 const JUNIT_ATTRIBUTE = /([\w:-]+)="([^"]*)"/gu;
-const JUNIT_TESTS = /<!-- tests (\d+) -->/u;
+const JUNIT_GROUP = /<testsuite\s/gu;
+// The report's own counts, after its tests: a test's own notes are comments too, inside it, so the last of each is
+// the report's.
+const JUNIT_COUNT = /<!-- (tests|suites|fail|cancelled) (\d+) -->/gu;
 const XML_ENTITIES = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
 const unescapeXml = (text) => text.replace(/&(lt|gt|amp|quot|apos|#\d+|#x[\da-f]+);/giu, (whole, name) => {
   if (name[0] !== "#") return XML_ENTITIES[name.toLowerCase()] ?? whole;
@@ -190,13 +220,15 @@ function nodeJunitResults({ output, files, cwd }) {
   const named = files.map((file) => ownFile(file, cwd));
   const tests = [];
   for (const [, body] of reports) {
-    const counted = JUNIT_TESTS.exec(body);
-    if (!counted) return unreadable("a node:test JUnit report holds no `tests` count");
+    const counts = Object.fromEntries([...body.matchAll(JUNIT_COUNT)].map(([, key, value]) => [key, Number(value)]));
+    if (counts.tests === undefined) return unreadable("a node:test JUnit report holds no `tests` count");
     let cases = 0;
+    let failing = 0;
     for (const [, attributes, , inner = ""] of body.matchAll(JUNIT_CASE)) {
       cases += 1;
       const attrs = Object.fromEntries([...attributes.matchAll(JUNIT_ATTRIBUTE)].map(([, key, value]) => [key, unescapeXml(value)]));
-      const outcome = /<failure\b/u.test(inner) ? "failed" : /<skipped\b/u.test(inner) ? "skipped" : "passed";
+      const outcome = /<skipped\b/u.test(inner) ? "skipped" : /<failure\b/u.test(inner) ? "failed" : "passed";
+      if (outcome === "failed") failing += 1;
       const name = attrs.name ?? "";
       const wrapper = wrapperFile(name, named, cwd);
       if (wrapper && outcome !== "failed") continue;
@@ -204,7 +236,9 @@ function nodeJunitResults({ output, files, cwd }) {
       if (!printed) return unreadable(`node's JUnit report names no file for the test "${name}"`);
       tests.push({ file: namedFile(printed, named, cwd), name, outcome });
     }
-    if (cases !== Number(counted[1])) return unreadable(`a node:test JUnit report counts ${counted[1]} tests but names ${cases}`);
+    const groups = body.match(JUNIT_GROUP)?.length ?? 0;
+    const problem = nodeCountsProblem("a node:test JUnit report", { counts, named: cases, groups, failing });
+    if (problem) return unreadable(problem);
   }
   return { known: true, tests };
 }

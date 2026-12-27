@@ -23,19 +23,32 @@ const SPEC = "tests/form.test.js";
 const HELPER = "tests/support/app.js";
 const NODE_STACK = { verification: [{ label: "unit", argv: ["node", "--test"] }], testFiles: [], scripts: {}, browserSuites: [] };
 const stack = async () => NODE_STACK;
+const STACK_FILE = "genesis/stack.md";
+// A Stack reader that routes the named files only where genesis/stack.md declares how they run: a tree without that
+// declaration routes none of them, as a Stack missing its `## Test files` entry for their runner does.
+const DECLARED = "## Test files\n\n- node --test: results like node --test\n";
+const declaredStack = async (folder) => {
+  const text = await readFile(path.join(folder, STACK_FILE), "utf8").catch(() => "");
+  return text.includes(DECLARED) ? NODE_STACK : { ...NODE_STACK, verification: [] };
+};
 
 /**
  * A session's source with three commits: the parent, the harness fix (its test helper rewritten), and a later commit.
  * Each test file is written as its lines, `pass: <name>`, `fail: <name>` or `skip: <name>`, the tests a run of it runs.
- * @param {{ parent: string, fix: string, later?: string, parentHolds?: boolean }} specs the spec's lines at each commit
+ * @param {{ parent: string, fix: string, later?: string, parentHolds?: boolean, stackLater?: string }} specs the spec's
+ *   lines at each commit; `stackLater`: a genesis/stack.md only the later commit adds
  */
-async function world(t, { parent, fix, later = fix, parentHolds = true }) {
+async function world(t, { parent, fix, later = fix, parentHolds = true, stackLater = null }) {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-pass-harness-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const sourceRoot = path.join(root, "sessions", "active", "session-1", "source");
   await mkdir(path.join(sourceRoot, "tests", "support"), { recursive: true });
   git(sourceRoot, "init", "-q");
-  const commit = async (spec, helper, message) => {
+  const commit = async (spec, helper, message, stackText = null) => {
+    if (stackText !== null) {
+      await mkdir(path.join(sourceRoot, "genesis"), { recursive: true });
+      await writeFile(path.join(sourceRoot, STACK_FILE), stackText);
+    }
     if (spec === null) await rm(path.join(sourceRoot, SPEC), { force: true });
     else await writeFile(path.join(sourceRoot, SPEC), spec);
     await writeFile(path.join(sourceRoot, HELPER), helper);
@@ -45,7 +58,7 @@ async function world(t, { parent, fix, later = fix, parentHolds = true }) {
   };
   const before = await commit(parentHolds ? parent : null, "// starts the app per test\n", "Before the fix");
   const commitSha = await commit(fix, "// starts the app once per file\n", "Start the app once per file");
-  const head = await commit(later, "// starts the app once per file\n// and closes it\n", "A later fix");
+  const head = await commit(later, "// starts the app once per file\n// and closes it\n", "A later fix", stackLater);
   const session = {
     sessionId: "session-1",
     metadata: { source_path: sourceRoot, source_path_authority: "managed_session_source", source_kind: "session_clone" }
@@ -166,4 +179,26 @@ test("a harness fix that skips more tests than its parent, or whose parent lacks
   const missing = await proveHarness(added.session, [SPEC], added.fix, { runner, stack });
   assert.equal(missing.refusal?.code, "tests_missing", JSON.stringify(missing));
   assert.deepEqual([missing.refusal.missing, runner.runs], [[SPEC], []]);
+});
+
+// F80, 27 Dec 2026: the pass added the Stack's declaration of how its tests run and are read after its base, so each
+// harness fix's parent, read with its own Stack, routed none of the named tests and every harness fix was refused. Both
+// sides run with HEAD's Stack, the parent's own tests and helpers kept, as a behaviour fix's red run does.
+test("a harness fix whose parent lacks the Stack's test declaration HEAD has is judged with HEAD's on both sides", async (t) => {
+  const spec = "pass: saves a form\npass: refuses a blank name\n";
+  const { session, fix } = await world(t, { parent: spec, fix: spec, stackLater: DECLARED });
+  const runner = linesRunner();
+  const proved = await proveHarness(session, [SPEC], fix, { runner, stack: declaredStack, now: clock(5) });
+  assert.equal(proved.refusal, undefined, JSON.stringify(proved.refusal));
+  assert.equal(proved.mode, FIX_HARNESS);
+  assert.deepEqual(runner.runs.map(({ helper }) => helper), [
+    "// starts the app per test\n", "// starts the app once per file\n// and closes it\n"
+  ], "the parent ran with its own helper, only the Stack laid on from HEAD");
+  const tests = [`${SPEC} > refuses a blank name`, `${SPEC} > saves a form`];
+  assert.deepEqual([proved.results.before.tests, proved.results.after.tests], [tests, tests]);
+  // The same-test-names rule still holds with HEAD's Stack on the parent.
+  const renamed = await world(t, { parent: spec, fix: "pass: saves a form\npass: refuses an empty name\n", stackLater: DECLARED });
+  const refused = await proveHarness(renamed.session, [SPEC], renamed.fix, { runner: linesRunner(), stack: declaredStack });
+  assert.equal(refused.refusal?.code, "tests_changed", JSON.stringify(refused));
+  assert.deepEqual(refused.refusal.removed, [`${SPEC} > refuses a blank name`]);
 });

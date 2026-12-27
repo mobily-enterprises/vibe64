@@ -6,8 +6,9 @@
 // by later fixes, fell back to green at the fix commit, which failed there for want of those later fixes: F55's own
 // problem again; and a fix's spec laid on its parent without the helper it changed beside it failed to list). Either way
 // the tests are every test file the fix changed, its helpers under the test folders included (testLocation), as HEAD
-// has them, so a file the fix adds fails on the parent without a run. Never the session's uncommitted files, which no
-// commit proves (26 Dec 2026: an uncommitted test passed on the tree and counted as new on any base). Both run through
+// has them (only the finding's own when the fix changed none of them, F82), so a file the fix adds fails on the parent
+// without a run. Never the session's uncommitted files, which no commit proves (26 Dec 2026: an uncommitted test passed
+// on the tree and counted as new on any base). Both run through
 // an item check's routing and runs (planItemChecks.js: namedFileRuns, runNamed, runBeforeChange, withPreChangeWorktree),
 // on the host's check runner, and neither is ever answered from a stored pass (`proof`, checkRunnerRecords.js). Each
 // run's verdict is read from the tests it ran, never its exit (runVerdict.js's judgeRun, the one an item's check uses,
@@ -101,13 +102,19 @@ function proofStart(session, runner) {
 
 /**
  * The fix's tests: the finding's `files` and every other test file the fix commit changed (testLocation: a helper beside
- * its spec, tests/e2e/chunks.js), never a source file. A diff Git didn't answer throws sourceUnread.
+ * its spec, tests/e2e/chunks.js), never a source file; only the finding's `files` when the fix changed none of them (F82,
+ * 27 Dec 2026: a fix to a CLI test that a guard test, scanning the test sources, caught; the fix's test file kept as HEAD
+ * has it let the guard pass with the fix reverted): with no new test code to support, the test files it changed are the
+ * code its tests protect, reverted for red as source is, as Genesis's red, the parent with the named tests, has them. A
+ * diff Git didn't answer throws sourceUnread.
  * @param {(file: string) => boolean} isTest
  */
 async function fixTests(sourceRoot, { commit, parent }, files, isTest, git) {
   const changed = await git(sourceRoot, ["diff", "--name-only", "-z", "--no-renames", parent, commit]);
   if (!changed.ok) throw sourceUnread(`${String(commit).slice(0, 12)}'s changes`, changed.output || changed.code);
-  const helpers = changed.stdout.split("\0").filter((file) => file && !files.includes(file) && isTest(file));
+  const names = changed.stdout.split("\0").filter(Boolean);
+  if (!files.some((file) => names.includes(file))) return [...files];
+  const helpers = names.filter((file) => !files.includes(file) && isTest(file));
   return [...files, ...helpers.sort()];
 }
 
@@ -217,11 +224,13 @@ const coverageRefusal = (code, reason, fix) => ({ refusal: { code, reason, fix }
 /**
  * Runs a coverage fix's proof (the pass contract's addendum 1, F69, 27 Dec 2026): a test for behaviour that already
  * held, which no commit before it fails, so its red is HEAD with the finding's recorded break laid on, and its green
- * HEAD as it is. Before any run, the break is refused when it changes one of the finding's tests or a test file of
- * HEAD's Stack (testLocation), or when it no longer applies to HEAD (`break_touches_tests`, `break_stale`, each saying
- * which files or what Git said). Each run is judged by its tests (judgeRun), and both give Genesis their per-test results
- * (runResults), which a coverage fix needs: a run whose tests can't be read one by one refuses the proof. Red that
- * didn't fail goes to Genesis as it is, which refuses it (PASS_FIX_NOT_RED). It records nothing.
+ * HEAD as it is. Before any run, the break is refused when it changes one of the finding's tests, or when it no longer
+ * applies to HEAD (`break_touches_tests`, `break_stale`, each saying which files or what Git said). Any other file, one
+ * under a Stack test location included, may be the code the tests protect (F81, 27 Dec 2026: a project's proof scripts,
+ * under a folder its Stack lists as a test location, which its tests check), so a break may change it. Each run is
+ * judged by its tests (judgeRun), and both give Genesis their per-test results (runResults), which a coverage fix needs:
+ * a run whose tests can't be read one by one refuses the proof. Red that didn't fail goes to Genesis as it is, which
+ * refuses it (PASS_FIX_NOT_RED). It records nothing.
  * @param {{ sessionId: string, metadata?: Record<string, string> }} session
  * @param {string[]} files the finding's test files, each held by `head`
  * @param {{ head: string, broken: { text: string, sha256: string } }} fix the session's HEAD, and the finding's recorded
@@ -242,9 +251,7 @@ async function proveCoverage(session, files, { head, broken }, {
   const greenThen = sides({ session, files, runner: proofRunner, stack, browserChecksMs });
   const onHead = (run) => withPreChangeWorktree(sourceRoot, head, [], run, stack, [], head, git);
   const withBreak = async (redFolder) => {
-    const declared = await stack(redFolder).catch(() => null);
-    const isTest = declared ? testLocation(declared, files) : () => false;
-    const touched = patchFiles(broken.text).filter((file) => files.includes(file) || isTest(file));
+    const touched = patchFiles(broken.text).filter((file) => files.includes(file));
     if (touched.length) {
       const reason = `the recorded break changes ${touched.join(", ")}, of the tests: a break changes only the source the tests protect`;
       return coverageRefusal("break_touches_tests", reason, "record a new break");
@@ -271,8 +278,10 @@ async function proveCoverage(session, files, { head, broken }, {
 
 // A harness fix (pass contract addendum 1, F69, 27 Dec 2026) changes how the tests run (their helpers, setup, runner),
 // never what they prove: its tests pass before it and after it, every test of before still there, no more of them
-// skipped. Before is the fix's parent as it stands, its own tests and Stack (the machinery the fix changed is the
-// parent's own there); after is the session's HEAD, so the run's later fixes it depends on count (F55). A test only HEAD
+// skipped. Before is the fix's parent as it stands, its own tests and helpers (the machinery the fix changed is the
+// parent's own there), with HEAD's Stack, as a behaviour fix's red run has it (F80, 27 Dec 2026: a pass that declared how
+// its tests run and are read after its base had every harness fix refused on a parent whose Stack routed none of them);
+// after is the session's HEAD, so the run's later fixes it depends on count (F55). A test only HEAD
 // runs (a later commit of the run added it) is allowed when it passes: Genesis is sent the parent's tests with their
 // outcomes on HEAD, the same set its rule asks for, and Vibe64's answer names the others (`addedSinceParent`).
 const FIX_HARNESS = "harness";
@@ -309,11 +318,12 @@ function harnessSide(run, durationMs) {
 const harnessRefusal = (code, reason, fix, details = {}) => ({ refusal: { code, reason, fix, ...details } });
 
 /**
- * Runs the named tests in a worktree of `tree` as it stands (its own tests and Stack), routed by that Stack and timed
- * by the run alone, and judges them green by the tests they ran (judgeRun): `{ run, side }`, or `{ refusal }` naming
- * `where` when they fail, ran none of a named file's tests, or ran with a runner whose report names no tests.
+ * Runs the named tests in a worktree of `tree` as it stands (its own tests), with the Stack as the session's HEAD holds
+ * it (`head`), routed by that Stack and timed by the run alone, and judges them green by the tests they ran (judgeRun):
+ * `{ run, side }`, or `{ refusal }` naming `where` when they fail, ran none of a named file's tests, or ran with a
+ * runner whose report names no tests.
  */
-async function harnessRun({ sourceRoot, proofRunner, session, files, stack, browserChecksMs, git, now }, tree, where) {
+async function harnessRun({ sourceRoot, proofRunner, session, files, stack, browserChecksMs, git, now }, tree, head, where) {
   return withPreChangeWorktree(sourceRoot, tree, [], async (folder) => {
     let declared;
     try {
@@ -347,11 +357,11 @@ async function harnessRun({ sourceRoot, proofRunner, session, files, stack, brow
       );
     }
     return { run, side: harnessSide(run, durationMs) };
-  }, stack, [], tree, git);
+  }, stack, [], head, git);
 }
 
 /**
- * A harness fix's proof: the named tests on the fix's parent as it stands, then on the session's HEAD, each a proof run
+ * A harness fix's proof: the named tests on the fix's parent as it stands with HEAD's Stack, then on the session's HEAD, each a proof run
  * on the host's check runner, each green by the tests it ran (F44), every test the parent ran still run on HEAD and no
  * more skipped after than before. Answers both runs, Genesis's `--results` (`results.before`, and `results.after`: the
  * parent's tests with their outcomes on HEAD; each with `tests` and `durationMs`) and the tests only HEAD ran
@@ -386,9 +396,9 @@ async function proveHarness(session, files, { commit, parent, head }, {
         { missing }
       );
     }
-    const before = await harnessRun(asked, parent, "on the fix's parent");
+    const before = await harnessRun(asked, parent, head, "on the fix's parent");
     if (before.refusal) return before;
-    const after = await harnessRun(asked, head, "on HEAD");
+    const after = await harnessRun(asked, head, head, "on HEAD");
     if (after.refusal) return after;
     const [was, is] = [new Set(before.side.tests), new Set(after.side.tests)];
     const removed = before.side.tests.filter((name) => !is.has(name));

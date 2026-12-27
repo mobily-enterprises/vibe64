@@ -247,7 +247,8 @@ A finding names its kind of fix with `--kind` on `vibe64-helper pass fix add`:
 the fix), **coverage** (the code was right but no test covered it: the AI
 also gives `--break <patch>`, a file of the source holding `git diff` output,
 named from the source's root, that breaks the code the new tests protect
-without touching a test) or **harness** (the tests themselves were wrong or
+without touching one of them; a helper or script under a test folder that
+they check is code they protect, which a break may change) or **harness** (the tests themselves were wrong or
 slow: the same tests must run, with nothing more skipped). Vibe64 reads the
 break from the source itself and refuses one outside the source, reached
 through a link out of it, or missing; a coverage fix without a break, or a
@@ -259,7 +260,7 @@ copy of each break Genesis records. A coverage fix's check runs the finding's
 tests on the session's HEAD twice: with the recorded break laid on, where at
 least one must fail, and without it, where all must pass; Genesis gets both
 runs' per-test results and the break's digest, and judges them. A break that
-changes a test file, or no longer applies to HEAD (a later commit changed the
+changes one of the finding's tests, or no longer applies to HEAD (a later commit changed the
 same lines), is refused before anything runs, saying which files or what Git
 said: record a new break. A finding added before Vibe64 kept breaks has no
 copy, and its check says so. A harness fix's check runs the finding's tests

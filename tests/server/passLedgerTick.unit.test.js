@@ -443,7 +443,7 @@ test("fix check refuses a finding of a kind Vibe64 doesn't know before running a
 
 // F69, 27 Dec 2026 (the contract's addendum 1): a coverage fix is a test for behaviour that already held, proven on HEAD:
 // red with the finding's recorded break laid on, green without it, both with their per-test results and the break's
-// digest for Genesis. A break that touches a test, or no longer applies to HEAD, is refused before any run.
+// digest for Genesis. A break that touches one of its tests, or no longer applies to HEAD, is refused before any run.
 const REQUIRED = "export const form = { name: 'required' };\n";
 const OPTIONAL = "export const form = { name: 'optional' };\n";
 /** A one-line change of `file` as `git diff` writes it. */
@@ -514,20 +514,37 @@ test("fix check refuses a coverage fix whose break no longer applies to HEAD, sa
   assert.equal(runner.runs.length, 0);
 });
 
-test("fix check refuses a coverage fix whose break changes a named test or a test's helper, before any run", async (t) => {
-  for (const file of ["tests/form.test.js", "tests/helpers.js"]) {
-    const from = file === "tests/helpers.js" ? "// helpers\n" : "// a blank name is refused\n";
-    const { f, fix, checks } = await coverageFixture(t, `${breakOf("src/form.js", REQUIRED, OPTIONAL)}${breakOf(file, from, "// gone\n")}`);
-    const runner = formRunner();
-    await assert.rejects(f.run(["fix", "check", "1", "--commit", fix], checks(runner)), (error) => {
-      assert.equal(error.code, "vibe64_pass_fix_break_touches_tests");
-      assert.equal(error.message, `Finding 1: the recorded break changes ${file}, of the tests: a break changes only the source the ` +
-        "tests protect; record a new break.");
-      return true;
-    });
-    assert.equal(runner.runs.length, 0, `nothing ran (${file})`);
-    assert.equal(f.fake.of("fixCheck").length, 0);
-  }
+test("fix check refuses a coverage fix whose break changes one of its named tests, before any run", async (t) => {
+  const file = "tests/form.test.js";
+  const touching = `${breakOf("src/form.js", REQUIRED, OPTIONAL)}${breakOf(file, "// a blank name is refused\n", "// gone\n")}`;
+  const { f, fix, checks } = await coverageFixture(t, touching);
+  const runner = formRunner();
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", fix], checks(runner)), (error) => {
+    assert.equal(error.code, "vibe64_pass_fix_break_touches_tests");
+    assert.equal(error.message, `Finding 1: the recorded break changes ${file}, of the tests: a break changes only the source the ` +
+      "tests protect; record a new break.");
+    return true;
+  });
+  assert.equal(runner.runs.length, 0, "nothing ran");
+  assert.equal(f.fake.of("fixCheck").length, 0);
+});
+
+// F81, 27 Dec 2026: a file under a Stack test location that none of the finding's tests is can be the code they protect
+// (a project's proof scripts, under a folder its Stack lists as a test location, which its tests check), so its break
+// may change it: proven like any other, red with it, green without.
+test("fix check proves a coverage fix whose break changes a file under a test location that none of its tests is", async (t) => {
+  const helper = "tests/helpers.js";
+  const { f, fix, broken, checks } = await coverageFixture(t, breakOf(helper, "// helpers\n", "// gone\n"));
+  const runner = formRunner({ passing: async (form, cwd) => (await readFile(path.join(cwd, helper), "utf8")).includes("helpers") });
+  const checked = await f.run(["fix", "check", "1", "--commit", fix], checks(runner));
+  assert.deepEqual(runner.runs.map(({ red, files }) => ({ red, files })), [
+    { red: false, files: ["tests/form.test.js"] },
+    { red: true, files: ["tests/form.test.js"] }
+  ]);
+  const [sent] = f.fake.of("fixCheck");
+  assert.deepEqual([sent.red.exit, sent.green.exit, sent.results.break], [1, 0, broken.sha256]);
+  assert.deepEqual([sent.results.red.failing, sent.results.green.failing], [[FORM_TEST], []]);
+  assert.match(checked.text, new RegExp(`^Finding 1 at ${fix.slice(0, 12)}: proven\\.`, "u"));
 });
 
 test("fix check gives Genesis a coverage fix's red run whose tests still pass with the break, which Genesis refuses as not red", async (t) => {
@@ -614,7 +631,8 @@ const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=Test", "-c",
 const STACK = { verification: [{ label: "unit", argv: ["node", "--test"] }], testFiles: [], scripts: {}, browserSuites: [] };
 
 /**
- * A check runner that passes once form.js, in the folder it runs in, says required; each run's folder, side and command
+ * A check runner that passes once form.js, in the folder it runs in, says required (or `passing`, given form.js's text and
+ * the folder, says so); each run's folder, side and command
  * kept, with what that folder holds of tests/form.test.js and whether it holds the untracked src/scratch.js.
  */
 function formRunner({ passing = (form) => form.includes("required") } = {}) {
@@ -626,7 +644,7 @@ function formRunner({ passing = (form) => form.includes("required") } = {}) {
       const tests = await readFile(path.join(cwd, "tests", "form.test.js"), "utf8").catch(() => null);
       const scratch = await readFile(path.join(cwd, "src", "scratch.js")).then(() => true, () => false);
       runs.push({ cwd, red, files, form, argv, tests, scratch });
-      const passes = passing(form);
+      const passes = await passing(form, cwd);
       // Each part's runner prints its own report (THREE_RUNNERS: test:client is vitest, test:e2e Playwright).
       const words = argv.join(" ");
       const runner = /test:client|vitest/u.test(words) ? "vitest" : /test:e2e|playwright/u.test(words) ? "playwright" : "node";
