@@ -11,24 +11,25 @@
 // never overwrites a record that exists, and writes the same on a second run (nothing). It reports each person: filled,
 // already recorded, or not filled and why.
 //
-// Usage, as the account that owns the Vibe64 state root (the editor's account, never root: a record root writes is one
-// the editor cannot read), from public/ of a checkout of the release that brings the rule:
+// Usage, from public/ of a checkout of the release that brings the rule:
 //   node tooling/data-fixes/account-git-identities.mjs --system-root <Vibe64 state root> --local
 //   node tooling/data-fixes/account-git-identities.mjs --system-root <Vibe64 state root> --person <username>[:<os account>] ...
-// --local: a single-account install, whose one person's record is "local", from this account's own Git config.
+// --local: a single-account install, whose one person's record is "local", from this account's own Git config; run as
+// the account that owns the state root (the editor's account).
 // --person: where each person has their own account, one person by their Vibe64 username, their Git config read from
-// their own account's home (by default the account of the same name). Prints one JSON line per person, then a summary.
+// their own account's home (by default the account of the same name). Each home is its person's alone, so run it as
+// root: it reads each person's Git config as that person, then becomes the account that owns the state root before it
+// writes any record (vibe64-core's accountGitIdentityFill.js); run as that account, it reads only the homes it may.
+// Never as any other account: a record another account writes is one the editor cannot read. Prints one JSON line per
+// person, then a summary.
 import { stat } from "node:fs/promises";
 import os from "node:os";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import {
-  createAccountGitIdentityStore,
-  fillAccountGitIdentities,
-  readHomeGitIdentity
-} from "@local/vibe64-core/server/accountGitIdentities";
-import { resolveOsUser } from "@local/vibe64-execution/server";
+import { createAccountGitIdentityStore, fillAccountGitIdentities } from "@local/vibe64-core/server/accountGitIdentities";
+import { fillPersonAccountGitIdentities, refuseOtherAccount } from "@local/vibe64-core/server/accountGitIdentityFill";
+import { readHomeGitIdentity } from "@local/vibe64-execution/server/gitIdentityEnv";
 
 function parseArguments(argv) {
   const options = { local: false, people: [], systemRoot: "" };
@@ -46,34 +47,26 @@ function parseArguments(argv) {
   return options;
 }
 
-/**
- * Refuses a run by any account but the one that owns the state root: the records it writes are that account's own
- * private files, which the editor could not read if another account (root) wrote them.
- * @param {{ systemRoot: string, ownerUid: number, uid: number }} input
- */
-function refuseOtherAccount({ systemRoot, ownerUid, uid }) {
-  if (uid !== ownerUid) {
-    throw new Error(`Run this as the account that owns ${systemRoot} (uid ${ownerUid}), not uid ${uid}: the records it writes are that account's private files.`);
-  }
-}
-
 async function main(argv) {
   const options = parseArguments(argv);
-  refuseOtherAccount({ ownerUid: (await stat(options.systemRoot)).uid, systemRoot: options.systemRoot, uid: process.getuid() });
-  const store = createAccountGitIdentityStore({ systemRoot: options.systemRoot });
-  const people = options.local ? [{ home: os.homedir(), personKey: "local" }] : options.people;
-  const report = await fillAccountGitIdentities({
-    people,
-    readGitIdentity: async (person) => readHomeGitIdentity(person.home || (await resolveOsUser(person.osUser)).home, {
-      searchPath: process.env.PATH
-    }),
-    store
+  const report = options.local ? await fillLocal(options.systemRoot) : await fillPersonAccountGitIdentities({
+    people: options.people, searchPath: process.env.PATH, systemRoot: options.systemRoot
   });
   for (const entry of report) process.stdout.write(`${JSON.stringify(entry)}\n`);
   const count = (outcome) => report.filter((entry) => entry.outcome === outcome).length;
   process.stdout.write(`${JSON.stringify({
     alreadyRecorded: count("already-recorded"), filled: count("filled"), notFilled: count("not-filled")
   })}\n`);
+}
+
+/** The one person of a single-account install, "local", from this account's own Git config. */
+async function fillLocal(systemRoot) {
+  refuseOtherAccount({ ownerUid: (await stat(systemRoot)).uid, systemRoot, uid: process.getuid() });
+  return fillAccountGitIdentities({
+    people: [{ home: os.homedir(), personKey: "local" }],
+    readGitIdentity: (person) => readHomeGitIdentity(person.home, { searchPath: process.env.PATH }),
+    store: createAccountGitIdentityStore({ systemRoot })
+  });
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

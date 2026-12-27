@@ -13,11 +13,8 @@ import {
   VIBE64_SYSTEM_ROOT_ENV,
   resolveDefaultLocalEditorSystemRoot
 } from "@local/vibe64-core/server/studioRoots";
-import {
-  createAccountGitIdentityStore,
-  fillAccountGitIdentities,
-  readHomeGitIdentity
-} from "@local/vibe64-core/server/accountGitIdentities";
+import { createAccountGitIdentityStore, fillAccountGitIdentities } from "@local/vibe64-core/server/accountGitIdentities";
+import { readHomeGitIdentity } from "@local/vibe64-execution/server/gitIdentityEnv";
 import { shellQuote } from "@local/vibe64-execution/server";
 import { startServer } from "../server.js";
 import { isEntrypointExecution } from "./cliEntrypoint.js";

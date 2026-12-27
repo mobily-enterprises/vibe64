@@ -11,7 +11,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-import { execFileCommand } from "@local/vibe64-execution/server/commandSpawner";
 import { fallbackGitIdentity } from "@local/vibe64-execution/server/gitIdentityEnv";
 import { writeJsonFileAtomic } from "./atomicFile.js";
 import { isMissingPathError, isPlainObject, vibe64Error } from "./core.js";
@@ -24,7 +23,6 @@ const ACCOUNT_GIT_IDENTITY_SCHEMA = 1;
 const MAX_VALUE_LENGTH = 512;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 const COMMIT_IDENTITY_UNKNOWN_CODE = "vibe64_session_commit_identity_unknown";
-const GIT_CONFIG_READ_TIMEOUT_MS = 10_000;
 
 // readable-check: allow no-process-state - per-process: where this server reads people's Account identities and its account mode, set once at boot, never a cache of identities
 const commitIdentitySources = { accountMode: "local", accountStore: null, workspace: "" };
@@ -185,79 +183,60 @@ async function creatorCommitIdentity(vibe64User = null) {
   return identity;
 }
 
-/**
- * One Git config value of the account whose home is `home`, as `git config --global` reads it there: "" when it is
- * not set (Git's exit 1), a rejection saying why when Git could not read it (a home this account may not read).
- */
-async function homeGitConfigValue(home, key, searchPath) {
-  try {
-    const { stdout } = await execFileCommand("git", ["config", "--global", "--get", key], {
-      env: { HOME: home, PATH: searchPath || "/usr/bin:/bin", XDG_CONFIG_HOME: path.join(home, ".config") },
-      timeout: GIT_CONFIG_READ_TIMEOUT_MS
-    });
-    return String(stdout).trim();
-  } catch (error) {
-    if (error?.code === 1) return "";
-    throw new Error(toText(error?.stderr) || toText(error?.message) || "git config failed", { cause: error });
-  }
-}
-
-/**
- * The Git name and email in the global Git config of the account whose home is `home`: only for filling a person's
- * Account record once (a local install's account when it is made, the operator's data fix), never to name a commit.
- * @param {string} home @param {{ searchPath?: string }} [options] the PATH Git is found on
- * @returns {Promise<{ name: string, email: string }>}
- */
-async function readHomeGitIdentity(home, { searchPath = "" } = {}) {
-  const [name, email] = await Promise.all([
-    homeGitConfigValue(home, "user.name", searchPath),
-    homeGitConfigValue(home, "user.email", searchPath)
-  ]);
-  return { email, name };
+/** Why a Git identity read from a person's Git config cannot fill their record, or "" when it can. */
+function unfillableReason(read) {
+  if (read.error) return `their Git config could not be read: ${read.error?.message || read.error}`;
+  if (!read.identity?.name || !read.identity?.email) return "their Git config has no user.name and user.email";
+  if (!EMAIL.test(read.identity.email)) return `their Git email "${read.identity.email}" is not an email address`;
+  return "";
 }
 
 /**
  * Fills each person's missing Account Git identity record from their Git config, through the record writer, never
- * replacing one they have. Reports each person: filled, already recorded, or not filled and why.
+ * replacing one they have. Reads every person's Git config first, then calls `beforeRecords` once, then reads and
+ * writes the records: the operator's fill run as root reads each person's Git config as them and becomes the state
+ * root's owner there, so no record is ever written by root. Reports each person: filled, already recorded, or not
+ * filled and why.
  * @param {{ store: ReturnType<typeof createAccountGitIdentityStore>,
  *   people: Array<{ personKey: string, home?: string, osUser?: string }>,
- *   readGitIdentity: (person: { personKey: string, home?: string, osUser?: string }) => Promise<{ name: string, email: string }> }} input
+ *   readGitIdentity: (person: { personKey: string, home?: string, osUser?: string }) => Promise<{ name: string, email: string }>,
+ *   beforeRecords?: () => void | Promise<void> }} input
  * @returns {Promise<Array<{ person: string, outcome: "filled" | "already-recorded" | "not-filled", reason?: string,
  *   name?: string, email?: string }>>}
  */
-async function fillAccountGitIdentities({ store, people, readGitIdentity }) {
-  const report = [];
+async function fillAccountGitIdentities({ store, people, readGitIdentity, beforeRecords = () => {} }) {
+  const reads = [];
   for (const person of people) {
-    if (await store.read(person.personKey)) {
-      report.push({ outcome: "already-recorded", person: person.personKey });
-      continue;
-    }
-    let identity;
     try {
-      identity = await readGitIdentity(person);
+      reads.push({ identity: await readGitIdentity(person), person });
     } catch (error) {
-      report.push({ outcome: "not-filled", person: person.personKey, reason: `their Git config could not be read: ${error?.message || error}` });
+      reads.push({ error, person });
+    }
+  }
+  await beforeRecords();
+  const report = [];
+  for (const read of reads) {
+    const personKey = read.person.personKey;
+    if (await store.read(personKey)) {
+      report.push({ outcome: "already-recorded", person: personKey });
       continue;
     }
-    if (!identity?.name || !identity?.email) {
-      report.push({ outcome: "not-filled", person: person.personKey, reason: "their Git config has no user.name and user.email" });
-      continue;
-    }
-    if (!EMAIL.test(identity.email)) {
-      report.push({ outcome: "not-filled", person: person.personKey, reason: `their Git email "${identity.email}" is not an email address` });
+    const reason = unfillableReason(read);
+    if (reason) {
+      report.push({ outcome: "not-filled", person: personKey, reason });
       continue;
     }
     let outcome;
     try {
-      outcome = await store.write(person.personKey, identity, { onlyIfMissing: true });
+      outcome = await store.write(personKey, read.identity, { onlyIfMissing: true });
     } catch (error) {
-      report.push({ outcome: "not-filled", person: person.personKey, reason: `their Git name and email could not be recorded: ${error?.message || error}` });
+      report.push({ outcome: "not-filled", person: personKey, reason: `their Git name and email could not be recorded: ${error?.message || error}` });
       continue;
     }
     const { record, written } = outcome;
     report.push(written
-      ? { email: record.email, name: record.name, outcome: "filled", person: person.personKey }
-      : { outcome: "already-recorded", person: person.personKey });
+      ? { email: record.email, name: record.name, outcome: "filled", person: personKey }
+      : { outcome: "already-recorded", person: personKey });
   }
   return report;
 }
@@ -269,6 +248,5 @@ export {
   createAccountGitIdentityStore,
   creatorCommitIdentity,
   fillAccountGitIdentities,
-  personCommitIdentity,
-  readHomeGitIdentity
+  personCommitIdentity
 };

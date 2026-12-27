@@ -3,13 +3,14 @@
 // writes through the editor's own record writer, never overwrites a record, writes nothing more on a second run, and
 // reports every person.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { test } from "node:test";
 
-import { createAccountGitIdentityStore } from "../../packages/vibe64-core/src/server/accountGitIdentities.js";
+import { accountGitIdentityPath, createAccountGitIdentityStore } from "../../packages/vibe64-core/src/server/accountGitIdentities.js";
+import { accountFillMachine, fillPersonAccountGitIdentities } from "../../packages/vibe64-core/src/server/accountGitIdentityFill.js";
 import {
   fillAccountGitIdentities,
   parseArguments,
@@ -86,4 +87,87 @@ test("runs only as the account that owns the state root, and says why a Git conf
   });
   assert.equal(refused.outcome, "not-filled");
   assert.match(refused.reason, /^their Git name and email could not be recorded: /u);
+});
+
+// Where each person has their own account, each home is its person's alone (0750, in a group of their own), so the
+// state root's owner cannot read another person's Git config; the editor before this release read it as that person.
+// Run as root, the fill reads each person's Git config as that person, then becomes the state root's
+// owner before it reads or writes a record, so no record is root's. The test runs as itself: "root" is its uid 0
+// stand-in, and each person's account is its own uid, which a command may be started as without root.
+test("run as root, it reads each person's Git config as that person and becomes the state root's owner before any record", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "v64-account-git-root-fill-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const systemRoot = path.join(root, "state");
+  const own = { gid: process.getgid(), uid: process.getuid() };
+  const owner = { gid: 4321, uid: 4321 };
+  const homes = {};
+  for (const [name, config] of [["ana", "[user]\n\tname = Ana Git\n\temail = ana@git.example\n"],
+    ["bob", "[user]\n\tname = Bob Ray\n\temail = bob@shop.example\n"], ["cleo", ""]]) {
+    homes[name] = path.join(root, "home", name);
+    await mkdir(homes[name], { recursive: true });
+    if (config) await writeFile(path.join(homes[name], ".gitconfig"), config);
+  }
+  await createAccountGitIdentityStore({ systemRoot }).write("ana", { email: "ana@account.example", name: "Ana Account" });
+  const readAs = [];
+  const became = [];
+  const recordFolder = path.dirname(accountGitIdentityPath(systemRoot, "ana"));
+  const system = {
+    ...accountFillMachine,
+    async becomeAccount(ids) {
+      became.push({ ids, reads: readAs.length, records: (await readdir(recordFolder)).length });
+    },
+    execFileAs(user) {
+      readAs.push(user.home);
+      return accountFillMachine.execFileAs(user);
+    },
+    async resolveUser(osUser) {
+      if (!homes[osUser]) throw new Error(`${osUser} has no account here`);
+      return { ...own, home: homes[osUser] };
+    },
+    stateRootOwner: async () => owner,
+    uid: () => 0
+  };
+  const people = ["ana", "bob", "cleo", "gone"].map((name) => ({ osUser: name, personKey: name }));
+
+  const report = await fillPersonAccountGitIdentities({ people, searchPath: process.env.PATH, system, systemRoot });
+  assert.deepEqual(report, [
+    { outcome: "already-recorded", person: "ana" },
+    { email: "bob@shop.example", name: "Bob Ray", outcome: "filled", person: "bob" },
+    { outcome: "not-filled", person: "cleo", reason: "their Git config has no user.name and user.email" },
+    { outcome: "not-filled", person: "gone", reason: "their Git config could not be read: gone has no account here" }
+  ]);
+  assert.deepEqual(readAs, [homes.ana, homes.bob, homes.cleo], "each person's Git config is read as that person");
+  assert.deepEqual(became, [{ ids: owner, reads: 3, records: 1 }],
+    "it becomes the state root's owner once, after every read and before any record is written");
+  assert.deepEqual(await createAccountGitIdentityStore({ systemRoot }).read("bob"),
+    { email: "bob@shop.example", name: "Bob Ray", personKey: "bob", version: 1 });
+});
+
+test("run as the state root's owner it reads as itself; any other account is refused before anything is read", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "v64-account-git-owner-fill-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const home = path.join(root, "ana");
+  await mkdir(home);
+  await writeFile(path.join(home, ".gitconfig"), "[user]\n\tname = Ana Diaz\n\temail = ana@shop.example\n");
+  const asked = [];
+  const system = {
+    ...accountFillMachine,
+    becomeAccount: () => asked.push("becomeAccount"),
+    execFileAs: () => asked.push("execFileAs"),
+    async resolveUser(osUser) {
+      asked.push(`resolve ${osUser}`);
+      return { gid: 1, home, uid: 1 };
+    },
+    stateRootOwner: async () => ({ gid: 1001, uid: 1001 }),
+    uid: () => 1001
+  };
+  const people = [{ osUser: "ana", personKey: "ana" }];
+  const report = await fillPersonAccountGitIdentities({ people, searchPath: process.env.PATH, system, systemRoot: root });
+  assert.deepEqual(report, [{ email: "ana@shop.example", name: "Ana Diaz", outcome: "filled", person: "ana" }]);
+  assert.deepEqual(asked, ["resolve ana"], "as the owner, Git runs as this account, and it never changes account");
+
+  asked.length = 0;
+  await assert.rejects(fillPersonAccountGitIdentities({ people, system: { ...system, uid: () => 4242 }, systemRoot: root }),
+    /^Error: Run this as root or the account that owns .+ \(uid 1001\), not uid 4242: /u);
+  assert.deepEqual(asked, [], "nothing is read for an account that may not run it");
 });

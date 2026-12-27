@@ -4,7 +4,7 @@ import { statSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 
-import { spawnCommand } from "../engines/commandSpawner.js";
+import { execFileCommand, spawnCommand } from "../engines/commandSpawner.js";
 import {
   firstText,
   normalizeText,
@@ -19,6 +19,8 @@ const GIT_COMMITTER_NAME_ENV = "GIT_COMMITTER_NAME";
 const GIT_COMMITTER_EMAIL_ENV = "GIT_COMMITTER_EMAIL";
 const FALLBACK_EMAIL_DOMAIN = ".users.vibe64.invalid";
 const GIT_CONFIG_READ_TIMEOUT_MS = 2_000;
+// The one-time fill of a person's Account Git identity reads their home's Git config once, not per command.
+const HOME_GIT_CONFIG_READ_TIMEOUT_MS = 10_000;
 const GIT_CONFIG_IDENTITY_ARGS = ["config", "--get-regexp", "^user\\.(name|email)$"];
 // How long one read answers later commands with the same directory and env.
 // Editing the global config file ends it at once (see globalGitConfigRevision);
@@ -458,6 +460,39 @@ function gitIdentityEnvSync(options) {
   return identityEnv(resolveGitIdentitySync(options));
 }
 
+/**
+ * One Git config value of the account whose home is `home`, as `git config --global` reads it there: "" when it is
+ * not set (Git's exit 1), a rejection saying why when Git could not read it (a home this account may not read).
+ * `execFile` runs Git: as this process's account, or as the person's own when the operator's fill runs as root.
+ */
+async function homeGitConfigValue(home, key, { execFile, searchPath }) {
+  try {
+    const { stdout } = await execFile("git", ["config", "--global", "--get", key], {
+      env: { HOME: home, PATH: searchPath || "/usr/bin:/bin", XDG_CONFIG_HOME: path.join(home, ".config") },
+      timeout: HOME_GIT_CONFIG_READ_TIMEOUT_MS
+    });
+    return String(stdout).trim();
+  } catch (error) {
+    if (error?.code === 1) return "";
+    throw new Error(normalizeText(error?.stderr) || normalizeText(error?.message) || "git config failed", { cause: error });
+  }
+}
+
+/**
+ * The Git name and email in the global Git config of the account whose home is `home`: only for filling a person's
+ * Account record once (a local install's account when it is made, the operator's data fix), never to name a commit.
+ * @param {string} home @param {{ searchPath?: string, execFile?: typeof execFileCommand }} [options] the PATH Git is
+ *   found on, and what runs it (this process's account by default; the operator's fill runs it as the person)
+ * @returns {Promise<{ name: string, email: string }>}
+ */
+async function readHomeGitIdentity(home, { execFile = execFileCommand, searchPath = "" } = {}) {
+  const [name, email] = await Promise.all([
+    homeGitConfigValue(home, "user.name", { execFile, searchPath }),
+    homeGitConfigValue(home, "user.email", { execFile, searchPath })
+  ]);
+  return { email, name };
+}
+
 export {
   fallbackGitIdentity,
   GIT_IDENTITY_COMMANDS,
@@ -469,5 +504,6 @@ export {
   gitIdentityEnvSync,
   globalGitConfigPaths,
   isFallbackGitIdentityEmail,
-  personGitConfigIdentity
+  personGitConfigIdentity,
+  readHomeGitIdentity
 };

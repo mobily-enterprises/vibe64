@@ -90,6 +90,11 @@ const PROCESS_STARTERS = new Map([
     uses: 1,
     why: "The development launcher, its own program, which runs Vite's development server."
   }],
+  ["packages/vibe64-core/src/server/accountGitIdentityFill.js", {
+    kind: NOT_THE_EDITOR,
+    uses: 1,
+    why: "The operator's one-time Account Git identity fill, which only the data fix programs import: run as root, it reads each person's Git config with git config as that person, in their own home, without a shell."
+  }],
   ["packages/vibe64-usage-recording/runtime/php/build.mjs", {
     kind: NOT_THE_EDITOR,
     uses: 1,
