@@ -410,7 +410,8 @@ function turnCutByHost(run, ending) {
  * Whether a chat's turn this cause ended is resumed by itself: only after Vibe64 stopped in order and started again (a
  * restart or an update), which keeps the state. A crash, the AI engine, a lost connection, an overloaded service, a
  * sign-out, a usage limit and the AI's own error leave it to the person's next message (7 Dec 2026: "A failure ...
- * should stop things, with the correct message, and then the retry is up to the user"; a plan waits for them, still on).
+ * should stop things, with the correct message, and then the retry is up to the user"; a plan waits for them, still on),
+ * but a usage limit's cut turn is also resumed once its AI account changes or its limit resets (F54, resumeAfterLimit).
  * @param {string} cause
  */
 const restartResumes = cause => turnInterruptionPlanned(cause);
@@ -441,7 +442,8 @@ function interruptionStop(interruption) {
     return { outcome: "sign-in", error, summary: "the AI account is signed out" };
   }
   if (interruption.cause === INTERRUPTION_CAUSE.USAGE_LIMIT) {
-    const error = `${headline} Once the limit resets, ${goOn}.`;
+    // Vibe64 resumes it by itself (assistantRoutingInterruptions.js resumeAfterLimit); the person's message goes on now.
+    const error = `${headline} Vibe64 resumes it once the limit resets or the AI account changes, or ${goOn} to go on now.`;
     return { outcome: "usage-limit", error, summary: "the AI account reached its usage limit" };
   }
   const summary = STOP_SUMMARIES[interruption.cause] || "the turn was interrupted";
@@ -567,6 +569,18 @@ function awaitsAccount(history, id) {
 }
 
 /**
+ * A chat request's usage-limit wait (F54): its latest interruption is a usage limit that cut its turn, still marked with
+ * what resumes it by itself (`limitWait`: the AI connection it was cut on, the reset still to come, whether its plan
+ * waits with it), which assistantRoutingInterruptions.js writes as it stops the turn and clears, once, as it resumes it.
+ * @param {{ interruptions?: Array<Record<string, any>> } | null | undefined} request
+ * @returns {Record<string, any> | null} the marked interruption
+ */
+function limitWaitOf(request) {
+  const latest = Array.isArray(request?.interruptions) ? request.interruptions.at(-1) : null;
+  return latest?.cause === INTERRUPTION_CAUSE.USAGE_LIMIT && latest.limitWait ? latest : null;
+}
+
+/**
  * The refusals of an AI account its person can't use now: not connected or signed out (Claude Code's own refusal of an
  * account that isn't signed in too, as reading Claude's goal or resolving its AI throws it), another person's, or the
  * engine's fence when the account changed between a check and a send. A turn or goal so refused waits for an account
@@ -637,6 +651,7 @@ export {
   helpersRunningLine,
   interruptionNotice,
   interruptionStop,
+  limitWaitOf,
   nextTurnInterruptions,
   recordInterruption,
   restartResumes,

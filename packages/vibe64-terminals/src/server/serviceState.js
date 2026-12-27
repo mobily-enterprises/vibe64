@@ -59,7 +59,9 @@ function createServiceState({ readClaudeAccountStatus }) {
       // The restart recovery of the turns the previous server left working: one pass (serviceTurnRecovery.js).
       turnRecovery: undefined,
       // The goals waiting to continue once their usage limit resets; shutdown cancels their timers.
-      goalLimitReset: /** @type {{ close(): void } | undefined} */ (undefined)
+      goalLimitReset: /** @type {{ close(): void } | undefined} */ (undefined),
+      // The chat turns a usage limit cut, waiting for its reset; shutdown cancels their timers (serviceTurnLimitResume.js).
+      turnLimitResume: /** @type {{ close(): void } | undefined} */ (undefined)
     }),
     shutdownSignal,
     slots: Object.seal({

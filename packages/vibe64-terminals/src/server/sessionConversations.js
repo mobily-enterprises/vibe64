@@ -44,6 +44,8 @@ import { createTemporaryConversationInteraction } from "./temporaryConversationI
  * @param {number} [dependencies.temporarySaveDelayMs]
  * @param {number} [dependencies.temporaryCompletionAttempts]
  * @param {number} [dependencies.temporaryCompletionRetryMs]
+ * @param {{ schedule: Function }} [dependencies.limitResume] the host's timer that resumes a chat's turn its usage
+ *   limit cut once the limit resets (serviceTurnLimitResume.js)
  */
 function createSessionConversations({
   sessionAgent,
@@ -63,7 +65,8 @@ function createSessionConversations({
   logger,
   temporarySaveDelayMs = 1_000,
   temporaryCompletionAttempts = 6,
-  temporaryCompletionRetryMs = 500
+  temporaryCompletionRetryMs = 500,
+  limitResume
 }) {
   const chatRecords = createTemporaryConversationRecords({ sessionAgent, publishConversation });
   const chatTurns = createTemporaryConversationTurns({
@@ -81,7 +84,8 @@ function createSessionConversations({
     publishSessionChanged,
     temporarySaveDelayMs,
     logger,
-    conversationTurns
+    conversationTurns,
+    limitResume
   });
   const chatLifecycle = createTemporaryConversationLifecycle({
     chatRecords,
@@ -147,6 +151,16 @@ function createSessionConversations({
     return chatTurns.routing.afterCompaction(sessionId, options);
   }
 
+  /**
+   * Resumes a temporary chat's turn its AI account's usage limit cut, once, when its AI account changed or the limit
+   * reset (assistantRoutingInterruptions.js resumeAfterLimit; serviceTurnLimitResume.js calls it).
+   * @param {string} sessionId
+   * @param {{ conversationId: string }} options
+   */
+  function resumeLimitedTemporaryTurn(sessionId, options) {
+    return chatTurns.routing.resumeAfterLimit(sessionId, options);
+  }
+
   /** How the server before this one ended, for an AI task it left working (vibe64-ai-tasks' runner). */
   function previousServerEnd() {
     return run.previousEnd();
@@ -165,6 +179,7 @@ function createSessionConversations({
     readTemporaryConversation: chatLifecycle.readTemporaryConversation,
     reconcileTemporaryConversation: chatLifecycle.reconcileTemporaryConversation,
     stopUnrecoveredTemporaryTurn: chatLifecycle.stopUnrecoveredTemporaryTurn,
+    resumeLimitedTemporaryTurn,
     updateTemporaryConversation: chatInteraction.updateTemporaryConversation,
     startTemporaryConversationTurn: chatInteraction.startTemporaryConversationTurn,
     cancelTemporaryConversationMessage: chatInteraction.cancelTemporaryConversationMessage,

@@ -30,7 +30,12 @@ const REQUEST_MOVES = Object.freeze({
   send: { by: "vibe64", to: REQUEST_OPEN, when: "its message is on its way to the AI, or the AI accepted it" },
   nextStep: { by: "vibe64", to: REQUEST_OPEN, when: "the AI's reported outcome starts the request's next turn" },
   continue: { by: "person", to: REQUEST_OPEN, when: "Continue sends the request's step again, or Check delivery finds it arrived" },
-  resume: { by: "vibe64", to: REQUEST_OPEN, when: "a restart that keeps the state cut the request's turn: it goes on once" },
+  resume: {
+    by: "vibe64",
+    to: REQUEST_OPEN,
+    when: "a restart that keeps the state, or the host, cut the request's turn: it goes on once; or a usage limit cut it and " +
+      "its AI account changed or the limit reset since: it goes on once"
+  },
   steer: { by: "person", to: REQUEST_OPEN, when: "a steer its engine started as a turn of its own carries the request on" },
   reply: { by: "ai", to: REQUEST_ENDED, when: "a request that asks only for a reply has the AI's final reply" },
   ask: { by: "ai", to: REQUEST_ENDED, when: "the AI asked the person numbered questions: their reply is the next request" },

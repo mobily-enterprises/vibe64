@@ -114,12 +114,14 @@ function setupAccounts({
     });
   }
 
-  // A goal its AI account stopped continues once an AI account is set; the sweep is the terminals service's own work.
+  // A goal its AI account stopped continues once an AI account is set, and a chat turn its usage limit cut resumes once
+  // its AI account changed; each sweep is the terminals service's own work.
   events.register({
     id: "vibe64.accounts.goals-after-account-set",
     matches: aiAccountWasSet,
     handle: () => {
       void terminals.continueGoalsAfterAccountSet();
+      void terminals.resumeLimitedTurns();
     }
   });
 

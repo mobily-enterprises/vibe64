@@ -23,9 +23,8 @@ import {
 } from "./assistantRoutingRequests.js";
 import { queuedPlanBuilds } from "./assistantRoutingPlanQueue.js";
 import { createAssistantRoutingHandoffs } from "./assistantRoutingHandoffs.js";
-import { createAssistantRoutingInterruptions } from "./assistantRoutingInterruptions.js";
 import { NO_CHECK_RUNNER, refuseStaleChecks } from "./planItemChecks.js";
-import { restartResumes } from "./turnInterruptions.js";
+import { limitWaitOf, restartResumes } from "./turnInterruptions.js";
 import { checkingNow, createAssistantRoutingPlanChecks } from "./assistantRoutingPlanChecks.js";
 import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import {
@@ -567,6 +566,9 @@ async function heldForPassZap({ records, passConversationZap }, context, state) 
  *   a zap an earlier editor left (passConversationZap.js)
  * @param {object} dependencies.passRun Genesis's pass runs (genesisPassRun.js), which a pass request drives
  *   (passRunSteps.js), or NO_PASS_RUNS
+ * @param {ReturnType<typeof import("./assistantRoutingInterruptions.js").createAssistantRoutingInterruptions>}
+ *   dependencies.interruptions what follows a turn an interruption ended: its red entry, then its resume after an orderly
+ *   restart, a usage limit's account change or reset, or its end with the reason, a plan waiting for the person
  */
 function createAssistantRoutingOutcomes({
   routingState,
@@ -586,7 +588,8 @@ function createAssistantRoutingOutcomes({
   masterPassOwedAtTurnEnd,
   passCheckWake = NO_PASS_CHECK_WAKE,
   passConversationZap = NO_PASS_CONVERSATION_ZAP,
-  passRun
+  passRun,
+  interruptions: { interruptionOf, afterInterruption, resumeAfterLimit, resumeUnsent, stopUnrecovered }
 }) {
   /**
    * The lock for what follows a Main chat turn, which is never lost to a busy lock, whoever holds it: it queues again
@@ -606,10 +609,6 @@ function createAssistantRoutingOutcomes({
   }
 
   const settleRefusedStep = (context, state, error) => settleRefused(records, context, state, error);
-  // What follows a turn an interruption ended: its red entry, then its resume after an orderly restart, or its end with
-  // the reason, a plan waiting for the person (assistantRoutingInterruptions.js).
-  const interruptions = createAssistantRoutingInterruptions({ records, delivery, exclusiveAfterWrites, serverRun, logger, passRun });
-  const { interruptionOf, afterInterruption, resumeUnsent, stopUnrecovered } = interruptions;
   // A turn's request handed on to the queued plan it made current, and plan start (assistantRoutingHandoffs.js).
   const handoffs = createAssistantRoutingHandoffs({ records, agent, exclusiveAfterWrites, continueQueuedStart });
   // The plan's final check, Checking, and the wait for the person that ends a plan's request (assistantRoutingPlanChecks.js).
@@ -786,8 +785,9 @@ function createAssistantRoutingOutcomes({
    * A turn's end, then the plan's final check that end began (its Review and Deslop completed the plan), run to its end
    * on the host's runner.
    */
-  async function afterTurn(sessionId, payload, routingOptions) {
-    await planChecks.runPlanCheck(sessionId, await endOfTurn(sessionId, payload, routingOptions));
+  async function afterTurn(sessionId, payload, routingOptions, limited = { waiting: false }) { // limited: a cut turn waited
+    await planChecks.runPlanCheck(sessionId, await endOfTurn(sessionId, payload, routingOptions, limited));
+    if (limited.waiting) await resumeAfterLimit(sessionId, routingOptions);
   }
 
   /**
@@ -795,7 +795,7 @@ function createAssistantRoutingOutcomes({
    * its caller to run: a turn's end (afterTurn) runs it to its end, and reconcile starts it and never waits for it.
    * @returns {Promise<object | null>} what beginPlanCheck answered, or null
    */
-  async function endOfTurn(sessionId, payload, routingOptions) {
+  async function endOfTurn(sessionId, payload, routingOptions, limited = { waiting: false }) {
     const run = payload?.payload?.agentRun;
     if (!run || run.active) return null;
     let completed;
@@ -808,6 +808,7 @@ function createAssistantRoutingOutcomes({
       const key = records.keyFor(sessionId, context);
       if (admission.isClosing() || routingState.running.has(key)) return;
       const state = await read(context.runtime.store, sessionId);
+      limited.waiting = Boolean(limitWaitOf(state)); // a usage limit's cut turn waits as another turn ends
       joined = Boolean(state?.steering?.some((entry) => entry.unanswered));
       const pending = await sendPendingStep({ records, delivery, planChecks }, context, state);
       if (pending.sent) {
@@ -1160,6 +1161,7 @@ function createAssistantRoutingOutcomes({
     startPlan: handoffs.startPlan,
     afterTurn,
     reconcile,
+    resumeAfterLimit,
     stopUnrecovered,
     beginPlanCheck: planChecks.beginPlanCheck,
     startPlanCheck: planChecks.startPlanCheck,

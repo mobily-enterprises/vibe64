@@ -892,10 +892,12 @@ test("connection publisher invalidates every client without exposing connection 
   assert.equal(JSON.stringify(events[0]).includes("apiKey"), false);
 });
 
-test("an AI account set tells the terminals service to continue the goals its account stopped, once per change", async () => {
+test("an AI account set tells the terminals service to continue the goals its account stopped, and resume the turns its usage limit cut, once per change", async () => {
   let continued = 0;
+  let resumed = 0;
   const feature = await startAccountsFeature({
-    terminals: { ...ACCOUNTS_TERMINALS, continueGoalsAfterAccountSet: async () => { continued += 1; } }
+    terminals: { ...ACCOUNTS_TERMINALS, continueGoalsAfterAccountSet: async () => { continued += 1; },
+      resumeLimitedTurns: async () => { resumed += 1; } }
   });
   try {
     const listener = feature.registeredListeners.find(({ id }) => id === "vibe64.accounts.goals-after-account-set");
@@ -913,6 +915,7 @@ test("an AI account set tells the terminals service to continue the goals its ac
     for (const [index, change] of set.entries()) {
       await change();
       assert.equal(continued, index + 1);
+      assert.equal(resumed, index + 1, "F54: a turn its usage limit cut resumes once its AI account changed");
     }
     for (const change of [
       () => publishAccountChanged("claude", { account: { id: "claude", connected: false }, reason: "terminal-close" }),
@@ -921,6 +924,7 @@ test("an AI account set tells the terminals service to continue the goals its ac
       () => publishConnectionChanged("zai-coding-plan", { connected: false, reason: "removed" })
     ]) await change();
     assert.equal(continued, set.length, "a sign-out, GitHub and a removal continue nothing");
+    assert.equal(resumed, set.length, "nor resume anything");
   } finally {
     await feature.runtime.shutdown();
   }

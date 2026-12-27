@@ -261,7 +261,8 @@ test("what ended a turn this server sent, and that a chat's turn resumes by itse
     error: "The AI account needs signing in again. Sign in to it again in AI Accounts, then send a message.",
     summary: "the AI account is signed out" });
   assert.deepEqual(interruptionStop({ cause: "usage-limit", detail: "You've hit your session limit" }), { outcome: "usage-limit",
-    error: "The AI account reached its usage limit: You've hit your session limit. Once the limit resets, send a message.",
+    error: "The AI account reached its usage limit: You've hit your session limit. Vibe64 resumes it once the limit resets or " +
+      "the AI account changes, or send a message to go on now.",
     summary: "the AI account reached its usage limit" });
   assert.equal(interruptionStop({ cause: "crash" }).error, "Vibe64 restarted (the server stopped unexpectedly). Send a message to go on.");
 });
@@ -432,10 +433,13 @@ test("a usage limit's red entry says when the limit resets, on the viewer's cloc
   assert.equal(interruptionNotice(limit, "resumed").text.split("\n")[1], "Resumed after the usage limit reset.");
   assert.equal(interruptionNotice(limit, "loop").text.split("\n")[1],
     "Not resumed: stopped: the AI account reached its usage limit three times in a row while it ran.");
-  // With no reset known, the request ends: the person's message goes on once the limit resets.
+  // With no reset known, the request ends and Vibe64 resumes it once the AI account changes (F54); with one, at the reset too.
   const unknown = interruptionNotice({ key: "m:t", cause: "usage-limit", at: limit.at, detail: "You're out of usage credits" }, "usage-limit");
   assert.equal(unknown.text, "The AI account reached its usage limit at 14:39 UTC: You're out of usage credits.\n" +
-    "Not resumed: the AI account reached its usage limit.");
+    "Not resumed yet: Vibe64 resumes it once the AI account changes.");
+  assert.equal(interruptionNotice(limit, "usage-limit").text.split("\n")[1],
+    "Not resumed yet: Vibe64 resumes it when the limit resets at 15:30 UTC, or once the AI account changes.");
+  assert.equal(interruptionNotice(limit, "resumed", { newConnection: true }).text.split("\n")[1], "Resumed with the AI account connected now.");
   // The loop rule keeps each interruption's reset, which tells a later Prompt is too long from the AI's own error.
   assert.equal(nextTurnInterruptions([], { ...limit }, Date.parse(limit.at)).entry.resetAt, limit.resetAt);
 });

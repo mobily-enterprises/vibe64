@@ -26,6 +26,7 @@ import { createServiceState } from "./serviceState.js";
 import { createServerRun } from "./turnInterruptions.js";
 import { createServiceTurnRecovery } from "./serviceTurnRecovery.js";
 import { createServiceGoalsAfterAccountSet } from "./serviceGoalsAfterAccountSet.js";
+import { createServiceTurnLimitResume } from "./serviceTurnLimitResume.js";
 import { createServiceWorkspacePreparation } from "./serviceWorkspacePreparation.js";
 import { createServiceAssistantContext } from "./serviceAssistantContext.js";
 import { createServiceAssistantPreparation } from "./serviceAssistantPreparation.js";
@@ -371,8 +372,7 @@ function createService({
 }) {
   const previewDiagnostics = createPreviewDiagnosticRecorder({ logger });
 
-  // The one Claude Code account status read, with the inputs Claude conversations run with. Accounts and readiness
-  // read it too, so one account costs one status read per cache period.
+  // The one Claude Code account status read, with Claude conversations' inputs; accounts and readiness read it too.
   const readClaudeAccountStatus = () => readClaudeCodeAuthStatus({ env });
   const state = createServiceState({ readClaudeAccountStatus });
   const codexProviderOptions = selfTargetCodexAppServerProviderOptions({ codexTerminalController, env });
@@ -433,8 +433,7 @@ function createService({
     workspacePreparation,
     conversationTurns
   });
-  // Where Claude Code and Codex keep the conversations the session's reads are measured from (read coverage, a pass's
-  // ticks, a turn's whole-suite runs).
+  // Where Claude Code and Codex keep the conversations the session's reads are measured from (read coverage, ticks, suite runs).
   const transcriptHomes = {
     claudeConfigRoot: () => claudeConfigRoot({ env }),
     codexHome: codexProviderOptions.toolHomeSource ? path.join(codexProviderOptions.toolHomeSource, ".codex") : ""
@@ -478,6 +477,7 @@ function createService({
     outputTarget
   } = commands;
   const assistantContext = createServiceAssistantContext({ sessionAccess, actions });
+  const turnLimitResume = createServiceTurnLimitResume(state, () => openChats); // F54: a usage limit's cut turns
   const {
     codex,
     mainConversations,
@@ -539,6 +539,7 @@ function createService({
   assistantRouting = createAssistantRouting({
     systemRoot: codexProviderOptions.systemRoot,
     serverRun,
+    limitResume: turnLimitResume,
     turnShellRuns: createTurnShellRuns(transcriptHomes),
     checkRunner,
     noteQueuedPlanSender,
@@ -600,6 +601,7 @@ function createService({
   sessionConversations = createSessionConversations({
     actions,
     logger,
+    limitResume: turnLimitResume,
     conversationRuntime: mainConversations,
     systemRoot: codexProviderOptions.systemRoot,
     serverRun,
@@ -881,9 +883,8 @@ function createService({
     continueGoalAfterAccountChange: goals.continueGoalAfterAccountChange,
     recoverActiveGoals: goals.recoverActiveGoals,
     recoverInterruptedTurns: plannedRestart.afterRecoveryStarts(createServiceTurnRecovery({ ...openChats, serverRun, ensureAgentSession })),
-    // A goal its AI account stopped continues once an AI account is set (vibe64-accounts tells it); an interrupted
-    // chat request waits for the person's next message.
-    continueGoalsAfterAccountSet: createServiceGoalsAfterAccountSet({ ...openChats, goals }),
+    continueGoalsAfterAccountSet: createServiceGoalsAfterAccountSet({ ...openChats, goals }), // as an AI account is set
+    resumeLimitedTurns: turnLimitResume.sweep, // as an AI account is set, and as a server starts (serviceTurnLimitResume.js)
     openBrowserConversation: assistant.openBrowserConversation,
     openTemporaryBrowserConversation: assistant.openTemporaryBrowserConversation,
     // The turn lease methods the storage of the Main conversation runtime, which both open through, lacks.

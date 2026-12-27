@@ -152,8 +152,11 @@ function turnInterruptionOutcomeLine(entry, clock) {
   // A goal waits for its Continue; a request ended, and the person's next message goes on, so its entry names no control.
   const again = entry.goal ? " Choose Continue to try again." : "";
   switch (entry.outcome) {
-    case "resumed": return `Resumed after ${causePhrase(entry.cause)}${at && !untimed ? ` at ${at}` : ""}` +
-      `${entry.newConnection ? ", with the AI account connected now" : ""}.`;
+    case "resumed":
+      // A usage limit's turn resumed on the AI account connected since: the account changed, not the limit.
+      if (entry.cause === TURN_INTERRUPTION_CAUSES.USAGE_LIMIT && entry.newConnection) return "Resumed with the AI account connected now.";
+      return `Resumed after ${causePhrase(entry.cause)}${at && !untimed ? ` at ${at}` : ""}` +
+        `${entry.newConnection ? ", with the AI account connected now" : ""}.`;
     case "resuming": {
       if (entry.resetAt) {
         const resets = clock(entry.resetAt, { date: Boolean(entry.at) && turnInterruptionNamesDay(entry.at, entry.resetAt) });
@@ -173,9 +176,14 @@ function turnInterruptionOutcomeLine(entry, clock) {
       return entry.error
         ? `Not resumed yet: ${trimEnd(entry.error)}. Vibe64 continues it once an AI account you can use is set in AI Accounts.`
         : "Not resumed yet: sign in to the AI account again in AI Accounts, and Vibe64 continues it.";
-    case "usage-limit": return entry.goal
-      ? "Not resumed now: Vibe64 continues the goal when the limit resets."
-      : "Not resumed: the AI account reached its usage limit.";
+    // A chat's turn: Vibe64 resumes it once the limit resets (when its engine named the reset) or the AI account changes.
+    case "usage-limit": {
+      if (entry.goal) return "Not resumed now: Vibe64 continues the goal when the limit resets.";
+      const resets = entry.resetAt
+        ? `when the limit resets at ${clock(entry.resetAt, { date: Boolean(entry.at) && turnInterruptionNamesDay(entry.at, entry.resetAt) })}, or `
+        : "";
+      return `Not resumed yet: Vibe64 resumes it ${resets}once the AI account changes.`;
+    }
     // With an error: why, such as a goal no attempt after a restart could continue.
     case "not-resumed": return entry.error ? `Not resumed: ${trimEnd(entry.error)}.${again}` : entry.goal ? "Not resumed: choose Continue to try again." : "Not resumed.";
     case "uncertain": return "Not resumed: Vibe64 could not confirm whether the AI received the message. Choose Retry to check; it never sends a duplicate.";

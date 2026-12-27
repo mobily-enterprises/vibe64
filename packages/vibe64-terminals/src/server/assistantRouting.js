@@ -9,6 +9,7 @@ import { createAssistantRoutingCancellation } from "./assistantRoutingCancellati
 import { createAssistantRoutingAdmission } from "./assistantRoutingAdmission.js";
 import { createAssistantRoutingPlanFinish } from "./assistantRoutingPlanFinish.js";
 import { createAssistantRoutingOutcomes } from "./assistantRoutingOutcomes.js";
+import { createAssistantRoutingInterruptions } from "./assistantRoutingInterruptions.js";
 import { createAssistantRoutingPlanQueue, pauseQueueForPlan } from "./assistantRoutingPlanQueue.js";
 import { createMasterPassNextPass } from "./masterPassNextPass.js";
 import { STALE_TIMING, createPassCheckWake } from "./passCheckWake.js";
@@ -167,6 +168,10 @@ function createRequestDispatch({ dispatch, keyFor, checkRunner }) {
  *   conversation's size as the host measures it, whether a person's message waits at the size gate, and Zap context,
  *   with which a pass's full conversation is zapped and the pass carried on (passConversationZap.js); none: nothing is
  *   measured
+ * @param {{ schedule: (sessionId: string, conversationId: string, atMs: number) => void }} [dependencies.limitResume]
+ *   the host's timer that resumes a turn its AI account's usage limit cut once the limit resets
+ *   (serviceTurnLimitResume.js); none by default
+ * @param {() => number} [dependencies.now] the clock a usage limit's reset is read against
  */
 function createAssistantRouting({
   systemRoot,
@@ -192,7 +197,9 @@ function createAssistantRouting({
   passRun = NO_PASS_RUNS,
   passRunChanged = followNoPassRun,
   passStaleTiming = STALE_TIMING,
-  conversationLimit = NO_CONVERSATION_LIMIT
+  conversationLimit = NO_CONVERSATION_LIMIT,
+  limitResume,
+  now = Date.now
 }) {
   const routingState = createAssistantRoutingState({ systemRoot, allowAuto });
   const dispatchRequest = createRequestDispatch({
@@ -302,6 +309,20 @@ function createAssistantRouting({
     pausePlanQueue,
     passRun: passRuns
   });
+  // What follows a turn an interruption ended (assistantRoutingInterruptions.js): its red entry, then its resume after an
+  // orderly restart, or once a usage limit's AI account changes or its limit resets, or its end with the reason.
+  const interruptions = createAssistantRoutingInterruptions({
+    records,
+    decisions,
+    delivery,
+    agent,
+    exclusiveAfterWrites,
+    serverRun,
+    logger,
+    passRun: passRuns,
+    limitResume,
+    now
+  });
   const outcomes = createAssistantRoutingOutcomes({
     routingState,
     records,
@@ -332,7 +353,8 @@ function createAssistantRouting({
       zapClaimed: (...args) => passConversationZap.zapClaimed(...args),
       resumeAfterRestart: (...args) => passConversationZap.resumeAfterRestart(...args)
     },
-    passRun: passRuns
+    passRun: passRuns,
+    interruptions
   });
   // The session's plan queue at work: the next queued plan starts by itself (assistantRoutingPlanQueue.js).
   const planQueue = createAssistantRoutingPlanQueue({
@@ -425,6 +447,7 @@ function createAssistantRouting({
     prepareGoal: goals.prepareGoal,
     applyGoalSelection: goals.applyGoalSelection,
     reconcile: outcomes.reconcile,
+    resumeAfterLimit: outcomes.resumeAfterLimit,
     stopUnrecovered: outcomes.stopUnrecovered,
     planEnded: planFinish.planEnded,
     startQueuedPlan: planQueue.startQueuedPlan,

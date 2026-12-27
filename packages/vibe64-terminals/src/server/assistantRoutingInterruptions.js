@@ -1,15 +1,18 @@
-import { assistantGoalIsActive } from "@local/vibe64-runtime/shared/assistantRouting";
+import { assistantGoalIsActive, assistantWorkflowRole } from "@local/vibe64-runtime/shared/assistantRouting";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { plannedRestart } from "@local/vibe64-core/server/plannedRestart";
 import { trimSentenceEnd as trimEnd } from "../shared/turnInterruptionText.js";
-import { CONVERSATION_BUSY, read, activeMessage, endWithPlan, worksPlan } from "./assistantRoutingRequests.js";
+import { CONVERSATION_BUSY, STATE_KEY, read, activeMessage, endWithPlan, worksPlan } from "./assistantRoutingRequests.js";
 import { planWaiting } from "../shared/planState.js";
+import { readPlanState } from "./assistantWorkPlan.js";
 import { REQUEST_ENDED, moveRequest } from "@local/vibe64-runtime/shared/assistantRequestState";
+import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import {
   INTERRUPTION_CAUSE,
   helpersRunningLine,
   interruptionNotice,
   interruptionStop,
+  limitWaitOf,
   recordInterruption,
   restartResumes,
   resumeNoteForAi,
@@ -21,6 +24,9 @@ import { passContinueLine, passRunOf } from "./passRequests.js";
 /** @typedef {import("./types.js").AssistantRoutingRecords} AssistantRoutingRecords */
 /** @typedef {import("./types.js").AssistantRoutingDelivery} AssistantRoutingDelivery */
 
+// Without a host's timer, a usage limit's reset is noticed only by the next try (an account set, a turn's end, a restart).
+const NO_LIMIT_RESUME = Object.freeze({ schedule: doNothing });
+
 // A resume that could not go: why, and how to go on: the person's next message, which also carries a waiting plan on
 // (15 Dec 2026). `after`: what the resume followed.
 const notResumed = (error, after = "after the restart") =>
@@ -31,7 +37,8 @@ const notResumed = (error, after = "after the restart") =>
  * chat's history, and then one of two things. After an orderly restart or an update, which keeps the state, the turn is
  * resumed once in the same conversation, with Vibe64's note leading its message; a resume that can't be sent stops it.
  * Every other end (a crash, the AI engine, a lost connection, an overloaded service, a sign-out, an account change, a
- * usage limit, the AI's error) is not resumed, but for a pass's turn the host cut (Vibe64 lost the engine's events, or
+ * usage limit, the AI's error) is not resumed, but for a usage limit's cut turn, resumed once its AI account changes or
+ * its limit resets (resumeAfterLimit, F54), and a pass's turn the host cut (Vibe64 lost the engine's events, or
  * the engine's process died: passHostResume), which is resumed by itself once for its run's step: a plan's turn leaves
  * the plan waiting for the person, still on, as their Stop does, and one that asks only for a reply ends with that
  * reason in one plain message. Either way the red entry says what ended it, nothing waits to resume it, and nothing
@@ -48,8 +55,26 @@ const notResumed = (error, after = "after the restart") =>
  *   outcome is recorded.
  * @param {object} dependencies.passRun Genesis's pass runs (genesisPassRun.js), or NO_PASS_RUNS: a pass request's resumed
  *   turn hears where its run got
+ * @param {import("./types.js").AssistantRoutingDecisions} dependencies.decisions the AI connection a usage limit's cut
+ *   turn ran on, and the one its request would go to now (resumeAfterLimit)
+ * @param {import("./types.js").SessionAgentManager} dependencies.agent whether a turn runs now
+ * @param {{ schedule: (sessionId: string, conversationId: string, atMs: number) => void }} [dependencies.limitResume]
+ *   the host's timer that tries resumeAfterLimit again once a usage limit's reset has come (serviceTurnLimitResume.js);
+ *   none by default
+ * @param {() => number} [dependencies.now] the clock a usage limit's reset is read against
  */
-function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfterWrites, serverRun, logger, passRun }) {
+function createAssistantRoutingInterruptions({
+  records,
+  decisions,
+  delivery,
+  agent,
+  exclusiveAfterWrites,
+  serverRun,
+  logger,
+  passRun,
+  limitResume = NO_LIMIT_RESUME,
+  now = Date.now
+}) {
   /**
    * A pass request's resumed turn hears its run's step from Genesis's status (26 Dec 2026): "Continue Security pass:
    * step 3 of 6 (vibe64-helper pass status)." A status that can't be read names the command alone. "" for any other.
@@ -105,7 +130,7 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
     // The background items the run last showed, so the resumed turn's note names its helpers (helpersRunningLine).
     const running = run.backgroundItems?.length ? { backgroundItems: run.backgroundItems } : {};
     if (ended) return { key, ...ended, ...running };
-    const ending = turnEnding(run, { history: state.interruptions });
+    const ending = turnEnding(run, { now: now(), history: state.interruptions });
     if (!ending) return null;
     // A turn the host cut in this run (turnCutByHost), which a pass's run resumes (passHostResume).
     const hostCut = turnCutByHost(run, ending) ? { hostCut: true, ...running } : {};
@@ -147,14 +172,134 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
   async function stopTurn(sessionId, context, state, interruption) {
     const { outcome, error, summary } = interruptionStop(interruption);
     state.interruptions = recordInterruption(state.interruptions, interruption, false).history;
-    if (!await planWaits(context, state, { summary, message: error })) {
+    const planWaited = await planWaits(context, state, { summary, message: error });
+    if (!planWaited) {
       moveRequest(state, "reply");
       state.error = error;
     }
+    const limitWait = interruption.cause === INTERRUPTION_CAUSE.USAGE_LIMIT ? markLimitWait(state, interruption, planWaited) : null;
     await records.save(context, state);
-    await records.writeNotice(context, state, interruptionNotice(interruption, outcome));
+    // The entry names the reset Vibe64 resumes it at, only one still to come.
+    const noticed = limitWait ? { ...interruption, resetAt: limitWait.resetAt } : interruption;
+    await records.writeNotice(context, state, interruptionNotice(noticed, outcome));
     logOutcome(sessionId, context, interruption, "stopped", { reason: interruption.cause });
     await countCrashTurn(interruption, false);
+    if (limitWait?.resetAt) limitResume.schedule(sessionId, context.routingConversationId || "", Date.parse(limitWait.resetAt));
+  }
+
+  /**
+   * F54 (27 Dec 2026: a workspace switched to another AI account twice, and its limits reset, while every turn the usage
+   * limit cut waited for a person's message): the interruption just recorded is marked with what resumes its turn by
+   * itself (`limitWait`): the AI connection it was cut on (its engine and connection identity), the reset still to come
+   * when its engine named one (a reset already past resumes nothing: a turn cut again by the limit waits for the next
+   * change or reset), and whether its plan waits with it. resumeAfterLimit resumes it once either comes.
+   * @returns {{ engineId: string, connectionIdentity: string, resetAt?: string, plan?: true, detail?: string }}
+   */
+  function markLimitWait(state, interruption, planWaited) {
+    const role = assistantWorkflowRole(state);
+    const destination = state.decision ? decisions.destinations(state.decision)[role] : null;
+    const resetAt = Date.parse(interruption.resetAt || "") > now() ? interruption.resetAt : "";
+    const limitWait = {
+      engineId: String(state.assignments?.[role]?.engineId || destination?.effectiveSelection?.engineId || ""),
+      connectionIdentity: String(destination?.connectionIdentity || ""),
+      ...(resetAt ? { resetAt } : {}),
+      ...(planWaited ? { plan: true } : {}),
+      ...(interruption.detail ? { detail: String(interruption.detail).slice(0, 500) } : {})
+    };
+    const entry = state.interruptions.at(-1);
+    if (entry?.key === interruption.key) entry.limitWait = limitWait;
+    return limitWait;
+  }
+
+  /**
+   * Whether the request's AI connection changed since its usage limit cut its turn: the account its role would go to now
+   * (a follow-up's, which follows the account connected now) is another than the one recorded. One its person can't use
+   * now is no change.
+   */
+  async function connectionChanged(context, state, limitWait) {
+    if (!state.decision) return false;
+    const decision = await decisions.resolve(context, state, true).catch(() => null);
+    const current = decision ? decisions.destinations(decision)[assistantWorkflowRole(state)]?.connectionIdentity : "";
+    return Boolean(current) && current !== limitWait.connectionIdentity;
+  }
+
+  /**
+   * Claims a usage limit's wait under the session's lock, as another server may claim it too: only while the saved
+   * request is still the one cut (no message replaced it), the person has not stopped it, and its latest interruption
+   * is still that wait. The wait goes and the interruption reads resumed, so each is resumed once.
+   * @returns {Promise<Record<string, any> | null>} the claimed request, or null when another took it or it changed
+   */
+  async function claimLimitWait(context, sessionId, messageId, key) {
+    const store = context.runtime.store;
+    let claimed = null;
+    await store.mutateSession(sessionId, async () => {
+      const latest = await read(store, sessionId);
+      const entry = limitWaitOf(latest);
+      if (!entry || entry.key !== key || latest.messageId !== messageId || latest.stopped) return;
+      const { limitWait: _wait, ...resumed } = entry;
+      latest.interruptions = [...latest.interruptions.slice(0, -1), { ...resumed, resumedAt: new Date(now()).toISOString() }];
+      await store.writeMetadataValue(sessionId, STATE_KEY, JSON.stringify(latest));
+      claimed = latest;
+    });
+    return claimed;
+  }
+
+  /**
+   * F54: a chat turn the AI account's usage limit cut is resumed by itself, once, when the AI connection its request
+   * goes to changes (a new key, a new sign-in, another account) or the limit's reset (its engine named) has come, through
+   * the one resume an orderly restart's turn takes (resumeTurn): a plain request as its own request, a pass request as
+   * its pass run's step, a plan's turn as its plan's step (the plan, waiting for the person with it, goes on). Called as an
+   * AI account is set, as the reset's timer fires, as a turn ends and as a server starts (serviceTurnLimitResume.js), by
+   * any of them on any server: the wait is claimed under the session's lock (claimLimitWait), so it resumes once. Nothing
+   * resumes while a turn runs (that turn's end tries again), while a goal holds Main chat, once a message replaced the
+   * request (the person's message carried the work on), once the person stopped it, or while its plan is paused or no
+   * longer waits for this. Cut again by the limit, it waits for the next change or reset.
+   * @param {string} sessionId
+   * @param {object} [options] the chat (a temporary chat's `conversationId`)
+   * @returns {Promise<{ sessionId: string, resumed?: true, skipped?: true, reason: string }>}
+   */
+  async function resumeAfterLimit(sessionId, options = {}) {
+    let result = { sessionId, skipped: true, reason: "not-waiting" };
+    const skip = reason => {
+      result = { sessionId, skipped: true, reason };
+    };
+    await exclusiveAfterWrites(sessionId, options, async context => {
+      const state = await read(context.runtime.store, sessionId);
+      const entry = limitWaitOf(state);
+      if (!entry || state.stopped || state.status !== REQUEST_ENDED || context.routingConversationTask) return;
+      const goal = context.routingConversationId ? null : (await records.currentGoal(sessionId, context).catch(() => null))?.goal;
+      if (assistantGoalIsActive(goal)) {
+        skip("goal");
+        return;
+      }
+      if ((await agent.sessionState(sessionId, context).catch(() => null))?.turn?.active === true) {
+        skip("turn-at-work");
+        return;
+      }
+      const { limitWait } = entry;
+      const plan = limitWait.plan ? await readPlanState(context).catch(() => null) : null;
+      if (limitWait.plan && (plan?.waiting?.kind !== "interrupted" || plan.on === false)) {
+        skip("plan-not-waiting");
+        return;
+      }
+      const reset = Date.parse(limitWait.resetAt || "");
+      const resetCame = Number.isFinite(reset) && now() >= reset;
+      const changed = !resetCame && await connectionChanged(context, state, limitWait);
+      if (!resetCame && !changed) {
+        if (Number.isFinite(reset)) limitResume.schedule(sessionId, context.routingConversationId || "", reset);
+        skip("limit-holds");
+        return;
+      }
+      const claimed = await claimLimitWait(context, sessionId, state.messageId, entry.key);
+      if (!claimed) return;
+      // The plan goes on in the phase it waited in, its flag as the person left it.
+      if (plan) await records.recordPhase(context, plan.phase);
+      const interruption = { key: entry.key, cause: entry.cause, at: entry.at, ...(limitWait.detail ? { detail: limitWait.detail } : {}) };
+      const after = changed ? "after the AI account changed" : "after the usage limit reset";
+      await resumeTurn(sessionId, context, claimed, interruption, { after, newConnection: changed });
+      result = { sessionId, resumed: true, reason: changed ? "account-changed" : "limit-reset" };
+    });
+    return result;
   }
 
   /**
@@ -165,10 +310,12 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
    * person's message) stops nothing: the request ends as a refused step does (outcomes' settleRefusedStep), and that
    * message's turn becomes its turn (joinSteering), so a plan goes on with it.
    */
-  async function resumeTurn(sessionId, context, state, interruption, { unsent = false, after = "after the restart", passStatus } = {}) {
+  async function resumeTurn(sessionId, context, state, interruption, { unsent = false, after = "after the restart", passStatus, newConnection = false } = {}) {
     state.interruptions = recordInterruption(state.interruptions, interruption, true).history;
+    // Only a restart's resume is led by the restart's note: a turn a usage limit or the host cut was cut by that.
+    const afterRestart = restartResumes(interruption.cause);
     if (!unsent) {
-      const restarted = await plannedRestart().resumeNote({ sessionId });
+      const restarted = afterRestart ? await plannedRestart().resumeNote({ sessionId }) : "";
       const helpers = helpersRunningLine(interruption.backgroundItems);
       const note = restarted ? `[${restarted}${helpers ? ` ${helpers}` : ""}]` : resumeNoteForAi(interruption);
       const passLine = await passResumeLine(context, state, passStatus);
@@ -178,10 +325,10 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
     moveRequest(state, "resume");
     delete state.error;
     await records.save(context, state);
-    await records.writeNotice(context, state, interruptionNotice(interruption, "resumed"));
+    await records.writeNotice(context, state, interruptionNotice(interruption, "resumed", { newConnection }));
     try {
       await delivery.deliver(sessionId, { ...context, vibe64User: state.submittedBy }, state, Boolean(state.followup));
-      plannedRestart().noteResumed({ sessionId });
+      if (afterRestart) plannedRestart().noteResumed({ sessionId });
       logOutcome(sessionId, context, interruption, "resumed");
       await countCrashTurn(interruption, true);
     } catch (error) {
@@ -327,6 +474,7 @@ function createAssistantRoutingInterruptions({ records, delivery, exclusiveAfter
   return Object.freeze({
     interruptionOf,
     afterInterruption,
+    resumeAfterLimit,
     resumeUnsent,
     stopUnrecovered
   });

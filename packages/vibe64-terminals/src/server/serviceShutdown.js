@@ -88,6 +88,7 @@ function createServiceShutdown({
     const plannedRestartClosed = plannedRestart.close();
     state.lifecycle.closing = true;
     if (state.lifecycle.goalLimitReset) state.lifecycle.goalLimitReset.close();
+    if (state.lifecycle.turnLimitResume) state.lifecycle.turnLimitResume.close();
     // Work that only keeps things up (Git's upkeep) stops here, so the wait below waits only for its stop.
     stopBackgroundWork();
     await Promise.allSettled(state.shutdownWork);

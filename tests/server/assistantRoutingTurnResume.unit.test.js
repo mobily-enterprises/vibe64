@@ -344,7 +344,8 @@ test("a request left being sent that restart recovery gave up on is never sent a
 });
 
 // The simple machine (7 Dec 2026): an interruption ends the request with its reason and one plain message; nothing
-// resumes it by itself (no backoff, no usage-limit timer, no account-set resume, no loop rule), and the person's next
+// resumes it by itself (no backoff, no account-set resume, no loop rule; but a usage limit's cut turn resumes once its
+// AI account changes or its limit resets, assistantRoutingLimitResume.unit.test.js), and the person's next
 // message goes on as a new request (10 Dec 2026). A restart keeps the state: a working turn is resumed once, and a plan's check that was running runs whole
 // again. The planned-restart notice is information only: it holds no step back.
 
@@ -375,7 +376,7 @@ for (const [cause, run, outcome, error] of [
     /^The connection to the AI was lost: The connection to Codex was lost\. Send a message to go on\.$/u],
   ["overloaded", { error: "Overloaded (529)" }, "not-resumed", /^The AI service was overloaded: Overloaded \(529\)\. Send a message to go on\.$/u],
   ["usage-limit", { error: limitWords() }, "usage-limit",
-    /^The AI account reached its usage limit: You've hit your session limit\. Once the limit resets, send a message\.$/u],
+    /^The AI account reached its usage limit: You've hit your session limit\. Vibe64 resumes it once the limit resets or the AI account changes, or send a message to go on now\.$/u],
   ["sign-in", { error: "Not logged in · Please run /login" }, "sign-in",
     /^The AI account needs signing in again: Not logged in · Please run \/login\. Sign in to it again in AI Accounts, then send a message\.$/u],
   ["engine", { error: "Claude stopped unexpectedly (exit 1). The conversation so far is saved; send a message to continue." }, "not-resumed",

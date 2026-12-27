@@ -179,6 +179,8 @@ async function prepareAiTaskMessage(sessionId, input, record, ctx, prepared) {
  * @param {PublishSessionChanged} dependencies.publishSessionChanged
  * @param {number} dependencies.temporarySaveDelayMs
  * @param {ConversationTurnPublishers} dependencies.conversationTurns
+ * @param {{ schedule: Function }} [dependencies.limitResume] the host's timer that resumes a chat's turn its usage
+ *   limit cut once the limit resets (serviceTurnLimitResume.js)
  */
 function createTemporaryConversationTurns({
   chatRecords,
@@ -195,7 +197,8 @@ function createTemporaryConversationTurns({
   publishSessionChanged,
   temporarySaveDelayMs,
   logger,
-  conversationTurns
+  conversationTurns,
+  limitResume
 }) {
   if (!Number.isSafeInteger(routingWaitMs) || routingWaitMs < 0) {
     throw new TypeError("Temporary conversations require the assistant routing lock wait.");
@@ -387,6 +390,7 @@ function createTemporaryConversationTurns({
   const routing = createAssistantRouting({
     systemRoot,
     serverRun,
+    limitResume,
     allowAuto: false,
     agent: routingAgent,
     logger,

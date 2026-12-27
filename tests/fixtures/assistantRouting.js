@@ -117,7 +117,11 @@ async function fixture(t, preferences = { mode: "auto" }, {
   // The session's pass-run pages after a pass run's step (passRunPage.js's passPlanChanged): none by default.
   passRunChanged,
   // How long a pass's stale final check waits for a quiet tree (passCheckWake.js): routing's own unless a test gives its own.
-  passStaleTiming
+  passStaleTiming,
+  // The host's timer for a usage limit's reset (serviceTurnLimitResume.js) and the clock it is read against: none and the
+  // real one unless a test gives its own.
+  limitResume,
+  now
 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-routing-lifecycle-"));
   // A routed delivery that fails or is refused records a line on the session's timeline, which appends it inside this
@@ -271,6 +275,8 @@ async function fixture(t, preferences = { mode: "auto" }, {
     ...(passRun ? { passRun } : {}),
     ...(passRunChanged ? { passRunChanged } : {}),
     ...(passStaleTiming ? { passStaleTiming } : {}),
+    ...(limitResume ? { limitResume } : {}),
+    ...(now ? { now } : {}),
     checkRunner,
     writesWhileAssistantWorks: writes,
     listPasses: async (options) => {

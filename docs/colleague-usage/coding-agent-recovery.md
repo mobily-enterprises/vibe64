@@ -59,7 +59,8 @@ reported. The chat's history shows a red entry, on your own clock: what
 happened and when, for example **Vibe64 crashed at 12:18: read ECONNRESET.** or
 **The connection to the AI was lost at 13:32.**, then **Not resumed.** (**Not
 resumed: sign in to the AI account again in AI Accounts.** after a sign-out;
-**Not resumed: the AI account reached its usage limit.** at a usage limit). The
+at a usage limit, **Not resumed yet: Vibe64 resumes it when the limit resets at
+4:00 PM, or once the AI account changes.**, see below). The
 entry stays after a reload and every member of the session sees it. A request
 that asked only for a reply ended: in Main chat the next step above the message
 box says **Stopped before it finished.** with the same reason in one plain
@@ -80,10 +81,31 @@ stopped**); cut the same way again at the same step, it reads **Not resumed.**
 as above (see [When the AI engine stops during a
 pass](passes.md#when-the-ai-engine-stops-during-a-pass)).
 
+A turn the AI account's **usage limit** cut is the other exception: Vibe64
+resumes it by itself, once, as soon as either happens:
+- the AI account its chat uses changes: another account signed in, a new API
+  key saved, or the workspace switched to another provider account in **AI
+  Accounts**;
+- the limit's reset time, when the AI named one (such as **resets 4pm (UTC)**),
+  has passed (Vibe64 waits a minute past it).
+
+No message is needed and nobody has to open the chat. The resume goes on as
+the turn was: a plain request as itself, a pass's turn at its run's step, a
+plan's turn as the plan's step (the plan's **Waiting for you:** card goes back
+to working). The red entry's second line becomes **Resumed after the usage
+limit reset.** or **Resumed with the AI account connected now.** It is never
+resumed while another turn runs in that chat (that turn's end resumes it), never
+after your own message already carried the work on, never after you stopped it
+or paused its plan, and only once, whichever editor or restart notices it first.
+If the limit cuts it again, it waits for the next account change or reset. The
+next step above the message box says **Vibe64 resumes it once the limit resets
+or the AI account changes, or send a message to go on now.**: you can always
+send a message instead of waiting.
+
 Going on is always yours otherwise: your next message goes on (a waiting plan's next
 turn answers it first, then carries the plan on), and the AI reads the conversation, the red entry included. Setting an
-AI account in **AI Accounts**, the usage limit resetting, or the connection
-coming back starts nothing by itself. If the AI account still can't be used when
+AI account in **AI Accounts** or the connection coming back starts nothing else
+by itself. If the AI account still can't be used when
 you send, nothing is sent and the message says why; send it again once the
 account can be used. While the AI's usage limit holds, Claude can't compact
 a long conversation, so it may answer **Prompt is too long**: the entry then
@@ -126,7 +148,9 @@ with the projects checked, one `recovery_outcome` line per turn or goal
 `vibe64.turn_resume.stopped` (with its `reason`, the interruption's cause) or
 `vibe64.turn_resume.skipped` for each Main and temporary chat turn
 (`vibe64.agent_goal.waiting_for_account` for a goal its AI account stopped, and
-`vibe64.turn_resume.account_set` when an account set continues it), and
+`vibe64.turn_resume.account_set` when an account set continues it;
+`vibe64.turn_resume.limit_resumed`, with `reason` `account-changed` or
+`limit-reset`, when a turn the usage limit cut is resumed), and
 `recovery_finished` with the totals and each session it skipped with why
 (`skipped`: its project, session, chat when it names one, and `reason`, such as
 `nothing-working`, `session-not-open` or, for goals, `no-active-goal` or
