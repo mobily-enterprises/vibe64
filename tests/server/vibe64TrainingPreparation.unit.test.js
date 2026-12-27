@@ -251,9 +251,11 @@ test("session failures retain the same identity and original error when diagnosi
 });
 
 test("a practice session refused for lack of AI asks the learner to set up their AI and keeps the same saved attempt", async t => {
-  for (const code of ["vibe64_assistant_workflow_unavailable", "vibe64_assistant_role_unconfigured"]) {
+  // As the editor refuses a session with no AI connected (assistantAccess.js), or no model routed for the role.
+  for (const code of ["vibe64_assistant_connection_unavailable", "vibe64_assistant_role_unconfigured"]) {
     const f = await fixture(t);
-    const original = Object.assign(new Error("No AI workflow is available."), { code, statusCode: 409 });
+    const refusal = "Claude isn't connected. Reconnect it in AI Accounts or choose another model.";
+    const original = Object.assign(new Error(refusal), { code, statusCode: 409 });
     f.owners.sessions.createSession = async () => { throw original; };
     await assert.rejects(f.service.prepareLesson({ actor, attemptId }), error => error.code === "VIBE64_TRAINING_PRACTICE_AI_REQUIRED" &&
       error.statusCode === 409 && error.cause === original && /needs your AI.*Set up your AI.*Continue lesson/u.test(error.message));

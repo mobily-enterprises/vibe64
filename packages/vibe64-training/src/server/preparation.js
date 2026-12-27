@@ -35,7 +35,7 @@ const missingAttempt = () => conflictFailure(
 // The session owner's refusals for an actor with no usable AI yet (none
 // connected, or no model routed). A practice session needs one, so the lesson
 // asks the learner to set up their AI and continue the same saved lesson.
-const AI_UNAVAILABLE_CODES = new Set(["vibe64_assistant_workflow_unavailable", "vibe64_assistant_role_unconfigured"]);
+const AI_UNAVAILABLE_CODES = new Set(["vibe64_assistant_connection_unavailable", "vibe64_assistant_role_unconfigured"]);
 const AI_REQUIRED_MESSAGE = "This lesson's practice project needs your AI, which isn't set up yet. Set up your AI, then press Continue lesson: your lesson waits where it is.";
 const aiRequired = cause => conflictFailure(AI_REQUIRED_MESSAGE, TRAINING_PRACTICE_AI_REQUIRED_CODE, 409, { cause });
 
