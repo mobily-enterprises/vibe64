@@ -15,6 +15,7 @@ import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { VIBE64_SESSION_STATUS, vibe64SessionStatusIsOpen } from "@local/vibe64-runtime/server/sessionRecordRules";
 import { planChecking } from "./assistantWorkPlan.js";
+import { passChecking } from "./passCheckState.js";
 import { previewSleepState } from "./outputTargetMetadata.js";
 import {
   forgetSleepingPreviews,
@@ -214,8 +215,9 @@ async function readProjectRuntimeKeepAwake({ sessionAccess, goals, colleagueTurn
         const temporary = await sessionAgent.hasActiveTemporaryConversation(session.sessionId, {}, { session });
         if (temporary.active) reasons.add("temporary-chat");
         else if (await sessionHasActiveAiTask(store, session.sessionId)) reasons.add("ai-task");
-        // The plan's final check runs with no AI turn, and the session reads as busy while it does.
-        else if (await planChecking({ runtime: { store }, session: { sessionId: session.sessionId } })) reasons.add("plan-check");
+        // The plan's or a pass's final check runs with no AI turn, and the session reads as busy while it does.
+        else if (await planChecking({ runtime: { store }, session: { sessionId: session.sessionId } }) ||
+          await passChecking({ runtime: { store }, session: { sessionId: session.sessionId } })) reasons.add("plan-check");
       } catch (error) {
         sessionStateFailure(session, error);
         continue;

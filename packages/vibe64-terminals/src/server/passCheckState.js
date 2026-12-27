@@ -56,4 +56,14 @@ async function writePassCheck(context, record) {
   await writeFileAtomic(file, JSON.stringify({ schemaVersion: 1, ...record }) + "\n", { fileMode: 0o600 });
 }
 
-export { readPassCheck, writePassCheck };
+/**
+ * Whether the session's pass's final check is Checking: in its check and not waiting for the person, as planChecking
+ * reads a plan's. A record that can't be read is not Checking. Context: `{ runtime: { store }, session: { sessionId } }`.
+ * @param {object} context
+ */
+async function passChecking(context) {
+  const record = await readPassCheck(context).catch(() => null);
+  return record?.phase === "checking" && !record.waiting;
+}
+
+export { passChecking, readPassCheck, writePassCheck };

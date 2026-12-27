@@ -16,6 +16,7 @@ import { sessionHasActiveAgentRun } from "./serviceSessionRecords.js";
 import { planChecking } from "./assistantWorkPlan.js";
 import { passWaitsForFixChecks } from "./passCheckWake.js";
 import { passZapClaimed } from "./passConversationZap.js";
+import { passChecking } from "./passCheckState.js";
 
 // How long the recovery waits before its one more try of the chats its first try could not settle: at boot the AI
 // engine may not be ready yet, or the server before still stopping (7 Dec 2026: one failed try after an orderly
@@ -191,13 +192,14 @@ function createServiceTurnRecovery({
     };
     // One chat at work is reconciled, which resumes or stops its turn; any other is left as it is.
     const settle = (chat, request, working, reconcile) => (working ? recover(chat, request, reconcile) : undefined);
-    // A plan left Checking is visited too, whatever its request says: a message may have replaced the check's request
-    // (E81), and the chat's reconcile runs that check again after an orderly restart, or stops it after a crash. So is a
+    // A plan or a pass left Checking is visited too, whatever its request says: a message may have replaced the check's
+    // request (E81), and the chat's reconcile runs that check again after an orderly restart, or stops it after a crash.
+    // 26 Dec 2026: a pass's final check, its AI idle, sat Checking after a restart until a person carried it on. So is a
     // pass that waited for fix checks: a check the server before left running ends, and the pass is carried on
     // (passCheckWake.js). So is a pass whose conversation's zap an editor claimed and never carried on: the zap is
     // finished and the pass carried on (passConversationZap.js).
     const mainWorking = sessionWasWorking(session) || passWaitsForFixChecks(session) || passZapClaimed(session) ||
-      await planChecking(context);
+      await planChecking(context) || await passChecking(context);
     await settle("main", assistantRoutingRequestForDisplay(session.metadata), mainWorking, async actor => {
       const result = await ensureAgentSession(sessionId, actor ? { vibe64User: actor } : {});
       if (result?.ok === false) {

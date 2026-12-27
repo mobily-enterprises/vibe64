@@ -12,6 +12,7 @@ import { VIBE64_SERVICE_DATA_ROOT_ENV } from "@local/vibe64-core/server/studioRo
 import { installVibe64ManagedExecutionProvider } from "../../packages/vibe64-execution/src/server/managedExecution.js";
 import { Vibe64TerminalsFeature } from "../../packages/vibe64-terminals/src/server/Vibe64TerminalsFeature.js";
 import { writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { writePassCheck } from "../../packages/vibe64-terminals/src/server/passCheckState.js";
 import { createServiceProjectRuntime } from "../../packages/vibe64-terminals/src/server/serviceProjectRuntime.js";
 import { Vibe64SessionRuntime } from "../../packages/vibe64-runtime/src/server/runtime.js";
 import { createSessionsService } from "./vibe64SessionsTestHelpers.js";
@@ -364,11 +365,11 @@ const IDLE_NOW_MS = Date.parse(OPENED_AT) + 31 * 60 * 1000;
 // One open project read through stand-ins for its sessions and what each reads: the rule that keeps a project in use,
 // without a server. `session` is the one open session's record; `goal` its goal intent, `starting` whether that goal's
 // start is on its way to its AI, and `continuesAt` when a goal waiting at its usage limit continues (null: none is
-// scheduled); `colleague`, `temporary`, `aiTask` and `planChecking` whether a Colleague turn, a temporary chat, an AI
-// task or a plan's final check is at work.
+// scheduled); `colleague`, `temporary`, `aiTask`, `planChecking` and `passChecking` whether a Colleague turn, a
+// temporary chat, an AI task, a plan's final check or a pass's is at work.
 async function keepAwakeFixture(t, {
   session = {}, goal = null, starting = false, continuesAt = null, colleague = false, temporary = false, aiTask = false,
-  planChecking = false
+  planChecking = false, passChecking = false
 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-keep-awake-"));
   t.after(() => rm(root, { force: true, recursive: true }));
@@ -378,6 +379,10 @@ async function keepAwakeFixture(t, {
     async listSessionConversations() { return aiTask ? [{ task: { active: true } }] : []; }
   };
   if (planChecking) await writePlanState({ runtime: { store }, session: { sessionId } }, { on: true, phase: "checking", at: OPENED_AT });
+  // A pass's final check runs with no AI turn too (26 Dec 2026: a pass's check sat Checking past a restart).
+  if (passChecking) {
+    await writePassCheck({ runtime: { store }, session: { sessionId } }, { on: true, phase: "checking", passRun: { pass: "quality" }, at: OPENED_AT });
+  }
   const context = { projectContextRoot: path.join(root, "project"), projectRuntimeRoot: path.join(root, "runtime"), projectSlug: "inspector" };
   return createServiceProjectRuntime({
     sessionAccess: {
@@ -419,7 +424,8 @@ test("each thing that keeps a project in use keeps it open, and the read names i
     ["colleague", { colleague: true }, "colleague-turn-running"],
     ["temporary-chat", { temporary: true }, "active-temporary-conversation"],
     ["ai-task", { aiTask: true }, "active-temporary-conversation"],
-    ["plan-check", { planChecking: true }, "plan-check-running"]
+    ["plan-check", { planChecking: true }, "plan-check-running"],
+    ["plan-check", { passChecking: true }, "plan-check-running"]
   ]) {
     assert.deepEqual(await keptBy(await keepAwakeFixture(t, options), nowMs), {
       read: [["inspector", [reason], null]],
