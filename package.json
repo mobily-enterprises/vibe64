@@ -195,7 +195,7 @@
     "chokidar": "5.0.0",
     "esbuild": "0.28.2",
     "eslint": "^10.8.0",
-    "genesis-compiler": "^1.11.2",
+    "genesis-compiler": "^1.11.3",
     "genesis-stack": "^1.4.28",
     "semver": "7.8.6",
     "vite": "~8.3.8",
