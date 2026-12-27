@@ -20,7 +20,7 @@
 // The host runs the checks (its `vibe64-helper check` machinery, on a test machine or where the session is); Vibe64
 // supplies the host's check with what it must refuse: the whole Verification while a plan is in Implementation
 // (wholeCheckRefusal), and a named-files check that already passed on the same tree (namedCheckRecord).
-import { link, lstat, mkdir, readFile, readdir, readlink, rmdir, stat, symlink } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, rmdir, stat } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { randomUUID } from "node:crypto";
@@ -477,19 +477,27 @@ const CURRENT_STACK = ["genesis/stack.md", "genesis/version"];
 // The lockfiles that say whether an npm root's installed dependencies are the base's.
 const LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"];
 
+// How long one npm root's dependencies may take to mirror: one `cp` over a node_modules, seconds even for a large one.
+const DEPENDENCY_MIRROR_TIMEOUT_MS = 600_000;
+
 /**
- * Mirrors `from` at `to`: real folders, each file a hard link to the installed one (a symbolic link where the folders
- * are on different file systems), each link as it is. What a run adds or removes there stays in the worktree; the
- * session's installed files are never moved, removed or replaced.
+ * Mirrors `from` at `to`: real folders, each file a hard link to the installed one, each link as it is (so a workspace
+ * package's relative link names the worktree's own package). One `cp` in its own process through the command spawner,
+ * since a walk in the editor (a readdir, a link and their paths for each file) took 18.2% of its main thread over a
+ * proof run's dependencies (F60, the live profile, 27 Dec 2026). Where hard links are refused (the folders are on
+ * different file systems, or a `cp` that has none), a copy of each file in its place, as a second `cp`. What a run adds
+ * or removes there stays in the worktree; the session's installed files are never moved, removed or replaced. A single
+ * link to the session's node_modules would not do: its workspace packages' relative links would name the session's own
+ * packages, and a run's caches would be written into the session's.
  */
 async function mirrorTree(from, to) {
-  await mkdir(to);
-  await Promise.all((await readdir(from, { withFileTypes: true })).map(async (entry) => {
-    const [source, target] = [path.join(from, entry.name), path.join(to, entry.name)];
-    if (entry.isDirectory()) return mirrorTree(source, target);
-    if (entry.isSymbolicLink()) return symlink(await readlink(source), target);
-    return link(source, target).catch((error) => (error?.code === "EXDEV" ? symlink(source, target) : Promise.reject(error)));
-  }));
+  const options = { env: { PATH: process.env.PATH || "/usr/bin:/bin", LC_ALL: "C" }, timeout: DEPENDENCY_MIRROR_TIMEOUT_MS };
+  try {
+    await execFileCommand("cp", ["-R", "-P", "-l", "--", from, to], options);
+  } catch {
+    await removeTreeOffThread(to);
+    await execFileCommand("cp", ["-R", "-P", "--", from, to], options);
+  }
 }
 
 const isFolder = (folder) => stat(folder).then((found) => found.isDirectory(), () => false);
@@ -758,13 +766,23 @@ async function planCheckCopies(sourceRoot) {
   return copies;
 }
 
+// Each session's running sweep, by its source: a second caller joins it, so each copy is measured and removed once (F57).
+// readable-check: allow no-process-state - per-process: the sweeps this process is running, joined while they run
+const runningSweeps = new Map();
+
 /**
  * Removes the session's plan-check copies no running check owns (the sweep's work, sweepPlanCheckCopies), pruning
  * the worktrees Git keeps of them in the source and in each repository a connected one was made of.
  * @param {string} sourceRoot
  * @param {{ path: string }[] | null} connectedCopies the session's connected copies, when known
  */
-async function sweepCheckCopies(sourceRoot, connectedCopies) {
+function sweepCheckCopies(sourceRoot, connectedCopies) {
+  const key = sourceRoot ? path.resolve(sourceRoot) : "";
+  if (!runningSweeps.has(key)) runningSweeps.set(key, sweepOnce(sourceRoot, connectedCopies).finally(() => runningSweeps.delete(key)));
+  return runningSweeps.get(key);
+}
+
+async function sweepOnce(sourceRoot, connectedCopies) {
   const result = { removed: [], kept: [], errors: [] };
   if (!sourceRoot) return result;
   const repositories = new Set([sourceRoot, ...(connectedCopies || []).map((copy) => copy.path)]);
