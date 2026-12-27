@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { passCommandText } from "../../packages/vibe64-terminals/src/server/passLedgerCommands.js";
 import { proofTrees, provePass } from "../../packages/vibe64-terminals/src/server/passProof.js";
+import { testLocation } from "../../packages/vibe64-terminals/src/server/testLocation.js";
 import { testRunOutput } from "../fixtures/testRunOutput.js";
 
 // F44, 26 Dec 2026: a pass's fix proof judged its runs by their exit, so a runner that ran none of the finding's tests
@@ -183,11 +184,12 @@ test("a runner of the project's own is judged by its tests when it declares resu
 });
 
 // The trees a proof runs on are chosen in one place (F55): the session's HEAD, green as it is and red with the fix
-// reverted; then, when the fix doesn't revert there, the fix commit for green and its parent with its tests for red.
-test("a proof's trees are proofTrees': HEAD with and without the fix, then the fix's commit pair", () => {
+// reverted; then, when the fix doesn't revert there, still HEAD for green and the fix's parent with HEAD's tests for red
+// (F67: green at the fix commit failed for want of the run's later fixes).
+test("a proof's trees are proofTrees': green on HEAD, red on HEAD without the fix, then on its parent with HEAD's tests", () => {
   assert.deepEqual(proofTrees({ commit: "f1x", parent: "p4r", head: "h3ad" }).map(({ mode, green, red }) => [mode, green.commit, red]), [
     ["current-tree", "h3ad", { commit: "h3ad", revert: { commit: "f1x", parent: "p4r" }, where: "on HEAD with the fix reverted" }],
-    ["fallback-commit-pair", "f1x", { base: "p4r", from: "f1x", where: "on the fix's parent" }]
+    ["fallback-parent-with-todays-tests", "h3ad", { base: "p4r", from: "h3ad", where: "on the fix's parent with HEAD's tests" }]
   ]);
 });
 
@@ -271,4 +273,114 @@ test("a proof with no session source, or on a host with no check runner, runs no
   } });
   assert.equal(unreadable.refusal.reason, "The fix's Stack checks can't be read: genesis/stack.md: ## Test files line 2 is malformed");
   assert.deepEqual(runner.runs, []);
+});
+
+// F67, 27 Dec 2026: a Quality pass's fix changed a Playwright spec, its helper tests/e2e/chunks.js and source; a later
+// commit changed the same source lines, so the fix fell back, and on the parent only the named spec was laid: the spec
+// imports holdScriptHolding from the parent's chunks.js, which lacks it, Playwright's --list exited 1 and the check was
+// refused "ran nothing". Every test file the fix changed (its helpers under the test folders too) is laid on the parent
+// as HEAD has it, and kept as HEAD has it when the fix is reverted on HEAD; green runs on HEAD either way.
+const HELPER = "tests/e2e/chunks.js";
+
+/**
+ * A session's source whose fix commit changes BROWSER_SPEC, its helper HELPER and src/form.js; with `later`, a later
+ * commit changes the same line of src/form.js, so the fix no longer reverts on HEAD.
+ */
+async function helperWorld(t, { later = false } = {}) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "v64-pass-proof-helper-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const sourceRoot = path.join(root, "sessions", "active", "session-1", "source");
+  await mkdir(path.join(sourceRoot, "src"), { recursive: true });
+  await mkdir(path.join(sourceRoot, "tests", "e2e"), { recursive: true });
+  git(sourceRoot, "init", "-q");
+  const write = (file, text) => writeFile(path.join(sourceRoot, file), text);
+  const commit = (message) => {
+    git(sourceRoot, "add", "-A");
+    git(sourceRoot, "commit", "-qm", message);
+    return git(sourceRoot, "rev-parse", "HEAD");
+  };
+  await write("src/form.js", "export const form = { name: 'optional' };\n");
+  await write(HELPER, "export const chunk = 1;\n");
+  await write(BROWSER_SPEC, "import { chunk } from './chunks.js';\n");
+  const parent = commit("Before the fix");
+  await write("src/form.js", "export const form = { name: 'required' };\n");
+  await write(HELPER, "export const chunk = 1;\nexport const holdScriptHolding = () => {};\n");
+  await write(BROWSER_SPEC, "import { holdScriptHolding } from './chunks.js';\n");
+  const fix = commit("Refuse a blank name");
+  let head = fix;
+  if (later) {
+    await write("src/form.js", "export const form = { name: 'required', label: 'Name' };\n");
+    head = commit("Label the name");
+  }
+  const session = {
+    sessionId: "session-1",
+    metadata: { source_path: sourceRoot, source_path_authority: "managed_session_source", source_kind: "session_clone" }
+  };
+  return { session, parent, fix, head };
+}
+
+/**
+ * A host's check runner for Playwright specs as Playwright and the host's listing take them: the listing loads each
+ * spec, and an import its folder can't answer exits 1, which the host refuses (nothing ran); else the spec runs,
+ * passing where src/form.js refuses a blank name.
+ */
+function playwrightRunner() {
+  const runs = [];
+  return {
+    runs,
+    runsBrowserChecks: async () => true,
+    async runNamedFiles({ cwd, red, files }) {
+      const read = (file) => readFile(path.join(cwd, file), "utf8").catch(() => "");
+      const form = await read("src/form.js");
+      for (const file of files) {
+        for (const [, name, from] of (await read(file)).matchAll(/^import \{ (\w+) \} from '([^']+)';$/gmu)) {
+          if ((await read(path.posix.join(path.posix.dirname(file), from))).includes(`export const ${name} `)) continue;
+          runs.push({ red, files, form, listed: false });
+          return { refusal: { reason: "e2e's runner did not list its files (npm run test:e2e -- --list exited 1), so the named files "
+            + "can't be checked against it", fix: "Run the part whole" } };
+        }
+      }
+      const passes = form.includes("required");
+      runs.push({ red, files, form, listed: true });
+      return { command: `npm run test:e2e -- ${files.join(" ")}`, counts: null, exit: passes ? 0 : 1,
+        runId: `${red ? "red" : "green"}-${runs.length}`, output: testRunOutput({ files, passes, runner: "playwright" }) };
+    },
+    async runWhole() {
+      return { command: "verify", counts: null, exit: 0, runId: "whole" };
+    }
+  };
+}
+
+test("a fix that changed a spec, its helper and source, when it no longer reverts on HEAD, runs green on HEAD and red on its parent with both test files as HEAD has them", async (t) => {
+  const { session, parent, fix, head } = await helperWorld(t, { later: true });
+  const runner = playwrightRunner();
+  const proved = await prove({ session, commit: fix, parent, head, files: [BROWSER_SPEC], runner, stack: async () => BROWSER_STACK });
+  assert.equal(proved.refusal, undefined, JSON.stringify(proved.refusal));
+  assert.equal(proved.mode, "fallback-parent-with-todays-tests");
+  assert.deepEqual(runner.runs.map(({ red, listed, form }) => [red, listed, form.includes("label")]), [[false, true, true], [true, true, false]],
+    "green on HEAD; the parent's listing loaded the spec with its helper");
+  assert.deepEqual([proved.green.exit, proved.red.exit, proved.verdicts.green.ok, proved.verdicts.red.ok], [0, 1, true, true]);
+});
+
+test("a fix reverted on HEAD keeps its helper as HEAD has it, beside its spec: red runs and fails", async (t) => {
+  const { session, parent, fix, head } = await helperWorld(t);
+  const runner = playwrightRunner();
+  const proved = await prove({ session, commit: fix, parent, head, files: [BROWSER_SPEC], runner, stack: async () => BROWSER_STACK });
+  assert.equal(proved.refusal, undefined, JSON.stringify(proved.refusal));
+  assert.equal(proved.mode, "current-tree");
+  assert.deepEqual(runner.runs.map(({ red, listed }) => [red, listed]), [[false, true], [true, true]]);
+  assert.deepEqual([proved.red.exit, proved.verdicts.red.ok], [1, true]);
+});
+
+test("a fix's test files are those under the Stack's test folders or the named tests' own, never a source file", () => {
+  const browser = testLocation(BROWSER_STACK, [BROWSER_SPEC]);
+  assert.deepEqual([HELPER, "tests/e2e/fixtures/user.json", "src/form.js", "playwright.config.ts"].map(browser), [true, true, false, false]);
+  // A Playwright part whose folder is the source's root owns no folder whole.
+  const rooted = { ...NODE_STACK, verification: [{ label: "e2e", argv: ["npx", "playwright", "test"], testDir: "." }] };
+  assert.equal(testLocation(rooted, [])("src/form.js"), false);
+  // A runner with no folder of its own: the named test's conventional test folder, and nothing for a test beside source.
+  assert.deepEqual(["tests/helpers/db.js", "src/form.js"].map(testLocation(NODE_STACK, ["tests/server/form.test.js"])), [true, false]);
+  assert.deepEqual(["src/form.js", "src/helper.js"].map(testLocation(NODE_STACK, ["src/form.test.js"])), [false, false]);
+  // A Vitest part's include names its test files, never the folder they share with source.
+  assert.deepEqual(["tests/client/form.vitest.js", "tests/client/setup.js"].map(testLocation(CLIENT_STACK, [])), [true, false]);
 });

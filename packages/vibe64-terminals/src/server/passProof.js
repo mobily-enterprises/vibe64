@@ -1,16 +1,20 @@
 // A pass's fix proof: the runs behind `vibe64-helper pass fix check` (passLedgerCommands.js checkFix), as Genesis's own
-// runs it, and the one owner of which trees they run on (proofTrees). The finding's tests run on the session's current
-// tree (F55, 27 Dec 2026): green on HEAD and red on HEAD with the fix commit's other changes reverted, so the run's later
-// fixes it depends on count on both sides; or, when those changes don't revert cleanly there, as the fix's commit pair:
-// green at the fix, red on its parent with the files and Stack as the fix holds them, so a file the fix adds fails there
-// without a run. Never the session's uncommitted files, which no commit proves (26 Dec 2026: an uncommitted test passed
-// on the tree and counted as new on any base). Both run through an item check's routing and runs (planItemChecks.js:
-// namedFileRuns, runNamed, runBeforeChange, withPreChangeWorktree), on the host's check runner, and neither is ever
-// answered from a stored pass (`proof`, checkRunnerRecords.js). Each run's verdict is read from the tests it ran, never
-// its exit (runVerdict.js's judgeRun, the one an item's check uses): a run that ran none of the named tests, or whose
-// results can't be read, refuses the proof (F44, 26 Dec 2026: such runs read as red runs that passed, case after case).
-// It records nothing: the caller gives the two runs to Genesis, which judges them. Genesis's per-test `--results` (pass
-// contract addendum 1) is built from the same verdicts when its pin moves.
+// runs it, and the one owner of which trees they run on (proofTrees). The finding's tests pass on the session's current
+// tree (F55, 27 Dec 2026), HEAD, so the run's later fixes it depends on count, and fail on HEAD with the fix commit's
+// other changes reverted; or, when those changes don't revert cleanly there (a later commit of the run changed the same
+// lines), on the fix's parent with HEAD's tests laid on (F67, 27 Dec 2026: a Data pass's six fixes, each changed again
+// by later fixes, fell back to green at the fix commit, which failed there for want of those later fixes: F55's own
+// problem again; and a fix's spec laid on its parent without the helper it changed beside it failed to list). Either way
+// the tests are every test file the fix changed, its helpers under the test folders included (testLocation), as HEAD
+// has them, so a file the fix adds fails on the parent without a run. Never the session's uncommitted files, which no
+// commit proves (26 Dec 2026: an uncommitted test passed on the tree and counted as new on any base). Both run through
+// an item check's routing and runs (planItemChecks.js: namedFileRuns, runNamed, runBeforeChange, withPreChangeWorktree),
+// on the host's check runner, and neither is ever answered from a stored pass (`proof`, checkRunnerRecords.js). Each
+// run's verdict is read from the tests it ran, never its exit (runVerdict.js's judgeRun, the one an item's check uses,
+// asked with the red side's run as `red`): a run that ran none of the named tests, or whose results can't be read,
+// refuses the proof (F44, 26 Dec 2026: such runs read as red runs that passed, case after case). It records nothing:
+// the caller gives the two runs to Genesis, which judges them. Genesis's per-test `--results` (pass contract addendum 1)
+// is built from the same verdicts when its pin moves.
 import path from "node:path";
 import { stat } from "node:fs/promises";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
@@ -20,27 +24,30 @@ import {
   runNamed, sourceUnread, unreadRefusal, withPreChangeWorktree
 } from "./planItemChecks.js";
 import { judgeRun } from "./runVerdict.js";
+import { testLocation } from "./testLocation.js";
 
 /** @typedef {import("./types.js").CheckRunner} CheckRunner */
 
-// A fix check's two ways of proving a fix (F55, 27 Dec 2026): on the session's current tree, so the run's later fixes it
-// depends on count on both sides (a Data pass's start-up fix, committed after earlier fixes, left every earlier fix's
-// commit unable to start the test app, red and green alike), or, when the fix's changes don't revert cleanly on that
-// tree, as the commit pair it was.
+// A fix check's two ways of proving a fix, both green on the session's HEAD (F55, 27 Dec 2026: a Data pass's start-up
+// fix, committed after earlier fixes, left every earlier fix's commit unable to start the test app, red and green
+// alike): red on HEAD with the fix reverted, or, when the fix's changes don't revert cleanly on HEAD, on the fix's parent
+// with HEAD's tests (F67, 27 Dec 2026: until then green ran at the fix commit, where F55's problem came back).
 const FIX_ON_CURRENT_TREE = "current-tree";
+const FIX_ON_PARENT = "fallback-parent-with-todays-tests";
+// The fallback's mode before F67 (green at the fix commit, red on its parent), which references written then name.
 const FIX_COMMIT_PAIR = "fallback-commit-pair";
 
 /**
- * Which trees a fix's proof runs on, in the order it tries them: the session's HEAD for green and HEAD with the fix's
- * other changes reverted for red, then, when the fix doesn't revert there, the fix commit for green and its parent with
- * the fix's tests and Stack laid on for red. The one place that choice is made; `where` names each side in a refusal.
+ * Which trees a fix's proof runs on, in the order it tries them: the session's HEAD for green both times, and for red
+ * HEAD with the fix's other changes reverted, then, when the fix doesn't revert there, its parent with the fix's tests and
+ * the Stack laid on as HEAD has them. The one place that choice is made; `where` names each side in a refusal.
  * @param {{ commit: string, parent: string, head: string }} fix
  */
 function proofTrees({ commit, parent, head }) {
-  const onHead = { commit: head, revert: { commit, parent }, where: "on HEAD with the fix reverted" };
+  const green = { commit: head, where: "on HEAD" };
   return [
-    { mode: FIX_ON_CURRENT_TREE, green: { commit: head, where: "on HEAD" }, red: onHead },
-    { mode: FIX_COMMIT_PAIR, green: { commit, where: "at the fix" }, red: { base: parent, from: commit, where: "on the fix's parent" } }
+    { mode: FIX_ON_CURRENT_TREE, green, red: { commit: head, revert: { commit, parent }, where: "on HEAD with the fix reverted" } },
+    { mode: FIX_ON_PARENT, green, red: { base: parent, from: head, where: "on the fix's parent with HEAD's tests" } }
   ];
 }
 
@@ -51,7 +58,7 @@ const unproven = (where, verdict) => ({
 
 /**
  * Reverts, in the worktree `folder` of the session's HEAD, the fix commit's changes to every file but `keep` (the
- * finding's tests and the Stack, which stay as HEAD holds them): the fix's diff from its parent applied in reverse with a
+ * fix's tests and the Stack, which stay as HEAD holds them): the fix's diff from its parent applied in reverse with a
  * three-way merge, as `git revert --no-commit` reverts. The patch is kept in the worktree's own Git folder, which goes
  * with it. Answers "" when it applied (or the fix changed nothing else), or what Git said when it didn't apply cleanly
  * (a later commit changed the same lines). A Git command that never reached its own verdict (refused, timed out) throws
@@ -75,12 +82,25 @@ async function revertFix(folder, { commit, parent }, keep, git) {
 }
 
 /**
- * Runs a fix's proof on the trees proofTrees names: green, then, when it passes, red; on the current tree first, and as
- * the commit pair when the fix doesn't revert on HEAD (`mode: "fallback-commit-pair"`, with `fallback`, what Git said).
- * The red tree of the current tree is made first, so a fix that doesn't revert falls back before any run. A read of the
- * source that failed refuses the proof, naming the read (sourceUnread): it never answers that the fix or its parent
- * lacks a file, or that the fix doesn't revert. The caller checks the tree is clean, the commit is the run's and the
- * tests are held (passLedgerCommands.js checkFix).
+ * The fix's tests: the finding's `files` and every other test file the fix commit changed (testLocation: a helper beside
+ * its spec, tests/e2e/chunks.js), never a source file. A diff Git didn't answer throws sourceUnread.
+ * @param {(file: string) => boolean} isTest
+ */
+async function fixTests(sourceRoot, { commit, parent }, files, isTest, git) {
+  const changed = await git(sourceRoot, ["diff", "--name-only", "-z", "--no-renames", parent, commit]);
+  if (!changed.ok) throw sourceUnread(`${String(commit).slice(0, 12)}'s changes`, changed.output || changed.code);
+  const helpers = changed.stdout.split("\0").filter((file) => file && !files.includes(file) && isTest(file));
+  return [...files, ...helpers.sort()];
+}
+
+/**
+ * Runs a fix's proof on the trees proofTrees names: green on HEAD, then, when it passes, red; on HEAD with the fix
+ * reverted, or, when the fix doesn't revert there, on its parent with HEAD's tests (`mode:
+ * "fallback-parent-with-todays-tests"`, with `fallback`, what Git said). Whether the fix reverts is known before any
+ * run. The tests laid or kept are every test file the fix changed (fixTests), by HEAD's Stack. A read of the source that
+ * failed refuses the proof, naming the read (sourceUnread): it never answers that the fix or its parent lacks a file, or
+ * that the fix doesn't revert. The caller checks the tree is clean, the commit is the run's and the tests are held
+ * (passLedgerCommands.js checkFix).
  * @param {{ sessionId: string, metadata?: Record<string, string> }} session
  * @param {string[]} files the finding's test files, each held by `commit` and `head`
  * @param {{ commit: string, parent: string, head: string }} fix the full fix commit, its first parent, and the session's
@@ -102,10 +122,10 @@ async function provePass(session, files, { commit, parent, head }, {
   }
   // A proof's runs are never answered from a stored pass: only a run now, read test by test, proves a fix.
   const proofRunner = { ...runner, runNamedFiles: (request) => runner.runNamedFiles({ ...request, proof: true }) };
-  const [current, pair] = proofTrees({ commit, parent, head });
-  // Green in `folder`, routed by its Stack and judged by its tests; then, when it passed, `then(runs, green, declared)`'s
-  // red run, judged by its tests too (runBeforeChange judges its own).
-  const greenIn = (trees) => async (folder, then) => {
+  const [current, onParent] = proofTrees({ commit, parent, head });
+  // Green on HEAD in `folder`, routed by its Stack and judged by its tests; then, when it passed, `then(runs, green,
+  // declared)`'s red run, judged by its tests too (runBeforeChange judges its own).
+  const greenThen = (trees, then) => async (folder) => {
     let declared;
     try {
       declared = await stack(folder);
@@ -126,21 +146,24 @@ async function provePass(session, files, { commit, parent, head }, {
     if (redVerdict && !redVerdict.proven) return unproven(trees.red.where, redVerdict);
     return { green, red, verdicts: { green: greenVerdict, red: redVerdict } };
   };
+  const onHead = (run) => withPreChangeWorktree(sourceRoot, head, [], run, stack, [], head, git);
+  // In a worktree of HEAD: the fix's tests by HEAD's Stack (one that can't be read lays only the finding's: green
+  // refuses saying why), then the fix's other changes reverted there, or why they don't revert.
   const withoutFix = async (redFolder) => {
-    const fallback = await revertFix(redFolder, current.red.revert, [...CURRENT_STACK, ...files], git);
-    if (fallback) return { fallback };
-    const onHead = (folder) => greenIn(current)(folder, (runs) => runNamed(proofRunner, session, runs, files, redFolder, true));
-    return withPreChangeWorktree(sourceRoot, current.green.commit, [], onHead, stack, [], current.green.commit, git);
+    const declared = await stack(redFolder).catch(() => null);
+    const tests = await fixTests(sourceRoot, current.red.revert, files, declared ? testLocation(declared, files) : () => false, git);
+    const fallback = await revertFix(redFolder, current.red.revert, [...CURRENT_STACK, ...tests], git);
+    if (fallback) return { fallback, tests };
+    return onHead(greenThen(current, (runs) => runNamed(proofRunner, session, runs, files, redFolder, true)));
   };
-  const onTree = await withPreChangeWorktree(sourceRoot, current.red.commit, [], withoutFix, stack, [], current.red.commit, git)
-    .catch(unreadRefusal);
+  const onTree = await onHead(withoutFix).catch(unreadRefusal);
   if (onTree.refusal) return onTree;
   if (!onTree.fallback) return { ...onTree, mode: current.mode, head, commit };
-  const atFix = (folder) => greenIn(pair)(folder, (runs, green, declared) =>
-    runBeforeChange({ runner: proofRunner, session, runs, files, green, declared, stack, base: pair.red.base, from: pair.red.from, git }));
-  const proved = await withPreChangeWorktree(sourceRoot, pair.green.commit, [], atFix, stack, [], pair.green.commit, git)
-    .catch(unreadRefusal);
-  return proved.refusal ? proved : { ...proved, mode: pair.mode, head, commit, parent, fallback: onTree.fallback };
+  const { base, from } = onParent.red;
+  const proved = await onHead(greenThen(onParent, (runs, green, declared) => runBeforeChange({
+    runner: proofRunner, session, runs, files, lay: onTree.tests, green, declared, stack, base, from, git
+  }))).catch(unreadRefusal);
+  return proved.refusal ? proved : { ...proved, mode: onParent.mode, head, commit, parent, fallback: onTree.fallback };
 }
 
-export { FIX_COMMIT_PAIR, FIX_ON_CURRENT_TREE, proofTrees, provePass };
+export { FIX_COMMIT_PAIR, FIX_ON_CURRENT_TREE, FIX_ON_PARENT, proofTrees, provePass };

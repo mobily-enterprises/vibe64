@@ -218,14 +218,17 @@ with the fix's commit). Vibe64 runs that test on a test machine, on the
 session's current commit (HEAD), so the pass's later fixes count on both sides
 (a fix committed before the fix that lets the app start is still proven): it
 must pass on HEAD, and fail on HEAD with the fix commit's changes to every
-other file reverted, the tests and the Stack staying as HEAD has them. When
-those changes don't revert cleanly on HEAD (a later commit changed the same
-lines), Vibe64 runs the fix as its own commit instead: the test must fail on
-the commit before the fix, with the fix's tests laid on it, and pass at the
-fix, both run as the fix's Stack declares. The result says which way it ran
-and why: each run's reference ends with `current-tree on HEAD <commit>` (and
-`with <fix> reverted` for the failing run) or `fallback-commit-pair`, naming
-the commits and what Git said. Vibe64 reads each run's result from the tests
+other file reverted, the tests and the Stack staying as HEAD has them. The
+tests are every test file the fix commit changed: the finding's, and their
+helpers under the project's test folders (a Playwright spec's `chunks.js`
+beside it), never a source file. When those changes don't revert cleanly on
+HEAD (a later commit changed the same lines), the test must still pass on
+HEAD, and fail on the commit before the fix with HEAD's versions of those
+test files and Stack laid on it. The result says which way it ran and why:
+each run's reference ends with `current-tree on HEAD <commit>` (and `with
+<fix> reverted` for the failing run) or `fallback-parent-with-todays-tests`
+(`on HEAD <commit>`, and `on <parent> with HEAD <commit>'s tests` for the
+failing run), naming the commits and what Git said. Vibe64 reads each run's result from the tests
 it ran, never from its exit alone: a run whose runner ran none of the
 finding's tests, or whose results it can't read, is refused with "runner
 <runner> ran none of <files>" (or why its results can't be read), and nothing

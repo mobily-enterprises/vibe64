@@ -40,6 +40,7 @@ import { commitNamed, planStartCommit, planStartCopies, sourceGit } from "./afte
 import { createCheckRecords, treeIdentityOf } from "./checkRecords.js";
 import { judgeRun } from "./runVerdict.js";
 import { isFolder, ownCheckCopy, pruneWorktrees, removeWorktree, sweepCheckCopies } from "./planCheckCopies.js";
+import { ownedFiles, suiteRoots } from "./testLocation.js";
 
 /** @typedef {import("./types.js").CheckRunner} CheckRunner */
 
@@ -182,34 +183,6 @@ async function vitestInclude(workdir, tokens = []) {
   return null;
 }
 
-const plainPath = (name) => path.posix.normalize(String(name)).replace(/\/+$/u, "");
-const isUnder = (file, root) => root === "." || file === root || file.startsWith(`${root}/`);
-
-/**
- * Which files a Verification part's runner owns by its own conventions, as a test (file) => boolean, or null when it
- * says none, so it takes what no part owns (26 Dec 2026, a project's Quality pass: its fix checks gave Playwright specs
- * and Vitest files to `npm test`, the first part, whose runner lists nothing of its own; Node failed each spec). A
- * Playwright part owns the files under the folders its command names, else under its config's testDir; a Vitest part,
- * those its config includes, holding a filter its command names. The part's Verification command names them when its
- * `## Test files` entry, which runs the files, doesn't.
- * @param {{ argv: string[], testDir?: string, include?: string[] }} part the Verification part (withOwnFiles)
- * @param {string[]} command what runs its files: its Test files entry, else its Verification command
- * @param {Record<string, string>} scripts
- */
-function ownedFiles(part, command, scripts) {
-  const runner = runnerOf({ argv: command, scripts });
-  if (runner?.name !== "playwright test" && runner?.name !== "vitest") return null;
-  const declared = runnerOf({ argv: part.argv, scripts });
-  const operands = (runner.operands.length ? runner.operands : declared?.name === runner.name ? declared.operands : []).map(plainPath);
-  if (runner.name === "playwright test") {
-    const roots = operands.length ? operands : part.testDir ? [plainPath(part.testDir)] : [];
-    return roots.length ? (file) => roots.some((root) => isUnder(plainPath(file), root)) : null;
-  }
-  if (!part.include && !operands.length) return null;
-  const included = (file) => !part.include || part.include.some((pattern) => path.posix.matchesGlob(file, pattern));
-  return (file) => included(plainPath(file)) && (!operands.length || operands.some((operand) => plainPath(file).includes(operand)));
-}
-
 /**
  * Each Verification part whose runner is Playwright with the files it owns (ownedFiles), as a Browser suite of its own
  * where no `## Browser suites` entry runs its command: its files run only where the host runs browser checks.
@@ -237,9 +210,7 @@ function browserPartFiles(stack, files) {
  */
 function browserSuiteFiles(stack, files) {
   return (stack.browserSuites || []).map((suite) => {
-    const runner = runnerOf({ argv: suite.argv, scripts: suite.scripts });
-    const named = runner?.operands?.length ? runner.operands : runner?.name === "playwright test" && suite.testDir ? [suite.testDir] : [];
-    const roots = named.map((operand) => path.posix.join(suite.workdir || ".", operand));
+    const { runner, roots } = suiteRoots(suite);
     return { suite, runner, owned: files.filter((file) => roots.some((root) => file === root || file.startsWith(`${root}/`))) };
   }).filter(({ owned }) => owned.length > 0);
 }
@@ -745,14 +716,16 @@ async function namedFileRuns(declared, files, runner, browserChecksMs) {
 
 /**
  * The run before the change: `files` on a worktree of `base` beside the source (withPreChangeWorktree), routed as the
- * green run was, with the files and Stack as the session has them, or as commit `from` holds them (a pass's fix). A
+ * green run was, with the files and Stack as the session has them, or as commit `from` holds them (a pass's fix), and
+ * the test files in `lay` laid on beside them (a fix's helpers), which run only as the named files use them. A
  * file `base` doesn't hold (new in the change), or whose Verification part `base`'s Stack doesn't declare, fails there
  * without a run (`newOnBase`, `newPartOnBase`). Answers what ran (`command`, `counts`, `exit`, `runId`, `verdict`: what
  * its tests say (runVerdict.js's judgeRun), null when it answered no exit; `dependencies` when the base's lockfiles
  * differ), with `base` and the connected copies' starts, or `{ refusal, dependencies? }` when its run ran nothing.
  * The one red run an item's check and a pass's fix check share.
  * @param {{ runner: CheckRunner, session: object, runs: object[], files: string[], green: object, declared: object,
- *   stack: (sourceRoot: string) => Promise<object>, base: string, starts?: { name: string, path: string, commit: string }[],
+ *   lay?: string[], stack: (sourceRoot: string) => Promise<object>, base: string,
+ *   starts?: { name: string, path: string, commit: string }[],
  *   from?: string | null, git?: typeof sourceGit }} input `git`: the source's Git reads (afterPlanBase.js's sourceGit)
  */
 function runBeforeChange(input) {
@@ -760,7 +733,9 @@ function runBeforeChange(input) {
   return beforeChange(input).catch(unreadRefusal);
 }
 
-async function beforeChange({ runner, session, runs, files, green, declared, stack, base, starts = [], from = null, git = sourceGit }) {
+async function beforeChange({
+  runner, session, runs, files, lay = [], green, declared, stack, base, starts = [], from = null, git = sourceGit
+}) {
   const sourceRoot = sessionSourcePath(session);
   const absent = await newOnBase(sourceRoot, base, files, from, git);
   const existing = files.filter((file) => !absent.includes(file));
@@ -770,7 +745,9 @@ async function beforeChange({ runner, session, runs, files, green, declared, sta
     const left = existing.filter((file) => !newPart.includes(file));
     return left.length ? runNamed(runner, session, runs, left, folder, true, connected) : null;
   };
-  const red = existing.length === 0 ? null : await withPreChangeWorktree(sourceRoot, base, existing, runRed, stack, starts, from, git);
+  // The other test files laid on with them (`lay`: a fix's helpers), which run only as the named files use them.
+  const laid = [...existing, ...lay.filter((file) => !files.includes(file))];
+  const red = existing.length === 0 ? null : await withPreChangeWorktree(sourceRoot, base, laid, runRed, stack, starts, from, git);
   const differ = red?.dependencies ? { dependencies: red.dependencies } : {};
   if (red?.refusal) return { refusal: red.refusal, ...differ };
   // Its verdict, read from the tests it ran (runVerdict.js), for a run that answered an exit; null for none.

@@ -81,8 +81,8 @@ const PASS_USAGE = [
   "the reason, and each waits for the person, who decides it in the chat's Passes: tell them. fix add records a",
   "finding with the tests that prove its fix; fix check runs those tests on a test machine on the session's HEAD (its",
   "commits only: refused while a tracked file is changed), passing there and failing there with the fix commit's",
-  "changes to every other file reverted; when those don't revert cleanly on HEAD, passing at the fix commit and failing",
-  "on its parent with the fix's tests, and says so. It gives Genesis both runs; fix dismiss drops a finding, saying why.",
+  "changes to every other file reverted; when those don't revert cleanly on HEAD, failing on the fix's parent with",
+  "HEAD's tests, and says so. It gives Genesis both runs; fix dismiss drops a finding, saying why.",
   "A fix's --kind is behaviour (the default: the code was wrong and its test shows it), coverage (the code was right but",
   "no test covered it: --break names a patch, git diff output from the source's root, that breaks the code the new tests",
   "protect and touches no test) or harness (the tests themselves were wrong or slow: same tests, nothing more skipped).",
@@ -345,8 +345,8 @@ async function inHistory(sourceRoot, ancestor, commit) {
 /**
  * A fix check, as Genesis's own checks a fix: finding `n`'s tests (from status) run on the session's current tree, so
  * the run's later fixes it depends on count on both sides (F55, 27 Dec 2026): green on a worktree of HEAD, red on one of
- * HEAD with the fix commit's changes to every file but the tests and Stack reverted, or, when those don't revert cleanly
- * there, green at the fix commit and red on its parent with the fix's tests laid on (passProof.js provePass, on the
+ * HEAD with the fix commit's changes to every file but its tests and the Stack reverted, or, when those don't revert
+ * cleanly there, red on the fix's parent with HEAD's versions of the fix's tests laid on (passProof.js provePass, on the
  * host's check runner). Both runs go to Genesis as Vibe64's evidence (fixCheck), which judges them, each ref naming
  * the mode and the commits it ran on. Nothing uncommitted is the fix's: the check is refused while a tracked file is
  * changed, and the commit must hold every one of the finding's tests, as HEAD must, have a parent, and be one of the
@@ -416,8 +416,8 @@ async function checkFix({ passRun, context, session, checks }, { n, commit }) {
   const { green, red, mode, fallback } = ran;
   const onTree = mode === FIX_ON_CURRENT_TREE;
   // Where each side ran, in the words its reference and messages use.
-  const greenAt = onTree ? `on HEAD ${short(head)}` : `at the fix ${short(sha)}`;
-  const redAt = onTree ? `on HEAD ${short(head)} with ${short(sha)} reverted` : `on ${short(parent)} with ${short(sha)}'s tests`;
+  const greenAt = `on HEAD ${short(head)}`;
+  const redAt = onTree ? `on HEAD ${short(head)} with ${short(sha)} reverted` : `on ${short(parent)} with HEAD ${short(head)}'s tests`;
   const why = onTree ? "" : ` (${mode}: ${short(sha)} doesn't revert cleanly on HEAD ${short(head)}: ${fallback})`;
   if (!red) {
     // A run that exited 0 whose tests say they failed fails as one that exited otherwise.
@@ -640,8 +640,8 @@ function passCommandText(name, result) {
     lines.push(result.mode === FIX_ON_CURRENT_TREE
       ? `${state} On the session's HEAD (${short(result.head)}) with the fix reverted its tests exited ${result.red.exit} ` +
         `(${result.red.ref}); on HEAD, ${result.green.exit} (${result.green.ref}).`
-      : `${state} The fix doesn't revert cleanly on the session's HEAD (${short(result.head)}): ${result.fallback}. So its ` +
-        `tests ran before the fix (on ${short(result.base)}), exiting ${result.red.exit} (${result.red.ref}); at it, ` +
+      : `${state} The fix doesn't revert cleanly on the session's HEAD (${short(result.head)}): ${result.fallback}. So HEAD's ` +
+        `tests ran before the fix (on ${short(result.base)}), exiting ${result.red.exit} (${result.red.ref}); on HEAD, ` +
         `${result.green.exit} (${result.green.ref}).`);
     for (const note of result.notes || []) lines.push(`Note: ${note}.`);
   }
