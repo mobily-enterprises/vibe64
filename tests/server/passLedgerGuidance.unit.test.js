@@ -33,7 +33,7 @@ const PROCEDURE = [
   /`vibe64-helper pass add <file>`/u,
   /`vibe64-helper pass leave-out <file> --reason '<why>'`, which then waits for the person's own Leave out or Add in the chat's Passes/u,
   /commit its fix with the test that proves it, run `vibe64-helper pass fix add '<summary>' --test <file>\.\.\. \[--file <file>\.\.\.\]`, then `vibe64-helper pass fix check <n> --commit <sha>`/u,
-  /Vibe64 runs that test on a test machine, red on the commit's parent with the commit's test files laid on it and green at the commit, and records both results: never run or report them yourself/u,
+  /Vibe64 runs that test on a test machine on the session's HEAD, green there and red there with the commit's other changes reverted \(when they don't revert cleanly, red on the commit's parent with its test files laid on it and green at the commit\), and records both results: never run or report them yourself/u,
   /A finding that needs no change is dismissed with its reason: `vibe64-helper pass fix dismiss <n> --reason '<why>'`/u,
   /A fix never sends a file back to be read\./u,
   /Vibe64 then runs the Review and Deslop of the run's changes \(its findings come back to you the same way\), the final check on test machines, finishes the pass \(its record commit\) and saves/u

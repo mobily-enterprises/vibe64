@@ -214,17 +214,26 @@ so it ticks nothing and says so.
 
 Each finding is a fix the AI commits with the test that proves it, then names
 to Vibe64 (`vibe64-helper pass fix add`, then `vibe64-helper pass fix check`
-with the fix's commit). Vibe64 runs that test on a test machine: it must fail
-on the commit before the fix, with the fix's tests laid on it, and pass at the
-fix, both run as the fix's own Stack declares. Only then is the finding
-proven, and the AI never reports those results itself. Only commits count:
-the check is refused while a tracked file has uncommitted changes, when the
-commit doesn't hold the finding's tests, and when it isn't one of the pass's
-own commits (made after the pass started). When Vibe64 can't read the
-session's source to tell which of the tests the commit or its parent holds
-(its Git timed out or was refused), the check is refused with "Vibe64 couldn't
-read <file> at <commit>: <why>"; nothing ran, and running the same fix check
-again checks it. A finding that needs no change is dismissed with its reason. The AI's
+with the fix's commit). Vibe64 runs that test on a test machine, on the
+session's current commit (HEAD), so the pass's later fixes count on both sides
+(a fix committed before the fix that lets the app start is still proven): it
+must pass on HEAD, and fail on HEAD with the fix commit's changes to every
+other file reverted, the tests and the Stack staying as HEAD has them. When
+those changes don't revert cleanly on HEAD (a later commit changed the same
+lines), Vibe64 runs the fix as its own commit instead: the test must fail on
+the commit before the fix, with the fix's tests laid on it, and pass at the
+fix, both run as the fix's Stack declares. The result says which way it ran
+and why: each run's reference ends with `current-tree on HEAD <commit>` (and
+`with <fix> reverted` for the failing run) or `fallback-commit-pair`, naming
+the commits and what Git said. Only then is the finding proven, and the AI
+never reports those results itself. Only commits count: the check is refused
+while a tracked file has uncommitted changes, when the commit or HEAD doesn't
+hold the finding's tests, and when the commit isn't one of the pass's own
+commits (made after the pass started) in HEAD's history. When Vibe64 can't
+read the session's source to tell which of the tests the commit or its parent
+holds, or to revert the fix's changes (its Git timed out or was refused), the
+check is refused with "Vibe64 couldn't read <what>: <why>"; nothing ran, and
+running the same fix check again checks it. A finding that needs no change is dismissed with its reason. The AI's
 part is done when `vibe64-helper pass status` shows nothing unread, no file
 waiting for you, and every finding proven or dismissed; Vibe64 does steps 4 to
 6.

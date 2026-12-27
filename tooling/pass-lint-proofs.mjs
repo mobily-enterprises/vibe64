@@ -20,9 +20,12 @@ import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { LINTER_NAMES, namedFilesPlan } from "../packages/vibe64-genesis/src/server/testFileRunners.js";
+import { FIX_COMMIT_PAIR, FIX_ON_CURRENT_TREE } from "../packages/vibe64-terminals/src/server/passFixCheckRuns.js";
 import { readStackChecks } from "../packages/vibe64-terminals/src/server/planItemChecks.js";
 
 const LINTERS = LINTER_NAMES.split(", ");
+// Where a reference's runners end: its runs new before the fix, or (since 27 Dec, F55) the mode and commits it ran on.
+const RAN = new RegExp(`(?:^| )ran (.+?)(?= new-on-| ${FIX_ON_CURRENT_TREE} | ${FIX_COMMIT_PAIR} |$)`, "u");
 
 /** Every findings.jsonl under `root`, with the pass and run its folder names. */
 async function findingFiles(root) {
@@ -67,7 +70,7 @@ const lintsWith = (argv, scripts) => namedFilesPlan({ argv, files: [], scripts, 
  */
 function judgeRef(ref, { records, stack }) {
   const text = String(ref || "");
-  const ran = /(?:^| )ran (.+?)(?= new-on-|$)/u.exec(text);
+  const ran = RAN.exec(text);
   if (ran) {
     const parts = ran[1].split("; ").map((part) => part.slice(part.lastIndexOf(": ") + 2));
     return { lint: parts.find((runner) => LINTERS.includes(runner)) || null, what: ran[1] };

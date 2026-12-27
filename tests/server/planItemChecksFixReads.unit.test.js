@@ -7,7 +7,7 @@ import test from "node:test";
 import { sourceGit } from "../../packages/vibe64-terminals/src/server/afterPlanBase.js";
 import { createCheckRecords } from "../../packages/vibe64-terminals/src/server/checkRecords.js";
 import { createRecordedCheckRunner } from "../../packages/vibe64-terminals/src/server/checkRunnerRecords.js";
-import { runFixTests } from "../../packages/vibe64-terminals/src/server/planItemChecks.js";
+import { runFixTests } from "../../packages/vibe64-terminals/src/server/passFixCheckRuns.js";
 
 // F18, 26 Dec 2026: a pass's fix check whose spec the fix changes answered red exit 0 on the fix's parent. Whether the fix
 // commit, or its parent, holds a test file is a Git read of the session's source, and on a managed host those reads go
@@ -29,9 +29,11 @@ const git = (cwd, ...args) => execFileSync("git", args, { cwd, env: GIT_ENV, enc
 
 /**
  * A session's source with a parent commit, whose old spec passes on its own form, and a fix commit that changes both:
- * its spec passes only on the fixed form, so it fails on the parent once it is laid there.
+ * its spec passes only on the fixed form, so it fails on the parent once it is laid there. A later commit changes the
+ * spec again and, unless `laterForm` is false, the fix's line of the form too, so the fix doesn't revert cleanly on HEAD
+ * and its check runs the commit pair (F55's fallback), where these reads are made.
  */
-async function world(t) {
+async function world(t, { laterForm = true } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-fix-reads-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   // Where Vibe64 makes a session's source, which is the only place its metadata may name one (sessionSourcePath.js).
@@ -51,7 +53,9 @@ async function world(t) {
   // A later commit of the session changes the same spec again: its version passes on the parent's form, so a red run
   // that took the session's spec instead of the fix's would pass there.
   await writeFile(path.join(sourceRoot, SPEC), "// expects optional\n");
+  if (laterForm) await writeFile(path.join(sourceRoot, "src", "form.js"), "export const form = { name: 'required', trimmed: true };\n");
   git(sourceRoot, "commit", "-qam", "A later change to the spec");
+  const head = git(sourceRoot, "rev-parse", "HEAD");
   const session = {
     sessionId: "session-1",
     metadata: { source_path: sourceRoot, source_path_authority: "managed_session_source", source_kind: "session_clone" }
@@ -75,25 +79,33 @@ async function world(t) {
       return { command: "verify", counts: null, exit: 0, runId: "whole" };
     }
   };
-  return { root, session, parent, fix, runs, runner, state };
+  return { root, session, parent, fix, head, runs, runner, state };
 }
 
-/** Git as the session's source answers it, but a read naming `commit` and `file` fails as a helper's timeout does. */
-const failingRead = (commit, file) => (root, args) => (args.some((arg) => arg.includes(commit)) && args.some((arg) => arg.includes(file))
-  ? Promise.resolve({ code: "timeout", ok: false, output: "the command timed out after 15 s", retryable: true, stdout: "", stderr: "" })
-  : sourceGit(root, args));
+const TIMED_OUT = { code: "timeout", ok: false, output: "the command timed out after 15 s", retryable: true, stdout: "", stderr: "" };
+
+/**
+ * Git as the session's source answers it, but a read of whether a commit holds a file (not the diff of the fix's other
+ * changes, which names the file to leave it out) naming `commit` and `file` fails as a helper's timeout does.
+ */
+const failingRead = (commit, file) => (root, args) => (args[0] !== "diff" && args.some((arg) => arg.includes(commit)) &&
+  args.some((arg) => arg.includes(file)) ? Promise.resolve(TIMED_OUT) : sourceGit(root, args));
+
+/** Git as the session's source answers it, but its `command` (diff, apply) fails as a helper's timeout does. */
+const failingCommand = (command) => (root, args) => (args[0] === command ? Promise.resolve(TIMED_OUT) : sourceGit(root, args));
 
 test("a fix's changed spec is laid on its parent, where it runs and fails", async (t) => {
-  const { session, parent, fix, runs, runner } = await world(t);
-  const ran = await runFixTests(session, [SPEC], { commit: fix, parent }, { runner, stack: async () => STACK });
+  const { session, parent, fix, head, runs, runner } = await world(t);
+  const ran = await runFixTests(session, [SPEC], { commit: fix, parent, head }, { runner, stack: async () => STACK });
   assert.equal(ran.green.exit, 0);
   assert.equal(ran.red.exit, 1, "the fix's spec fails on the parent's form");
   assert.deepEqual(runs, [{ red: false, spec: "// expects required\n" }, { red: true, spec: "// expects required\n" }]);
+  assert.equal(ran.mode, "fallback-commit-pair", "the fix's line changed again on HEAD, so the commit pair ran");
 });
 
 test("a Git read of the fix's spec that fails refuses the fix check, never runs the parent's own spec as the fix's", async (t) => {
-  const { session, parent, fix, runs, runner } = await world(t);
-  const ran = await runFixTests(session, [SPEC], { commit: fix, parent }, { runner, stack: async () => STACK, git: failingRead(fix, SPEC) });
+  const { session, parent, fix, head, runs, runner } = await world(t);
+  const ran = await runFixTests(session, [SPEC], { commit: fix, parent, head }, { runner, stack: async () => STACK, git: failingRead(fix, SPEC) });
   assert.equal(ran.red, undefined, `no red run answers it: ${JSON.stringify(ran)}`);
   assert.match(ran.refusal?.reason || "", new RegExp(`couldn't read ${SPEC} at ${fix.slice(0, 12)}: the command timed out`, "u"));
   assert.match(ran.refusal.fix, /run the check again/u);
@@ -101,8 +113,8 @@ test("a Git read of the fix's spec that fails refuses the fix check, never runs 
 });
 
 test("a Git read of the spec at the parent that fails refuses the fix check, never counts the spec as new there", async (t) => {
-  const { session, parent, fix, runs, runner } = await world(t);
-  const ran = await runFixTests(session, [SPEC], { commit: fix, parent }, { runner, stack: async () => STACK, git: failingRead(parent, SPEC) });
+  const { session, parent, fix, head, runs, runner } = await world(t);
+  const ran = await runFixTests(session, [SPEC], { commit: fix, parent, head }, { runner, stack: async () => STACK, git: failingRead(parent, SPEC) });
   assert.equal(ran.red, undefined, `no red record answers it: ${JSON.stringify(ran)}`);
   assert.match(ran.refusal?.reason || "", new RegExp(`couldn't read ${SPEC} at ${parent.slice(0, 12)}`, "u"));
   assert.equal(runs.filter((run) => run.red).length, 0);
@@ -114,17 +126,32 @@ test("a Git read of the spec at the parent that fails refuses the fix check, nev
 // run that ran other than its folder) answered every retry the same. A run before the change is never answered by a
 // stored pass: its pass is the failure a fix check refuses, and only a run of it now says whether it still passes.
 test("a fix check's red run is never answered by an earlier red run's stored pass: a retry runs it again", async (t) => {
-  const { root, session, parent, fix, runs, runner, state } = await world(t);
+  const { root, session, parent, fix, head, runs, runner, state } = await world(t);
   const records = createCheckRecords({ stateRoot: async () => path.join(root, "state"), environment: async () => ({}), copiesOf: () => [] });
   const recorded = createRecordedCheckRunner(runner, { records, stack: async () => STACK });
   // An earlier fix check whose red run passed: recorded as a pass of exactly what it checked.
   state.lies = 1;
-  const first = await runFixTests(session, [SPEC], { commit: fix, parent }, { runner: recorded, stack: async () => STACK });
+  const first = await runFixTests(session, [SPEC], { commit: fix, parent, head }, { runner: recorded, stack: async () => STACK });
   assert.equal(first.red.exit, 0);
   const ranBefore = runs.length;
-  const retried = await runFixTests(session, [SPEC], { commit: fix, parent }, { runner: recorded, stack: async () => STACK });
+  const retried = await runFixTests(session, [SPEC], { commit: fix, parent, head }, { runner: recorded, stack: async () => STACK });
   assert.deepEqual(runs.slice(ranBefore).filter((run) => run.red), [{ red: true, spec: "// expects required\n" }],
     "the retry ran red again, with the fix's spec");
   assert.equal(retried.red.exit, 1, "and it fails on the parent");
   assert.notEqual(retried.red.runId, first.red.runId);
+});
+
+// F55, 27 Dec 2026: a fix check runs on the session's HEAD, with the fix's other changes reverted for its red run. Whether
+// they revert is Git's answer too, and a Git command that never reached its answer (the diff of the fix's changes, or
+// their reverse apply, timed out) refuses the check: it never counts as "doesn't revert", which would run the commit pair.
+test("a fix check whose diff of the fix's changes, or their reverse apply, fails refuses, never falls back to the commit pair", async (t) => {
+  for (const command of ["diff", "apply"]) {
+    const { session, parent, fix, head, runs, runner } = await world(t, { laterForm: false });
+    const ran = await runFixTests(session, [SPEC], { commit: fix, parent, head }, { runner, stack: async () => STACK, git: failingCommand(command) });
+    assert.equal(ran.green, undefined, `${command}: nothing answers it: ${JSON.stringify(ran)}`);
+    const read = command === "diff" ? `${fix.slice(0, 12)}'s changes` : `whether ${fix.slice(0, 12)} reverts on HEAD`;
+    assert.match(ran.refusal?.reason || "", new RegExp(`couldn't read ${read}: the command timed out`, "u"));
+    assert.match(ran.refusal.fix, /run the check again/u);
+    assert.deepEqual(runs, [], `${command}: nothing ran`);
+  }
 });

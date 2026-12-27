@@ -13,9 +13,8 @@
 // on the same tree is never run again: its record comes back (the project's check records, checkRecords.js). A pass
 // stays the item's proof after later changes (staleItems); checked again on a changed tree, an item whose test files are
 // as they were reuses its earlier run before the change and runs only green. A pass's fix check (`vibe64-helper pass fix
-// check`, passLedgerCommands.js) runs a finding's tests the same way, green on a worktree of its fix commit then red on
-// one of its parent, both as the fix holds its tests and Stack (runFixTests), and records nothing here: Genesis judges
-// and keeps its result.
+// check`, passLedgerCommands.js) runs a finding's tests through the same routing, worktrees and red run
+// (passFixCheckRuns.js runFixTests), and records nothing here: Genesis judges and keeps its result.
 //
 // The host runs the checks (its `vibe64-helper check` machinery, on a test machine or where the session is); Vibe64
 // supplies the host's check with what it must refuse: the whole Verification while a plan is in Implementation
@@ -880,51 +879,6 @@ async function beforeChange({ runner, session, runs, files, green, declared, sta
   return { ...ranRed, ...unrun, base, ...onStart };
 }
 
-/**
- * A pass's fix check (`vibe64-helper pass fix check`), as Genesis's own runs it: the finding's test files run green on a
- * worktree of the fix commit, then, when they pass there, red on a worktree of its parent with the files and Stack as the
- * fix holds them, so a file the fix adds fails there without a run. Both go by the fix's own Stack, never the session's
- * tree, whose uncommitted changes no commit proves (26 Dec 2026: an uncommitted test passed on the tree and counted as
- * new on any base, and an uncommitted Stack could run each folder differently). Both run through the same routing and
- * runs as an item's check (namedFileRuns, runNamed, runBeforeChange), on the host's check runner. It records nothing:
- * the caller gives the two runs to Genesis, which judges them. A run that ran nothing answers `{ refusal }`; a green
- * run that fails answers `{ green }` alone, with no red run. The caller checks the commit is the run's and holds the
- * tests (passLedgerCommands.js checkFix).
- * @param {{ sessionId: string, metadata?: Record<string, string> }} session
- * @param {string[]} files the finding's test files, each held by `commit`
- * @param {{ commit: string, parent: string }} fix the full fix commit and its first parent
- * A read of the source that failed refuses the check, naming the read (sourceUnread): it never answers that the fix or
- * its parent lacks a file.
- * @param {{ runner?: CheckRunner | null, stack?: (sourceRoot: string) => Promise<object>, browserChecksMs?: number,
- *   git?: typeof sourceGit }} [options] `git`: the source's Git reads (afterPlanBase.js's sourceGit)
- * @returns {Promise<{ refusal: { reason: string, fix: string } } | { green: object, red?: object }>}
- */
-async function runFixTests(session, files, { commit, parent }, {
-  runner = NO_CHECK_RUNNER, stack = readStackChecks, browserChecksMs = BROWSER_CHECKS_ANSWER_MS, git = sourceGit
-} = {}) {
-  const sourceRoot = sessionSourcePath(session);
-  if (!sourceRoot) return { refusal: { reason: "The session has no source to run the tests in.", fix: "open the session's source again" } };
-  if (!runner) {
-    return { refusal: { reason: "This host runs no checks for Vibe64, so no recorded run can prove the fix.", fix: "a host that runs checks (vibe64-helper check) records them" } };
-  }
-  const atFix = async (folder) => {
-    let declared;
-    try {
-      declared = await stack(folder);
-    } catch (error) {
-      return { refusal: { reason: `The fix's Stack checks can't be read: ${error?.message || error}`, fix: "make genesis/stack.md read again (genesis check) and commit it" } };
-    }
-    const { runs, refusal } = await namedFileRuns(declared, files, runner, browserChecksMs);
-    if (refusal) return { refusal };
-    const green = await runNamed(runner, session, runs, files, folder, false);
-    if (green?.refusal) return { refusal: green.refusal };
-    if (green.exit !== 0) return { green };
-    const red = await runBeforeChange({ runner, session, runs, files, green, declared, stack, base: parent, from: commit, git });
-    return red.refusal ? { refusal: red.refusal } : { green, red };
-  };
-  return withPreChangeWorktree(sourceRoot, commit, [], atFix, stack, [], commit, git).catch(unreadRefusal);
-}
-
 /** checkPlanItem's check of the item, with the runner its runs go to. */
 async function checkItem(context, session, number, {
   runner = NO_CHECK_RUNNER, stack = readStackChecks, now = () => new Date(), browserChecksMs = BROWSER_CHECKS_ANSWER_MS
@@ -1184,7 +1138,8 @@ async function recordNamedCheck(context, session, check) {
 
 export {
   NO_CHECK_RUNNER, SOURCE_UNREAD, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, checkPlanItem, commitHolds, connectedCopiesOf,
-  namedCheckRecord, namedChecksPassed,
-  playwrightTestDir, plannedRuns, vitestInclude, readStackChecks, recordNamedCheck, redFailed, refuseStaleChecks, runFixTests, runNamed,
+  BROWSER_CHECKS_ANSWER_MS, CURRENT_STACK, namedCheckRecord, namedChecksPassed, namedFileRuns, runBeforeChange, sourceUnread,
+  unreadRefusal, withPreChangeWorktree,
+  playwrightTestDir, plannedRuns, vitestInclude, readStackChecks, recordNamedCheck, redFailed, refuseStaleChecks, runNamed,
   runsBrowserChecksNow, staleItems, sweepPlanCheckCopies, treeIdentity, wholeCheckRefusal
 };

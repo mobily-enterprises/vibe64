@@ -68,8 +68,8 @@ function unfinishedRun(status) {
     return {
       code: "vibe64_assistant_workflow_pass_findings_open",
       message: `${title}'s fixes aren't proven yet${step}: its marker fixed is missing while ${open.length === 1 ? "a finding is" : `${open.length} findings are`} ` +
-        `open: ${named}${open.length > NAMED ? `, and ${open.length - NAMED} more` : ""}. Prove each one (its test fails ` +
-        `before its commit and passes at it) with ${PASS_COMMAND} fix check <n> --commit <sha>, or dismiss it with ` +
+        `open: ${named}${open.length > NAMED ? `, and ${open.length - NAMED} more` : ""}. Prove each one (its test passes ` +
+        `on HEAD and fails there with its commit reverted) with ${PASS_COMMAND} fix check <n> --commit <sha>, or dismiss it with ` +
         `${PASS_COMMAND} fix dismiss <n> --reason <why>; then report this outcome again.`
     };
   }

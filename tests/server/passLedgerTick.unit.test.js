@@ -377,7 +377,12 @@ async function commits(f, steps) {
 const BLANK_NAME = { n: 1, summary: "A blank name is accepted", tests: ["tests/form.test.js"], state: "open" };
 const worktrees = (root) => git(root, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).length;
 
-test("fix check runs the finding's tests green on a worktree of the fix and red on its parent, and gives Genesis both", async (t) => {
+// F55, 27 Dec 2026: a fix check runs on the session's current tree, green on HEAD and red on HEAD with the fix commit's
+// other changes reverted, so a later fix of the run that every test needs counts on both sides. Each ref names the mode
+// and the commits it ran on.
+const onHead = (head, fix) => ({ green: `current-tree on HEAD ${head.slice(0, 12)}`, red: `current-tree on HEAD ${head.slice(0, 12)} with ${fix.slice(0, 12)} reverted` });
+
+test("fix check runs the finding's tests green on a worktree of HEAD and red on HEAD with the fix reverted, and gives Genesis both", async (t) => {
   const run = { ...RUN };
   const f = await fixture(t, { run, findings: [BLANK_NAME] });
   const [parent, fix] = await commits(f, [
@@ -391,15 +396,22 @@ test("fix check runs the finding's tests green on a worktree of the fix and red 
   const checks = { checkRunner: runner, checkStack: async () => STACK };
 
   const checked = await f.run(["fix", "check", "1", "--commit", fix.slice(0, 10)], checks);
-  // Green on a worktree of the fix first, then red on a worktree of its parent; both beside the source, removed after.
+  // Green on a worktree of HEAD (here the fix) first, then red on one of HEAD with the fix reverted; both beside the
+  // source, removed after.
   assert.deepEqual(runner.runs.map(({ red, files, form, scratch }) => ({ red, files, form: form.includes("required"), scratch })), [
     { red: false, files: ["tests/form.test.js"], form: true, scratch: false },
     { red: true, files: ["tests/form.test.js"], form: false, scratch: false }
   ]);
   for (const ran of runner.runs) assert.notEqual(ran.cwd, f.sourceRoot);
   assert.equal(worktrees(f.sourceRoot), 1);
-  assert.deepEqual(f.fake.of("fixCheck"), [{ n: 1, commit: fix, red: { exit: 1, ref: "red-7 ran unit: node --test" }, green: { exit: 0, ref: "green-7 ran unit: node --test" } }]);
-  assert.equal(checked.text, `Finding 1 at ${fix.slice(0, 12)}: proven. Before the fix (on ${parent.slice(0, 12)}) its tests exited 1 (red-7 ran unit: node --test); at it, 0 (green-7 ran unit: node --test).`);
+  const at = onHead(fix, fix);
+  assert.deepEqual(f.fake.of("fixCheck"), [{
+    n: 1, commit: fix, red: { exit: 1, ref: `red-7 ran unit: node --test ${at.red}` }, green: { exit: 0, ref: `green-7 ran unit: node --test ${at.green}` }
+  }]);
+  assert.equal(checked.text, `Finding 1 at ${fix.slice(0, 12)}: proven. On the session's HEAD (${fix.slice(0, 12)}) with the fix reverted its tests ` +
+    `exited 1 (red-7 ran unit: node --test ${at.red}); on HEAD, 0 (green-7 ran unit: node --test ${at.green}).`);
+  assert.equal(checked.pass.mode, "current-tree");
+  assert.equal(checked.pass.head, fix);
   assert.equal(f.changes.length, 1);
 
   // Genesis judges the evidence: its refusal passes through as it is.
@@ -409,11 +421,11 @@ test("fix check runs the finding's tests green on a worktree of the fix and red 
   assert.equal(f.changes.length, 1, "a refusal changes nothing");
 });
 
-test("fix check counts a test file the fix itself adds as failing before it, laying the fix's own test files on its parent", async (t) => {
+test("fix check runs a test file the fix itself adds on HEAD with the fix reverted, where it fails, the tests as HEAD holds them", async (t) => {
   const finding = { ...BLANK_NAME, tests: ["tests/form.test.js", "tests/name.test.js"] };
   const run = { ...RUN };
   const f = await fixture(t, { run, findings: [finding] });
-  const [start, parent, fix] = await commits(f, [
+  const [start, , fix] = await commits(f, [
     { message: "Start", files: { "src/form.js": "export const form = {};\n" } },
     { message: "Before the fix", files: { "src/form.js": "export const form = { name: 'optional' };\n", "tests/form.test.js": "// old\n" } },
     { message: "Refuse a blank name", files: {
@@ -423,12 +435,15 @@ test("fix check counts a test file the fix itself adds as failing before it, lay
   run.startCommit = start;
   const runner = formRunner();
   const checked = await f.run(["fix", "check", "1", "--commit", fix], { checkRunner: runner, checkStack: async () => STACK });
-  // The red run gets the fix's tests/form.test.js; tests/name.test.js, which the fix adds, fails there without a run.
+  // The red run gets HEAD's tests, tests/name.test.js, which the fix adds, among them: only the fix's other changes go.
   assert.deepEqual(runner.runs.map(({ red, files, tests }) => ({ red, files, tests })), [
     { red: false, files: ["tests/form.test.js", "tests/name.test.js"], tests: "// at the fix\n" },
-    { red: true, files: ["tests/form.test.js"], tests: "// at the fix\n" }
+    { red: true, files: ["tests/form.test.js", "tests/name.test.js"], tests: "// at the fix\n" }
   ]);
-  assert.deepEqual(f.fake.of("fixCheck"), [{ n: 1, commit: fix, red: { exit: 1, ref: `red-7 ran unit: node --test new-on-${parent.slice(0, 12)}:tests/name.test.js` }, green: { exit: 0, ref: "green-7 ran unit: node --test" } }]);
+  const at = onHead(fix, fix);
+  assert.deepEqual(f.fake.of("fixCheck"), [{
+    n: 1, commit: fix, red: { exit: 1, ref: `red-7 ran unit: node --test ${at.red}` }, green: { exit: 0, ref: `green-7 ran unit: node --test ${at.green}` }
+  }]);
   assert.match(checked.text, /: proven\./u);
 });
 
@@ -453,7 +468,7 @@ test("fix check's red and green run the tests with the Verification's test runne
   const finding = { ...BLANK_NAME, tests: ["tests/form.test.js", "tests/name.test.js"] };
   const run = { ...RUN };
   const f = await fixture(t, { run, findings: [finding] });
-  const [start, parent, fix] = await commits(f, [
+  const [start, , fix] = await commits(f, [
     { message: "Start", files: { "src/form.js": "export const form = {};\n" } },
     { message: "Before the fix", files: { "src/form.js": "export const form = { name: 'optional' };\n", "tests/form.test.js": "// old\n" } },
     { message: "Refuse a blank name", files: {
@@ -463,18 +478,19 @@ test("fix check's red and green run the tests with the Verification's test runne
   run.startCommit = start;
   const runner = lintFirstRunner();
   await f.run(["fix", "check", "1", "--commit", fix], { checkRunner: runner, checkStack: async () => LINT_FIRST });
-  // Green runs both files, the one new on the fix included, with node --test; red runs the fix's form test on the
-  // parent with node --test, and fails there.
+  // Green runs both files, the one new on the fix included, with node --test; red runs them on HEAD with the fix
+  // reverted with node --test, and fails there.
   assert.deepEqual(runner.runs.map(({ red, files, argv, lint = false }) => ({ red, files, argv, lint })), [
     { red: false, files: ["tests/form.test.js", "tests/name.test.js"], argv: ["node", "--test"], lint: false },
-    { red: true, files: ["tests/form.test.js"], argv: ["node", "--test"], lint: false }
+    { red: true, files: ["tests/form.test.js", "tests/name.test.js"], argv: ["node", "--test"], lint: false }
   ]);
   // Each reference names the runner and part it ran with.
+  const at = onHead(fix, fix);
   assert.deepEqual(f.fake.of("fixCheck"), [{
     n: 1,
     commit: fix,
-    red: { exit: 1, ref: `red-7 ran unit: node --test new-on-${parent.slice(0, 12)}:tests/name.test.js` },
-    green: { exit: 0, ref: "green-7 ran unit: node --test" }
+    red: { exit: 1, ref: `red-7 ran unit: node --test ${at.red}` },
+    green: { exit: 0, ref: `green-7 ran unit: node --test ${at.green}` }
   }]);
 });
 
@@ -522,7 +538,7 @@ test("fix check runs each named file with the Verification part that owns it: a 
   run.startCommit = parent;
   const runner = Object.assign(formRunner(), { runsBrowserChecks: async () => true });
   await f.run(["fix", "check", "1", "--commit", fix], { checkRunner: runner, checkStack: async () => THREE_RUNNERS });
-  // Three groups, each with its own runner, green at the fix and red on its parent.
+  // Three groups, each with its own runner, green on HEAD and red on HEAD with the fix reverted.
   const groups = [
     { files: ["tests/form.test.js"], argv: ["npm", "test"] },
     { files: ["tests/client/form.vitest.js"], argv: ["npm", "run", "test:client"] },
@@ -531,8 +547,9 @@ test("fix check runs each named file with the Verification part that owns it: a 
   assert.deepEqual(runner.runs.map(({ red, files, argv }) => ({ red, files, argv })),
     [...groups.map((group) => ({ red: false, ...group })), ...groups.map((group) => ({ red: true, ...group }))]);
   const ran = "node tests: node --test; client tests: vitest; browser tests: playwright test";
+  const at = onHead(fix, fix);
   assert.deepEqual(f.fake.of("fixCheck"), [{
-    n: 1, commit: fix, red: { exit: 1, ref: `red-7 red-7 red-7 ran ${ran}` }, green: { exit: 0, ref: `green-7 green-7 green-7 ran ${ran}` }
+    n: 1, commit: fix, red: { exit: 1, ref: `red-7 red-7 red-7 ran ${ran} ${at.red}` }, green: { exit: 0, ref: `green-7 green-7 green-7 ran ${ran} ${at.green}` }
   }]);
 
   // A host that runs no browser checks runs none of them: the spec is refused by name, never given to Node.
@@ -596,7 +613,7 @@ test("fix check refuses a commit from before the run, or tests the fix doesn't h
   assert.equal(f.fake.of("fixCheck").length, 0);
 });
 
-test("fix check refuses while tracked files are changed, and routes both runs by the fix's own Stack (scenario B)", async (t) => {
+test("fix check refuses while tracked files are changed, and routes both runs by HEAD's committed Stack (scenario B)", async (t) => {
   const run = { ...RUN };
   const f = await fixture(t, { run, findings: [BLANK_NAME] });
   const stackOf = (argv) => `${JSON.stringify({ ...STACK, verification: [{ label: "unit", argv }] })}\n`;
@@ -624,9 +641,97 @@ test("fix check refuses while tracked files are changed, and routes both runs by
 
   const runner = formRunner();
   await f.run(["fix", "check", "1", "--commit", fix], { checkRunner: runner, checkStack });
-  // Both run as the fix's Stack declares, never the later one the session's tree holds.
-  assert.deepEqual(runner.runs.map(({ red, argv }) => ({ red, argv })), [{ red: false, argv: ["node", "--test"] }, { red: true, argv: ["node", "--test"] }]);
+  // Both run as HEAD's committed Stack declares (F55: the later one, kept on the red side too), never an uncommitted one.
+  const later = ["node", "--test", "--later"];
+  assert.deepEqual(runner.runs.map(({ red, argv }) => ({ red, argv })), [{ red: false, argv: later }, { red: true, argv: later }]);
   assert.equal(f.fake.of("fixCheck").length, 1);
+  assert.equal(worktrees(f.sourceRoot), 1);
+});
+
+// F55, 27 Dec 2026, a project's Data pass: finding 74's fix repaired a start-up error, so the test app started only from
+// its commit on. Every finding fixed before it ran green at its own commit, where the app didn't start, and red at its
+// parent, failing for that reason too: none could be proven. A fix check runs on the session's current tree.
+/**
+ * A check runner whose tests pass only where the app starts (src/boot.js, in the folder it runs in, says it boots) and
+ * form.js says required; each run's folder, side, and what it held kept.
+ */
+function bootRunner() {
+  const runs = [];
+  return {
+    runs,
+    async runNamedFiles({ argv, cwd, red, files }) {
+      const boots = (await readFile(path.join(cwd, "src", "boot.js"), "utf8")).includes("boots");
+      const required = (await readFile(path.join(cwd, "src", "form.js"), "utf8")).includes("required");
+      const tests = await readFile(path.join(cwd, "tests", "form.test.js"), "utf8").catch(() => null);
+      runs.push({ red, files, boots, required, tests });
+      const passes = boots && required;
+      return { command: [...argv, ...files].join(" "), counts: null, exit: passes ? 0 : 1, runId: red ? "red-8" : "green-8" };
+    },
+    async runWhole() {
+      return { command: "verify", counts: null, exit: 0, runId: "whole" };
+    }
+  };
+}
+
+test("fix check proves a fix on HEAD, where a later start-up fix every test needs is present on both sides", async (t) => {
+  const run = { ...RUN };
+  const f = await fixture(t, { run, findings: [BLANK_NAME] });
+  const [start, fixA, fixB] = await commits(f, [
+    { message: "Start", files: { "src/form.js": "export const form = { name: 'optional' };\n", "src/boot.js": "// fails to start\n" } },
+    { message: "Refuse a blank name", files: { "src/form.js": "export const form = { name: 'required' };\n", "tests/form.test.js": "// a blank name is refused\n" } },
+    { message: "Start the app again", files: { "src/boot.js": "// boots\n" } }
+  ]);
+  run.startCommit = start;
+  const runner = bootRunner();
+  const checked = await f.run(["fix", "check", "1", "--commit", fixA], { checkRunner: runner, checkStack: async () => STACK });
+  // Green on HEAD (B present); red on HEAD with A reverted (B still present): it fails for A's reason alone.
+  const spec = "// a blank name is refused\n";
+  assert.deepEqual(runner.runs, [
+    { red: false, files: ["tests/form.test.js"], boots: true, required: true, tests: spec },
+    { red: true, files: ["tests/form.test.js"], boots: true, required: false, tests: spec }
+  ]);
+  const at = onHead(fixB, fixA);
+  assert.deepEqual(f.fake.of("fixCheck"), [{
+    n: 1, commit: fixA, red: { exit: 1, ref: `red-8 ran unit: node --test ${at.red}` }, green: { exit: 0, ref: `green-8 ran unit: node --test ${at.green}` }
+  }]);
+  assert.deepEqual([checked.pass.mode, checked.pass.head, checked.pass.base, checked.pass.parent], ["current-tree", fixB, fixB, undefined]);
+  assert.equal(worktrees(f.sourceRoot), 1);
+
+  // A later commit that removed the finding's tests leaves HEAD nothing to run: refused, naming HEAD.
+  git(f.sourceRoot, "rm", "-q", "tests/form.test.js");
+  git(f.sourceRoot, "commit", "-qm", "Drop the test");
+  const dropped = git(f.sourceRoot, "rev-parse", "HEAD");
+  runner.runs.length = 0;
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", fixA], { checkRunner: runner, checkStack: async () => STACK }),
+    { code: "vibe64_pass_fix_tests_missing", message: new RegExp(`^The session's HEAD \\(${dropped.slice(0, 12)}\\) doesn't hold tests/form\\.test\\.js`, "u") });
+  assert.deepEqual(runner.runs, []);
+});
+
+test("fix check falls back to the commit pair when a later commit changed the fix's lines, and says so in the record", async (t) => {
+  const run = { ...RUN };
+  const f = await fixture(t, { run, findings: [BLANK_NAME] });
+  const [parent, fix, later] = await commits(f, [
+    { message: "Before the fix", files: { "src/form.js": "export const form = { name: 'optional' };\n", "tests/form.test.js": "// a blank name is refused\n" } },
+    { message: "Refuse a blank name", files: { "src/form.js": "export const form = { name: 'required' };\n" } },
+    { message: "Trim it too", files: { "src/form.js": "export const form = { name: 'required', trimmed: true };\n" } }
+  ]);
+  run.startCommit = parent;
+  const runner = formRunner();
+  const checked = await f.run(["fix", "check", "1", "--commit", fix], { checkRunner: runner, checkStack: async () => STACK });
+  // Green at the fix, red on its parent with the fix's tests, as before F55.
+  assert.deepEqual(runner.runs.map(({ red, form }) => ({ red, required: form.includes("required"), trimmed: form.includes("trimmed") })), [
+    { red: false, required: true, trimmed: false },
+    { red: true, required: false, trimmed: false }
+  ]);
+  const [short, headShort, parentShort] = [fix, later, parent].map((sha) => sha.slice(0, 12));
+  const why = `\\(fallback-commit-pair: ${short} doesn't revert cleanly on HEAD ${headShort}: .+\\)`;
+  const [evidence] = f.fake.of("fixCheck");
+  assert.deepEqual([evidence.n, evidence.commit, evidence.red.exit, evidence.green.exit], [1, fix, 1, 0]);
+  assert.match(evidence.green.ref, new RegExp(`^green-7 ran unit: node --test fallback-commit-pair at the fix ${short} ${why}$`, "u"));
+  assert.match(evidence.red.ref, new RegExp(`^red-7 ran unit: node --test fallback-commit-pair on ${parentShort} with ${short}'s tests ${why}$`, "u"));
+  assert.deepEqual([checked.pass.mode, checked.pass.head, checked.pass.parent, checked.pass.base], ["fallback-commit-pair", later, parent, parent]);
+  assert.match(checked.pass.fallback, /src\/form\.js/u);
+  assert.match(checked.text, new RegExp(`: proven\\. The fix doesn't revert cleanly on the session's HEAD \\(${headShort}\\): .+\\. So its tests ran before the fix \\(on ${parentShort}\\)`, "u"));
   assert.equal(worktrees(f.sourceRoot), 1);
 });
 

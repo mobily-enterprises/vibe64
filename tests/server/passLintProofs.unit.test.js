@@ -38,7 +38,10 @@ test("lists each proof whose red or green ran a part that lints, and those the r
   await mkdir(path.join(passes, "test-pass", "run"), { recursive: true });
   await writeFile(path.join(passes, "test-pass", "run", "findings.jsonl"), [
     proven(1, "chk_9 ran unit: node --test", "chk_10 ran lint: eslint"),
-    proven(2, "chk_11 ran unit: node --test new-on-abc:x", "chk_12 ran unit: node --test")
+    proven(2, "chk_11 ran unit: node --test new-on-abc:x", "chk_12 ran unit: node --test"),
+    // Since F55 a reference ends with the mode and the commits it ran on, which name no runner.
+    proven(3, "chk_13 ran lint: eslint current-tree on HEAD abc with def reverted",
+      "chk_14 ran unit: node --test fallback-commit-pair at the fix def (fallback-commit-pair: def doesn't revert cleanly on HEAD abc: x; y)")
   ].map((row) => JSON.stringify(row)).join("\n"));
 
   const { linted, unknown } = await lintProofs({ source: root, checks, passes: [passes], stack: STACK });
@@ -46,7 +49,8 @@ test("lists each proof whose red or green ran a part that lints, and those the r
     ["security-pass", "run-1", 1, "c1", "green", "eslint"],
     ["security-pass", "run-1", 1, "c1", "red", "eslint"],
     ["security-pass", "run-1", 3, "c3", "green", "eslint"],
-    ["test-pass", "open", 1, "c1", "green", "eslint"]
+    ["test-pass", "open", 1, "c1", "green", "eslint"],
+    ["test-pass", "open", 3, "c3", "red", "eslint"]
   ]);
   assert.deepEqual(unknown.map(({ pass, n, side, why }) => [pass, n, side, why]),
     [["security-pass", 4, "red", "check chk_gone is no longer in the check records"]]);

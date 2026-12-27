@@ -20,8 +20,9 @@ const ADD_LEAVE_OUT = "A file the person names goes on with `vibe64-helper pass 
   "person's own Leave out or Add in the chat's Passes: tell them which files wait and why, and go on with the rest.";
 const FIXES = "For each finding, commit its fix with the test that proves it, run `vibe64-helper pass fix add " +
   "'<summary>' --test <file>... [--file <file>...]`, then `vibe64-helper pass fix check <n> --commit <sha>`: Vibe64 runs " +
-  "that test on a test machine, red on the commit's parent with the commit's test files laid on it and green at the " +
-  "commit, and records both results: never run or report them yourself. A finding that needs no change is dismissed " +
+  "that test on a test machine on the session's HEAD, green there and red there with the commit's other changes " +
+  "reverted (when they don't revert cleanly, red on the commit's parent with its test files laid on it and green at the " +
+  "commit), and records both results: never run or report them yourself. A finding that needs no change is dismissed " +
   "with its reason: `vibe64-helper pass fix dismiss <n> --reason '<why>'`. A fix never sends a file back to be read.";
 const VIBE64_ENDS = "When nothing is unread or waiting and every finding is proven or dismissed, end your turn. Vibe64 " +
   "then runs the Review and Deslop of the run's changes (its findings come back to you the same way), the final check " +
