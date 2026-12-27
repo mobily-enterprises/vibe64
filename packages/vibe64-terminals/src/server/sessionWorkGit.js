@@ -556,6 +556,28 @@ async function createVirtualCommit(runCommand, context, {
   });
 }
 
+/**
+ * `tree` with entries laid on it, in `git update-index --index-info` form (`<mode> <object>\t<path>\0` each, mode 0
+ * removing the path), through an index of its own, so neither the session's index nor its files change.
+ */
+async function treeWithIndexEntries(runCommand, context, { commandOptions, indexInfo, project, tree }) {
+  const temporaryRoot = await mkdtemp(path.join(path.dirname(context.worktreePath), ".vibe64-derived-index-"));
+  const indexFile = path.join(temporaryRoot, "index");
+  const options = {
+    additionalAllowedRoots: [temporaryRoot],
+    commandOptions,
+    env: { GIT_INDEX_FILE: indexFile },
+    project
+  };
+  try {
+    await git(runCommand, context, ["read-tree", tree], options);
+    await git(runCommand, context, ["update-index", "-z", "--index-info"], { ...options, input: indexInfo });
+    return await gitOutput(runCommand, context, ["write-tree"], options);
+  } finally {
+    await removeTree(temporaryRoot);
+  }
+}
+
 async function treeWithDerivedArtifactsFromCommit(runCommand, context, {
   commandOptions,
   derivedArtifactPaths = [],
@@ -567,40 +589,27 @@ async function treeWithDerivedArtifactsFromCommit(runCommand, context, {
   if (!paths.length) {
     return tree;
   }
-  const temporaryRoot = await mkdtemp(path.join(path.dirname(context.worktreePath), ".vibe64-derived-index-"));
-  const indexFile = path.join(temporaryRoot, "index");
-  const env = { GIT_INDEX_FILE: indexFile };
-  const options = {
-    additionalAllowedRoots: [temporaryRoot],
+  // Every path's entry in the source commit in one listing, and every entry laid on the index (or a path the
+  // commit lacks removed from it, as mode 0 does) in one update, whatever the number of paths.
+  const listed = await git(runCommand, context, ["ls-tree", "-z", sourceCommit, "--", ...paths], {
     commandOptions,
-    env,
     project
-  };
-  try {
-    await git(runCommand, context, ["read-tree", tree], options);
-    // Every path's entry in the source commit in one listing, and every entry laid on the index (or a path the
-    // commit lacks removed from it, as mode 0 does) in one update, whatever the number of paths.
-    const listed = await git(runCommand, context, ["ls-tree", "-z", sourceCommit, "--", ...paths], {
-      commandOptions,
-      project
-    });
-    const entries = new Map();
-    for (const record of String(listed.stdout || "").split("\0")) {
-      const match = /^(\d+)\s+\S+\s+([a-f0-9]{40}|[a-f0-9]{64})\t([^\0]+)$/u.exec(record);
-      if (match) entries.set(match[3], { mode: match[1], object: match[2] });
-    }
-    const absent = "0".repeat(tree.length);
-    await git(runCommand, context, ["update-index", "-z", "--index-info"], {
-      ...options,
-      input: paths.map((filePath) => {
-        const entry = entries.get(filePath);
-        return entry ? `${entry.mode} ${entry.object}\t${filePath}\0` : `0 ${absent}\t${filePath}\0`;
-      }).join("")
-    });
-    return await gitOutput(runCommand, context, ["write-tree"], options);
-  } finally {
-    await removeTree(temporaryRoot);
+  });
+  const entries = new Map();
+  for (const record of String(listed.stdout || "").split("\0")) {
+    const match = /^(\d+)\s+\S+\s+([a-f0-9]{40}|[a-f0-9]{64})\t([^\0]+)$/u.exec(record);
+    if (match) entries.set(match[3], { mode: match[1], object: match[2] });
   }
+  const absent = "0".repeat(tree.length);
+  return treeWithIndexEntries(runCommand, context, {
+    commandOptions,
+    indexInfo: paths.map((filePath) => {
+      const entry = entries.get(filePath);
+      return entry ? `${entry.mode} ${entry.object}\t${filePath}\0` : `0 ${absent}\t${filePath}\0`;
+    }).join(""),
+    project,
+    tree
+  });
 }
 
 /**
@@ -749,5 +758,6 @@ export {
   saveRef,
   scopedSessionWorkCommand,
   sessionWorkComparison,
-  treeWithDerivedArtifactsFromCommit
+  treeWithDerivedArtifactsFromCommit,
+  treeWithIndexEntries
 };

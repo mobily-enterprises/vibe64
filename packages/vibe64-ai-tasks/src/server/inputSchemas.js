@@ -19,7 +19,9 @@ const aiTaskSessionInput = validator({});
 const aiTaskStartInput = validator({
   kind: { type: "string", noTrim: false, required: true, minLength: 1, maxLength: 64 },
   input: { type: "object", required: false, additionalProperties: true },
-  taskId: { ...taskId, required: false }
+  taskId: { ...taskId, required: false },
+  // The press of an ended task's own button (See result): that task answers unless its kind has a newer problem.
+  showEnded: { type: "boolean", required: false }
 });
 const aiTaskInput = validator({ taskId });
 const aiTaskCheckInput = validator({

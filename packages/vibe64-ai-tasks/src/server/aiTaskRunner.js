@@ -9,7 +9,7 @@ import {
   nextTurnInterruptions,
   resumeNoteForAi
 } from "@local/vibe64-terminals/server/turnInterruptions";
-import { AI_TASK_PHASES, AI_TASK_REASONS } from "../shared/aiTaskPhases.js";
+import { AI_TASK_PHASES, AI_TASK_REASONS, aiTaskEnded } from "../shared/aiTaskPhases.js";
 import { advanceAiTask } from "./aiTaskMachine.js";
 
 /** @typedef {import("./types.js").AiTask} AiTask */
@@ -150,7 +150,21 @@ function createAiTaskRunner({
   const runningChecks = new Map();
   // Tasks this server has seen: an unseen one in `working` was left by a previous server.
   const seenTasks = new Set();
+  // Who waits for a task's end (whenEnded), by task: each settles once, with how the wait ended.
+  const endWaits = new Map();
   let closed = false;
+
+  /**
+   * Settles every wait for a task's end.
+   * @param {string} taskId
+   * @param {import("./types.js").AiTaskEndWait} answer
+   */
+  function settleEndWaits(taskId, answer) {
+    const waiting = endWaits.get(taskId);
+    if (!waiting) return;
+    endWaits.delete(taskId);
+    for (const settle of waiting) settle(answer);
+  }
 
   /**
    * Moves a task by one event in one short record write, and tells its viewers.
@@ -176,6 +190,10 @@ function createAiTaskRunner({
       return store.writeSessionConversation(sessionId, taskId, { task });
     });
     if (record?.task?.phase === AI_TASK_PHASES.CANCELLING) runningChecks.get(taskId)?.abort();
+    // Every task's record is written here, so its end is seen here. A null record is a task gone, or a finding a closed
+    // runner no longer saves, whose waits its close settled.
+    if (!record) settleEndWaits(taskId, { gone: true });
+    else if (aiTaskEnded(record.task)) settleEndWaits(taskId, { ended: record });
     if (changed) await publishSessionChanged(sessionId, { reason: "ai-task-changed", payload: { aiTask: present(record) } });
     return record;
   }
@@ -423,6 +441,28 @@ function createAiTaskRunner({
 
   function forget(taskId) {
     seenTasks.delete(taskId);
+    settleEndWaits(taskId, { gone: true });
+  }
+
+  /**
+   * Waits for a task to end, Done or Not done, with no poll: the write that ends it (apply) answers, or the read here
+   * when it has ended already. A task gone (closed, or its session archived) answers `gone`, and this runner's close
+   * `stopped`, so nothing waits past a restart; the next server picks the task up, and nobody waits for it there.
+   * @param {string} sessionId
+   * @param {string} taskId
+   * @returns {Promise<import("./types.js").AiTaskEndWait>}
+   */
+  async function whenEnded(sessionId, taskId) {
+    if (closed) return { stopped: true };
+    // Waiting before the read: an end written meanwhile settles it.
+    const answer = new Promise((resolve) => {
+      endWaits.set(taskId, [...endWaits.get(taskId) || [], resolve]);
+    });
+    const { store } = await project.createRuntimeWithoutSource();
+    const record = await store.readSessionConversation(sessionId, taskId);
+    if (!record?.task) settleEndWaits(taskId, { gone: true });
+    else if (aiTaskEnded(record.task)) settleEndWaits(taskId, { ended: record });
+    return answer;
   }
 
   /**
@@ -433,6 +473,7 @@ function createAiTaskRunner({
     closed = true;
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
+    for (const taskId of [...endWaits.keys()]) settleEndWaits(taskId, { stopped: true });
   }
 
   return Object.freeze({
@@ -440,7 +481,8 @@ function createAiTaskRunner({
     close,
     forget,
     remember,
-    wake
+    wake,
+    whenEnded
   });
 }
 

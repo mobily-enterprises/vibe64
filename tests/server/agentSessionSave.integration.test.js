@@ -144,7 +144,7 @@ test("a person's Save while the session's turn runs, through the real Save, is n
 });
 
 // The owner, 13 Dec 2026: a pass is finished when its completed plan is archived, and its work stays a commit of its own
-// on main whenever the person saves. Automatic save runs the ordinary Update first when main has newer saved work, and
+// on main whenever the person saves, its record after it (F83, 27 Dec 2026). Automatic save runs the ordinary Update first when main has newer saved work, and
 // Update keeps the pass's record a commit of its own, so the Save after it still splits there.
 test("automatic save behind main updates, then saves a finished pass's work as a commit of its own and the later work as the next", async (t) => {
   const p = await twoSessions(t);
@@ -177,7 +177,9 @@ test("automatic save behind main updates, then saves a finished pass's work as a
     message: await p.canonicalGit(["log", "-1", "--format=%B", id]),
     files: (await p.canonicalGit(["diff-tree", "--no-commit-id", "--name-only", "-r", id])).split("\n").sort()
   })));
-  assert.deepEqual(saved.map(({ files }) => files), [["genesis/passes.json", "guard.txt"], ["later.txt"]]);
-  assert.equal(saved[0].message, "Guard the app\n\nPass finished: Security pass at 1a2b3c4");
+  assert.deepEqual(saved.map(({ files }) => files), [["guard.txt"], ["genesis/passes.json"], ["later.txt"]]);
+  // The pass's work, then its record, which names that work's saved commit.
+  assert.equal(saved[0].message, "Guard the app");
+  assert.equal(saved[1].message, `Pass finished: Security pass at ${await p.canonicalGit(["rev-parse", "--short", commits[0]])}`);
   assert.equal(await p.canonicalFile("beta-notes.txt"), "beta's own work");
 });

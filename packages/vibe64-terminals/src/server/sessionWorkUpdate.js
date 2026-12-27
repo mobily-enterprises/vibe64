@@ -462,7 +462,8 @@ async function captureSessionWorkUpdateCheckpointDirect({
  * Update keeps each pass record's boundary (sessionPassRecords.js): the session's own records since its saved version,
  * oldest first, each rebuilt on the newer saved version as a commit of its own, merged as Update merges the session's
  * work and under the record's own message, so the later Save keeps each pass's work as a commit of its own; a merge
- * commit (a branch brought in) is rebuilt with its other parents, so its branch stays merged. The first
+ * commit that brings in a branch the newer saved version lacks is rebuilt with its other parents, so its branch stays
+ * merged, while a merge of saved work the newer version already has is left to the work (keptSessionCommits). The first
  * record whose merge conflicts ends them: it, and the work after it, stay the session's uncommitted work, as Update
  * leaves all of it otherwise. Returns the commit the session's HEAD moves to: the last record's, or the saved version.
  */
@@ -476,7 +477,7 @@ async function keptPassRecords(runCommand, context, {
 }) {
   const options = { commandOptions, project };
   let headCommit = canonicalCommit;
-  for (const record of await keptSessionCommits(runCommand, context, `${canonicalCommit}..${oldHead}`, options)) {
+  for (const record of await keptSessionCommits(runCommand, context, canonicalCommit, oldHead, options)) {
     const merged = await mergeTrees(runCommand, context, {
       baseCommit: changeBaseCommit,
       canonicalCommit,

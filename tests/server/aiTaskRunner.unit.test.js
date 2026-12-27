@@ -291,6 +291,67 @@ test("a completed repair runs Update on the server with no browser, and the task
   assert.equal(f.updates[0].vibe64User.id, "owner");
 }));
 
+// Automatic save's Update stopped: Vibe64 runs Fix Update itself (repairUpdate, sessions' updateRepair) and waits for the
+// task to end, with no poll: the write that ends it answers.
+/** The session's one AI task, as saved: read from the store, so no read wakes a drive the test would leave running. */
+async function openTask(f) {
+  return (await f.store.listSessionConversations(SESSION)).find(record => record.task);
+}
+
+/** Vibe64's own Fix Update, once its task has started and its AI works: the start runs while the fix is awaited. */
+async function repairStarted(f, running) {
+  const repairing = running.aiTasks.repairUpdate(SESSION, { vibe64User: OWNER });
+  await waitFor(async () => (await openTask(f))?.task.phase === "working", "Vibe64's Fix Update never started working.");
+  await f.quiet(running.aiTasks);
+  return { repairing, shown: await openTask(f) };
+}
+
+test("Vibe64's own Fix Update answers once its task ends Done, in Update's words", () => withFixture(async (f) => {
+  const running = f.boot();
+  let answer = null;
+  const { repairing, shown } = await repairStarted(f, running);
+  void repairing.then((value) => { answer = value; });
+  assert.equal(shown.task.title, "Fix Update");
+  assert.equal(shown.task.startedBy.id, "owner", "started as the automatic save's person");
+  assert.equal(shown.task.phase, "working");
+  assert.equal(answer, null, "it waits while the AI works");
+  await f.finishTurn(running);
+  assert.deepEqual(await repairing, { done: true, outcome: "Session updated. Your changes were preserved. Nothing was pushed." });
+  assert.equal(f.updates.length, 1, "the fix's own check ran Update");
+  assert.equal(f.updates[0].aiTaskId, shown.conversationId);
+  running.aiTasks.closeRunner();
+}));
+
+test("Vibe64's own Fix Update answers Not done with how it ended, and is refused while another AI task is open", () => withFixture(async (f) => {
+  const running = f.boot();
+  const { repairing, shown } = await repairStarted(f, running);
+  await running.aiTasks.cancel(SESSION, { taskId: shown.conversationId, vibe64User: OWNER });
+  await f.quiet(running.aiTasks);
+  assert.equal((await f.task(shown.conversationId)).phase, "not_done");
+  assert.deepEqual(await repairing, { done: false, outcome: "it was cancelled" });
+  assert.equal(f.updates.length, 0);
+
+  // The person's Fix Save is open: Fix Update can't start, and says why.
+  await running.aiTasks.close(SESSION, { taskId: shown.conversationId, vibe64User: OWNER });
+  await f.press(running.aiTasks, OWNER, "save");
+  await f.quiet(running.aiTasks);
+  await assert.rejects(running.aiTasks.repairUpdate(SESSION, { vibe64User: OWNER }), (error) => {
+    assert.equal(error.code, "vibe64_ai_task_open");
+    return true;
+  });
+  running.aiTasks.closeRunner();
+}, { saveFailed: saveFailure }));
+
+test("a wait for Fix Update's end ends with the runner, so a server's shutdown never waits for it", () => withFixture(async (f) => {
+  const running = f.boot();
+  const { repairing, shown } = await repairStarted(f, running);
+  running.aiTasks.closeRunner();
+  const answer = await repairing;
+  assert.equal(answer.done, false);
+  assert.match(answer.outcome, /^the server stopped while it ran/u);
+  assert.equal((await f.task(shown.conversationId)).phase, "working", "the task itself is left for the next server to pick up");
+}));
+
 test("a completed Save repair runs Save on the server to the session's destination, and the task ends Done", () => withFixture(async (f) => {
   const running = f.boot();
   const { task } = await f.press(running.aiTasks, OWNER, "save");
@@ -1486,6 +1547,34 @@ test("one task at a time: the same problem reopens it, another is refused, an en
   assert.notEqual(next.task.id, task.id);
   assert.equal(await f.task(task.id), undefined, "the ended task is closed");
   assert.equal(f.published.some(event => event.payload?.aiTaskClosed?.id === task.id), true);
+}));
+
+// The button of a kind whose task has ended (See result) asks the server: the ended task's own problem, or none at all,
+// shows that task; a newer problem closes it and starts its fix, as any start does.
+test("a press on an ended task's button shows it for its own problem or none, and fixes a newer problem", () => withFixture(async (f) => {
+  const running = f.boot();
+  const pressEnded = () => running.aiTasks.start(SESSION,
+    { kind: "update", input: {}, vibe64User: OWNER, byPerson: true, showEnded: true });
+  const { task } = await f.press(running.aiTasks);
+  await f.quiet(running.aiTasks);
+  await running.aiTasks.cancel(SESSION, { taskId: task.id, vibe64User: OWNER });
+  await f.quiet(running.aiTasks);
+  assert.equal((await f.task(task.id)).phase, "not_done");
+  const shown = await pressEnded();
+  assert.deepEqual([shown.task.id, shown.task.phase], [task.id, "not_done"], "its own problem shows the ended task");
+  await f.store.writeBackgroundTaskEvent(SESSION, "update-session", { patch: { status: "ready" } });
+  assert.equal((await pressEnded()).task.id, task.id, "with no problem now, the ended task shows");
+  assert.equal(f.published.some(event => event.payload?.aiTaskClosed), false, "nothing was closed");
+  await f.store.writeBackgroundTaskEvent(SESSION, "update-session",
+    { patch: { ...conflictFailure, conflictRecovery: { reviewId: "newer", conflictPaths: ["c.js"] } } });
+  const next = await pressEnded();
+  assert.notEqual(next.task.id, task.id, "a newer problem starts a new fix");
+  assert.equal(next.task.problem.summary, "Update found conflicts in 1 file.");
+  assert.equal(await f.task(task.id), undefined, "the ended task is closed");
+  assert.equal(f.published.some(event => event.payload?.aiTaskClosed?.id === task.id), true);
+  assert.equal(aiTaskStartInput.schema.create({ sessionId: SESSION, kind: "update", showEnded: true }).errors.showEnded, undefined);
+  await f.quiet(running.aiTasks);
+  running.aiTasks.closeRunner();
 }));
 
 const WRITE_BUSY = Object.freeze({ ok: false, code: "vibe64_agent_write_mode_busy", error: "This session is being updated. Try again when Update finishes.", retryable: true });

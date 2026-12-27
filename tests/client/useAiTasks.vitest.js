@@ -161,6 +161,20 @@ describe("a session's AI task in the browser", () => {
     expect(closed).toEqual([]);
   });
 
+  // A start closes the session's ended task itself, and the server tells every page so before it answers the start.
+  it("the ended task a start closes says nothing when its closing notice arrives before the start's answer", async () => {
+    const server = heldServer();
+    const { tasks, closed } = await mountTasks(server);
+    await server.answer(0, { tasks: [ENDED], viewerId: "ana" });
+    const started = tasks.start("project-setup", {}, { showEnded: true });
+    expect(server.calls[1].body).toEqual({ kind: "project-setup", input: {}, showEnded: true });
+    taskChanged({ aiTaskClosed: ENDED });
+    await server.answer(1, { task: { ...TASK, id: "task-2" } });
+    expect((await started)?.id).toBe("task-2");
+    expect(tasks.task.value?.id).toBe("task-2");
+    expect(closed).toEqual([]);
+  });
+
   it("an address naming a task that has gone loses it once the tasks are read", async () => {
     const server = heldServer();
     const { route } = await mountHost(server, "/app/project/demo?session=s1&aiTask=gone");

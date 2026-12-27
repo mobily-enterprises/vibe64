@@ -40,7 +40,7 @@ afterEach(() => { while (cleanups.length) cleanups.pop()(); });
  * The button under a real task host whose session already has `task` open, mounted in a plain node tree; `refusal`, the
  * words of a server that refuses every start.
  */
-async function mounted({ allowed = true, task = TASK, refusal = "" } = {}) {
+async function mounted({ allowed = true, task = TASK, refusal = "", answer = task } = {}) {
   const posts = [];
   const route = Vue.reactive({ path: "/app/project/demo", query: {}, hash: "" });
   const router = {
@@ -68,7 +68,7 @@ async function mounted({ allowed = true, task = TASK, refusal = "" } = {}) {
         request: async (path, options = {}) => {
           if (options.method === "POST") posts.push({ path, body: options.body });
           if (options.method === "POST" && refusal) throw new Error(refusal);
-          return { tasks: [task], task, viewerId: "owner" };
+          return { tasks: [task], task: options.method === "POST" ? answer : task, viewerId: "owner" };
         },
         route, router, openAiSetup() {}, reviewResolved() {}, fallbackFocus: () => null
       });
@@ -104,11 +104,33 @@ it("a person who may not start one only looks at the open task", async () => {
   expect(posts).toEqual([]);
 });
 
-// An ended task waits for Close, and its button reads See result: a press shows the result and starts nothing, or Close
-// would end it and the new fix would save and publish again from the owner's press.
-it("a press on See result of an ended task only shows its result, posting no start", async () => {
-  const { button, host, posts } = await mounted({ task: { ...TASK, phase: "not_done", active: false, reason: "stopped" } });
+// An ended task waits for Close, and its button reads See result. A new problem of its kind may have come since (Update
+// failed again, say), so the press asks the server: it answers the ended task for its own problem, or when there is
+// none, and otherwise closes it and starts the newer problem's fix. Only the person's own press says so (showEnded).
+const ENDED = { ...TASK, phase: "not_done", active: false, reason: "stopped" };
+it("a press on See result of an ended task asks the server, and shows the newer problem's fix it starts", async () => {
+  const fresh = { ...TASK, id: "task-2", problem: { key: "k2", summary: "Build failed again.", details: "" } };
+  const { button, host, posts } = await mounted({ task: ENDED, answer: fresh });
   expect(host.projection.ended).toBe(true);
+  button.props.onClick({ currentTarget: null });
+  await vi.waitFor(() => expect(posts).toEqual([{
+    path: "/api/vibe64/sessions/s1/ai-tasks", body: { kind: "staging-publish", input: { from: "page" }, showEnded: true }
+  }]));
+  await vi.waitFor(() => expect(host.task?.id).toBe("task-2"));
+  await vi.waitFor(() => expect(host.open).toBe(true));
+  expect(host.toast).toBe(null);
+});
+
+it("a press on See result that the server answers with the ended task shows its result", async () => {
+  const { button, host, posts } = await mounted({ task: ENDED });
+  button.props.onClick({ currentTarget: null });
+  await vi.waitFor(() => expect(posts).toHaveLength(1));
+  await vi.waitFor(() => expect(host.open).toBe(true));
+  expect([host.task?.id, host.projection.ended]).toEqual(["task-1", true]);
+});
+
+it("a person who may not start one only looks at an ended task's result, posting no start", async () => {
+  const { button, host, posts } = await mounted({ task: ENDED, allowed: false });
   button.props.onClick({ currentTarget: null });
   await vi.waitFor(() => expect(host.open).toBe(true));
   expect(posts).toEqual([]);

@@ -96,15 +96,18 @@ function useAiTasks({ sessionId, sessionsApiPath, projectSlug, enabled, request,
   /**
    * @param {string} kind
    * @param {object} input
-   * @param {{ quiet?: boolean }} [options] quiet: a refusal is never kept in `error`, which the task window shows (a
-   *   press of the open task's own button, whose window shows the task the refusal is about)
+   * @param {{ quiet?: boolean, showEnded?: boolean }} [options] quiet: a refusal is never kept in `error`, which the task
+   *   window shows (a press of the open task's own button, whose window shows the task the refusal is about);
+   *   showEnded: the press of an ended task's own button, which the server answers with that task unless a newer problem
+   *   of its kind closes it and starts that one's fix
    * @returns {Promise<AiTask | null>}
    */
-  async function start(kind, input, { quiet = false } = {}) {
+  async function start(kind, input, { quiet = false, showEnded = false } = {}) {
     if (!quiet) error.value = "";
     starting.value = true;
     try {
-      const answer = await request(tasksPath(), { method: "POST", body: { kind, input } });
+      const body = showEnded ? { kind, input, showEnded: true } : { kind, input };
+      const answer = await request(tasksPath(), { method: "POST", body });
       answered(answer.task);
       return answer.task;
     } catch (failure) {
@@ -181,7 +184,8 @@ function useAiTasks({ sessionId, sessionsApiPath, projectSlug, enabled, request,
         return;
       }
       if (payload.aiTaskClosed?.id !== task.value?.id) return;
-      const closedHere = closing.value;
+      // A start closes the ended task itself, and its notice may arrive before the start's answer.
+      const closedHere = closing.value || starting.value;
       answered(null);
       if (!closedHere) onClosed(payload.aiTaskClosed);
     }

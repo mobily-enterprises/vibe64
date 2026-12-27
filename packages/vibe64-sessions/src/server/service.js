@@ -21,11 +21,13 @@ const LISTED_CONFLICTS = 5;
 
 /**
  * Why automatic save stopped at the Update it ran first, in words, with the one button that leads on: the Update
- * notice's Fix it with AI, which repairs a conflict, or any other Update problem, and then runs Update itself.
+ * notice's Fix it with AI, which repairs a conflict, or any other Update problem, and then runs Update itself. When
+ * automatic save ran that fix itself (`fix`), the note says how it ended, and that the button tries it again.
  * @param {{ error?: string, details?: object }} update the Update's refusal: its message, and a conflict's
  *   `conflictRecovery`, `conflictPaths` and `connectedRepository`
+ * @param {string} fix how the fix automatic save ran itself ended, in a sentence; empty when it ran none
  */
-function automaticUpdateStopped(update) {
+function automaticUpdateStopped(update, fix) {
   const details = update.details || {};
   const recovery = details.conflictRecovery || null;
   const repository = normalizeText(details.connectedRepository || recovery?.connectedRepository);
@@ -34,8 +36,22 @@ function automaticUpdateStopped(update) {
   const stopped = recovery
     ? `it conflicts with the newer saved work${repository ? ` in ${repository}` : ""}${listed ? `: ${listed}` : ""}.`
     : `Update stopped: ${(normalizeText(update.error) || "it did not finish").replace(/[.\s]+$/u, "")}.`;
-  return `Automatic save didn't run: this session needed an Update first, and ${stopped} Nothing was saved. ` +
-    "Choose Fix it with AI on the Update notice: it repairs that and runs Update. Then choose Save.";
+  const tried = fix ? ` ${fix}` : "";
+  return `Automatic save didn't run: this session needed an Update first, and ${stopped}${tried} Nothing was saved. ` +
+    `Choose Fix it with AI on the Update notice${fix ? " to try again" : ""}: it repairs that and runs Update. Then choose Save.`;
+}
+
+/** A sentence's words as the note quotes them: trimmed, ending with one full stop. */
+function sentence(text) {
+  return `${(normalizeText(text) || "it gave no reason").replace(/[.\s]+$/u, "")}.`;
+}
+
+/**
+ * No AI tasks in this server: automatic save stops at an Update that stopped, as the note says.
+ * @type {import("./types.js").UpdateRepair}
+ */
+async function repairNoUpdate() {
+  return null;
 }
 
 /** @typedef {import("./types.js").SessionPresenceService} SessionPresenceService */
@@ -192,31 +208,82 @@ function createService({
 
   const browserConversations = createMainBrowserConversations({ actions, inspectHeldMessage: messages.inspectHeldMessage, terminals });
 
+  let updateRepair = repairNoUpdate;
+
+  /**
+   * The Update automatic save ran first stopped: Fix it with AI repairs it, as the Update notice's button does, run
+   * by Vibe64 itself (updateRepair, the AI tasks' Fix Update), and automatic save waits for it to end. Answers the note
+   * that stops here, or null once the fix ended Done: Update succeeded, and Save follows.
+   * @param {string} sessionId
+   * @param {{ ok: false, error?: string, details?: object }} updated the Update's refusal
+   * @param {{ vibe64User: object | null }} input
+   */
+  async function repairStoppedUpdate(sessionId, updated, input) {
+    let fix;
+    try {
+      fix = await updateRepair(sessionId, input);
+    } catch (error) {
+      return automaticUpdateStopped(updated, `Vibe64 couldn't start Fix it with AI: ${sentence(error?.message)}`);
+    }
+    if (!fix) return automaticUpdateStopped(updated, "");
+    if (fix.done) return null;
+    return automaticUpdateStopped(updated, `Vibe64 ran Fix it with AI itself, and it ended Not done: ${sentence(fix.outcome)}`);
+  }
+
   /**
    * Automatic save: once finished work's last turn ends, Main chat's autoSave
    * preference runs the ordinary Save, in any chat mode. When Save needs the
-   * newer saved work first, it runs the ordinary Update, then Save again; it
-   * stops only when that Update does. Returns the short chat note.
+   * newer saved work first, it runs the ordinary Update, then Save again. When
+   * that Update stops (a conflict, say), it runs Fix it with AI on it itself and
+   * waits for it: once the fix ends Done, Save runs, while autoSave is still on.
+   * It stops only when the fix can't start or ends Not done, or with no AI
+   * tasks in this server. Returns the short chat note; one that starts
+   * "Automatic save didn't run" saved nothing.
    * @param {string} sessionId
    * @param {{ submittedBy?: object | null }} details
    */
   async function saveAfterCompletedPlan(sessionId, details) {
     const runtime = await project.createRuntimeWithoutSource();
-    const session = await runtime.getSessionWithoutSource(sessionId);
-    const preferences = assistantRoutingFromMetadata(session.metadata);
-    if (!preferences?.autoSave) return "";
+    const autoSaveOn = async () => {
+      const session = await runtime.getSessionWithoutSource(sessionId);
+      return Boolean(assistantRoutingFromMetadata(session.metadata)?.autoSave);
+    };
+    if (!await autoSaveOn()) return "";
     const input = { vibe64User: details.submittedBy };
     let saved = await work.saveToCurrentDestination(sessionId, input);
     const updateFirst = saved?.ok === false && saved.code === "vibe64_session_save_update_required";
+    let repaired = false;
     if (updateFirst) {
       const updated = await work.updateSessionWork(sessionId, input);
-      if (updated?.ok === false) return automaticUpdateStopped(updated);
+      if (updated?.ok === false) {
+        const stopped = await repairStoppedUpdate(sessionId, updated, input);
+        if (stopped) return stopped;
+        repaired = true;
+        // The fix may take a while: the person may have turned automatic save off meanwhile.
+        if (!await autoSaveOn()) {
+          return "Automatic save didn't run: Fix it with AI repaired the Update this session needed first, but " +
+            "Automatically save changes is off now, so nothing was saved. Choose Save.";
+        }
+      }
       saved = await work.saveToCurrentDestination(sessionId, input);
     }
-    if (saved?.ok !== false) return updateFirst ? "Updated this session onto the newer saved work, then saved automatically." : "Saved automatically.";
+    if (saved?.ok !== false) {
+      if (repaired) {
+        return "Updated this session onto the newer saved work, after Fix it with AI repaired that Update, then saved automatically.";
+      }
+      return updateFirst ? "Updated this session onto the newer saved work, then saved automatically." : "Saved automatically.";
+    }
     return saved.code === "vibe64_session_save_no_changes"
       ? "Automatic save: nothing new to save."
       : `Automatic save didn't run: ${normalizeText(saved.error) || "Save was refused."}`;
+  }
+
+  /**
+   * The AI tasks' Fix Update, which automatic save runs on an Update that stopped; null puts back none.
+   * @param {import("./types.js").UpdateRepair | null} repair
+   */
+  function setUpdateRepair(repair) {
+    updateRepair = repair || repairNoUpdate;
   }
 
   const service = Object.freeze({
@@ -298,7 +365,10 @@ function createService({
 
     inspectRepositoryHistory: repositoryReads.inspectRepositoryHistory,
     inspectRepositoryVersionFileDiff: repositoryReads.inspectRepositoryVersionFileDiff,
-    inspectRepositoryVersionFiles: repositoryReads.inspectRepositoryVersionFiles
+    inspectRepositoryVersionFiles: repositoryReads.inspectRepositoryVersionFiles,
+
+    // readable-check: allow setter-seam - cycle: vibe64.ai-tasks requires vibe64.sessions, and runs automatic save's Fix Update
+    setUpdateRepair
   });
   // The sessions feature's shutdown clears them.
   // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals

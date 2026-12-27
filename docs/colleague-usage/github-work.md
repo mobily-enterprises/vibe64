@@ -143,14 +143,22 @@ final Save result and the session's **All work is saved** indicator rather than
 treating the naming notice as a failed push.
 
 A session that holds a pass's **Pass finished** commit (Genesis made it when
-the pass's completed plan was archived) saves the pass's work, up to and
-including that record, as a commit of its own on main, before the commit for
-the rest of the work, named as above. The pass's commit takes the record's
-message: the message the AI recorded for that work when the plan was archived,
-if it recorded one (which that commit then uses up), with Genesis's **Pass
-finished: …** line as its last paragraph, or that line alone. **Update this
-session (rebase)** keeps each such commit too. See [When a pass is
-finished](passes.md#when-a-pass-is-finished).
+the pass finished) saves the pass's work as a commit of its own on main, then
+the record as the next commit, before the commit for the rest of the work,
+named as above. The work's commit takes what the record's message says the work
+is, when it says, or the session's own commit messages for that work; the
+record's commit keeps Genesis's **Pass finished: … at …** line. Save rebuilds
+the session's commits with new ids, so it makes the record (its
+`genesis/passes.json` or `genesis/passes-added.json` entry and the **at …** of
+its message) name the commit on main that holds the pass's finished work: that
+work commit, or, when no work came before the record in that Save, the commit
+main already had. A Save whose main still holds a record naming a commit main
+never had (as Saves before 27 Dec 2026 left them) first makes a commit of its
+own, **Pass records name commits this branch has**, that names main's commit
+instead. **Update this session (rebase)** keeps each record commit too. A merge
+of main itself into the session (its other side already on main) is never kept
+as a merge: Save folds it into the work, so main never gets a merge of main
+into itself. See [When a pass is finished](passes.md#when-a-pass-is-finished).
 
 A Save that the server itself starts, rather than a person or the coding agent,
 can carry the version name it was given; no assistant writes one then, and the

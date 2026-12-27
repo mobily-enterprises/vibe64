@@ -4,6 +4,13 @@
 
 /** @typedef {ReturnType<typeof import("./service.js").createService>} SessionsService */
 /** @typedef {ReturnType<typeof import("./repositoryUpdates.js").createRepositoryUpdates>} SessionRepositoryUpdates */
+/**
+ * Fix it with AI on the Update automatic save ran first, started by Vibe64 itself as the automatic save's person, and
+ * awaited to its end: Done (Update succeeded) or Not done, with its outcome in words. It throws when the fix can't
+ * start (another AI task open, say); null: no AI tasks run here, so nothing was tried.
+ * @typedef {(sessionId: string, input: { vibe64User: object | null }) =>
+ *   Promise<{ done: boolean, outcome: string } | null>} UpdateRepair
+ */
 /** @typedef {ReturnType<typeof import("./repositoryUpdateProbe.js").createRepositoryUpdateProbe>} RepositoryUpdateProbe */
 /**
  * What a project watch's realtime connection lends the watch action: whether

@@ -104,6 +104,8 @@ const Vibe64AiTasksFeature = defineFeature({
     followSessionEvents(events, aiTasks);
     // readable-check: allow setter-seam - cycle: vibe64.ai-tasks requires vibe64.pages, and runs a prompt refresh as an AI task
     pages.setRefreshTasks(createPageRefreshTasks({ aiTasks, project }));
+    // readable-check: allow setter-seam - cycle: vibe64.ai-tasks requires vibe64.sessions, and runs automatic save's Fix Update
+    sessions.setUpdateRepair(aiTasks.repairUpdate);
     registerRoutes(http, {
       localhostCheckBypassed: isLocalhostCheckBypassEnabled({ env }),
       projectContext: getStudioProjectContext()
@@ -138,12 +140,14 @@ const Vibe64AiTasksFeature = defineFeature({
       });
   },
   /**
-   * @param {{ pages: PagesService }} capabilities
+   * @param {{ pages: PagesService, sessions: SessionsService }} capabilities
    * @param {{ outputs: { aiTasks: AiTasksService } }} context
    */
-  shutdown({ pages }, { outputs }) {
+  shutdown({ pages, sessions }, { outputs }) {
     // readable-check: allow setter-seam - cycle: vibe64.ai-tasks requires vibe64.pages, and runs a prompt refresh as an AI task
     pages.setRefreshTasks(null);
+    // readable-check: allow setter-seam - cycle: vibe64.ai-tasks requires vibe64.sessions, and runs automatic save's Fix Update
+    sessions.setUpdateRepair(null);
     outputs.aiTasks.closeRunner();
   }
 });

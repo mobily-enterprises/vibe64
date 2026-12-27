@@ -167,11 +167,19 @@ followed by Save's own reason (for example a conflict, a required pull request
 or an unavailable repository). When Save needs newer saved work first, in the
 session or a connected repository, automatic save runs the ordinary **Update
 this session (rebase)** itself and then saves, ending with **Updated this
-session onto the newer saved work, then saved automatically.** It stops only
-when that Update does, for example on a conflict: the notice names the
-repository and files, saves nothing, and says to choose **Fix it with AI** on
-the Update notice, which repairs it and runs Update, then **Save**. Automatic
-save never runs while the agent is working.
+session onto the newer saved work, then saved automatically.** When that Update
+stops, for example on a conflict, automatic save runs **Fix it with AI** on it
+itself, as the Update notice's button does: the AI repairs it, Vibe64 runs
+Update, and automatic save waits for that fix to end (a question it asks waits
+for your answer in its chat). Once the fix is Done, Save runs, if
+**Automatically save changes** is still on, ending with **Updated this session
+onto the newer saved work, after Fix it with AI repaired that Update, then
+saved automatically.** It stops only when the fix can't start (another AI task
+is open, say) or ends Not done: the notice names the repository and files, says
+how the fix ended, saves nothing, and says to choose **Fix it with AI** on the
+Update notice to try again, then **Save**. A server restart while the fix runs
+stops the wait: the fix carries on after the restart, and Save is yours to
+choose. Automatic save never runs while the agent is working.
 
 A plan's work is never saved automatically before a check has passed it. While
 the session's plan is **Checking** (its final check is running), **Waiting for

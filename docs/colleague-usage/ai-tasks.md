@@ -7,7 +7,9 @@ result. Starting, adopting or inspecting a project from its setup screen, and
 creating or reviewing the Database's Data overview, and connecting the app to a
 service you add ([Add a service to a project](add-a-service.md)), use the same window. So do the
 tasks Colleague runs for you and its reviews, and a page's AI refresh, which starts
-by itself on its schedule ([Keep a page up to date](pages.md#keep-a-page-up-to-date)). You close it once the task is
+by itself on its schedule ([Keep a page up to date](pages.md#keep-a-page-up-to-date)), and the Fix Update that
+automatic save starts by itself when the Update it runs first stops
+([What the chat shows](chat-settings.md#what-the-chat-shows)). You close it once the task is
 **Done** or **Not done**. It can't end any other way.
 
 The window holds only tasks that Vibe64 or Colleague start. A conversation of your

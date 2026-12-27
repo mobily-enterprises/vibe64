@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { throwIfAgentWriteBusy } from "@local/vibe64-runtime/server/agentWriteLock";
-import { AI_TASK_PHASES, aiTaskEnded } from "../shared/aiTaskPhases.js";
+import { AI_TASK_PHASES, AI_TASK_REASONS, aiTaskEnded } from "../shared/aiTaskPhases.js";
 import { createAiTaskKinds } from "./aiTaskKinds.js";
 import { createAiTask } from "./aiTaskMachine.js";
 import { createAiTaskRunner } from "./aiTaskRunner.js";
@@ -27,6 +27,14 @@ const NOT_LISTENING = Object.freeze({
   [AI_TASK_PHASES.CANCELLING]: "This task is being cancelled, so it takes no more messages.",
   ended: "This task has ended, so it takes no more messages."
 });
+
+// How a fix that ended Not done ended, when its own message says nothing (a Cancel, say).
+const NOT_DONE_WORDS = Object.freeze({
+  [AI_TASK_REASONS.CANCELLED]: "it was cancelled"
+});
+// How Fix Update ended when it never reached Done or Not done.
+const REPAIR_GONE = "it was closed before it ended";
+const REPAIR_STOPPED = "the server stopped while it ran; it carries on after the restart, and the Save is yours to choose then";
 
 /**
  * A person as a task shows them; the rest of their identity stays on the server.
@@ -151,11 +159,16 @@ function createAiTasksService({
    * A kind whose check does an act only the person does (personAct: Fix Save's check runs Save) is refused, before
    * anything is read, to every start but the person's own press: Colleague, an automation or another session never
    * opens one, so its act never runs without the person's yes.
+   * A press of an ended task's button (See result, `showEnded`) gets that ended task back while its kind has no problem
+   * now or still has the task's own; a newer problem closes it and starts its fix like any other start.
    * @param {string} sessionId
-   * @param {{ kind: string, input?: object, taskId?: string, vibe64User?: object | null, byPerson?: boolean }} request
+   * @param {{ kind: string, input?: object, taskId?: string, vibe64User?: object | null, byPerson?: boolean,
+   *   showEnded?: boolean }} request
    *   byPerson: the person's own press started it (personTyped), which a kind's problem may count as their yes
    */
-  async function start(sessionId, { kind: kindId, input = {}, taskId: requestedId = "", vibe64User = null, byPerson = false }) {
+  async function start(sessionId, {
+    kind: kindId, input = {}, taskId: requestedId = "", vibe64User = null, byPerson = false, showEnded = false
+  }) {
     const kind = kinds[kindId];
     if (!kind) throw new AppError(400, "Vibe64 has no such AI task.", { code: "vibe64_ai_task_kind_unknown" });
     if (kind.personAct && byPerson !== true) {
@@ -170,10 +183,12 @@ function createAiTasksService({
     // may hold this one.
     if (requestedId && await runtime.store.readSessionConversation(sessionId, requestedId)) throw taskIdTaken(requestedId);
     const open = records.find(record => !aiTaskEnded(record.task));
+    const ended = showEnded === true && !open && records.find(record => record.task.kind === kind.id);
     const problem = await kind.problem({ runtime, sessionId, vibe64User, byPerson: byPerson === true }, input).catch((error) => {
-      if (open?.task.kind === kind.id) return null;
+      if (open?.task.kind === kind.id || ended) return null;
       throw error;
     });
+    if (ended && (!problem || ended.task.problem.key === problem.key)) return { ok: true, task: presentAiTask(ended) };
     if (open) {
       if (!problem || open.task.problem.key === problem.key) {
         // The person's own press counts also for the task already open (Colleague's, say); no other start changes it.
@@ -314,6 +329,22 @@ function createAiTasksService({
   }
 
   /**
+   * Fix it with AI on a stopped Update, started by Vibe64 for automatic save (sessions' updateRepair), never by the
+   * person's press, as the automatic save's person; it reopens the Fix Update already open for the same problem. Waits
+   * for the task to end (the runner's whenEnded) and answers Done or Not done, in the task's own words. It throws, as
+   * `start` does, when it can't start: no Update problem, or another AI task open.
+   * @type {import("@local/vibe64-sessions/server/types").UpdateRepair}
+   */
+  async function repairUpdate(sessionId, { vibe64User }) {
+    const { task } = await start(sessionId, { kind: "update", vibe64User });
+    const end = await runner.whenEnded(sessionId, task.id);
+    if (end.stopped) return { done: false, outcome: REPAIR_STOPPED };
+    if (!end.ended) return { done: false, outcome: REPAIR_GONE };
+    const { phase, message, reason } = end.ended.task;
+    return { done: phase === AI_TASK_PHASES.DONE, outcome: message || NOT_DONE_WORDS[reason] || "it gave no reason" };
+  }
+
+  /**
    * Picks up what a previous server left, in every open session of the project this server holds, all at once: a
    * session's drive lasts as long as its checks (a Save or an Update), so no session waits for another's.
    */
@@ -336,6 +367,7 @@ function createAiTasksService({
     onTurnSettled,
     onTurnStarting,
     read,
+    repairUpdate,
     resumeInterruptedTasks,
     start
   });

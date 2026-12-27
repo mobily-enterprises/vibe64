@@ -22,6 +22,12 @@
  */
 
 /**
+ * How a wait for a task's end ended: the task's record once it ended Done or Not done, the task gone (closed, or its
+ * session archived) before it ended, or the runner stopped (the server's shutdown) while it ran.
+ * @typedef {{ ended: { conversationId: string, task: AiTask } } | { gone: true } | { stopped: true }} AiTaskEndWait
+ */
+
+/**
  * @typedef {{ effect: "send", id: string, message: string, display: string }
  *   | { effect: "check", id: string, reviewedConflictId: string, retryAi: boolean, whileAiWorks?: boolean }
  *   | { effect: "interrupt", id: string }} AiTaskPending
