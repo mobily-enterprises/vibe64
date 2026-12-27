@@ -494,6 +494,77 @@ test("fix check refuses by name a test file only a lint part would take: no lint
   assert.equal(f.fake.of("fixCheck").length, 0);
 });
 
+// 26 Dec 2026, a project's Quality pass: after its proofs ran test runners only, its fix checks gave Playwright specs and
+// Vitest files to `npm test`, the first Verification part, whose runner lists nothing of its own, so it took them; Node
+// failed each spec in half a second and every green failed. A named file goes to the part that owns it: a spec to the
+// part whose Playwright config's testDir holds it, a Vitest file to the part whose config includes it, the rest to Node.
+const THREE_RUNNERS = {
+  verification: [
+    { label: "node tests", argv: ["npm", "test"] },
+    { label: "client tests", argv: ["npm", "run", "test:client"], include: ["tests/client/**/*.vitest.js"] },
+    { label: "browser tests", argv: ["npm", "run", "test:e2e"], testDir: "tests/e2e" }
+  ],
+  testFiles: [],
+  scripts: { test: "node --test", "test:client": "vitest run", "test:e2e": "playwright test" },
+  browserSuites: []
+};
+const THREE_FILES = ["tests/form.test.js", "tests/client/form.vitest.js", "tests/e2e/form.spec.js"];
+
+test("fix check runs each named file with the Verification part that owns it: a spec with Playwright, a Vitest file with Vitest, the rest with Node", async (t) => {
+  const finding = { ...BLANK_NAME, tests: THREE_FILES };
+  const run = { ...RUN };
+  const f = await fixture(t, { run, findings: [finding] });
+  const tests = Object.fromEntries(THREE_FILES.map((file) => [file, "// a blank name is refused\n"]));
+  const [parent, fix] = await commits(f, [
+    { message: "Before the fix", files: { "src/form.js": "export const form = { name: 'optional' };\n", ...tests } },
+    { message: "Refuse a blank name", files: { "src/form.js": "export const form = { name: 'required' };\n" } }
+  ]);
+  run.startCommit = parent;
+  const runner = Object.assign(formRunner(), { runsBrowserChecks: async () => true });
+  await f.run(["fix", "check", "1", "--commit", fix], { checkRunner: runner, checkStack: async () => THREE_RUNNERS });
+  // Three groups, each with its own runner, green at the fix and red on its parent.
+  const groups = [
+    { files: ["tests/form.test.js"], argv: ["npm", "test"] },
+    { files: ["tests/client/form.vitest.js"], argv: ["npm", "run", "test:client"] },
+    { files: ["tests/e2e/form.spec.js"], argv: ["npm", "run", "test:e2e"] }
+  ];
+  assert.deepEqual(runner.runs.map(({ red, files, argv }) => ({ red, files, argv })),
+    [...groups.map((group) => ({ red: false, ...group })), ...groups.map((group) => ({ red: true, ...group }))]);
+  const ran = "node tests: node --test; client tests: vitest; browser tests: playwright test";
+  assert.deepEqual(f.fake.of("fixCheck"), [{
+    n: 1, commit: fix, red: { exit: 1, ref: `red-7 red-7 red-7 ran ${ran}` }, green: { exit: 0, ref: `green-7 green-7 green-7 ran ${ran}` }
+  }]);
+
+  // A host that runs no browser checks runs none of them: the spec is refused by name, never given to Node.
+  const noBrowser = formRunner();
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", fix], { checkRunner: noBrowser, checkStack: async () => THREE_RUNNERS }),
+    { code: "vibe64_pass_fix_check_unrun", message: /tests\/e2e\/form\.spec\.js is a test of the browser part `browser tests`/u });
+  assert.deepEqual(noBrowser.runs, []);
+});
+
+test("fix check refuses by name a file no Verification part owns, and one two parts own", async (t) => {
+  const stray = "tests/server/form.test.js";
+  const files = ["tests/client/form.vitest.js", "tests/e2e/form.spec.js", stray];
+  const run = { ...RUN };
+  const f = await fixture(t, { run, findings: [{ ...BLANK_NAME, tests: files }] });
+  const [parent, fix] = await commits(f, [
+    { message: "Before the fix", files: { "src/form.js": "export const form = { name: 'optional' };\n", ...Object.fromEntries(files.map((file) => [file, "// test\n"])) } },
+    { message: "Refuse a blank name", files: { "src/form.js": "export const form = { name: 'required' };\n" } }
+  ]);
+  run.startCommit = parent;
+  const runner = Object.assign(formRunner(), { runsBrowserChecks: async () => true });
+  // Only Vitest and Playwright parts, each owning its own files: a Node test is neither's.
+  const owned = { ...THREE_RUNNERS, verification: THREE_RUNNERS.verification.slice(1) };
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", fix], { checkRunner: runner, checkStack: async () => owned }),
+    { code: "vibe64_pass_fix_check_unrun", message: /no part of the Verification lists tests\/server\/form\.test\.js/u });
+  // A Vitest config including every file under tests/ owns the spec too: refused, naming both parts, before any run.
+  runner.runs.length = 0;
+  const both = { ...owned, verification: owned.verification.map((part) => (part.include ? { ...part, include: ["tests/**/*.js"] } : part)) };
+  await assert.rejects(f.run(["fix", "check", "1", "--commit", fix], { checkRunner: runner, checkStack: async () => both }),
+    { code: "vibe64_pass_fix_check_unrun", message: /tests\/e2e\/form\.spec\.js is a test file of both client tests and browser tests/u });
+  assert.deepEqual(runner.runs, []);
+});
+
 test("fix check refuses a commit from before the run, or tests the fix doesn't hold: the session's tree proves nothing (scenario A)", async (t) => {
   const finding = { ...BLANK_NAME, tests: ["tests/new.test.js"] };
   const run = { ...RUN };

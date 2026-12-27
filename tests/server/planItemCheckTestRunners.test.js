@@ -61,3 +61,27 @@ test("an item's red and green run its tests with the Verification's test runner,
   assert.equal(result.check.ranWith, "unit: node --test");
   assert.equal(result.check.red.ranWith, "unit: node --test");
 });
+
+// 26 Dec 2026: a Vitest part owns the files its config includes (JSKIT's `test: { include: ["tests/client/**/*.vitest.js"] }`
+// in vite.config.mjs), read from the config as it writes them, so a check of named files gives them to it, never to Node.
+test("a Vitest part's files are those its config's test.include writes as plain text, from vitest.config before vite.config", async (t) => {
+  const { vitestInclude } = await import("../../packages/vibe64-terminals/src/server/planItemChecks.js");
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const os = await import("node:os");
+  const root = await mkdtemp(path.join(os.tmpdir(), "vitest-include-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  assert.equal(await vitestInclude(root, ["vitest", "run"]), null, "no config: nothing known");
+  await writeFile(path.join(root, "vite.config.mjs"), "export default defineConfig({\n  plugins: [vue()],\n  test: {\n"
+    + "    include: [\"tests/client/**/*.vitest.js\", './tests/shared/*.vitest.js'],\n    environment: \"jsdom\"\n  },\n"
+    + "  optimizeDeps: { include: [\"vuetify/components/**\"] }\n});\n");
+  assert.deepEqual(await vitestInclude(root, ["vitest", "run"]), ["tests/client/**/*.vitest.js", "tests/shared/*.vitest.js"]);
+  await writeFile(path.join(root, "vitest.config.ts"), "export default { test: { include: INCLUDE } };\n");
+  assert.equal(await vitestInclude(root, ["vitest", "run"]), null, "vitest.config is read first, and an include that isn't plain text places nothing");
+  await mkdir(path.join(root, "config"));
+  await writeFile(path.join(root, "config", "unit.mjs"), "export default { test: { include: ['unit/**/*.test.js'] } };\n");
+  // Its patterns are from the root, the folder it runs in, wherever the config is; a config that moves the root places nothing.
+  assert.deepEqual(await vitestInclude(root, ["vitest", "run", "--config", "config/unit.mjs"]), ["unit/**/*.test.js"]);
+  assert.deepEqual(await vitestInclude(root, ["vitest", "-c", "config/unit.mjs"]), ["unit/**/*.test.js"]);
+  await writeFile(path.join(root, "config", "unit.mjs"), "export default { root: 'app', test: { include: ['unit/**/*.test.js'] } };\n");
+  assert.equal(await vitestInclude(root, ["vitest", "--config=config/unit.mjs"]), null);
+});

@@ -112,7 +112,19 @@ async function readStackChecks(sourceRoot) {
     const testDir = runner?.name === "playwright test" ? await playwrightTestDir(workdir, runner.tokens) : null;
     return { ...suite, scripts: suiteScripts, testDir };
   }));
-  return { verification, testFiles, scripts, browserSuites };
+  const parts = await Promise.all(verification.map((part) => withOwnFiles(sourceRoot, part, testFiles, scripts)));
+  return { verification: parts, testFiles, scripts, browserSuites };
+}
+
+/**
+ * A Verification part with where its runner's own config places its test files, as ownedFiles reads them: a Playwright
+ * part's `testDir`, a Vitest part's `include`; the part as it is when its config writes none as plain text.
+ */
+async function withOwnFiles(sourceRoot, part, testFiles, scripts) {
+  const runner = runnerOf({ argv: testFiles.find((entry) => entry.label === part.label)?.argv || part.argv, scripts });
+  const testDir = runner?.name === "playwright test" ? await playwrightTestDir(sourceRoot, runner.tokens) : null;
+  const include = runner?.name === "vitest" ? await vitestInclude(sourceRoot, runner.tokens) : null;
+  return { ...part, ...(testDir ? { testDir } : {}), ...(include ? { include } : {}) };
 }
 
 // The configs Playwright looks for when its command names none, in its own order (resolveConfigFileFromDirectory).
@@ -139,6 +151,79 @@ async function playwrightTestDir(workdir, tokens = []) {
     return found ? path.posix.join(path.posix.dirname(name), found[2]) : null;
   }
   return null;
+}
+
+// The configs Vitest looks for when its command names none, in its own order: vitest.config before vite.config.
+const VITEST_CONFIGS = Object.freeze(["vitest.config", "vite.config"]
+  .flatMap((name) => [".ts", ".mts", ".cts", ".js", ".mjs", ".cjs"].map((extension) => `${name}${extension}`)));
+const QUOTED = /(["'`])([^"'`$]+)\1/gu;
+
+/**
+ * The test files a Vitest part runs, from its Workdir: its config's `test.include` as the config writes it (JSKIT's
+ * `test: { include: ["tests/client/**\/*.vitest.js"] }`), the config the command names (`--config`, `-c`) or Vitest's
+ * own file. Its patterns are from the folder it runs in. Null without a config, or when the config writes no include
+ * as plain strings or moves its root.
+ * @param {string} workdir
+ * @param {string[]} tokens the runner's words (runnerOf)
+ */
+async function vitestInclude(workdir, tokens = []) {
+  const at = tokens.findIndex((word) => word === "--config" || word === "-c");
+  const given = at >= 0 ? tokens[at + 1] : tokens.find((word) => word.startsWith("--config="))?.slice("--config=".length);
+  for (const name of given ? [given] : VITEST_CONFIGS) {
+    const text = await readFile(path.join(workdir, name), "utf8").catch(() => null);
+    if (text === null) continue;
+    const list = /\btest\s*:\s*\{[^{}]*?\binclude\s*:\s*\[([^\]]*)\]/u.exec(text)?.[1];
+    if (list === undefined || /\broot\s*:/u.test(text) || list.replace(QUOTED, "").replace(/[\s,]/gu, "")) return null;
+    const patterns = [...list.matchAll(QUOTED)].map((match) => path.posix.normalize(match[2]));
+    return patterns.length ? patterns : null;
+  }
+  return null;
+}
+
+const plainPath = (name) => path.posix.normalize(String(name)).replace(/\/+$/u, "");
+const isUnder = (file, root) => root === "." || file === root || file.startsWith(`${root}/`);
+
+/**
+ * Which files a Verification part's runner owns by its own conventions, as a test (file) => boolean, or null when it
+ * says none, so it takes what no part owns (26 Dec 2026, a project's Quality pass: its fix checks gave Playwright specs
+ * and Vitest files to `npm test`, the first part, whose runner lists nothing of its own; Node failed each spec). A
+ * Playwright part owns the files under the folders its command names, else under its config's testDir; a Vitest part,
+ * those its config includes, holding a filter its command names. The part's Verification command names them when its
+ * `## Test files` entry, which runs the files, doesn't.
+ * @param {{ argv: string[], testDir?: string, include?: string[] }} part the Verification part (withOwnFiles)
+ * @param {string[]} command what runs its files: its Test files entry, else its Verification command
+ * @param {Record<string, string>} scripts
+ */
+function ownedFiles(part, command, scripts) {
+  const runner = runnerOf({ argv: command, scripts });
+  if (runner?.name !== "playwright test" && runner?.name !== "vitest") return null;
+  const declared = runnerOf({ argv: part.argv, scripts });
+  const operands = (runner.operands.length ? runner.operands : declared?.name === runner.name ? declared.operands : []).map(plainPath);
+  if (runner.name === "playwright test") {
+    const roots = operands.length ? operands : part.testDir ? [plainPath(part.testDir)] : [];
+    return roots.length ? (file) => roots.some((root) => isUnder(plainPath(file), root)) : null;
+  }
+  if (!part.include && !operands.length) return null;
+  const included = (file) => !part.include || part.include.some((pattern) => path.posix.matchesGlob(file, pattern));
+  return (file) => included(plainPath(file)) && (!operands.length || operands.some((operand) => plainPath(file).includes(operand)));
+}
+
+/**
+ * Each Verification part whose runner is Playwright with the files it owns (ownedFiles), as a Browser suite of its own
+ * where no `## Browser suites` entry runs its command: its files run only where the host runs browser checks.
+ * @param {object} stack the Stack's checks (readStackChecks)
+ * @param {string[]} files
+ */
+function browserPartFiles(stack, files) {
+  const scripts = stack.scripts || {};
+  const suiteCommands = (stack.browserSuites || []).map((suite) => suite.argv.join(" "));
+  return (stack.verification || []).flatMap((part) => {
+    const command = (stack.testFiles || []).find((entry) => entry.label === part.label)?.argv || part.argv;
+    const runner = runnerOf({ argv: command, scripts });
+    const owns = runner?.name === "playwright test" && !suiteCommands.includes(part.argv.join(" ")) && ownedFiles(part, command, scripts);
+    const owned = owns ? files.filter(owns) : [];
+    return owned.length ? [{ suite: { id: part.label, part: part.label, workdir: ".", argv: part.argv }, runner, owned }] : [];
+  });
 }
 
 /**
@@ -180,18 +265,26 @@ function browserSuiteRefusal(suites, files, runs = []) {
   for (const { suite, runner, owned: all } of suites) {
     const owned = all.filter((file) => !runs.some((run) => runsSuiteFile(run, file, runner?.name)));
     if (!owned.length) continue;
+    const others = files.filter((file) => !owned.includes(file));
+    const alsoOthers = `${others.length ? `, and ${others.join(", ")} with \`vibe64-helper check\`` : ""}; then full-tick the item with a line `
+      + `under it saying how you proved it: "  ${MANUAL_PROOF_FORM}"`;
+    if (suite.part) {
+      return {
+        browserSuite: suite.id,
+        reason: `${owned.join(", ")} ${owned.length === 1 ? "is a test" : "are tests"} of the browser part \`${suite.part}\`, which `
+          + "runs only where the host runs browser checks, and this host runs none now.",
+        fix: `run \`vibe64-helper playwright test ${owned.join(" ")}\` on a test target and see it fail without the change${alsoOthers}`
+      };
+    }
     const command = suite.target && runner.name === "playwright test"
       ? `vibe64-helper playwright --target ${suite.target} test ${owned.join(" ")}`
       : `vibe64-helper playwright suite ${suite.id}`;
-    const others = files.filter((file) => !owned.includes(file));
     return {
       browserSuite: suite.id,
       reason: `${owned.join(", ")} ${owned.length === 1 ? "is a test" : "are tests"} of the browser suite \`${suite.id}\``
         + `${suite.target ? ` (test target \`${suite.target}\`)` : ""}, which an item check can't run: it runs the Verification's `
         + "runners on the host's check runner, with no browser or test target.",
-      fix: `run \`${command}\` on the session's tree and see it fail without the item's change`
-        + `${others.length ? `, and ${others.join(", ")} with \`vibe64-helper check\`` : ""}; then full-tick the item with a line `
-        + `under it saying how you proved it: "  ${MANUAL_PROOF_FORM}"`
+      fix: `run \`${command}\` on the session's tree and see it fail without the item's change${alsoOthers}`
     };
   }
   return null;
@@ -240,21 +333,41 @@ async function treeIdentity(session) {
  * How each Verification check would run the files, or why it can't: the runner's own command and listing, and
  * `plan(files)` for the same check of fewer of them. A check whose runner takes only some of the files (go test takes
  * only _test.go files) is kept for those: runNamed asks it with them alone. They prove tests, so a part that lints
- * (namedFilesPlan's `lints`) is none of them: a lint of named files is its own check (`vibe64-helper check`).
+ * (namedFilesPlan's `lints`) is none of them: a lint of named files is its own check (`vibe64-helper check`). A file a
+ * part's runner owns by its own conventions (ownedFiles: a Playwright config's testDir, a Vitest config's include) is that
+ * part's alone; a part whose runner owns none takes only files no part owns; a file two parts own is refused by name.
  */
 function plannedRuns(stack, files) {
   const runs = [];
   const refusals = [];
   const linted = [];
-  for (const { label, argv } of stack.verification || []) {
-    const entry = (stack.testFiles || []).find((candidate) => candidate.label === label);
-    const command = entry?.argv || argv;
-    const listWith = entry?.listWith || null;
-    const plan = (named) => namedFilesPlan({ argv: command, files: named, scripts: stack.scripts || {}, listWith, tests: true });
-    const planned = plan(files);
+  const scripts = stack.scripts || {};
+  const parts = (stack.verification || []).map((part) => {
+    const entry = (stack.testFiles || []).find((candidate) => candidate.label === part.label);
+    const command = entry?.argv || part.argv;
+    const owns = ownedFiles(part, command, scripts);
+    return { label: part.label, command, listWith: entry?.listWith || null, explicit: Boolean(owns), owns: owns || (() => false) };
+  });
+  for (const file of files) {
+    const owners = parts.filter(({ owns }) => owns(file)).map(({ label }) => label);
+    if (owners.length > 1) {
+      const reason = `${file} is a test file of both ${owners.slice(0, -1).join(", ")} and ${owners.at(-1)}, by their runners' own configs`;
+      return { runs: [], conflict: true, refusal: { reason, fix: "make the runners' configs (Playwright's testDir, Vitest's include) place each test file in one part" } };
+    }
+  }
+  const ownerOf = (file) => parts.find(({ owns }) => owns(file))?.label;
+  for (const { label, command, listWith, explicit, owns } of parts) {
+    const named = (given) => namedFilesPlan({ argv: command, files: given, scripts, listWith, tests: true });
+    const plan = (given) => {
+      const others = given.filter((file) => (explicit ? !owns(file) : Boolean(ownerOf(file))));
+      if (!others.length) return named(given);
+      const whose = explicit ? `not a test file of ${label}` : `a test file of ${[...new Set(others.map(ownerOf))].join(", ")}, not of ${label}`;
+      return { refusal: { reason: `${others.join(", ")}: ${whose}`, fix: "" } };
+    };
+    const planned = named(files);
     if (planned.lints) linted.push(label);
-    else if (!planned.refusal || files.some((file) => !plan([file]).refusal)) runs.push({ label, argv: command, plan });
-    else refusals.push(planned.refusal);
+    else if (!plan(files).refusal || files.some((file) => !plan([file]).refusal)) runs.push({ label, argv: command, plan });
+    else refusals.push(plan(files).refusal);
   }
   const lints = linted.length
     && { reason: `no part of the Verification runs ${files.join(", ")} as tests: ${linted.join(", ")} only lints`, fix: "declare the project's tests under ## Verification" };
@@ -721,8 +834,9 @@ async function checkPlanItem(context, session, number, options = {}) {
  * @returns {Promise<{ runs: object[], refusal?: undefined } | { refusal: { reason: string, fix: string } }>}
  */
 async function namedFileRuns(declared, files, runner, browserChecksMs) {
-  const { runs: planned, refusal } = plannedRuns(declared, files);
-  const suites = browserSuiteFiles(declared, files);
+  const { runs: planned, refusal, conflict } = plannedRuns(declared, files);
+  if (conflict) return { refusal };
+  const suites = [...browserSuiteFiles(declared, files), ...browserPartFiles(declared, files)];
   const browserRuns = suites.length && await runsBrowserChecksNow(runner, browserChecksMs) ? planned : [];
   const browser = browserSuiteRefusal(suites, files, browserRuns);
   if (browser) return { refusal: browser };
@@ -1071,6 +1185,6 @@ async function recordNamedCheck(context, session, check) {
 export {
   NO_CHECK_RUNNER, SOURCE_UNREAD, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, checkPlanItem, commitHolds, connectedCopiesOf,
   namedCheckRecord, namedChecksPassed,
-  playwrightTestDir, plannedRuns, readStackChecks, recordNamedCheck, redFailed, refuseStaleChecks, runFixTests, runNamed,
+  playwrightTestDir, plannedRuns, vitestInclude, readStackChecks, recordNamedCheck, redFailed, refuseStaleChecks, runFixTests, runNamed,
   runsBrowserChecksNow, staleItems, sweepPlanCheckCopies, treeIdentity, wholeCheckRefusal
 };
