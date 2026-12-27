@@ -954,4 +954,6 @@ function createAgentPassCommand({
   };
 }
 
-export { PASS_USAGE, checkFix, createAgentPassCommand, ledgerPaths, passCommandSource, passCommandText, readPassCommandInput };
+export {
+  PASS_USAGE, WAITING_NOTE, checkFix, createAgentPassCommand, ledgerPaths, passCommandSource, passCommandText, readPassCommandInput
+};

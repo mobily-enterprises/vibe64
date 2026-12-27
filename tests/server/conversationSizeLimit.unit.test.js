@@ -19,7 +19,8 @@ const CHECK_MS = 10;
 const SESSION_ID = "main";
 const WARNING = "This session's AI conversation is 1.4 GB. At 2 GB you'll need to press **Zap context** to go on. " +
   "Zap context starts a fresh AI conversation (your chat and files stay) and saves the old one, compressed, in " +
-  "Project files → Project Backups for 14 days.";
+  "Project files → Project Backups for 14 days. Vibe64 renews a pass's conversation by itself between its steps from 1.5 GB, " +
+  "before the 2 GB limit stops a turn.";
 const BLOCK = "This session's AI conversation has reached 2 GB, so your message waits. Press **Zap context** to start " +
   "a fresh AI conversation; your message is sent right after. The old conversation is saved, compressed, in Project " +
   "files → Project Backups, where you can download it for 14 days.";

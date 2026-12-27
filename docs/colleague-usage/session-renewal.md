@@ -33,7 +33,9 @@ limits, the same for everyone. Where the host measures it, the chat warns once
 it passes 1 GB: "This session's AI conversation is <size>. At 2 GB you'll need
 to press **Zap context** to go on. Zap context starts a fresh AI conversation
 (your chat and files stay) and saves the old one, compressed, in Project files →
-Project Backups for 14 days."
+Project Backups for 14 days. Vibe64 renews a pass's conversation by itself
+between its steps from 1.5 GB, before the 2 GB limit stops a turn." Resources
+names the same size and limits beside a session's AI history past 1 GB.
 
 At 2 GB your next message waits instead of reaching the AI. It stays in the chat
 as sending, and the chat says: "This session's AI conversation has reached 2 GB,
@@ -58,7 +60,8 @@ Claude, Codex and OpenCode. Colleague can explain
 this but does not zap for you.
 
 While a pass's run is open, Vibe64 zaps by itself instead, between turns from
-about 1.8 GB (90% of the limit) and as a turn stopped at 2 GB ends, and carries
+1.5 GB (75% of the limit, so a long step still has room to end before
+the 2 GB stop) and as a turn stopped at 2 GB ends, and carries
 the pass on in the fresh conversation with one message: see
 [Run a pass on your app](passes.md#when-the-ai-conversation-gets-too-large-during-a-pass).
 You press **Zap context** only when that zap fails; the chat then says why.

@@ -6,11 +6,11 @@ import { heldMessageWaiting } from "../../packages/vibe64-sessions/src/server/he
 import { finish } from "../fixtures/assistantPlanFlow.js";
 import { passZapClaimed, readZapRecord } from "../../packages/vibe64-terminals/src/server/passConversationZap.js";
 import { NO_SERVER_RUN } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
-import { zapHandover } from "../../packages/vibe64-terminals/src/shared/conversationZap.js";
+import { conversationSizeWarning, zapHandover } from "../../packages/vibe64-terminals/src/shared/conversationZap.js";
 
 // F50 (26 Dec 2026): a UX pass on a user project stopped with "this AI conversation reached 2 GB… press Zap context" and
 // sat idle for an hour until a person pressed Zap context and wrote a brief to carry it on. A session whose pass run is
-// open is zapped by Vibe64 itself at a turn's end (from 90% of the limit, so a pass's next step never goes into the full
+// open is zapped by Vibe64 itself at a turn's end (from 75% of the limit since F96, so a pass's next step never goes into the full
 // conversation), and the fresh conversation gets one brief as the pass's next request, carrying the open run on.
 
 const GB = 1024 ** 3;
@@ -25,8 +25,8 @@ const briefs = (f) => f.sends.filter((send) => /^Carry on .+ in a fresh conversa
  * as Zap context does (`zaps`, each answering a fresh conversation unless `zapFails` says why not), and sees a person's
  * message waiting at the size gate when `waiting.value` is set.
  */
-async function passFixture(t, { bytes, serverRun, zapFails = "", source = false } = {}) {
-  const genesis = createFakeGenesisPassRun({ files: ["src/a.js", "src/b.js"], titles: { "ux-pass": "UX pass" } });
+async function passFixture(t, { bytes, serverRun, zapFails = "", source = false, files = ["src/a.js", "src/b.js"] } = {}) {
+  const genesis = createFakeGenesisPassRun({ files, titles: { "ux-pass": "UX pass" } });
   const f = await fixture(t, { mode: "senior" }, { readyPlan: false, passRun: genesis, source, ...(serverRun ? { serverRun } : {}) });
   if (source) genesis.head = await f.source.head();
   Object.assign(f.metadata, {
@@ -87,7 +87,8 @@ test("a pass stopped at 2 GB is zapped at its turn's end and carried on with exa
   assert.deepEqual([state.task, state.passRun, state.planInvolved, state.workPlan], ["ux-pass", run, false, null]);
   assert.deepEqual(state.submittedBy, submittedBy);
   assert.ok(notices(f).includes("This AI conversation reached 2.0 GB, so Vibe64 zapped it and carries UX pass on in a fresh conversation. " +
-    "The old one is saved, compressed, in Project files → Project Backups for 14 days."), notices(f).join("\n"));
+    "The old one is saved, compressed, in Project files → Project Backups for 14 days. Vibe64 renews a pass's conversation by itself " +
+    "between its steps from 1.5 GB, before the 2 GB limit stops a turn."), notices(f).join("\n"));
   assert.equal((await readZapRecord(store, "session-1")).status, "carried");
 
   // The brief's own turn ends in the fresh conversation, still measured at the limit until its next message starts one:
@@ -111,8 +112,94 @@ test("past 90% of the limit a pass's next step goes to a fresh conversation, bet
   assert.doesNotMatch(f.sends.at(-1).input.message, /Continue the authorised work from its current state/u);
 });
 
-test("below 90% a pass goes on as before, and with no pass run open nothing is zapped at the limit", async (t) => {
-  const below = await passFixture(t, { bytes: 1.7 * GB });
+// F71 (27 Dec 2026): a whole-app UX pass zapped at 2 GB was carried on "as written": its brief quoted the pass's status
+// word for word, and with its many findings the request passed Genesis's limit (genesis-compiler's requestText: the
+// trimmed request's UTF-8 bytes over 64 KiB is PROMPT_REQUEST_INVALID), so the fresh conversation never got the pass's
+// procedure.
+const GENESIS_REQUEST_BYTES = 64 * 1024;
+
+test("a whole-app pass's brief stays within Genesis's request limit, its status bounded with where to read the rest", async (t) => {
+  const files = Array.from({ length: 6000 }, (_, i) => `src/features/area-${i % 40}/components/screens/ScreenNumber${i}Panel.vue`);
+  const { f, genesis } = await passFixture(t, { bytes: 2 * GB, files });
+  const why = "it is a generated screen the pass's owner regenerates from its schema, so a fix here would be overwritten; " +
+    "the schema it comes from is on the ledger and its findings cover what this screen shows ".repeat(2);
+  await genesis.leaveOut(f.context, { files: files.slice(0, 60), reason: why, by: "agent" });
+  const summary = (n) => `Screen ${n}: the empty state says nothing of what the person can do first, the primary action sits below ` +
+    "the fold at 360 px, the error after a failed save names no field and the Cancel button discards a filled form without " +
+    "asking; each is fixed in the screen and its shared form, with the words people read checked against the Blueprint's terms.";
+  for (let n = 1; n <= 120; n += 1) {
+    await genesis.fixAdd(f.context, { summary: summary(n), tests: [`tests/client/screen${n}Empty.vitest.js`, `tests/e2e/screen${n}.spec.ts`] });
+    if (n % 3 === 0) await genesis.fixDismiss(f.context, { n, reason: `${why}(finding ${n})` });
+  }
+  await f.service.stop("session-1", f.context);
+  await f.service.afterTurn("session-1", end(f.state(), "interrupted"), f.context);
+
+  const brief = briefs(f)[0]?.input;
+  assert.ok(brief, "the pass is carried on");
+  assert.equal(brief.genesisTask, "ux-pass");
+  const bytes = Buffer.byteLength(brief.message.trim(), "utf8");
+  assert.ok(bytes <= GENESIS_REQUEST_BYTES, `the request Genesis composes the pass's prompt from is ${bytes} bytes`);
+  assert.match(brief.message, /vibe64-helper pass status:\nThe UX pass pass over every file, Step 2 of 6: Read\.\nLedger: 6000 files, ticked 0, unread 5940, left out 0, left out by the AI and waiting for the person 60\./u,
+    "the status's run and ledger lines, always");
+  assert.match(brief.message, /\nWaiting for the person: src\/features\/area-0\/components\/screens\/ScreenNumber0Panel\.vue \(it is a generated/u,
+    "the files waiting for the person, which the AI tells them of");
+  assert.match(brief.message, /\nThese wait for the person: the pass can't finish until they Leave out or Add each/u);
+  assert.match(brief.message, /\nFinding 1 \(open\): Screen 1:/u, "open findings before settled ones");
+  assert.doesNotMatch(brief.message, /Finding 3 \(dismissed\)/u);
+  assert.match(brief.message, /\(The status is cut to fit here: \d+ lines left out, long lines shortened\. Run vibe64-helper pass status for the whole of it\.\)/u,
+    "the rest is read with the command, never lost");
+  assert.match(brief.message, /What the last turn was doing: /u);
+});
+
+// F96 (27 Dec 2026): a Data pass's conversation, its transcript and its helpers', grew about 10 MB a minute while its
+// reviewers ran and reached 1.9 GB inside one long step: from 90% of the limit (1.8 GB) a step boundary came too late,
+// and the 2 GB stop cuts a step off mid-way. Vibe64 renews a pass's conversation from 75% (1.5 GB), at the boundary
+// between two steps, where no turn runs, and never during a step; the chat names the size it measured and the limits.
+test("from 75% of the limit a pass is renewed between two steps, never during one, and its next step starts there", async (t) => {
+  const { f, genesis, size, zaps } = await passFixture(t, { bytes: 1.4 * GB, source: true });
+  await reportOutcome(f, "continue", { explanation: "Read src/a.js; its query reads every row." });
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.equal(zaps.length, 0, "below 1.5 GB the pass's next step goes into the same conversation");
+  assert.equal(f.sends.length, 2);
+
+  // The conversation crosses 1.5 GB while the step runs: nothing is renewed during it.
+  size.bytes = 1.6 * GB;
+  await genesis.tick(f.context, { files: ["src/a.js", "src/b.js"], by: "host:vibe64" });
+  await reportOutcome(f, "complete", { explanation: "Every file read, no finding open." });
+  assert.equal(zaps.length, 0, "never renewed mid-step");
+  assert.equal(f.sends.length, 2);
+  f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: f.state().followup?.messageId || f.state().messageId, text: PASS_REQUEST.message },
+    assistant: { text: "Every file read, no finding open." }, messages: [{ role: "assistant", text: "Every file read, no finding open." }] }];
+  // The step's turn ends: at that boundary the conversation is renewed, and the run's next step, its Review and Deslop,
+  // starts from the fresh conversation's brief.
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.equal(zaps.length, 1, "renewed at the step boundary");
+  assert.equal(f.sends.length, 3, "one brief, never the next step into the old conversation");
+  const brief = briefs(f)[0].input;
+  assert.equal(brief.genesisTask, "ux-pass");
+  assert.match(brief.message, /This AI conversation reached 1\.6 GB, so Vibe64 zapped it and this is a fresh one/u);
+  assert.match(brief.message, /vibe64-helper pass status:\nThe UX pass pass over every file/u, "the pass's own status");
+  assert.match(brief.message, /Next step: .*Vibe64 runs its Review and Deslop of the run's own changes/u);
+  assert.ok(notices(f).includes("This AI conversation reached 1.6 GB, so Vibe64 zapped it and carries UX pass on in a fresh conversation. " +
+    "The old one is saved, compressed, in Project files → Project Backups for 14 days. Vibe64 renews a pass's conversation by itself " +
+    "between its steps from 1.5 GB, before the 2 GB limit stops a turn."), notices(f).join("\n"));
+
+  freshConversation(f, "fresh-1");
+  size.bytes = 0.1 * GB;
+  await finish(f, "complete");
+  assert.equal(zaps.length, 1);
+  assert.match(f.sends.at(-1).input.message, /UX pass's Review and Deslop: the run read every file/u, "the next step, in the fresh conversation");
+});
+
+test("the chat's size warning names the size measured, the 2 GB limit and the size a pass is renewed from", () => {
+  assert.equal(conversationSizeWarning(1.6 * GB), "This session's AI conversation is 1.6 GB. At 2 GB you'll need to press " +
+    "**Zap context** to go on. Zap context starts a fresh AI conversation (your chat and files stay) and saves the old one, " +
+    "compressed, in Project files → Project Backups for 14 days. Vibe64 renews a pass's conversation by itself between its " +
+    "steps from 1.5 GB, before the 2 GB limit stops a turn.");
+});
+
+test("below 75% a pass goes on as before, and with no pass run open nothing is zapped at the limit", async (t) => {
+  const below = await passFixture(t, { bytes: 1.4 * GB });
   await reportOutcome(below.f, "continue");
   await below.f.service.afterTurn("session-1", end(below.f.state()), below.f.context);
   assert.equal(below.zaps.length, 0);

@@ -2,14 +2,14 @@
 // with "this AI conversation reached 2 GB… press Zap context" and sat idle for an hour until a person pressed Zap context
 // and wrote a brief to carry it on. A session whose Genesis pass run is open (the same status the pass commands read,
 // passRequestAdmission.js carriedPassRun) is zapped by Vibe64 itself, at a turn's end and never during one, once its
-// conversation reaches CONVERSATION_SIZE_ZAP_BYTES (90% of the limit): the pass's next step is not sent into the full
+// conversation reaches CONVERSATION_SIZE_ZAP_BYTES (75% of the limit, F96): the pass's next step is not sent into the full
 // conversation (dueBeforeNextStep), and a turn the size watch stopped at the limit ends the same way. The zap is Zap
 // context's own (serviceAgentConversations.js zapAgentConversation, its operation id making a retry the same zap), and
 // the fresh conversation gets one brief as the pass's next request, carrying the open run on as the person's message
 // does: a request of Vibe64's own acting as the person whose request it follows (assistantRoutingPlanQueue.js
 // ownRequest, as masterPassNextPass.js and passCheckWake.js start theirs). Its delivery renders the pass's own Genesis
 // task, so the fresh conversation reads the pass's procedure as a pass start gives it; the brief adds where the pass got
-// (`vibe64-helper pass status`, word for word) and what the last turn was doing.
+// (`vibe64-helper pass status`, bounded: STATUS_BYTES) and what the last turn was doing.
 //
 // Each crossing zaps once: the claim is recorded in the session's store (`pass_conversation_zap`, a trusted record: it
 // decides that Vibe64 starts a turn as the person) under its lock before anything is zapped, keyed by the conversation,
@@ -29,7 +29,8 @@ import {
 } from "../shared/conversationZap.js";
 import { read } from "./assistantRoutingRequests.js";
 import { continuedConversation } from "./nativeConversationRetirement.js";
-import { passCommandText } from "./passLedgerCommands.js";
+import { WAITING_NOTE, passCommandText } from "./passLedgerCommands.js";
+import { plural } from "./readCoverage/agentCoverageCommand.js";
 import { carriedPassRun } from "./passRequestAdmission.js";
 import { PASS_COMMAND, passContinueLine } from "./passRequests.js";
 
@@ -37,6 +38,13 @@ const PASS_CONVERSATION_ZAP_KEY = "pass_conversation_zap";
 const SCHEMA_VERSION = 1;
 // How much of the last turn's own words the brief carries.
 const DOING_CHARS = 1500;
+// How much of the pass's status the brief quotes (F71, 27 Dec 2026): a whole-app UX pass's status quoted whole, with its
+// findings and the files waiting for the person, took the brief past the 64 KiB Genesis composes a prompt from
+// (genesis-compiler's requestText, PROMPT_REQUEST_INVALID), so the fresh conversation got the brief as written, without
+// the pass's procedure. The status is the one part the AI can read again (`vibe64-helper pass status`): its run and
+// ledger lines and its open findings come first, each line cut at LINE_BYTES, and the brief says where the rest is.
+const STATUS_BYTES = 16 * 1024;
+const LINE_BYTES = 2 * 1024;
 // The step a held-back automatic step leaves next (passRunSteps.js heldForZap): the brief's turn only reports the run
 // finished, and Vibe64 then runs that step in the fresh conversation.
 const NEXT_STEPS = Object.freeze({
@@ -98,10 +106,48 @@ async function lastWords(context, current) {
   return words.length > DOING_CHARS ? `${words.slice(0, DOING_CHARS)}…` : words;
 }
 
+const utf8 = new TextEncoder();
+const byteLength = (text) => Buffer.byteLength(text, "utf8");
+
+/** `text` cut to at most `bytes` UTF-8 bytes, whole characters only, marked when cut. */
+function cutToBytes(text, bytes) {
+  if (byteLength(text) <= bytes) return text;
+  const { read } = utf8.encodeInto(text, new Uint8Array(bytes - byteLength("…")));
+  return `${text.slice(0, read)}…`;
+}
+
+/**
+ * The pass's status as `vibe64-helper pass status` prints it, within STATUS_BYTES: whole when it fits, else its run and
+ * ledger lines, the files waiting for the person, its open findings, then its other lines while they fit, each cut at
+ * LINE_BYTES, in the status's own order, and a last line naming the command that prints the rest.
+ * @param {object} status Genesis's status of the run
+ */
+function boundedStatus(status) {
+  const text = passCommandText("status", status);
+  if (byteLength(text) <= STATUS_BYTES) return text;
+  const lines = text.split("\n").map((line) => cutToBytes(line, LINE_BYTES));
+  const rest = (left) => `(The status is cut to fit here: ${left ? `${plural(left, "line")} left out, ` : ""}long lines shortened. ` +
+    `Run ${PASS_COMMAND} status for the whole of it.)`;
+  let room = STATUS_BYTES - byteLength(rest(lines.length));
+  // The run and ledger, then the files waiting for the person (the AI tells them), then the open findings.
+  const rank = (line, index) => (index < 2 || line.startsWith("Waiting for the person: ") || line === WAITING_NOTE ? 0
+    : /^Finding \d+ \(open\b/u.test(line) ? 1 : 2);
+  const order = [...lines.keys()].sort((a, b) => rank(lines[a], a) - rank(lines[b], b) || a - b);
+  const kept = new Set();
+  for (const index of order) {
+    const size = byteLength(lines[index]) + 1;
+    if (size > room) continue;
+    kept.add(index);
+    room -= size;
+  }
+  const quoted = lines.filter((_, index) => kept.has(index));
+  return [...quoted, rest(lines.length - quoted.length)].join("\n");
+}
+
 /**
  * The one brief the fresh conversation gets: why it is fresh, where the pass got (its status, as `vibe64-helper pass
- * status` prints it), and what the last turn was doing. The pass's procedure comes with it: the request renders the
- * pass's own Genesis task, as its every turn does.
+ * status` prints it, bounded: boundedStatus), and what the last turn was doing. The pass's procedure comes with it: the
+ * request renders the pass's own Genesis task, as its every turn does.
  * @param {{ run: object, status: object }} carried the pass it carries on (carriedPassRun)
  * @param {{ bytes: number, doing: string, next?: string }} facts `next`: the automatic step held back for the fresh
  *   conversation (NEXT_STEPS), which comes once the brief's turn reports the run finished
@@ -114,7 +160,7 @@ function zappedPassInput({ run, status }, { bytes, doing, next = "" }) {
       `${passContinueLine(status, run)}`,
     "",
     `${PASS_COMMAND} status:`,
-    passCommandText("status", status),
+    boundedStatus(status),
     "",
     `What the last turn was doing: ${doing || "it left no words."}`,
     ...(NEXT_STEPS[next] ? ["", `Next step: the run's report of itself finished went through, and Vibe64 runs ${NEXT_STEPS[next]} ` +

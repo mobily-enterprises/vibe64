@@ -393,10 +393,11 @@ A pass never waits for you at the AI conversation's size limit (see
 [Renew a session](session-renewal.md#when-the-ai-conversation-gets-too-large)).
 Where the host measures the conversation, Vibe64 zaps it by itself while a
 pass's run is open, always between turns and never during one: once it passes
-90% of the limit (about 1.8 GB), the pass's next step goes to a fresh
+75% of the limit (1.5 GB), the pass's next step goes to a fresh
 conversation instead of the full one, its Review and Deslop and its final check
 included, and a turn stopped at 2 GB is zapped as it ends. The chat shows the zap's notice, then **This AI conversation reached
 <size>, so Vibe64 zapped it and carries <pass> on in a fresh conversation.**,
+with the size it renews a pass from and the 2 GB limit,
 and the pass goes on with one message from Vibe64 (**Carry on <pass> in a fresh
 conversation**). That message tells the fresh conversation which pass and step
 it is at, the pass's status as `vibe64-helper pass status` gives it (unread

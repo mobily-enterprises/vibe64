@@ -57,9 +57,12 @@ function zapNotice(handover) {
 const GB = 1024 ** 3;
 const CONVERSATION_SIZE_WARNING_BYTES = GB;
 const CONVERSATION_SIZE_BLOCK_BYTES = 2 * GB;
-// A session whose pass run is open is zapped by Vibe64 itself between turns from 90% of the limit, so its pass never
-// waits at the limit for a person (vibe64-terminals' passConversationZap.js, F50, 26 Dec 2026).
-const CONVERSATION_SIZE_ZAP_BYTES = Math.floor(CONVERSATION_SIZE_BLOCK_BYTES * 0.9);
+// A session whose pass run is open is zapped by Vibe64 itself between turns from 75% of the limit, so its pass never
+// waits at the limit for a person (vibe64-terminals' passConversationZap.js, F50, 26 Dec 2026). 75%, not 90% (F96, 27
+// Dec 2026): a Data pass's conversation grew about 10 MB a minute while its reviewers ran, so one step took it from 90%
+// to the 2 GB stop, which cuts a step off mid-way; a pass is renewed only between its steps, and from 1.5 GB a step
+// has 512 MB of room to end in.
+const CONVERSATION_SIZE_ZAP_BYTES = Math.floor(CONVERSATION_SIZE_BLOCK_BYTES * 0.75);
 
 /**
  * A conversation's size in the chat's words, in GB with one decimal.
@@ -69,6 +72,10 @@ function conversationSizeText(bytes) {
   return `${(Math.floor(bytes / GB * 10) / 10).toFixed(1)} GB`;
 }
 
+// The size and the limit Vibe64 keeps a pass's conversation within, which the chat's warning and its renewal notice name.
+const PASS_RENEWAL = `Vibe64 renews a pass's conversation by itself between its steps from ${conversationSizeText(CONVERSATION_SIZE_ZAP_BYTES)}, ` +
+  "before the 2 GB limit stops a turn.";
+
 /**
  * The chat's warning once the conversation passes 1 GB.
  * @param {number} bytes the conversation's measured size
@@ -76,7 +83,7 @@ function conversationSizeText(bytes) {
 function conversationSizeWarning(bytes) {
   return `This session's AI conversation is ${conversationSizeText(bytes)}. At 2 GB you'll need to press **Zap context** ` +
     "to go on. Zap context starts a fresh AI conversation (your chat and files stay) and saves the old one, compressed, " +
-    "in Project files → Project Backups for 14 days.";
+    `in Project files → Project Backups for 14 days. ${PASS_RENEWAL}`;
 }
 
 // The chat's notice when a message waits at 2 GB; a waiting message shows the same words, plain.
@@ -95,7 +102,7 @@ const CONVERSATION_SIZE_STOPPED = "Stopped by Vibe64: this AI conversation reach
  */
 function passZapCarriedNotice(title, bytes) {
   return `This AI conversation reached ${conversationSizeText(bytes)}, so Vibe64 zapped it and carries ${title} on in a fresh ` +
-    "conversation. The old one is saved, compressed, in Project files → Project Backups for 14 days.";
+    `conversation. The old one is saved, compressed, in Project files → Project Backups for 14 days. ${PASS_RENEWAL}`;
 }
 
 /**

@@ -111,7 +111,9 @@ refuses a waiting message unsent, as for preparation.
 A pass never waits at that limit (`passConversationZap.js`, F50): while
 Genesis's status shows a pass run open, routing zaps the conversation itself at
 a Main chat turn's end, never during a turn, once it measures
-`CONVERSATION_SIZE_ZAP_BYTES` (90% of the limit). A pass request's next step is
+`CONVERSATION_SIZE_ZAP_BYTES` (75% of the limit, F96: from 90%, one step of a
+Data pass with reviewers grew past the 2 GB stop before its turn ended; the
+chat's warning and the zap's notice name it). A pass request's next step is
 then not sent (its request finishes), its Review and Deslop and final check too
 (`passRunSteps.js` heldForZap, the request naming the step in `zapNext`, which
 the brief names next), and a turn the size watch stopped at 2 GB ends the same
