@@ -278,6 +278,69 @@ test("a Cancel that arrives while a finished Zen check's end is saved leaves its
   assert.equal((await zenConnectionAfterCheck(store, t)).modelAccess.check.status, "complete");
 });
 
+// A listing that reads the store while the check's last model is saved, and goes on only once the check's end is saved
+// and its job is gone: what it read still says running, yet the check has ended, not stopped with a restart. A whole
+// run's load once lined them up so, and the page, which stops refreshing once no check runs, kept the restart message.
+test("a listing that overlaps a Zen check's end shows the check running, never interrupted", async (t) => {
+  const fsPromises = process.getBuiltinModule("node:fs/promises");
+  const { syncBuiltinESMExports } = process.getBuiltinModule("node:module");
+  const rename = fsPromises.rename;
+  let endSaving = () => {};
+  const saving = new Promise((resolve) => { endSaving = resolve; });
+  let saveEnd = () => {};
+  const endSaved = new Promise((resolve) => { saveEnd = resolve; });
+  // The store's atomic write renames its temporary file into place: the write that saves the check's end waits there.
+  t.mock.method(fsPromises, "rename", async (from, to) => {
+    const written = JSON.parse(await readFile(from, "utf8"));
+    if (written.connections?.opencode?.zenModelCheck?.status === "complete") {
+      endSaving();
+      await endSaved;
+    }
+    return rename(from, to);
+  });
+  const { filePath, store } = await fixture(t, { readModelIds: async () => ["working-model"], zenModelCheckDelayMs: 0 });
+  // The store imports readFile by name, so the held read replaces the module's export, and puts it back afterwards.
+  const realReadFile = fsPromises.readFile;
+  let holdNextRead = false;
+  let readHeld = () => {};
+  const held = new Promise((resolve) => { readHeld = resolve; });
+  let releaseRead = () => {};
+  const readReleased = new Promise((resolve) => { releaseRead = resolve; });
+  fsPromises.readFile = async (file, ...rest) => {
+    const content = await realReadFile(file, ...rest);
+    if (holdNextRead && path.resolve(String(file)) === path.resolve(filePath)) {
+      holdNextRead = false;
+      readHeld();
+      await readReleased;
+    }
+    return content;
+  };
+  syncBuiltinESMExports();
+  t.after(() => {
+    releaseRead();
+    fsPromises.readFile = realReadFile;
+    syncBuiltinESMExports();
+  });
+  await store.upsertConnection({ apiKey: "real-zen-key", modelProviderId: "opencode", providerRevision: revisionA }, {
+    provider: provider("opencode", { defaultModelId: "big-pickle", label: "OpenCode Zen" })
+  });
+  await store.updateModelAccess("opencode", { operation: "check-available" });
+  await happens(saving, "The write that saves the Zen check's end");
+
+  holdNextRead = true;
+  const listing = store.listConnections();
+  await happens(held, "The listing's read of the store");
+  // A store change queued now runs once the check's end is saved and its job is removed.
+  const queued = store.removeConnection("zai");
+  saveEnd();
+  assert.deepEqual(await queued, { id: "zai", ok: true, removed: false });
+  releaseRead();
+  const listed = (await listing).find(({ id }) => id === "opencode");
+
+  assert.deepEqual([listed.modelAccess.check.status, listed.modelAccess.check.checked], ["running", 1]);
+  assert.equal((await zenConnectionAfterCheck(store, t)).modelAccess.check.status, "complete");
+});
+
 test("a Zen check whose start or end could not be saved leaves no check running, so the next one starts", async (t) => {
   const fsPromises = process.getBuiltinModule("node:fs/promises");
   const rename = fsPromises.rename;

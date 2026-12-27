@@ -270,11 +270,23 @@ function createAiConnectionStore({
     }
   }
 
-  async function listConnections() {
+  // The state, and whether a provider's model check runs in this process. A check's start is saved before its job is
+  // registered and its end before the job is removed, so a read can overlap either: the check counts as running when
+  // its job is registered before or after the read, and a stored running check without one reads as interrupted.
+  async function readStateWithChecks() {
+    const registeredBefore = new Set(zenModelChecks.keys());
     const state = await readState();
+    return {
+      activeZenCheck: (id) => registeredBefore.has(id) || zenModelChecks.has(id),
+      state
+    };
+  }
+
+  async function listConnections() {
+    const { activeZenCheck, state } = await readStateWithChecks();
     return Object.keys(state.connections)
       .map((id) => publicConnection(stateConnection(state, id), id, {
-        activeZenCheck: zenModelChecks.has(id)
+        activeZenCheck: activeZenCheck(id)
       }))
       .sort((left, right) => left.label.localeCompare(right.label) || left.id.localeCompare(right.id));
   }
@@ -282,11 +294,11 @@ function createAiConnectionStore({
   async function assistantAccess(value = "", options = {}) {
     const { modelId = "" } = options;
     const id = providerId(value);
-    const state = await readState();
+    const { activeZenCheck, state } = await readStateWithChecks();
     const connection = stateConnection(state, id);
     const route = connection ? connectionPolicy(connection, id) : null;
     const access = connection ? connectionModelAccess(connection, id, {
-      activeZenCheck: zenModelChecks.has(id)
+      activeZenCheck: activeZenCheck(id)
     }) : null;
     const requestedModelId = toText(modelId);
     const enabledModelIds = new Set(modelIds([
