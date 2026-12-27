@@ -591,8 +591,11 @@ test("AI terminal WebSocket input: only the opener or the owner types, and Enter
   } };
   const runtime = { store: {
     async mutateSession(_sessionId, operation) { return operation(); },
+    async readMetadataValue(_sessionId, name) { return session.metadata[name] ?? ""; },
     async writeMetadataValue(_sessionId, name, value) { session.metadata[name] = value; }
   } };
+  // The same write records the typist as the speaker whose commit identity the session's commits name.
+  const speaker = () => JSON.parse(session.metadata.session_git_commit_identity || "null")?.personKey;
   // Claude's own terminal input, which records the Git actor when its input asks to (claudeConversationEnvironment.js).
   const claudeTerminal = createClaudeConversationEnvironment({ env: { VIBE64_GITHUB_ACCOUNT_MODE: "user" } })
     .createTerminalAccess({
@@ -655,11 +658,15 @@ test("AI terminal WebSocket input: only the opener or the owner types, and Enter
     await opener.type("sh\r");
     assert.equal(session.metadata.session_git_command_actor_user_key, "member");
     assert.equal(session.metadata.session_git_command_actor_reason, "claude-terminal-input");
+    assert.equal(speaker(), "member");
 
     // The workspace owner may type into the member's terminal, and becomes the actor in turn.
-    await open("terminal-member", owner).type("\r");
+    const ownerTyping = open("terminal-member", owner);
+    await ownerTyping.type("\r");
     assert.equal(session.metadata.session_git_command_actor_user_key, "owner");
+    assert.equal(speaker(), "owner");
     assert.deepEqual(typed, [["member", "git pu"], ["member", "sh\r"], ["owner", "\r"]]);
-    for (const socket of [watching.socket, intruding.socket, opener.socket]) socket.handlers.close();
+    assert.deepEqual([...opener.socket.sent, ...ownerTyping.socket.sent].filter(({ type }) => type === "error"), []);
+    for (const socket of [watching.socket, intruding.socket, opener.socket, ownerTyping.socket]) socket.handlers.close();
   });
 });

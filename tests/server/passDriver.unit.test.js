@@ -340,17 +340,22 @@ test("an ordinary request's complete beside a run not yet read stays the request
 });
 
 // F30 (live, 26 Dec 2026): a pass's outcome took 17.8 s and 26 s in the editor under load. Its answer reads Genesis's
-// status once, beside Git's status of tracked files rather than after it, and no plan: measured with a slow Genesis.
-test("a pass's outcome reads Genesis's status once, with a slow Genesis answering in about one status's time", async (t) => {
-  const SLOW_MS = 400;
+// status once, beside Git's status of tracked files rather than after it, and no plan: Genesis's status held open until
+// the test lets it answer, so a second read, before or after it, is counted while the outcome waits.
+test("a pass's outcome reads Genesis's status once, and answers once that one read answers", async (t) => {
   let slow = false;
   let reads = 0;
+  let entered;
+  const inStatus = new Promise((resolve) => { entered = resolve; });
+  let answer;
+  const answered = new Promise((resolve) => { answer = resolve; });
   const { f, genesis } = await passFixture(t, { genesisSetup: (fake) => {
     const status = fake.status;
     fake.status = async (...args) => {
       if (slow) {
         reads += 1;
-        await new Promise((resolve) => setTimeout(resolve, SLOW_MS));
+        entered();
+        await answered;
       }
       return status(...args);
     };
@@ -358,10 +363,12 @@ test("a pass's outcome reads Genesis's status once, with a slow Genesis answerin
   await sendPass(f);
   await readAndFix(f, genesis);
   slow = true;
-  const started = performance.now();
-  await reportOutcome(f, "complete");
-  const took = performance.now() - started;
-  t.diagnostic(`outcome answered in ${Math.round(took)} ms with Genesis's status taking ${SLOW_MS} ms`);
+  let done = false;
+  const outcome = reportOutcome(f, "complete").finally(() => { done = true; });
+  await inStatus;
+  assert.equal(done, false, "the outcome waits for Genesis's status");
+  assert.equal(reads, 1, "one status read while the outcome waits");
+  answer();
+  await outcome;
   assert.equal(reads, 1, "one status read per outcome");
-  assert.ok(took < SLOW_MS * 2, `the outcome took ${Math.round(took)} ms`);
 });

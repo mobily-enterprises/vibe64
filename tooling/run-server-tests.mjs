@@ -60,8 +60,13 @@ const { STOPS_VARIABLE } = await import(FILE_STOP);
 // which a check gives it to read which tests ran: the run adds each one it
 // does not already have to its own (`reporters`).
 export function serverTestRun(env = process.env, budgets = loadTimeBudgets("server"), { shard = "", files = [], stopsFile = "", reporters = [] } = {}) {
-  const own = [["spec", "stdout"], ["./tooling/test-time-budget-reporter.mjs", "stderr"]];
-  const added = reporters.filter(([name, destination]) => !own.some(([ownName, ownDestination]) => ownName === name && ownDestination === destination));
+  const own = [
+    ["--test-reporter=spec", "--test-reporter-destination=stdout"],
+    ["--test-reporter=./tooling/test-time-budget-reporter.mjs", "--test-reporter-destination=stderr"]
+  ];
+  const added = reporters
+    .map(([name, destination]) => [`--test-reporter=${name}`, `--test-reporter-destination=${destination}`])
+    .filter(([reporter, destination]) => !own.some(([ownReporter, ownDestination]) => ownReporter === reporter && ownDestination === destination));
   return {
     args: [
       `--import=${FILE_STOP}`,
@@ -70,7 +75,7 @@ export function serverTestRun(env = process.env, budgets = loadTimeBudgets("serv
       `--test-timeout=${budgets.testMs}`,
       "--test-force-exit",
       ...(shard ? [`--test-shard=${shard}`] : []),
-      ...[...own, ...added].flatMap(([name, destination]) => [`--test-reporter=${name}`, `--test-reporter-destination=${destination}`]),
+      ...[...own, ...added].flat(),
       ...(files.length ? files : [SERVER_TEST_FILES])
     ],
     deadlineMs: budgets.wallMs,

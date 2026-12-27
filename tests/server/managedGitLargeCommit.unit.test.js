@@ -1,6 +1,7 @@
 // What the managed Git command costs the editor for a commit, by the size of the source it runs in: a 2-file
 // `git add` and `git commit` in a source of 600 files and in one of 6,000, in the source itself, through -C, in a
-// connected copy and from a linked worktree in the session's temporary folder, idle and on a loaded event loop.
+// connected copy, from a linked worktree the source made in the session's temporary folder and from a borrowed work
+// tree there (a .git file leading to the source's Git folder, which stays refused), idle and on a loaded event loop.
 // The editor's part (placing the command, the identity its commits take) must cost the same at both sizes: only Git's
 // own work may grow with the source.
 
@@ -57,8 +58,8 @@ function loadEventLoop({ busyMs = 15, periodMs = 20 } = {}) {
 }
 
 /**
- * One session over a source and a connected copy of `files` files each, with a worktree of the source in its temporary
- * folder; `measure(form)` runs one command form through the service and answers its time, gateway runs and result.
+ * One session over a source and a connected copy of `files` files each, with a linked worktree of the source and a work
+ * tree borrowing the source's Git folder in its temporary folder; `measure(form)` runs one command form through the service and answers its time, gateway runs and result.
  */
 async function sessionOf(root, editorTemp, files) {
   const session = sessionSource(root, `commit-${files}`);
@@ -72,9 +73,13 @@ async function sessionOf(root, editorTemp, files) {
     library: { repository: "acme/library", branch: "main", path: copy, baseCommit: commit, canonicalCommit: commit }
   });
   await mkdir(temp, { mode: 0o770 });
-  const worktree = path.join(temp, "borrowed");
+  const worktree = path.join(temp, "linked");
   await plainGit(source, ["worktree", "add", "--quiet", worktree], root);
   await writeFile(path.join(worktree, "d0", "f0.txt"), "worktree 0\n");
+  const borrowed = path.join(temp, "borrowed");
+  await mkdir(path.join(borrowed, "d0"), { recursive: true });
+  await writeFile(path.join(borrowed, ".git"), `gitdir: ${path.join(source, ".git")}\n`);
+  await writeFile(path.join(borrowed, "d0", "f0.txt"), "borrowed 0\n");
   const runs = [];
   const service = serviceForSession(session, {
     env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", HOME: root, VIBE64_GITHUB_ACCOUNT_MODE: "local" },
@@ -91,7 +96,8 @@ async function sessionOf(root, editorTemp, files) {
     "commit in source": { args: ["commit", "-m", "two files"], cwd: source },
     "add with -C": { args: ["-C", source, "add", ...twoFiles], cwd: source },
     "add in copy": { args: ["add", ...twoFiles], cwd: copy },
-    "add from a borrowed worktree": { args: ["add", "d0/f0.txt"], cwd: worktree },
+    "add in a linked worktree": { args: ["add", "d0/f0.txt"], cwd: worktree },
+    "add from a borrowed work tree": { args: ["add", "d0/f0.txt"], cwd: borrowed },
     "status in temp reading the source": { args: ["-C", source, "status", "--short"], cwd: temp }
   };
   async function measure(name) {
@@ -126,14 +132,15 @@ test("a 2-file add and commit cost the editor the same in a source of 600 files 
             `code=${idle.result.code || ""} gateway=${JSON.stringify(idle.runs)}`);
         }
       }
-      for (const name of ["add in source", "commit in source", "add with -C", "add in copy", "status in temp reading the source"]) {
+      for (const name of ["add in source", "commit in source", "add with -C", "add in copy", "add in a linked worktree",
+        "status in temp reading the source"]) {
         const [small, large] = SIZES.map((files) => measured[`${name} @${files}`]);
         assert.equal(small.idle.result.ok, true, `${name}: ${small.idle.result.error}`);
         assert.equal(large.idle.result.ok, true, `${name}: ${large.idle.result.error}`);
         assert.deepEqual(large.idle.runs.map((run) => run.args), small.idle.runs.map((run) => run.args),
           `${name}: the editor runs the same Git at both sizes`);
       }
-      const borrowed = SIZES.map((files) => measured[`add from a borrowed worktree @${files}`]);
+      const borrowed = SIZES.map((files) => measured[`add from a borrowed work tree @${files}`]);
       for (const { idle } of borrowed) assert.equal(idle.result.code, "vibe64_codex_git_command_place_mixed");
       assert.deepEqual(borrowed[1].idle.runs.map((run) => run.args), borrowed[0].idle.runs.map((run) => run.args));
     });

@@ -52,7 +52,10 @@ function creatingWorld({ answerMs } = {}) {
   };
   const service = answerMs === undefined
     ? createSessionsService({ project, terminals })
-    : createSessionPullRequests({ answerMs, logger: silentLogger, project, publishSessionChanged: async () => null, terminals });
+    : createSessionPullRequests({
+      // No pass run open: Save's refusal of unproven findings has nothing to refuse (service.js passes the real one).
+      answerMs, logger: silentLogger, passUnproven: async () => null, project, publishSessionChanged: async () => null, terminals
+    });
   return { finish: () => finish.resolve(), service, state };
 }
 

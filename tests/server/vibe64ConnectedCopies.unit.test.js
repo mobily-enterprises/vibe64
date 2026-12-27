@@ -940,8 +940,12 @@ test("an interrupted Save of copies alone recovers as saved once every copy it p
   const service = await sessionService(f);
   await writeFile(path.join(copyPath(f, "library"), "work.txt"), "library work\n");
   const write = f.store.writeMetadataValue;
-  // Vibe64 stops after the copy's push, before Save records it.
-  f.store.writeMetadataValue = async () => { throw new Error("simulated service restart"); };
+  // Vibe64 stops after the copy's push, before Save records it: the write of the copy's pushed commit fails. The
+  // writes Save makes before it pushes (the session's speaker record, say) still land.
+  f.store.writeMetadataValue = async (sessionId, name, value) => {
+    if (name === "connected_copies") throw new Error("simulated service restart");
+    return write(sessionId, name, value);
+  };
   await assert.rejects(
     service.work.saveSessionWork(SESSION_ID, { destinationReview: service.destinationReview, operationId: "save-1" }),
     /simulated service restart/u

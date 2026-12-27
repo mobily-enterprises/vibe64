@@ -194,7 +194,7 @@ const Vibe64TerminalsFeature = defineFeature({
           code: error.code,
           error: error.message
         }, "Interrupted turns could not be recovered after server restart.");
-      }).then(() => terminals.resumeLimitedTurns()));
+      }).then(recovery => terminals.resumeLimitedTurns(recovery?.listing)));
       // Each Preview idle cleanup left asleep listens at its address again, so the first visit finds it.
       setImmediate(() => void terminals.recoverSleepingPreviews().then(result => {
         if (result.ok) return;

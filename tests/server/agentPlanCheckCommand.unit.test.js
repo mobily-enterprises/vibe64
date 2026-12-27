@@ -22,15 +22,15 @@ test.after(() => rm(root, { force: true, recursive: true }));
 const helper = path.join(root, "vibe64-plan.mjs");
 const source = planCommandSource(CONTROL_ENV, "");
 await writeFile(helper, source);
-// The same helper with its request deadlines cut to a moment, so a control that never answers reaches them: the wait of
-// an ordinary command is an option of the generated source, and a check's own is swapped, as the one expression that
-// holds it and nothing else.
+// The same helper with its request deadlines cut to a moment, so a control that never answers reaches them: the waits of
+// an ordinary command and of outcome are options of the generated source, and a check's own is swapped, as the one
+// branch that holds it and nothing else.
 const HURRIED_MS = 300;
-const hurriedSource = planCommandSource(CONTROL_ENV, "", { answerMs: HURRIED_MS });
-const CHECK_DEADLINE = `checking ? ${PLAN_CHECK_ANSWER_MS + 60_000} : ${HURRIED_MS}`;
+const hurriedSource = planCommandSource(CONTROL_ENV, "", { answerMs: HURRIED_MS, outcomeMs: HURRIED_MS });
+const CHECK_DEADLINE = `checking ? ${PLAN_CHECK_ANSWER_MS + 60_000} : `;
 assert.equal(hurriedSource.split(CHECK_DEADLINE).length, 2, "the generated plan command has its check's request deadline in one place");
 const hurriedHelper = path.join(root, "vibe64-plan-hurried.mjs");
-await writeFile(hurriedHelper, hurriedSource.replace(CHECK_DEADLINE, `checking ? ${HURRIED_MS} : ${HURRIED_MS}`));
+await writeFile(hurriedHelper, hurriedSource.replace(CHECK_DEADLINE, `checking ? ${HURRIED_MS} : `));
 
 async function runHelper(args, env = {}, file = helper) {
   const { code, stderr, stdout } = await runCollecting(process.execPath, [file, ...args], { cwd: root, env: { PATH: process.env.PATH, ...env }, ignoreInput: true });

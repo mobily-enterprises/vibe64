@@ -72,7 +72,6 @@ const STEP_WAITS = Object.freeze({
   "github-account": "the lookup of the person's GitHub account",
   "github-helper": "the GitHub refresh",
   "github-token": "the read of the person's GitHub sign-in",
-  identity: "the read of who this command's commits name and its record in the session",
   place: "the check of where the command acts (the session's connected copies and temporary folder)",
   "push-check": "the read of the session's commit record for the push check",
   session: "the read of this session's record"
@@ -483,7 +482,7 @@ function createCodexGitCommandService({
     };
     // The editor's whole handling has one deadline, its budget and STEP_DEADLINE_GRACE_MS, inside the wait of the
     // session's client: a step that waits on something another operation holds (a session record read or write, the
-    // place check, an identity read) ends in a refusal that names it, before anything was submitted, never in a silent
+    // place check) ends in a refusal that names it, before anything was submitted, never in a silent
     // wait the client reports lost. A command already submitted keeps the gateway's own end at the same budget.
     // The session this command's handling loaded, whose speaker record names its commits.
     let speakerSession = null;
@@ -704,7 +703,6 @@ function createCodexGitCommandService({
       // above) holds them, else Vibe64 itself, never an empty name (sessionCommitIdentityRecord.js); a push checks
       // what it would publish.
       stage = "identity";
-      step = "identity";
       if (command === "git" && !requiresGithubToken) {
         return runLocally(sessionCommitIdentity(session));
       }

@@ -231,6 +231,9 @@ function createServiceTurnRecovery({
     const listed = await project.listProjects();
     if (listed?.ok === false) throw new Error(listed.error || "Turn recovery could not list projects.");
     const openProjects = openProjectRuntimeRecords(listed);
+    // What this pass listed, which the usage-limit sweep that follows it at server start reads instead of listing again
+    // (serviceTurnLimitResume.js).
+    const listing = { projects: openProjects, sessions: new Map() };
     // The chats the first try could not settle, each tried once more after one wait.
     const retries = [];
     logRecoveryPass(logger, "vibe64.turn_resume", "recovery_started", {
@@ -240,7 +243,9 @@ function createServiceTurnRecovery({
       if (state.lifecycle.closing) break;
       try {
         await project.runInProjectContext(projectRecord.slug, async () => {
-          for (const session of await sessionAccess.listOpenProjectRuntimeSessions()) {
+          const sessions = await sessionAccess.listOpenProjectRuntimeSessions();
+          listing.sessions.set(projectRecord.slug, sessions);
+          for (const session of sessions) {
             if (state.lifecycle.closing) break;
             try {
               const retry = (entry) => retries.push({ projectSlug: projectRecord.slug, ...entry });
@@ -277,7 +282,7 @@ function createServiceTurnRecovery({
       }
     }
     logRecoveryResults(logger, "vibe64.turn_resume", results, result => result.reason === "nothing-working");
-    return { ok: results.every(result => result.ok !== false), results };
+    return { ok: results.every(result => result.ok !== false), results, listing };
   }
 
   /**

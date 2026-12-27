@@ -57,7 +57,9 @@ async function sourceWithCommit(root, session) {
 
 for (const { args, held, stage } of [
   { args: ["diff", "--cached"], held: "readSessionSourceDescriptor", stage: "session" },
-  { args: ["commit", "-m", "two files"], held: "mutateSession", stage: "identity" }
+  // A commit's identity is the session's speaker record, read with the session's record (F34), so a commit waits for
+  // it only at that read; the identity step itself waits on nothing.
+  { args: ["commit", "-m", "two files"], held: "readMetadataValues", stage: "session" }
 ]) {
   test(`git ${args[0]} held at the session's ${held} answers a refusal naming its ${stage} step at its budget, logged once, starting nothing later`, async () => {
     await withTemporaryRoot(async (root) => {

@@ -56,9 +56,10 @@ async function withGenesisGitRefusals(operation) {
  * @returns {{ env: Record<string, string>, checked: Promise<void> }}
  */
 function checkGenesisGit(args, { cwd, env: commandEnv }) {
-  const request = { args, command: "git", cwd };
+  // The editor's own Git on the project's repository: purpose source (gitEnv.js's EDITOR_GIT_PURPOSES).
+  const request = { args, command: "git", cwd, purpose: "source" };
   const env = editorGitProgramsOffEnv({ ...commandEnv, ...sessionCommitIdentityEnv(request) });
-  return { env, checked: refuseEditorGitRepositoryConfig({ request: { ...request, purpose: "source" } }, env) };
+  return { env, checked: refuseEditorGitRepositoryConfig({ request }, env) };
 }
 
 /**

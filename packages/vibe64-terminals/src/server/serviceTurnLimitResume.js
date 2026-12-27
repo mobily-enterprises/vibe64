@@ -93,22 +93,31 @@ function createServiceTurnLimitResume(state, openChats, now = Date.now) {
     }
   }
 
+  async function listProjects() {
+    const listed = await openChats().project.listProjects();
+    if (listed?.ok === false) throw new Error(listed.error || "The projects could not be listed.");
+    return listed;
+  }
+
   /**
    * Visits every open session of every open project, inside its project: as an AI account is set, and as a server
    * starts. Its work is tracked, so shutdown waits for a resume it began.
+   * @param {{ projects: Array<{ slug: string }>, sessions: Map<string, Array<Record<string, any>>> }} [listing] the open
+   *   projects and each one's open sessions as the server start's turn recovery listed them just before
+   *   (serviceTurnRecovery.js), so the start lists them once; a project it could not list is listed here
    * @returns {Promise<void>}
    */
-  function sweep() {
+  function sweep(listing) {
     if (state.lifecycle.closing) return Promise.resolve();
     const { project, sessionAccess } = openChats();
     return state.trackShutdownWork((async () => {
-      const listed = await project.listProjects();
-      if (listed?.ok === false) throw new Error(listed.error || "The projects could not be listed.");
-      for (const projectRecord of openProjectRuntimeRecords(listed)) {
+      const openProjects = listing ? listing.projects : openProjectRuntimeRecords(await listProjects());
+      for (const projectRecord of openProjects) {
         if (state.lifecycle.closing) return;
         const projectSlug = projectRecord.slug;
         await project.runInProjectContext(projectSlug, async () => {
-          for (const session of await sessionAccess.listOpenProjectRuntimeSessions()) {
+          const sessions = listing?.sessions.get(projectSlug) ?? await sessionAccess.listOpenProjectRuntimeSessions();
+          for (const session of sessions) {
             if (state.lifecycle.closing) return;
             await sweepSession(projectSlug, session)
               .catch(error => warn(error, { projectSlug, sessionId: session.sessionId }, "A session's turns its usage limit cut could not be resumed."));

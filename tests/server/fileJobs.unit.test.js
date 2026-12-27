@@ -47,7 +47,14 @@ serveFileJobs({
   crash: async () => { setTimeout(() => { throw new Error("the worker fell over"); }); return new Promise(() => {}); },
   exit: async () => { process.exit(7); },
   hang: () => new Promise(() => {}),
-  sleep: async (ms) => { const start = Date.now(); await new Promise((resolve) => setTimeout(resolve, ms)); return { start, end: Date.now() }; }
+  // Shared cells [running, most, let go]: counts itself running, then holds its worker until the test lets it go.
+  held: async (buffer) => {
+    const cells = new Int32Array(buffer);
+    const running = Atomics.add(cells, 0, 1) + 1;
+    for (let most = Atomics.load(cells, 1); running > most; most = Atomics.load(cells, 1)) Atomics.compareExchange(cells, 1, most, running);
+    Atomics.wait(cells, 2, 0);
+    Atomics.sub(cells, 0, 1);
+  }
 });
 `);
 
@@ -185,15 +192,15 @@ test("a worker that dies mid-job fails that job saying so, and the pool starts a
 test("a pool runs at most its size of jobs at once, the rest in order as workers free up", async (t) => {
   const pool = createFileJobPool(pathToFileURL(testWorker), { size: 2 });
   t.after(() => pool.close());
-  const jobs = Array.from({ length: 5 }, () => pool.run("sleep", [60]));
+  const cells = new Int32Array(new SharedArrayBuffer(3 * Int32Array.BYTES_PER_ELEMENT));
+  const jobs = Array.from({ length: 5 }, () => pool.run("held", [cells.buffer]));
   assert.deepEqual(pool.state(), { workers: 2, running: 2, waiting: 3 });
-  const spans = await Promise.all(jobs);
-  // The most jobs running at one moment: each end counted before a start at the same millisecond.
-  const moments = spans.flatMap(({ start, end }) => [[start, 1], [end, -1]]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  let running = 0;
-  let most = 0;
-  for (const [, change] of moments) most = Math.max(most, (running += change));
-  assert.equal(most, 2, `at most two at once, and two did run at once: ${JSON.stringify(spans)}`);
+  while (Atomics.load(cells, 0) < 2) await new Promise((resolve) => setImmediate(resolve)); // both first jobs hold their workers
+  assert.equal(Atomics.load(cells, 1), 2, "two run at once, the others wait");
+  Atomics.store(cells, 2, 1);
+  Atomics.notify(cells, 2);
+  await Promise.all(jobs);
+  assert.equal(Atomics.load(cells, 1), 2, "at most two at once, and two did run at once");
   assert.deepEqual(pool.state(), { workers: 2, running: 0, waiting: 0 });
 });
 

@@ -39,9 +39,6 @@ const EXCEPTIONS = Object.freeze({
   "vibe64-terminals/src/server/codexGitCommand.js": {
     count: 2, reason: "the AI's own Git (purpose codex), which runs the session's hooks with what its commands hold, and an "
       + "actor lookup that starts nothing"
-  },
-  "vibe64-terminals/src/server/codexGitCommandOperations.js": {
-    count: 1, reason: "the person's Git identity read in their own credential home, as them (purpose account)"
   }
 });
 

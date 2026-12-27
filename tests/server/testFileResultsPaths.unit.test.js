@@ -63,10 +63,10 @@ test("vitest's and Playwright's paths from the part's own folder are the named f
 
 test("a printed path two named files could both be is refused, never given to the first", () => {
   // Two parts' folders each hold tests/c.vitest.js: vitest's `tests/c.vitest.js` is either.
-  const files = ["public/tests/c.vitest.js", "online/tests/c.vitest.js", "public/tests/d.vitest.js"];
+  const files = ["public/tests/c.vitest.js", "other/tests/c.vitest.js", "public/tests/d.vitest.js"];
   const results = readTestResults({ runner: "vitest", output: vitest.output, files, cwd: EDITOR });
   assert.equal(results.known, false);
-  assert.match(results.reason, /tests\/c\.vitest\.js.*public\/tests\/c\.vitest\.js.*online\/tests\/c\.vitest\.js/u);
+  assert.match(results.reason, /tests\/c\.vitest\.js.*public\/tests\/c\.vitest\.js.*other\/tests\/c\.vitest\.js/u);
   assert.equal(fixVerdict({ want: "red", files, results, runner: "vitest" }).refusal.code, "results_unreadable");
   // An absolute path two named files are tails of, its tree's folder unknown.
   const output = jskit.output.replaceAll(jskit.cwd, "/home/dev/trees/shop/s1/source/public");

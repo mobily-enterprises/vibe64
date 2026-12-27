@@ -79,7 +79,8 @@ test("a wait with every check answered, or none run, records no wait and carries
 test("a check that ended after its command stopped waiting is waited for too: its answer never reached the AI", async (t) => {
   const { f, store } = await passFixture(t);
   const late = await startCheck(f, store, 30, { answerByMs: 1 });
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  const { answerBy } = (await readFixChecks(store, "session-1")).checks.find((check) => check.id === late);
+  while (Date.now() <= answerBy) await new Promise((resolve) => setImmediate(resolve)); // its command stopped waiting
   await endCheck(f, store, late, PROVEN(30));
   await waitAndEnd(f);
   assert.equal(carryOns(f).length, 1, "carried on at once, at the turn's end");

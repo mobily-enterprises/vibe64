@@ -10,11 +10,12 @@
 // saying so. Genesis's refusals (PASS_*) reach the AI as they are. The command line is parsed on the server, so every
 // refusal of it names what the command takes.
 import { createHash } from "node:crypto";
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { agentControlIdentitySource } from "@local/vibe64-execution/server";
 import { isBeneathRefusal, readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 import { refuseUnreadFields } from "@local/vibe64-core/server/commandInput";
 import { commitNamed, sourceGit } from "./afterPlanBase.js";
 import { AGENT_SESSION_COMMAND_TIMEOUT_MS } from "./agentSessionCommandRun.js";
@@ -323,7 +324,7 @@ async function addFinding({ passRun, context }, query) {
     await writeFile(kept, patch, { mode: 0o600 });
     return answer;
   } finally {
-    await rm(folder, { recursive: true, force: true });
+    await removeTree(folder);
   }
 }
 

@@ -35,6 +35,7 @@
 // anything starts, so a second editor serving the session, or a restart, never runs it twice; a request the person (or
 // anything else) made after it drops it, carrying nothing on: their message carries the pass on.
 import { randomUUID } from "node:crypto";
+import { projectSessionKey } from "@local/vibe64-core/server/projectRequestContext";
 import { moveRequest } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { assistantRoutingFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
 import { read } from "./assistantRoutingRequests.js";
@@ -420,7 +421,8 @@ function createPassCheckWake({
     return Boolean(recorded);
   }
 
-  // The sessions this editor follows a stale final check of now, each with the tree it saw at its last look.
+  // The sessions this editor follows a stale final check of now, each with the tree it saw at its last look, by
+  // projectSessionKey: two projects' sessions may share an id.
   const following = new Map();
 
   /**
@@ -431,24 +433,25 @@ function createPassCheckWake({
    * @param {string} sessionId
    */
   function followStale(sessionId) {
-    if (!routingState.allowAuto || following.has(sessionId)) return;
-    following.set(sessionId, { tree: null });
-    lookAfter(sessionId, 0);
+    const key = projectSessionKey(sessionId);
+    if (!routingState.allowAuto || following.has(key)) return;
+    following.set(key, { tree: null });
+    lookAfter(sessionId, key, 0);
   }
 
-  function lookAfter(sessionId, ms) {
+  function lookAfter(sessionId, key, ms) {
     const timer = setTimeout(() => {
-      const look = staleTick(sessionId);
+      const look = staleTick(sessionId, key);
       routingState.settling.add(look);
       void look.then(() => routingState.settling.delete(look));
     }, ms);
     timer.unref();
   }
 
-  async function staleTick(sessionId) {
-    const seen = following.get(sessionId);
+  async function staleTick(sessionId, key) {
+    const seen = following.get(key);
     if (!seen || isClosing()) {
-      following.delete(sessionId);
+      following.delete(key);
       return;
     }
     let next = null;
@@ -459,10 +462,10 @@ function createPassCheckWake({
       next = { again: true };
     }
     if (next?.again) {
-      lookAfter(sessionId, staleQuietMs);
+      lookAfter(sessionId, key, staleQuietMs);
       return;
     }
-    following.delete(sessionId);
+    following.delete(key);
     if (next?.pending) startCheck(sessionId, next.pending);
   }
 
