@@ -51,9 +51,19 @@ back, before the turn is resumed, takes the resumed turn's place: the AI answers
 it, and a plan goes on from that turn, with nothing stopped and your message
 never marked failed.
 
+**After the signed-in AI account changed** (another account signed in while
+the turn ran, so the AI's engine stopped it) Vibe64 resumes the turn by itself
+in the same way, on the account connected now, with no message needed: a plain
+request as itself, a pass's turn at its run's step, a plan's turn as the plan's
+step. Its red entry reads **The AI account changed at 4:18 PM, which stopped
+this turn.**, then **Resumed after the AI account changed at 4:18 PM.** It is
+resumed once for each request: if another account change cuts the resumed turn,
+it stops as below (**Not resumed.**; a plan waits for you with **the AI account
+changed**).
+
 **Anything else stops the turn**, and nothing starts it again by itself: a
-crash, the AI's engine stopping (or stopping the turn itself, for example
-because the signed-in AI account changed), a lost connection, an overloaded AI
+crash, the AI's engine stopping (or stopping the turn itself with a reason of
+its own), a lost connection, an overloaded AI
 service, an AI account that was signed out, a usage limit, or an error the AI
 reported. The chat's history shows a red entry, on your own clock: what
 happened and when, for example **Vibe64 crashed at 12:18: read ECONNRESET.** or
@@ -67,7 +77,7 @@ box says **Stopped before it finished.** with the same reason in one plain
 sentence, ending **Send a message to go on.**, and no button. A plan's turn
 leaves the plan waiting for you, still on, as **Stop** does: its card reads
 **Waiting for you:** with what stopped the turn (such as **the AI engine
-stopped** when the signed-in AI account changed), with **Retry** and
+stopped**), with **Retry** and
 **Pause**, and your next message carries the plan on. A plan is never left
 working with nothing running and nothing on its way (see [Plan
 steps](plan-steps.md)).

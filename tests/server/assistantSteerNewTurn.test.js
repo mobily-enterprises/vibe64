@@ -16,6 +16,8 @@ import { completePlan, planWith, tickItems } from "../fixtures/assistantPlanFlow
 const request = { messageId: "request-1", message: "Execute the plan", submissionKind: "send" };
 const steer = { messageId: "steer-1", message: "How much work is left on item 6?", submissionKind: "steer" };
 const ACCOUNT_CHANGED = "The signed-in Claude account changed.";
+// The engine's stop with a reason of its own other than an account change (JSKIT's default stop reason).
+const ENGINE_STOP = "Work stopped.";
 const RESUME = "Continue after the interruption.";
 const end = (turnId, state = "completed", error = "") =>
   ({ payload: { agentRun: { active: false, state, error, providerTurnId: turnId } } });
@@ -144,17 +146,17 @@ const noticeTexts = (f) => [...f.notices.values()].map((turn) => turn.system.tex
 test("a plan turn its engine stopped with a reason of its own ends its request, saying so, and the person's next message starts a new one", async (t) => {
   const f = await implementing(t);
   f.agent.sessionState = idle;
-  await f.service.afterTurn("session-1", end("turn-1", "interrupted", ACCOUNT_CHANGED), f.context);
+  await f.service.afterTurn("session-1", end("turn-1", "interrupted", ENGINE_STOP), f.context);
   assert.equal(f.sends.length, 1, "nothing is sent by itself");
   assert.deepEqual([f.state().status, f.state().delivery, f.state().error, f.state().followup],
-    ["complete", "accepted", "The AI engine stopped: The signed-in Claude account changed. Send a message to go on.", undefined]);
+    ["complete", "accepted", "The AI engine stopped: Work stopped. Send a message to go on.", undefined]);
   assert.equal(f.state().interruptions.at(-1).cause, "engine");
-  const notice = noticeTexts(f).find((text) => text.includes(ACCOUNT_CHANGED));
-  assert.match(notice, /^The AI engine stopped at \d\d:\d\d UTC: The signed-in Claude account changed\.\nNot resumed\.$/u);
+  const notice = noticeTexts(f).find((text) => text.includes(ENGINE_STOP));
+  assert.match(notice, /^The AI engine stopped at \d\d:\d\d UTC: Work stopped\.\nNot resumed\.$/u);
   // The same end published again decides nothing twice.
-  await f.service.afterTurn("session-1", end("turn-1", "interrupted", ACCOUNT_CHANGED), f.context);
+  await f.service.afterTurn("session-1", end("turn-1", "interrupted", ENGINE_STOP), f.context);
   assert.equal(f.sends.length, 1);
-  assert.equal(noticeTexts(f).filter((text) => text.includes(ACCOUNT_CHANGED)).length, 1);
+  assert.equal(noticeTexts(f).filter((text) => text.includes(ENGINE_STOP)).length, 1);
   await f.service.send("session-1", { ...request, messageId: "request-2" }, f.context);
   assert.equal(f.sends.length, 2, f.state().error);
   assert.notEqual(f.sends[1].input.displayMessage, RESUME, "the person's own message, never a resume");
@@ -175,24 +177,40 @@ test("a plan turn the person stopped stays stopped whatever else ended it", asyn
 // 28 Nov, 12:05: the person switched the workspace's Claude account while the plan's implementation turn ran. The
 // engine stopped the turn for it, and every resume of the plan's request was refused: "The selected AI connection
 // changed. Cancel this request and send it again." The request kept the connection it was admitted on, though Main
-// chat and a goal follow the account connected now. The request now ends with the interruption, and the person's next
-// message goes on the account connected now.
+// chat and a goal follow the account connected now. F87 (27 Dec 2026): an account change is planned and recoverable,
+// so the turn it cut is resumed by itself, once, on the account connected now, as a restart's turn is; cut by another
+// change, it ends with the interruption, and the person's next message goes on the account connected now.
 const switchAccount = (f, change) => {
   const { engineId, modelProviderId } = f.assignments.senior;
   f.connections.set(`${engineId}:${modelProviderId}`, { connectionIdentity: "replacement-account", ...change });
 };
 const seniorConnection = (f) => (f.state().decision.seniorJuniorPair?.senior ?? f.state().decision).connectionIdentity;
 
-test("after the engine stopped a plan turn because the signed-in account changed, the person's next message goes on the account connected now", async (t) => {
+test("a plan turn the engine stopped because the signed-in account changed is resumed by itself once, on the account connected now", async (t) => {
   const f = await implementing(t);
   switchAccount(f);
   f.agent.sessionState = idle;
   await f.service.afterTurn("session-1", end("turn-1", "interrupted", ACCOUNT_CHANGED), f.context);
-  assert.equal(f.sends.length, 1, "nothing is sent by itself");
-  assert.equal(f.state().status, "complete");
-  await f.service.send("session-1", { ...request, messageId: "request-2" }, f.context);
   assert.equal(f.sends.length, 2, f.state().error);
-  assert.deepEqual([f.state().messageId, f.state().status, f.state().delivery, f.state().turnId], ["request-2", "working", "accepted", "turn-2"]);
+  assert.equal(f.sends[1].input.displayMessage, RESUME, "Vibe64's resume, without the person");
+  assert.deepEqual([f.state().messageId, f.state().status, f.state().delivery, f.state().turnId, f.state().error],
+    ["request-1", "working", "accepted", "turn-2", undefined]);
+  assert.equal(seniorConnection(f), "replacement-account", "the resumed turn holds to the account connected now");
+  assert.deepEqual(f.state().interruptions.map(({ cause, resumedAt }) => [cause, Boolean(resumedAt)]), [["account-change", true]]);
+  assert.match(noticeTexts(f).find((text) => text.startsWith("The AI account changed")),
+    /^The AI account changed at \d\d:\d\d UTC, which stopped this turn\.\nResumed after the AI account changed at \d\d:\d\d UTC\.$/u);
+  // The same end published again decides nothing twice.
+  await f.service.afterTurn("session-1", end("turn-1", "interrupted", ACCOUNT_CHANGED), f.context);
+  assert.equal(f.sends.length, 2);
+
+  // The resumed turn cut by another change: once, so its request ends, and the person's next message goes on.
+  await f.service.afterTurn("session-1", end("turn-2", "interrupted", ACCOUNT_CHANGED), f.context);
+  assert.equal(f.sends.length, 2, "an account change resumes a request's turn once");
+  assert.deepEqual([f.state().status, f.state().error],
+    ["complete", "The AI account changed, which stopped this turn. Send a message to go on."]);
+  await f.service.send("session-1", { ...request, messageId: "request-2" }, f.context);
+  assert.equal(f.sends.length, 3, f.state().error);
+  assert.deepEqual([f.state().messageId, f.state().status, f.state().delivery, f.state().turnId], ["request-2", "working", "accepted", "turn-3"]);
   assert.equal(seniorConnection(f), "replacement-account", "the new request holds to the account connected now");
 });
 
@@ -202,7 +220,11 @@ test("a plan's request whose new account cannot be used ends, sending nothing, a
   f.agent.sessionState = idle;
   await f.service.afterTurn("session-1", end("turn-1", "interrupted", ACCOUNT_CHANGED), f.context);
   assert.equal(f.sends.length, 1, "an account the request's person cannot use sends nothing");
-  assert.deepEqual([f.state().status, f.state().followup], ["complete", undefined], "nothing is prepared to resume");
+  // Its resume was refused before anything left, as a restart's refused resume is: the request ends saying why.
+  assert.equal(f.state().status, "complete");
+  assert.match(f.state().error, /^Vibe64 could not resume this turn after the AI account changed: .+\. Send a message to go on\.$/u);
+  await f.service.reconcile("session-1", f.context);
+  assert.equal(f.sends.length, 1, "nothing sends the refused resume later");
   switchAccount(f);
   await f.service.send("session-1", { ...request, messageId: "request-2" }, f.context);
   assert.equal(f.sends.length, 2, f.state().error);

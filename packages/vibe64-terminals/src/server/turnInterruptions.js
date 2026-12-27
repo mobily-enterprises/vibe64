@@ -1,6 +1,6 @@
 // A turn that ends without finishing and without the person stopping it: what ended it, the permanent entry in its
 // chat's history, the note its AI gets when it is resumed, and the words that stop it. A chat's turn is resumed by
-// itself only after an orderly restart (restartResumes); every other end leaves it to the person's next message
+// itself only when a planned, recoverable stop cut it (resumesByItself); every other end leaves it to the person's next message
 // (assistantRoutingInterruptions.js: a plan waits for the person, still on). Goals and AI tasks keep their own resume
 // and the rule that stops a loop.
 //
@@ -254,6 +254,9 @@ const OVERLOADED = /overloaded|\b529\b|\b503\b|temporarily unavailable|service u
 const CONNECTION = /connection (to|with) .* (was )?lost|observation was lost|econnreset|econnrefused|etimedout|socket hang up|network error|fetch failed|connection (closed|reset|error)/iu;
 // The engine's process itself ended under the turn (Claude Code's "Claude stopped unexpectedly (exit 137)").
 const ENGINE_DIED = /stopped unexpectedly/iu;
+// The engine stopping a turn because the signed-in account changed (JSKIT's Claude: "The signed-in Claude account
+// changed."; its Codex: "The selected Codex account changed ...").
+const ACCOUNT_CHANGED = /\b(signed-in|selected) (\S+ )?account changed\b/iu;
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const HOUR_MS = 3_600_000;
@@ -376,6 +379,7 @@ function turnEnding(run = {}, { now = Date.now(), history = [] } = {}) {
   const detail = error.replace(SEND_A_MESSAGE_HINT, "").trim();
   const observation = String(run.observationError || "").trim();
   if (ENGINE_DIED.test(error)) return { cause: INTERRUPTION_CAUSE.ENGINE, detail };
+  if (ACCOUNT_CHANGED.test(error)) return { cause: INTERRUPTION_CAUSE.ACCOUNT_CHANGE, detail };
   if (USAGE_LIMIT.test(error)) return { cause: INTERRUPTION_CAUSE.USAGE_LIMIT, ...usageLimitReset(detail, now) };
   const limit = CONTEXT_TOO_LONG.test(error) ? usageLimitHolding(history, now) : null;
   if (limit) {
@@ -386,7 +390,7 @@ function turnEnding(run = {}, { now = Date.now(), history = [] } = {}) {
   if (SIGN_IN.test(error)) return { cause: INTERRUPTION_CAUSE.SIGN_IN, detail };
   if (observation || CONNECTION.test(error)) return { cause: INTERRUPTION_CAUSE.CONNECTION, detail: observation || detail };
   if (OVERLOADED.test(error)) return { cause: INTERRUPTION_CAUSE.OVERLOADED, detail };
-  // Interrupted with a reason of its own, the turn was stopped by its engine (to change the signed-in account, say),
+  // Interrupted with a reason of its own, the turn was stopped by its engine (an account change is named above),
   // not by the AI's failure, nor by the person, whose Stop interrupts with nothing to say and marks the request stopped.
   if (state === "interrupted" && error) return { cause: INTERRUPTION_CAUSE.ENGINE, detail };
   if (state === "failed" || state === "timed_out" || error) return { cause: INTERRUPTION_CAUSE.FAILED, detail };
@@ -407,19 +411,37 @@ function turnCutByHost(run, ending) {
 }
 
 /**
- * Whether a chat's turn this cause ended is resumed by itself: only after Vibe64 stopped in order and started again (a
- * restart or an update), which keeps the state. A crash, the AI engine, a lost connection, an overloaded service, a
- * sign-out, a usage limit and the AI's own error leave it to the person's next message (7 Dec 2026: "A failure ...
- * should stop things, with the correct message, and then the retry is up to the user"; a plan waits for them, still on),
- * but a usage limit's cut turn is also resumed once its AI account changes or its limit resets (F54, resumeAfterLimit).
+ * Whether Vibe64 stopped in order and started again (a restart or an update), which keeps the state: its resume is led
+ * by the restart's own note, and a plan's check a restart cut runs again.
  * @param {string} cause
  */
 const restartResumes = cause => turnInterruptionPlanned(cause);
+
+/**
+ * The one rule for a chat's turn cut for a planned, recoverable reason: Vibe64 resumes it by itself from the session's
+ * state, as the person left it. Resumed now: after an orderly restart or an update, and after an AI account change
+ * (F87, 27 Dec 2026: the owner changed the signed-in account and a pass's turn sat "Not resumed" until a nudge), once
+ * per request: a turn a change cuts again stops for the person, so changes never loop it. A usage limit's cut turn is
+ * resumed once too, but later, when its limit resets or its AI account changes (F54, assistantRoutingInterruptions.js
+ * resumeAfterLimit, which its interruption's `limitWait` records). A crash, the AI engine's own stop, a lost connection,
+ * an overloaded service, a sign-out and the AI's own error leave it to the person's next message (7 Dec 2026: "A
+ * failure ... should stop things, with the correct message, and then the retry is up to the user"; a plan waits for
+ * them, still on), but for a pass's turn the host cut (passHostResume).
+ * @param {{ cause: string }} interruption
+ * @param {Array<{ cause: string, resumedAt?: string | null }> | undefined} history the request's interruptions before it
+ */
+function resumesByItself(interruption, history) {
+  if (restartResumes(interruption.cause)) return true;
+  if (interruption.cause !== INTERRUPTION_CAUSE.ACCOUNT_CHANGE) return false;
+  return !(Array.isArray(history) ? history : [])
+    .some(entry => entry?.cause === INTERRUPTION_CAUSE.ACCOUNT_CHANGE && entry.resumedAt);
+}
 
 // The words a waiting plan's bar shows after "Waiting for you: ", by what ended its turn.
 const STOP_SUMMARIES = Object.freeze({
   [INTERRUPTION_CAUSE.CRASH]: "Vibe64 stopped unexpectedly",
   [INTERRUPTION_CAUSE.ENGINE]: "the AI engine stopped",
+  [INTERRUPTION_CAUSE.ACCOUNT_CHANGE]: "the AI account changed",
   [INTERRUPTION_CAUSE.CONNECTION]: "the connection to the AI was lost",
   [INTERRUPTION_CAUSE.OVERLOADED]: "the AI service was overloaded",
   [INTERRUPTION_CAUSE.FAILED]: "the AI stopped with an error"
@@ -656,6 +678,7 @@ export {
   recordInterruption,
   restartResumes,
   resumeNoteForAi,
+  resumesByItself,
   signInRefusedAgain,
   turnCutByHost,
   turnEnding,

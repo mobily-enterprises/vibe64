@@ -157,8 +157,8 @@ test("a plain request the host cut, and a pass's turn the AI or its account ende
   for (const [name, options] of [
     ["a plain request", { pass: false }],
     ["the AI's own error", { run: { state: "failed", error: "API Error: 500" } }],
-    // The engine stopping the turn with a reason of its own, as an account change does, is not the host failing.
-    ["the engine's own stop", { run: { state: "interrupted", error: "The signed-in Claude account changed." } }]
+    // The engine stopping the turn with a reason of its own is not the host failing.
+    ["the engine's own stop", { run: { state: "interrupted", error: "Work stopped." } }]
   ]) {
     const { delivered, notices, routing } = liveInterruptions();
     const { state, run, context } = hostCutTurn("turn-1", options);
@@ -166,6 +166,44 @@ test("a plain request the host cut, and a pass's turn the AI or its account ende
     assert.deepEqual(delivered, [], `${name}: nothing resumed it`);
     assert.match(state.error, /Send a message to go on\.$/u, name);
     assert.match(notices[0].text, /\nNot resumed\.$/u, name);
+  }
+});
+
+// F87 (27 Dec 2026): the owner changed the signed-in Claude account while a UX pass's turn ran; JSKIT's Claude engine
+// stopped the turn ("The signed-in Claude account changed.", assistant-core claudeProcess.js), and its entry read "The
+// AI engine stopped at 16:18 UTC: The signed-in Claude account changed. Not resumed." until the operator wrote. An
+// account change is planned and recoverable: the turn it cut is resumed by itself, once, from the session's state, as a
+// restart's turn is, on the account connected now. Cut by another change after that, it stops for the person.
+const ACCOUNT_CHANGED_RUN = Object.freeze({ state: "interrupted", error: "The signed-in Claude account changed." });
+
+test("a turn an AI account change cut is resumed by itself once, recorded as the account change; cut again, it stops", async () => {
+  for (const pass of [false, true]) {
+    const { notices, delivered, resumeNotes, routing } = liveInterruptions();
+    const { state, run, context } = hostCutTurn("turn-1", { pass, run: ACCOUNT_CHANGED_RUN });
+    const interruption = await routing.interruptionOf(state, run);
+    assert.equal(interruption.cause, "account-change", "recorded as the account change, not the engine's failure");
+    assert.equal(await routing.afterInterruption("s1", context, state, interruption), true);
+    assert.deepEqual(delivered, ["s1"], `${pass ? "a pass's" : "a plain"} turn was resumed without the person`);
+    assert.equal(state.error, undefined);
+    assert.deepEqual(state.interruptions.map(({ cause, resumedAt }) => [cause, Boolean(resumedAt)]), [["account-change", true]]);
+    assert.match(resumeNotes[0], /^\[Vibe64 note: your previous turn was interrupted\. The AI account changed at \d\d:\d\d UTC, which stopped this turn\. Vibe64 resumed this conversation\./u);
+    if (pass) assert.match(resumeNotes[0], /\[Vibe64: Continue Data pass: step 2 of 6 \(vibe64-helper pass status\)\.\]$/u);
+    assert.match(notices[0].text, /^The AI account changed at \d\d:\d\d UTC, which stopped this turn\.\nResumed after the AI account changed at \d\d:\d\d UTC\.$/u);
+
+    // The same end seen again decides nothing.
+    assert.equal(await routing.afterInterruption("s1", context, state, interruption), true);
+    assert.deepEqual(delivered, ["s1"]);
+
+    // The resumed turn cut by another account change: once, so it stops for the person.
+    Object.assign(state, { turnId: "turn-2", status: "working" });
+    delete state.followup;
+    assert.equal(await routing.afterInterruption("s1", context, state,
+      await routing.interruptionOf(state, { ...ACCOUNT_CHANGED_RUN })), true);
+    assert.deepEqual(delivered, ["s1"], "an account change resumes a request's turn once");
+    assert.equal(state.error, "The AI account changed, which stopped this turn. Send a message to go on.");
+    assert.match(notices.at(-1).text, /^The AI account changed at \d\d:\d\d UTC, which stopped this turn\.\nNot resumed\.$/u);
+    assert.deepEqual(state.interruptions.map(({ cause, resumedAt }) => [cause, Boolean(resumedAt)]),
+      [["account-change", true], ["account-change", false]]);
   }
 });
 

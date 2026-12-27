@@ -12,6 +12,8 @@ const TURN_INTERRUPTION_CAUSES = Object.freeze({
   UPDATE: "update",
   // The AI engine's process ended while Vibe64 ran, or the engine stopped the turn itself with a reason of its own.
   ENGINE: "engine",
+  // The engine stopped the turn because the signed-in AI account changed (F87): planned, and resumed once.
+  ACCOUNT_CHANGE: "account-change",
   // Vibe64 lost its connection to the AI, or the AI service was unreachable.
   CONNECTION: "connection",
   // The AI service was overloaded.
@@ -68,6 +70,7 @@ function causePhrase(cause) {
   switch (cause) {
     case TURN_INTERRUPTION_CAUSES.UPDATE: return "Vibe64 was updated";
     case TURN_INTERRUPTION_CAUSES.ENGINE: return "the AI engine stopped";
+    case TURN_INTERRUPTION_CAUSES.ACCOUNT_CHANGE: return "the AI account changed";
     case TURN_INTERRUPTION_CAUSES.CONNECTION: return "the connection to the AI was lost";
     case TURN_INTERRUPTION_CAUSES.OVERLOADED: return "the AI service was overloaded";
     case TURN_INTERRUPTION_CAUSES.FAILED: return "the AI's error";
@@ -85,6 +88,7 @@ function causeRepeatedPhrase(cause) {
     case TURN_INTERRUPTION_CAUSES.UPDATE:
       return `Vibe64 was stopped and started again ${times(TURN_RESUME_PLANNED_LOOP_LIMIT)} in a row while it ran`;
     case TURN_INTERRUPTION_CAUSES.ENGINE: return `the AI engine stopped ${inARow}`;
+    case TURN_INTERRUPTION_CAUSES.ACCOUNT_CHANGE: return `the AI account changed ${inARow}`;
     case TURN_INTERRUPTION_CAUSES.CONNECTION: return `the connection to the AI was lost ${inARow}`;
     case TURN_INTERRUPTION_CAUSES.OVERLOADED: return `the AI service was overloaded ${inARow}`;
     case TURN_INTERRUPTION_CAUSES.SIGN_IN: return `the AI account was signed out ${inARow}`;
@@ -125,6 +129,7 @@ function turnInterruptionHeadline(entry, clock) {
     case TURN_INTERRUPTION_CAUSES.UPDATE: return `Vibe64 was updated${when}, which stopped this turn.`;
     case TURN_INTERRUPTION_CAUSES.RESTART: return `Vibe64 restarted${when} (it was stopped and started again).`;
     case TURN_INTERRUPTION_CAUSES.ENGINE: return `The AI engine stopped${when}${withDetail}.`;
+    case TURN_INTERRUPTION_CAUSES.ACCOUNT_CHANGE: return `The AI account changed${when}, which stopped this turn.`;
     case TURN_INTERRUPTION_CAUSES.CONNECTION: return `The connection to the AI was lost${when}${withDetail}.`;
     case TURN_INTERRUPTION_CAUSES.OVERLOADED: return `The AI service was overloaded${when}${withDetail}.`;
     case TURN_INTERRUPTION_CAUSES.SIGN_IN: return `The AI account needs signing in again${when}${withDetail}.`;

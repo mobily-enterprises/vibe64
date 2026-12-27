@@ -18,7 +18,7 @@ import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistan
 // person's messages joined a turn that never came or were refused (..._message_plan_between_turns), the chat offered no
 // Continue, Pause or Stop, and recovery found nothing to do. The owner's rule (24 Dec 2026): a plan is never left
 // working with no turn running and nothing on its way. A turn its engine stopped and Vibe64 did not resume (a usage
-// limit, an account change, a crash, a restart whose resume couldn't go) leaves the plan waiting for the person, still on,
+// limit, the engine's own stop, a crash, a restart whose resume couldn't go) leaves the plan waiting for the person, still on,
 // as their Stop does; their next message carries it on, and the chat shows the wait with its way on.
 
 /** A plan Building in Auto: Implement plan sent the implementation of its one open item (turn-1). */
@@ -58,9 +58,9 @@ const limitWords = () => {
 
 // Each way an engine's stop goes unresumed, and the words the plan's wait reads after "Waiting for you: ".
 const STOPS = [
-  ["an account change", "the AI engine stopped", async (t) => {
+  ["an engine's own stop", "the AI engine stopped", async (t) => {
     const f = await building(t);
-    await f.service.afterTurn("session-1", stopped(f, "interrupted", "The signed-in Claude account changed"), f.context);
+    await f.service.afterTurn("session-1", stopped(f, "interrupted", "Work stopped."), f.context);
     return f;
   }],
   ["a usage limit", "the AI account reached its usage limit", async (t) => {
@@ -128,6 +128,23 @@ for (const [kind, why, stop] of STOPS) {
     assert.deepEqual([f.state().messageId, planRunState(await readPlanState(f.context))], ["go-on", "working"]);
   });
 }
+
+// F87 (27 Dec 2026): an account change is planned and recoverable. A plan's turn it cut is resumed by itself, once, as
+// its plan's step (the plan works on); the resumed turn cut by another change leaves the plan waiting for the person,
+// as every unresumed stop above does, saying the AI account changed.
+test("a plan's turn an account change cut is resumed once by itself; cut again, the plan waits for the person", async (t) => {
+  const f = await building(t);
+  await f.service.afterTurn("session-1", stopped(f, "interrupted", "The signed-in Claude account changed."), f.context);
+  assert.equal(f.sends.length, 2, "Vibe64 resumed the plan's turn without the person");
+  assert.equal(f.sends[1].input.displayMessage, "Continue after the interruption.");
+  assert.deepEqual([f.state().status, planRunState(await readPlanState(f.context))], ["working", "working"]);
+  await reportOutcome(f, "continue", { involved: true });
+  await f.service.afterTurn("session-1", stopped(f, "interrupted", "The signed-in Claude account changed."), f.context);
+  assert.equal(f.sends.length, 2, "once");
+  const plan = await readPlanState(f.context);
+  assert.deepEqual([plan.on, plan.phase, plan.waiting?.kind, plan.waiting?.why], [true, "building", "interrupted", "the AI account changed"]);
+  assert.deepEqual([f.state().status, f.state().outcome], [REQUEST_ENDED, undefined]);
+});
 
 // Live, 24 Dec 2026: Colleague's messages for the person were refused while the plan sat between its turns. Waiting for
 // the person, the plan has no turn on its way that a message could cut across: Colleague's goes as a request of its own.

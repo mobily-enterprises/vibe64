@@ -16,6 +16,7 @@ import {
   recordInterruption,
   restartResumes,
   resumeNoteForAi,
+  resumesByItself,
   turnCutByHost,
   turnEnding
 } from "./turnInterruptions.js";
@@ -34,9 +35,10 @@ const notResumed = (error, after = "after the restart") =>
 
 /**
  * What follows a chat turn that an interruption ended (turnInterruptions.js): what ended it, its red entry in the
- * chat's history, and then one of two things. After an orderly restart or an update, which keeps the state, the turn is
- * resumed once in the same conversation, with Vibe64's note leading its message; a resume that can't be sent stops it.
- * Every other end (a crash, the AI engine, a lost connection, an overloaded service, a sign-out, an account change, a
+ * chat's history, and then one of two things. Cut for a planned, recoverable reason (resumesByItself: an orderly
+ * restart or an update, which keeps the state, or an AI account change, once per request), the turn is resumed in the
+ * same conversation, with Vibe64's note leading its message; a resume that can't be sent stops it.
+ * Every other end (a crash, the AI engine's own stop, a lost connection, an overloaded service, a sign-out, a
  * usage limit, the AI's error) is not resumed, but for a usage limit's cut turn, resumed once its AI account changes or
  * its limit resets (resumeAfterLimit, F54), and a pass's turn the host cut (Vibe64 lost the engine's events, or
  * the engine's process died: passHostResume), which is resumed by itself once for its run's step: a plan's turn leaves
@@ -349,7 +351,7 @@ function createAssistantRoutingInterruptions({
   }
 
   /**
-   * An ended turn the person did not complete: resumed once after an orderly restart (resumeTurn), and a pass's turn the
+   * An ended turn the person did not complete: resumed after a planned, recoverable stop (resumesByItself), and a pass's turn the
    * host cut once for its run's step (passHostResume), otherwise stopped with its reason (stopTurn). A turn the person
    * stopped is theirs: a Stop that the server's end overtook gets an entry saying so. The same interruption seen
    * again (another pass, another process) decides nothing. A temporary chat's AI task, and a Main chat goal's
@@ -372,8 +374,9 @@ function createAssistantRoutingInterruptions({
       return false;
     }
     if (recordInterruption(state.interruptions, interruption, false).repeated) return true;
-    if (restartResumes(interruption.cause)) {
-      await resumeTurn(sessionId, context, state, interruption);
+    if (resumesByItself(interruption, state.interruptions)) {
+      const after = interruption.cause === INTERRUPTION_CAUSE.ACCOUNT_CHANGE ? "after the AI account changed" : undefined;
+      await resumeTurn(sessionId, context, state, interruption, { after });
       return true;
     }
     // A pass's turn the host cut is resumed once for its run's step (passHostResume); cut again there, it stops.
@@ -419,7 +422,7 @@ function createAssistantRoutingInterruptions({
       ...(ended || { cause: INTERRUPTION_CAUSE.RESTART, at: new Date().toISOString() })
     };
     if (recordInterruption(state.interruptions, interruption, false).repeated) return true;
-    if (restartResumes(interruption.cause)) await resumeTurn(sessionId, context, state, interruption, { unsent: true });
+    if (resumesByItself(interruption, state.interruptions)) await resumeTurn(sessionId, context, state, interruption, { unsent: true });
     else await stopTurn(sessionId, context, state, interruption);
     return true;
   }
