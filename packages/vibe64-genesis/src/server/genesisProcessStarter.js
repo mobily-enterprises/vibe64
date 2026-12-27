@@ -11,7 +11,7 @@
 // in its own words, instead of Genesis's reading of it. An operation that starts no git reads nothing: Preview's status
 // and Project settings run Genesis's inspections on every poll and load. A git command in a session's source takes the
 // session's commit identity from the speaker record the running work carries, as every command the editor starts there
-// does (Execution's sessionCommitIdentity.js); a commit refused for naming nobody is refused in Vibe64's words.
+// does (Execution's sessionCommitIdentity.js), else Vibe64's own: never an empty name.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { EventEmitter } from "node:events";
 import path from "node:path";
@@ -19,12 +19,7 @@ import path from "node:path";
 import { spawnCommand } from "@local/vibe64-execution/server/commandSpawner";
 import { editorGitProgramsOffEnv } from "@local/vibe64-execution/server/gitConfigEnv";
 import { refuseEditorGitRepositoryConfig } from "@local/vibe64-execution/server/gitRepositoryConfigCheck";
-import {
-  heldSessionCommitIdentity,
-  sessionCommitIdentityEnv,
-  sessionCommitIdentityRefusal,
-  sessionCommitIdentityRefusalError
-} from "@local/vibe64-execution/server/sessionCommitIdentity";
+import { sessionCommitIdentityEnv } from "@local/vibe64-execution/server/sessionCommitIdentity";
 
 // The events Genesis reads of a started command (setProcessStarter's handle).
 const FORWARDED_EVENTS = Object.freeze(["stdout", "stderr", "error", "close"]);
@@ -72,10 +67,8 @@ function checkGenesisGit(args, { cwd, env: commandEnv }) {
  * @param {string} command @param {string[]} args @param {{ cwd: string, env: object, stdio: string[], input?: unknown }} options
  */
 function startEditorGit(command, args, options) {
-  const request = { args, command: "git", cwd: options.cwd };
   // Read now: the command's events come outside the operation's async context.
   const kept = operationRefusals.getStore();
-  const work = heldSessionCommitIdentity();
   const { env, checked } = checkGenesisGit(args, options);
   const handle = new EventEmitter();
   let child = null;
@@ -104,13 +97,6 @@ function startEditorGit(command, args, options) {
       notStarted(error);
       return;
     }
-    const stderr = [];
-    child.on("stderr", (chunk) => stderr.push(chunk));
-    child.on("close", (status) => {
-      if (status === 0) return;
-      const refusal = sessionCommitIdentityRefusal({ ...request, env, output: Buffer.concat(stderr).toString("utf8"), work });
-      if (refusal) keepRefusal(kept, sessionCommitIdentityRefusalError(refusal));
-    });
     for (const event of FORWARDED_EVENTS) child.on(event, (...values) => handle.emit(event, ...values));
   }, (error) => {
     keepRefusal(kept, error);

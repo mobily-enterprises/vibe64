@@ -6,7 +6,6 @@ import {
   resolveCommandEnvAsync
 } from "./env/resolveCommandEnv.js";
 import { rejectCallerEnvPolicy } from "./env/callerEnv.js";
-import { sessionCommitIdentityRefusal } from "./sessionCommitIdentity.js";
 import {
   GIT_AUTHOR_EMAIL_ENV,
   GIT_AUTHOR_NAME_ENV,
@@ -167,24 +166,6 @@ function withUsageRecordingEnvironment(request, env) {
   return { ...env, ...completion };
 }
 
-/**
- * A commit Git refused because the session's speaker record named nobody (sessionCommitIdentity.js), in Vibe64's
- * words; any other result as it is.
- */
-function sessionCommitRefusal(result, env, request) {
-  if (!result || result.ok === true) return result;
-  const output = [result.stderr, result.stdout, result.output, result.error].map((part) => String(part || "")).join("\n");
-  const refusal = sessionCommitIdentityRefusal({ args: request.args, command: request.command, cwd: request.cwd, env, output });
-  if (!refusal) return result;
-  return {
-    ...result,
-    code: refusal.code,
-    error: refusal.message,
-    output: `${refusal.message}\n${String(result.output || "")}`.trim(),
-    stderr: `${refusal.message}\n${String(result.stderr || "")}`
-  };
-}
-
 function stoppingResult(request) {
   return commandErrorResult("Vibe64 is stopping, so this command did not start.", VIBE64_SERVER_STOPPING_CODE, {
     execution: request.execution,
@@ -237,8 +218,6 @@ async function runVibe64Command(input = {}) {
   // Where the host's runtime guard records a tool it refuses this finite command (blockedTools.js), so its failure
   // names that tool and its fix whatever the tool that ran it did with the guard's own message.
   let blockedTools = null;
-  // The environment the command was given, which says whether a session's commit could name nobody.
-  let resolvedEnvFor = {};
   try {
     request = normalizeVibe64CommandRequest(input);
     if (request.signal?.aborted) {
@@ -248,8 +227,7 @@ async function runVibe64Command(input = {}) {
     if (serverStopBegun()) return stoppingResult(request);
     const actor = await resolveVibe64CommandActor(request);
     if (request.mode === "capture") blockedTools = await openBlockedToolsRecord(request);
-    const refused = (result) => sessionCommitRefusal(result, resolvedEnvFor, request);
-    const annotated = async (result) => refused(await (blockedTools ? blockedTools.annotate(result, request.runtimeDeclaration) : result));
+    const annotated = (result) => blockedTools ? blockedTools.annotate(result, request.runtimeDeclaration) : result;
     const baseEnv = commandBaseEnv(request);
     // A command's blocked-tools record is its own or none: one inherited from the process that started this editor
     // (a finite command of the host's, whose guard records there) is that command's, which this one never writes.
@@ -266,7 +244,6 @@ async function runVibe64Command(input = {}) {
       vibe64ManagedExecutionRequired(process.env);
     const requiresHelper = realUserActorRequiresInstalledHelper(actor);
     const { env: resolvedEnv, localPath } = await commandEnvironment(request, actor, baseEnv, { provider, managedRequired });
-    resolvedEnvFor = resolvedEnv;
     const env = executionEnv(resolvedEnv);
     // A PTY env factory is called synchronously per terminal; it carries the
     // Git identity this command already resolved.

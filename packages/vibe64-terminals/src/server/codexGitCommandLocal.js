@@ -43,9 +43,9 @@ function realGitPath() {
   return "";
 }
 
-/** Whether `identity` names someone; one that names nobody (the session's record names nobody) gives no commit. */
+/** Whether `identity` names someone in all four names. */
 function named(identity) {
-  return Boolean(identity.author.name && identity.author.email && identity.committer.name && identity.committer.email);
+  return Boolean(identity?.author?.name && identity.author.email && identity.committer?.name && identity.committer.email);
 }
 
 /**
@@ -86,15 +86,10 @@ function localGitPlan({ cwd, identity = null, place, placedEnv = {}, readRoots =
       ...(temp ? [["credential.helper", ""]] : []),
       ...identityConfig(temp ? null : identity)
     ],
-    // An identity that names nobody sets the four names empty, which Git refuses every commit with, whatever the
-    // repository's config says; reads, checkouts and resets run as before.
-    env: {
-      ...placedEnv,
-      GIT_TERMINAL_PROMPT: "0",
-      ...(!temp && identity && !named(identity) ? Object.fromEntries(GIT_IDENTITY_ENV_NAMES.map((name) => [name, ""])) : {})
-    },
+    // Never an empty name: the session's identity always names someone (Vibe64 itself when its record names nobody).
+    env: { ...placedEnv, GIT_TERMINAL_PROMPT: "0" },
     git: realGitPath(),
-    unset: temp || (identity && !named(identity)) ? [] : [...GIT_IDENTITY_ENV_NAMES]
+    unset: temp ? [] : [...GIT_IDENTITY_ENV_NAMES]
   };
 }
 

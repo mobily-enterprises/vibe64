@@ -235,6 +235,7 @@ settings; someone who has saved none is named “<name> via Vibe64” until they
 do. Vibe64 run on your own computer takes them from your Git settings once,
 the first time it starts; after that only Account changes them. Saving a new identity there takes effect at
 your next message or turn in each session, not on work already running. When
-nobody has spoken in a session yet, a commit there is refused with
-“Vibe64 can't tell who this commit is for”, and the reason: send the session a
-message, then try again.
+no person's name is recorded for a session yet (nobody has spoken in it, or
+nobody has spoken since Vibe64 began recording names with sessions), its
+commits name “Vibe64” itself, and none is refused; the next message in the
+session records who sent it, and the commits after it name that person.

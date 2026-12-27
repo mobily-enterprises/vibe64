@@ -3,8 +3,13 @@
 // Vibe64"), and a pass finish's record commit had no identity at all until it was threaded through by hand. The rule now
 // is one: every command the editor starts in a session's source takes the commit identity of the session's durable
 // speaker record, which the work that starts it loaded (Execution's sessionCommitIdentity.js, Terminals'
-// sessionCommitIdentityRecord.js), whoever the caller is; a record that names nobody gives four empty GIT_* names, and
-// Git's refusal is put in Vibe64's words. Nothing is looked up per command, so another server reads the same answer.
+// sessionCommitIdentityRecord.js), whoever the caller is. Nothing is looked up per command, so another server reads the
+// same answer.
+// F58, 27 Dec 2026: F34 gave a command whose work named nobody four empty GIT_* names, so Git refused its commit ("empty
+// ident name (for <>) not allowed"). Every turn's recovery checkpoint failed in each session nobody had spoken in since
+// F34 went live: its speaker record, written before records held an identity, names nobody. Such a commit now names
+// Vibe64 itself ("Vibe64" at the workspace's stand-in address), never an empty name, never the editor's account; the
+// next speaker write fills the record.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -19,7 +24,7 @@ import {
   sessionCommitIdentityEnv,
   withSessionCommitIdentity
 } from "../../packages/vibe64-execution/src/server/sessionCommitIdentity.js";
-import { createGitTurnCheckpoint } from "../../packages/vibe64-execution/src/server/gitTurnCheckpoint.js";
+import { createGitTurnCheckpoint, createGitTurnCheckpointAsOneJob } from "../../packages/vibe64-execution/src/server/gitTurnCheckpoint.js";
 import { runVibe64Command } from "../../packages/vibe64-execution/src/server/runVibe64Command.js";
 import { normalizeVibe64CommandRequest } from "../../packages/vibe64-execution/src/server/request.js";
 import { resolveCommandEnv, resolveCommandEnvAsync } from "../../packages/vibe64-execution/src/server/env/resolveCommandEnv.js";
@@ -34,6 +39,7 @@ import {
   recordSessionGitCommandActor,
   recordSessionSpeakerIdentity
 } from "../../packages/vibe64-terminals/src/server/sessionGitCommandActor.js";
+import { checkpointSessionTurn } from "../../packages/vibe64-terminals/src/server/sessionTurnCheckpoint.js";
 import { createVirtualCommit, saveCommand } from "../../packages/vibe64-terminals/src/server/sessionWorkGit.js";
 import { createSaveCommit } from "../../packages/vibe64-terminals/src/server/sessionWorkPublication.js";
 
@@ -41,6 +47,20 @@ const PUBLIC_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 const IDENTITY_ENV = ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"];
 const USER_MODE = Object.freeze({ VIBE64_GITHUB_ACCOUNT_MODE: "user" });
 const SETUP = ["-c", "user.name=Setup", "-c", "user.email=setup@example.invalid"];
+// Vibe64's own identity in workspace "shop": what a commit names when its work gives no person.
+const VIBE64 = Object.freeze({ email: "vibe64@shop.users.vibe64.invalid", name: "Vibe64" });
+const VIBE64_LINE = `${VIBE64.name} <${VIBE64.email}>|${VIBE64.name} <${VIBE64.email}>`;
+const VIBE64_ENV = Object.freeze({ GIT_AUTHOR_EMAIL: VIBE64.email, GIT_AUTHOR_NAME: VIBE64.name, GIT_COMMITTER_EMAIL: VIBE64.email, GIT_COMMITTER_NAME: VIBE64.name });
+const LOGGER = Object.freeze({ level: "info", info() {}, warn() {}, error() {}, debug() {} });
+const identityOf = (env) => Object.fromEntries(IDENTITY_ENV.map((name) => [name, env[name]]));
+// A session whose speaker record was written before records held an identity: its actor, no commit identity.
+const preF34Session = (sessionId = "session-1") => ({
+  metadata: {
+    session_git_command_actor_scope: "user", session_git_command_actor_session_id: sessionId,
+    session_git_command_actor_updated_at: "2026-12-20T10:00:00.000Z", session_git_command_actor_user_key: "ana"
+  },
+  sessionId
+});
 let base;
 let sourceRoot;
 let systemRoot;
@@ -117,10 +137,11 @@ before(async () => {
   accountStore = createAccountGitIdentityStore({ systemRoot });
   await accountStore.write("ana", { email: "ana@shop.example", name: "Ana Diaz" });
   await accountStore.write("bob", { email: "bob@shop.example", name: "Bob Ray" });
+  configureSpeakerCommitIdentity({ accountStore, workspace: "shop" });
 });
 
 after(async () => {
-  configureSpeakerCommitIdentity({ accountStore: null });
+  configureSpeakerCommitIdentity({ accountStore: null, workspace: "" });
   for (const [name, value] of Object.entries(saved)) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
@@ -128,24 +149,64 @@ after(async () => {
   await rm(base, { recursive: true, force: true });
 });
 
-test("a command's identity: none outside a session's source, the work's speaker inside, four empty names without one", () => {
+test("a command's identity: none outside a session's source, the work's speaker inside, Vibe64's own without one", () => {
   const record = { identity: { author: { email: "ana@shop.example", name: "Ana Diaz" }, committer: { email: "ana@shop.example", name: "Ana Diaz" } }, sessionId: "session-1" };
   assert.deepEqual(sessionCommitIdentityEnv({ args: ["commit"], command: "git", cwd: base }), {});
-  const empty = Object.fromEntries(IDENTITY_ENV.map((name) => [name, ""]));
-  assert.deepEqual(sessionCommitIdentityEnv({ args: ["commit"], command: "git", cwd: sourceRoot }), empty);
+  assert.deepEqual(sessionCommitIdentityEnv({ args: ["commit"], command: "git", cwd: sourceRoot }), VIBE64_ENV);
   withSessionCommitIdentity(record, () => {
     assert.equal(sessionCommitIdentityEnv({ args: ["status"], command: "git", cwd: sourceRoot }).GIT_AUTHOR_NAME, "Ana Diaz");
     // -C names where Git runs; a node child started in the source takes it too (Save's operation, a checkpoint's job).
     assert.equal(sessionCommitIdentityEnv({ args: ["-C", sourceRoot, "commit"], command: "git", cwd: "/" }).GIT_AUTHOR_EMAIL, "ana@shop.example");
     assert.equal(sessionCommitIdentityEnv({ args: ["job.js"], command: "node", cwd: sourceRoot }).GIT_COMMITTER_NAME, "Ana Diaz");
-    // Another session's source is never this work's.
+    // Another session's source is never this work's: Vibe64 names its commits.
     const other = path.join(base, "projects", "shop", "sessions", "active", "session-2", "source");
-    assert.deepEqual(sessionCommitIdentityEnv({ args: ["commit"], command: "git", cwd: other }), empty);
+    assert.deepEqual(sessionCommitIdentityEnv({ args: ["commit"], command: "git", cwd: other }), VIBE64_ENV);
   });
 });
 
+// The guard: whatever work starts a command in a session's source, its four names are never empty.
+test("no command in a session's source is ever given an empty GIT_AUTHOR_* or GIT_COMMITTER_* name", async () => {
+  const anaRecord = { identity: { author: { email: "ana@shop.example", name: "Ana Diaz" }, committer: { email: "ana@shop.example", name: "Ana Diaz" } }, sessionId: "session-1" };
+  const halfRecord = { identity: { author: { email: "", name: "Ana Diaz" }, committer: { email: "ana@shop.example", name: "" } }, sessionId: "session-1" };
+  const works = {
+    "no work (a daemon's job)": (operation) => operation(),
+    "another session's work": (operation) => withSessionCommitIdentity({ ...anaRecord, sessionId: "session-2" }, operation),
+    "a record naming nobody": (operation) => withSessionSpeaker({ metadata: {}, sessionId: "session-1" }, operation),
+    "a speaker record from before F34": (operation) => withSessionSpeaker(preF34Session(), operation),
+    "a record with half an identity": (operation) => withSessionCommitIdentity(halfRecord, operation),
+    "an empty record": (operation) => withSessionCommitIdentity({}, operation)
+  };
+  const copy = path.join(base, "projects", "shop", "sessions", "active", "session-1", "connected", "library");
+  const requests = [
+    { args: ["commit", "-m", "x"], command: "git", cwd: sourceRoot },
+    { args: ["-C", sourceRoot, "commit-tree", "HEAD^{tree}"], command: "git", cwd: "/" },
+    { args: ["merge", "--no-ff", "main"], command: "git", cwd: copy },
+    { args: ["job.js"], command: "node", cwd: sourceRoot },
+    { args: ["-lc", "git commit"], command: "bash", cwd: path.join(sourceRoot, "src") }
+  ];
+  const actor = { actor: "daemon", requiresRealUser: false, user: { home: process.env.HOME, username: "editoracct" } };
+  for (const [work, run] of Object.entries(works)) {
+    await run(async () => {
+      for (const request of requests) {
+        const env = sessionCommitIdentityEnv(request);
+        assert.deepEqual(env, VIBE64_ENV, `${work}: ${request.command} ${request.args.join(" ")}`);
+      }
+      for (const mode of ["capture", "pty"]) {
+        const options = {
+          actor, baseEnv: { PATH: process.env.PATH, USER: "editoracct" },
+          request: normalizeVibe64CommandRequest({ actor: "daemon", args: [], command: "bash", cwd: sourceRoot, envPolicy: "session", mode })
+        };
+        for (const env of [resolveCommandEnv(options), await resolveCommandEnvAsync(options)]) {
+          for (const name of IDENTITY_ENV) assert.ok(String(env[name] || "").trim(), `${work}, ${mode}: ${name} is empty`);
+          assert.deepEqual(identityOf(env), VIBE64_ENV, `${work}, ${mode}`);
+        }
+      }
+    });
+  }
+});
+
 test("the guidance refresh's commit names the session's speaker, never the editor's account or the repository's config", async () => {
-  configureSpeakerCommitIdentity({ accountStore });
+  configureSpeakerCommitIdentity({ accountStore, workspace: "shop" });
   const counts = { accountReads: 0, loads: 0, reads: 0 };
   const store = sharedStore(path.join(base, "store-refresh"), counts);
   const runtime = { store };
@@ -162,28 +223,29 @@ test("the guidance refresh's commit names the session's speaker, never the edito
   assert.equal(named(result.commit), "Ana Diaz <ana@shop.example>|Ana Diaz <ana@shop.example>");
 });
 
-test("a commit in the source with no speaker record is refused in Vibe64's words, and reads still run", async () => {
+test("a commit in the source with no speaker record, or one from before F34, names Vibe64, never the editor's account", async () => {
   await writeFile(path.join(sourceRoot, "AGENTS.md"), "guidance three\n");
-  const before = git("rev-parse", "HEAD");
   const reads = await runVibe64Command({
     actor: "daemon", args: ["-C", sourceRoot, "status", "--porcelain"], command: "git", cwd: sourceRoot, envPolicy: "session",
     gitSafeDirectories: [sourceRoot], mode: "capture", purpose: "source", runtimes: ["git"]
   });
   assert.equal(reads.ok, true, reads.output || reads.error);
-  await assert.rejects(commitAgentGuidanceRefresh(sourceRoot, ["AGENTS.md"]), (error) => {
-    assert.match(error.message, /Vibe64 can't tell who this commit is for: the work that ran this command carried no record/u);
-    return true;
-  });
-  // A record that names nobody gives the same refusal, with its own reason.
-  await assert.rejects(withSessionSpeaker({ metadata: {}, sessionId: "session-1" },
-    () => commitAgentGuidanceRefresh(sourceRoot, ["AGENTS.md"])), /Vibe64 can't tell who this commit is for: no person has spoken/u);
-  assert.equal(git("rev-parse", "HEAD"), before, "nothing was committed, and the editor's account named nobody");
-  git("checkout", "--", "AGENTS.md");
+  // No work carries a record (a daemon's job): the commit is made, naming Vibe64.
+  const unheld = await commitAgentGuidanceRefresh(sourceRoot, ["AGENTS.md"]);
+  assert.deepEqual(unheld.committed, ["AGENTS.md"]);
+  assert.equal(named(unheld.commit), VIBE64_LINE);
+  // A speaker record written before records held an identity, and one naming nobody: the same.
+  for (const [index, session] of [preF34Session(), { metadata: {}, sessionId: "session-1" }].entries()) {
+    await writeFile(path.join(sourceRoot, "AGENTS.md"), `guidance four ${index}\n`);
+    const result = await withSessionSpeaker(session, () => commitAgentGuidanceRefresh(sourceRoot, ["AGENTS.md"]));
+    assert.deepEqual(result.committed, ["AGENTS.md"]);
+    assert.equal(named(result.commit), VIBE64_LINE);
+  }
 });
 
 test("a speaker change between two commits, on two servers over one shared store: the second commit names the new speaker", async () => {
   const counts = { accountReads: 0, loads: 0, reads: 0 };
-  configureSpeakerCommitIdentity({ accountStore: countedAccounts(counts) });
+  configureSpeakerCommitIdentity({ accountStore: countedAccounts(counts), workspace: "shop" });
   const folder = path.join(base, "store-shared");
   const serverA = { store: sharedStore(folder, counts) };
   const serverB = { store: sharedStore(folder, counts) };
@@ -256,6 +318,63 @@ test("a turn's checkpoint commit names the session's speaker", async () => {
   assert.equal(named(checkpoint.commit), "Ana Diaz <ana@shop.example>|Ana Diaz <ana@shop.example>");
 });
 
+// F58's live path: the turn's checkpoint as the daemon makes it (sessionTurnCheckpoint.js, one job), over a session
+// loaded with its record. A record from before F34 named nobody, and every checkpoint failed "empty ident name".
+test("a turn's checkpoint, as the daemon makes it, commits naming Vibe64 for a pre-F34 record and the speaker for one with an identity", async () => {
+  const where = { source_path: sourceRoot, source_path_authority: "managed_session_source", source_kind: "session_clone" };
+  const anaRecord = JSON.stringify({ author: { email: "ana@shop.example", name: "Ana Diaz" },
+    committer: { email: "ana@shop.example", name: "Ana Diaz" }, personKey: "ana", schema: 1, source: "account", version: 1 });
+  const checkpoint = async (session, outerTurnId) => {
+    const events = [];
+    const runtime = {
+      getSessionWithoutSource: async () => session,
+      store: { writeBackgroundTaskEvent: async (_id, _task, value) => (events.push(value), value.patch) }
+    };
+    await writeFile(path.join(sourceRoot, `${outerTurnId}.txt`), `${outerTurnId}\n`);
+    const result = await checkpointSessionTurn({
+      outerTurnId, project: { readCurrentProject: async () => ({}) }, publishSessionChanged: async () => {}, runtime, session,
+      sessionId: "session-1", timestamp: new Date().toISOString(), trackShutdownWork: (work) => work
+    });
+    assert.equal(result.ok, true, result.error);
+    assert.equal(events.at(-1).event.kind, "checkpoint-created", events.at(-1).event.message);
+    return named(result.checkpoint.commit);
+  };
+  const preF34 = preF34Session();
+  assert.equal(await checkpoint({ ...preF34, metadata: { ...preF34.metadata, ...where } }, "turn-pre-f34"), VIBE64_LINE);
+  assert.equal(await checkpoint({ metadata: { ...where }, sessionId: "session-1" }, "turn-nobody"), VIBE64_LINE);
+  assert.equal(await checkpoint({ metadata: { ...where, session_git_commit_identity: anaRecord }, sessionId: "session-1" }, "turn-ana"),
+    "Ana Diaz <ana@shop.example>|Ana Diaz <ana@shop.example>");
+});
+
+test("a checkpoint job no work's record holds commits naming Vibe64, never an empty name", async () => {
+  await writeFile(path.join(sourceRoot, "unheld.txt"), "unheld\n");
+  assert.equal(heldSessionCommitIdentity(), null, "no work holds a record here");
+  const checkpoint = await createGitTurnCheckpointAsOneJob({
+    outcome: "completed", outerTurnId: "turn-unheld", project: {}, runCommand: runVibe64Command, sessionId: "session-1",
+    timestamp: new Date().toISOString(), worktreePath: sourceRoot
+  });
+  assert.equal(named(checkpoint.commit), VIBE64_LINE);
+});
+
+test("Save's and Update's commits, and Save's operation child's, made for a pre-F34 record name Vibe64", async () => {
+  const service = createCodexGitCommandService({ env: {}, logger: LOGGER, project: {}, runGatewayCommand: runVibe64Command });
+  const preF34 = preF34Session();
+  const session = { ...preF34, metadata: { ...preF34.metadata, repository_mode: "local_source", source_path: sourceRoot,
+    source_path_authority: "managed_session_source", source_kind: "session_clone" } };
+  const execution = await service.sessionWorkSaveContext({ createsCommits: true, session });
+  assert.equal(execution.ok, true, execution.error);
+  const context = { mode: "managed_git", remoteUrl: "", sessionId: "session-1", worktreePath: sourceRoot };
+  const head = git("rev-parse", "HEAD");
+  const tree = git("rev-parse", "HEAD^{tree}");
+  const options = { commandOptions: execution.commandOptions, project: {} };
+  const saved = await createSaveCommit(execution.runCommand, context, { ...options, mergedTree: tree, message: "Save", parentCommit: head });
+  const virtual = await createVirtualCommit(execution.runCommand, context, { ...options, baseCommit: head, message: "Update", tree });
+  const script = `process.stdout.write(require("node:child_process").execFileSync("git", ["commit-tree", ${JSON.stringify(tree)}, "-p", ${JSON.stringify(head)}, "-m", "Child"], { encoding: "utf8" }))`;
+  const child = await saveCommand(execution.runCommand, context, process.execPath, ["-e", script], options);
+  assert.equal(child.ok, true, child.output || child.error);
+  assert.deepEqual([saved, virtual, String(child.stdout).trim()].map(named), [VIBE64_LINE, VIBE64_LINE, VIBE64_LINE]);
+});
+
 test("Save's and Update's commands run as the work of the session record their request loaded", async () => {
   const seen = [];
   const service = createCodexGitCommandService({
@@ -278,11 +397,8 @@ test("Save's and Update's commands run as the work of the session record their r
   assert.equal(seen[0]?.identity?.author.name, "Bob Ray");
 });
 
-const LOGGER = Object.freeze({ level: "info", info() {}, warn() {}, error() {}, debug() {} });
-const identityOf = (env) => Object.fromEntries(IDENTITY_ENV.map((name) => [name, env[name]]));
 
 test("a command in a session's source, whatever its mode, never takes the editor account's Git config or login name", async () => {
-  const empty = Object.fromEntries(IDENTITY_ENV.map((name) => [name, ""]));
   const ana = { identity: { author: { email: "ana@shop.example", name: "Ana Diaz" }, committer: { email: "ana@shop.example", name: "Ana Diaz" } }, sessionId: "session-1" };
   const actor = { actor: "daemon", requiresRealUser: false, user: { home: process.env.HOME, username: "editoracct" } };
   const options = (mode, cwd) => ({
@@ -291,9 +407,9 @@ test("a command in a session's source, whatever its mode, never takes the editor
     request: normalizeVibe64CommandRequest({ actor: "daemon", args: [], command: "bash", cwd, envPolicy: "session", mode })
   });
   for (const mode of ["capture", "pty"]) {
-    // Not the repository's config, not the account's ("Editor Account"), not its login ("editoracct via Vibe64").
-    assert.deepEqual(identityOf(resolveCommandEnv(options(mode, sourceRoot))), empty, `${mode}, sync`);
-    assert.deepEqual(identityOf(await resolveCommandEnvAsync(options(mode, sourceRoot))), empty, `${mode}, async`);
+    // Not the repository's config, not the account's ("Editor Account"), not its login ("editoracct via Vibe64"): Vibe64.
+    assert.deepEqual(identityOf(resolveCommandEnv(options(mode, sourceRoot))), VIBE64_ENV, `${mode}, sync`);
+    assert.deepEqual(identityOf(await resolveCommandEnvAsync(options(mode, sourceRoot))), VIBE64_ENV, `${mode}, async`);
     await withSessionCommitIdentity(ana, async () => {
       assert.equal(resolveCommandEnv(options(mode, sourceRoot)).GIT_AUTHOR_NAME, "Ana Diaz", `${mode}, sync`);
       assert.equal((await resolveCommandEnvAsync(options(mode, sourceRoot))).GIT_COMMITTER_EMAIL, "ana@shop.example", `${mode}, async`);
@@ -304,7 +420,7 @@ test("a command in a session's source, whatever its mode, never takes the editor
 });
 
 test("Save's commits, its virtual commits and its operation child's, on two servers over one shared store, name the speaker each request loaded", async () => {
-  configureSpeakerCommitIdentity({ accountStore });
+  configureSpeakerCommitIdentity({ accountStore, workspace: "shop" });
   const counts = { accountReads: 0, loads: 0, reads: 0 };
   const folder = path.join(base, "store-save");
   const [storeA, storeB] = [sharedStore(folder, counts), sharedStore(folder, counts)];
@@ -343,7 +459,7 @@ test("a speaker change is one write of the session's record; the same speaker ag
   const accounts = createAccountGitIdentityStore({ systemRoot: path.join(base, "state-cost") });
   await accounts.write("dana", { email: "dana@shop.example", name: "Dana One" });
   await accounts.write("eli", { email: "eli@shop.example", name: "Eli Two" });
-  configureSpeakerCommitIdentity({ accountStore: accounts });
+  configureSpeakerCommitIdentity({ accountStore: accounts, workspace: "shop" });
   const store = sharedStore(path.join(base, "store-cost"), counts);
   const session = { metadata: { repository_mode: "local_source" }, sessionId: "session-1" };
   const speak = (username) => recordSessionGitCommandActor({ env: USER_MODE, runtime: { store }, session, sourceRoot, vibe64User: { username } });
@@ -366,12 +482,15 @@ test("a speaker change is one write of the session's record; the same speaker ag
 // Every place in the editor's own code that asks Git for a commit, by what it runs: a commit in a session's source goes
 // through the session's rule (its work carries the speaker record); the rest are outside any session's source, each
 // with the identity it uses and why. A new one fails here until it is placed. (A host's own commit paths are listed by
-// the host's own rule test: public names none of them.)
+// the host's own rule test: public names none of them.) Each session-source path is run above with a record that names
+// nobody (one from before F34) and with no work holding a record: the checkpoint (as the daemon's job), Save, Update,
+// Save's operation child and the guidance refresh here, a pass finish in genesisPassFinishIdentity.unit.test.js; each
+// commits naming Vibe64 (F58).
 const COMMIT_PATHS = Object.freeze({
   "packages/vibe64-terminals/src/server/agentGuidanceCommit.js": "session source: the guidance refresh, run as the message's work (withMessageSpeaker)",
   "packages/vibe64-terminals/src/server/sessionWorkGit.js": "session source: Save's and Update's virtual commits, through sessionWorkSaveContext's runner (withSessionSpeaker)",
   "packages/vibe64-terminals/src/server/sessionWorkPublication.js": "session source: Save's own commits, through sessionWorkSaveContext's runner (withSessionSpeaker)",
-  "packages/vibe64-execution/src/server/gitTurnCheckpoint.js": "session source: a turn's, Save's or Update's checkpoint, run as the session's work (sessionTurnCheckpoint.js, sessionWorkSaveContext)",
+  "packages/vibe64-execution/src/server/gitTurnCheckpoint.js": "session source: a turn's, Save's or Update's checkpoint, run as the session's work (sessionTurnCheckpoint.js, sessionWorkSaveContext); Vibe64 when no record names a person, as the daemon's job may run",
   "packages/vibe64-terminals/src/server/sessionSource.js": "outside: a stand-alone project's first empty commit in the person's own project folder on their own computer, made before any session or speaker exists; Git's own identity of the person running Vibe64 there",
   "packages/vibe64-project/src/server/managedProject.js": "outside: a new project's first commit, in a temporary folder before any session exists; the creating person's Account identity (creatorCommitIdentity), refused without a person, never the editor's account",
   "packages/vibe64-project/src/server/localRepositoryRemote.js": "outside: Merge remote changes in the person's own project folder on their own computer (a local project), as they asked; Git's own identity of the person running Vibe64 there"

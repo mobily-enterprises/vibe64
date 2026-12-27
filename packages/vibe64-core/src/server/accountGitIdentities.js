@@ -12,6 +12,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { fallbackGitIdentity } from "@local/vibe64-execution/server/gitIdentityEnv";
+import { configureVibe64CommitIdentity } from "@local/vibe64-execution/server/sessionCommitIdentity";
 import { writeJsonFileAtomic } from "./atomicFile.js";
 import { isMissingPathError, isPlainObject, vibe64Error } from "./core.js";
 import { sha256Hex } from "./sha256Hex.js";
@@ -127,7 +128,7 @@ function createAccountGitIdentityStore({ systemRoot = "" } = {}) {
 /**
  * Sets, once at boot, where this server reads a person's Account Git identity when it resolves whom their commits name:
  * the editor's Account store, whether each person has their own account ("user") or the install has one ("local"), and
- * the workspace a stand-in's email names.
+ * the workspace a stand-in's email, and Vibe64's own commit identity's, names.
  * @param {{ accountMode?: string, accountStore?: { read: (personKey: string) => Promise<object | null> } | null,
  *   workspace?: string }} sources
  */
@@ -135,6 +136,8 @@ function configureAccountCommitIdentities({ accountMode = "local", accountStore 
   commitIdentitySources.accountMode = toText(accountMode) === "user" ? "user" : "local";
   commitIdentitySources.accountStore = accountStore;
   commitIdentitySources.workspace = toText(workspace);
+  // Vibe64's own commit identity, for a session commit no person's record names, has the same workspace address.
+  configureVibe64CommitIdentity({ workspace: commitIdentitySources.workspace });
 }
 
 const gitPerson = (name = "", email = "") => ({ email: toText(email), name: toText(name) });

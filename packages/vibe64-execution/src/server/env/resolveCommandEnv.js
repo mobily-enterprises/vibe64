@@ -385,7 +385,7 @@ function commandHasOwnGitIdentity(options) {
 /**
  * In a session's source (or a connected copy) the session's speaker record names every commit, whatever the command's
  * mode, never the editor account's own Git config or login name (sessionCommitIdentity.js): the identity of the work
- * that starts it, or the four names empty, which Git refuses a commit with. Null outside every session's source.
+ * that starts it, else Vibe64's own, never an empty name. Null outside every session's source.
  * @param {CommandEnvOptions} options
  * @returns {Record<string, string> | null}
  */

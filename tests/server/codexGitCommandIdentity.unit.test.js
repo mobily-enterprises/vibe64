@@ -73,7 +73,7 @@ const speakerRecord = (name, email) => JSON.stringify({
 });
 
 // The AI writes the repository's config and its own HOME's, so neither may name the people its commits may name.
-test("the AI's commits name the session's speaker record, never config the AI can write; a record naming nobody gives an empty name Git refuses", async () => {
+test("the AI's commits name the session's speaker record, never config the AI can write; a record naming nobody names Vibe64, never an empty name", async () => {
   await withTemporaryRoot(async (root) => {
     const session = githubSession(root, "config-identity");
     delete session.metadata.session_git_commit_identity;
@@ -91,11 +91,17 @@ test("the AI's commits name the session's speaker record, never config the AI ca
         return runVibe64Command(request);
       }
     });
-    // Nobody recorded yet: the four names are empty, so Git refuses the commit whatever the repository says.
+    // Nobody recorded yet (or a record from before F34): Vibe64 itself, whatever the repository says, and no name of
+    // the shell's or an empty one (F58).
     const unnamed = await service.run({ args: ["commit", "--allow-empty", "-m", "x"], command: "git", runsLocally: true, sessionId: session.sessionId });
     assert.equal(unnamed.ok, true, unnamed.error);
-    assert.deepEqual([unnamed.local.env.GIT_AUTHOR_NAME, unnamed.local.env.GIT_COMMITTER_EMAIL], ["", ""]);
-    assert.equal(Object.fromEntries(unnamed.local.config)["author.name"], undefined);
+    for (const name of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"]) {
+      assert.equal(unnamed.local.env[name], undefined, `${name} is not set`);
+      assert.ok(unnamed.local.unset.includes(name), `${name} of the shell is unset`);
+    }
+    const vibe64 = Object.fromEntries(unnamed.local.config);
+    assert.deepEqual([vibe64["author.name"], vibe64["author.email"], vibe64["committer.name"], vibe64["committer.email"]],
+      ["Vibe64", "vibe64@local.users.vibe64.invalid", "Vibe64", "vibe64@local.users.vibe64.invalid"]);
     // The speaker record names Ana: her name and email, read from that record alone, no Git config read.
     session.metadata.session_git_commit_identity = speakerRecord("Ana Diaz", "ana@example.test");
     const result = await service.run({ args: ["commit", "--allow-empty", "-m", "x"], command: "git", runsLocally: true, sessionId: session.sessionId });

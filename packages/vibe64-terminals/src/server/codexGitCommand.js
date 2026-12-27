@@ -47,7 +47,7 @@ import {
 } from "./codexGitCommandOperations.js";
 import { commandFailure } from "./commandFailure.js";
 import { createSessionGitIdentities } from "./codexGitCommandIdentity.js";
-import { SESSION_COMMIT_IDENTITY_METADATA_NAME, sessionCommitIdentityRecord, withSessionSpeaker } from "./sessionCommitIdentityRecord.js";
+import { SESSION_COMMIT_IDENTITY_METADATA_NAME, sessionCommitIdentity, withSessionSpeaker } from "./sessionCommitIdentityRecord.js";
 import { localGitPlan } from "./codexGitCommandLocal.js";
 import {
   createSessionGitPlaces,
@@ -91,8 +91,6 @@ const PLANNED_RESTART_GIT_WRITES = new Set(["commit", "push", "rebase"]);
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
 
 const CODEX_GIT_COMMAND_INPUT_MAX_BYTES = 20 * 1024 * 1024;
-// Nobody: every commit Git is asked for is refused (sessionCommitIdentityRecord.js).
-const NO_COMMIT_IDENTITY = Object.freeze({ author: Object.freeze({ email: "", name: "" }), committer: Object.freeze({ email: "", name: "" }) });
 const CODEX_GIT_COMMAND_METADATA_NAMES = Object.freeze([
   ...SESSION_GIT_COMMAND_ACTOR_METADATA_KEYS,
   SESSION_COMMIT_IDENTITY_METADATA_NAME,
@@ -703,12 +701,12 @@ function createCodexGitCommandService({
       const tokenRefusal = requiresGithubToken && githubTokenCommandRefusal({ args, command, env: input.env });
       if (tokenRefusal) return finish(tokenRefusal, actor);
       // Its commits, and a pull's merges, name the person who last spoke, as the session's speaker record (loaded
-      // above) holds them, or nobody, which Git refuses for a commit (sessionCommitIdentityRecord.js); a push checks
+      // above) holds them, else Vibe64 itself, never an empty name (sessionCommitIdentityRecord.js); a push checks
       // what it would publish.
       stage = "identity";
       step = "identity";
       if (command === "git" && !requiresGithubToken) {
-        return runLocally(sessionCommitIdentityRecord(session).identity || NO_COMMIT_IDENTITY);
+        return runLocally(sessionCommitIdentity(session));
       }
       stage = "github-account";
       step = "github-account";

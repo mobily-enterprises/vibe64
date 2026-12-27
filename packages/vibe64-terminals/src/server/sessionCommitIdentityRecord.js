@@ -9,8 +9,10 @@
 //
 // Work that starts commands in the session's source (a turn's managed Git, a pass finish, Save, Update, a guidance
 // refresh, a turn's checkpoint) has loaded the session's record already; it runs inside withSessionSpeaker, and every
-// command it starts there takes that identity (Execution's sessionCommitIdentity.js). A record that names nobody
-// gives none, and Git refuses the commit with Vibe64's reason.
+// command it starts there takes that identity (Execution's sessionCommitIdentity.js). A record that names nobody (one
+// written before records held an identity, or a session nobody has spoken in) names Vibe64 itself: its commits are
+// made, never refused. The speaker's Account is not read to fill such a record when a command runs; the next speaker
+// write fills it, and the commits after it name that person.
 import {
   GITHUB_ACCOUNT_MODE_LOCAL,
   GITHUB_ACCOUNT_MODE_USER,
@@ -18,7 +20,7 @@ import {
   VIBE64_GITHUB_ACCOUNT_MODE_ENV
 } from "@local/vibe64-execution/server";
 import { normalizeText } from "@local/vibe64-execution/server/normalize";
-import { withSessionCommitIdentity } from "@local/vibe64-execution/server/sessionCommitIdentity";
+import { vibe64CommitIdentity, withSessionCommitIdentity } from "@local/vibe64-execution/server/sessionCommitIdentity";
 import { configureAccountCommitIdentities, personCommitIdentity } from "@local/vibe64-core/server/accountGitIdentities";
 import { identityKey } from "./gitPushCheck.js";
 
@@ -128,6 +130,14 @@ function sessionCommitIdentityRecord(session = {}) {
 }
 
 /**
+ * The identity `session`'s commits name: its loaded record's speaker, else Vibe64 itself (vibe64CommitIdentity).
+ * @param {{ sessionId?: string, metadata?: Record<string, string> }} session
+ */
+function sessionCommitIdentity(session) {
+  return sessionCommitIdentityRecord(session).identity || vibe64CommitIdentity();
+}
+
+/**
  * Runs `operation` as work of `session`'s, its commands in the session's source naming the speaker its loaded record
  * holds.
  * @template T @param {{ sessionId?: string, metadata?: Record<string, string> }} session @param {() => T} operation @returns {T}
@@ -160,6 +170,7 @@ export {
   parsePeople,
   SESSION_COMMIT_IDENTITY_METADATA_NAME,
   SESSION_GIT_IDENTITIES_METADATA_NAME,
+  sessionCommitIdentity,
   sessionCommitIdentityRecord,
   speakerCommitIdentity,
   withSessionSpeaker,
