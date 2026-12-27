@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fixture, reportOutcome } from "../fixtures/assistantRouting.js";
+import { until } from "../fixtures/assistantPlanFlow.js";
 import { createFakeGenesisPassRun } from "./fakeGenesisPassRun.js";
 import { createAgentPassCommand } from "../../packages/vibe64-terminals/src/server/passLedgerCommands.js";
-import { readFixChecks } from "../../packages/vibe64-terminals/src/server/passCheckWake.js";
+import { passWaitsForFixChecks, readFixChecks } from "../../packages/vibe64-terminals/src/server/passCheckWake.js";
 import { NO_SERVER_RUN } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
 
 // F47 (26 Dec 2026): a Security pass's turn ended with the outcome wait, "Waiting for: a free test-machine slot for the
@@ -121,7 +122,7 @@ test("the wait is durable: after a restart a check its editor left ends as inter
   // The chat's reconcile after the restart ends the orphan; the other editor's check still runs, so nothing is sent.
   await f.service.reconcile("session-1", f.context);
   const after = await readFixChecks(store, "session-1");
-  assert.deepEqual(after.checks.find((check) => check.id === orphan).result, { interrupted: true });
+  assert.deepEqual(after.checks.find((check) => check.id === orphan).result, { interrupted: true, reason: "the editor running it stopped" });
   assert.ok(after.wake, "still waiting for the other editor's check");
   assert.equal(f.sends.length, 1);
 
@@ -154,4 +155,83 @@ test("vibe64-helper pass fix check records its start and its end, a refusal too,
   assert.equal(started[3].commit, "abc1234");
   assert.ok(started[3].answerByMs > 0, "it names when its command stops waiting");
   assert.deepEqual(ended, ["ended", "session-1", true, "check-1", "vibe64_pass_run_none"]);
+});
+
+// F68 (27 Dec 2026): after a hot patch restarted the editor, a UX pass found its 128 queued fix checks gone and a Data
+// pass lost its proof batch: each check's run died with the editor that ran it, and the AI's waiting `vibe64-helper
+// pass fix check` calls died with the interrupted turn, so nothing ran them again or recorded their results.
+const RUN_BEFORE = { ...NO_SERVER_RUN, id: "run-1" };
+// The editor after run-1, which stopped in order (a hot patch's restart) or crashed.
+const nextRun = (cause) => ({
+  ...NO_SERVER_RUN, id: "run-2", isRunning: async () => false,
+  endOf: async (id) => (id === "run-1" ? { cause, at: "2026-12-27T10:00:00.000Z" } : null)
+});
+/** The next editor's routing, whose fix checks run again answer `answer` once `gate` resolves; `asked` lists each run. */
+function restartedWithFixChecks(f, cause, { gate = Promise.resolve(), answer = (check) => PROVEN(check.n).result } = {}) {
+  const asked = [];
+  const routing = f.restart({
+    serverRun: nextRun(cause),
+    resumeFixCheck: async (_context, check) => {
+      asked.push(check);
+      await gate;
+      return answer(check);
+    }
+  });
+  return { routing, asked };
+}
+
+test("after an orderly restart, a fix check its editor left unended runs again on the next editor, once, records its result, and carries on the pass that waited", async (t) => {
+  const { f, store } = await passFixture(t, { serverRun: RUN_BEFORE });
+  const left = await startCheck(f, store, 30);
+  await waitAndEnd(f);
+  const gate = Promise.withResolvers();
+  const { routing, asked } = restartedWithFixChecks(f, "restart", { gate: gate.promise });
+  await routing.reconcile("session-1", f.context);
+  await until(() => asked.length === 1, "the fix check to run again");
+  assert.deepEqual(asked, [{ n: 30, commit: "30".repeat(12) }]);
+  const resumed = (await readFixChecks(store, "session-1")).checks.find((check) => check.id === left);
+  assert.equal(resumed.serverRunId, "run-2", "the next editor runs it now");
+  assert.equal(resumed.endedAt, undefined, "still running: no wait outlives it, none ends it early");
+  await routing.reconcile("session-1", f.context);
+  assert.equal(asked.length, 1, "another look runs it no second time");
+  assert.equal(carryOns(f).length, 0);
+
+  gate.resolve();
+  await until(() => carryOns(f).length === 1, "the pass to be carried on");
+  const sent = carryOns(f)[0].input.message;
+  assert.ok(sent.includes("Finding 30 at 303030303030: proven; before the fix its tests exited 1 (check red-30), at it 0 (check green-30)."), sent);
+  assert.deepEqual((await readFixChecks(store, "session-1")).wake, null);
+});
+
+test("a fix check whose turn the restart cut, no wait recorded, still runs again and records its result", async (t) => {
+  const { f, store } = await passFixture(t, { serverRun: RUN_BEFORE });
+  const left = await startCheck(f, store, 31);
+  assert.equal(passWaitsForFixChecks({ metadata: f.metadata }), true, "the restart's recovery visits the session for it");
+  const { routing, asked } = restartedWithFixChecks(f, "update");
+  await routing.reconcile("session-1", f.context);
+  await until(async () => Boolean((await readFixChecks(store, "session-1")).checks.find((check) => check.id === left)?.endedAt),
+    "the fix check run again to end");
+  assert.deepEqual(asked, [{ n: 31, commit: "31".repeat(12) }]);
+  const ended = (await readFixChecks(store, "session-1")).checks.find((check) => check.id === left);
+  assert.deepEqual(ended.result, { state: "proven", red: { exit: 1, ref: "red-31" }, green: { exit: 0, ref: "green-31" } });
+  assert.ok(ended.resumedAt, "run again after the restart: its answer never reached the AI");
+
+  // Its answer never reached the AI, so the pass turn that then waits, on the next editor, is carried on, naming it.
+  await waitAndEnd({ ...f, service: routing });
+  await until(() => carryOns(f).length === 1, "the pass to be carried on");
+  assert.ok(carryOns(f)[0].input.message.includes("Finding 31 at 313131313131: proven"), carryOns(f)[0].input.message);
+});
+
+test("after a crash a fix check its editor left is never run again by itself: it ends interrupted, and the pass is told why", async (t) => {
+  const { f, store } = await passFixture(t, { serverRun: RUN_BEFORE });
+  await startCheck(f, store, 30);
+  await waitAndEnd(f);
+  const { routing, asked } = restartedWithFixChecks(f, "crash");
+  await routing.reconcile("session-1", f.context);
+  await until(() => carryOns(f).length === 1, "the pass to be carried on");
+  assert.deepEqual(asked, [], "a check that may have crashed the editor never reruns itself");
+  assert.deepEqual((await readFixChecks(store, "session-1")).checks, [], "the checks the carry-on reported go with it");
+  const sent = carryOns(f)[0].input.message;
+  assert.ok(sent.includes("Finding 30 at 303030303030: its check didn't finish (the editor running it stopped unexpectedly, so Vibe64 "
+    + "doesn't run it again by itself): run vibe64-helper pass fix check 30 again."), sent);
 });

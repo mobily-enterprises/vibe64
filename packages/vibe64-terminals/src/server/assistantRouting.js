@@ -25,6 +25,7 @@ import { withSteerReplyRequest } from "./steerReplies.js";
 import { readHelperConcurrency } from "./sessionGuidanceInput.js";
 import { MASTER_PASS_TASK } from "./masterPassRecord.js";
 import { NO_PASS_RUNS, passRunOf } from "./passRequests.js";
+import { checkFix } from "./passLedgerCommands.js";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
@@ -164,6 +165,9 @@ function createRequestDispatch({ dispatch, keyFor, checkRunner }) {
  *   passPlanChanged), answering a Master pass's page when it is new to the chat; none by default
  * @param {{ quietMs?: number, boundMs?: number }} [dependencies.passStaleTiming] how long a pass's stale final check
  *   waits for a quiet tree (passCheckWake.js's STALE_TIMING by default)
+ * @param {(context: object, check: { n: number, commit: string }) => Promise<object>} [dependencies.resumeFixCheck] a
+ *   pass's fix check an earlier editor left unended, run again from the start (passCheckWake.js): checkFix on this
+ *   routing's pass runs and check runner by default
  * @param {{ measure: Function, messageWaiting: Function, zap: Function }} [dependencies.conversationLimit] the
  *   conversation's size as the host measures it, whether a person's message waits at the size gate, and Zap context,
  *   with which a pass's full conversation is zapped and the pass carried on (passConversationZap.js); none: nothing is
@@ -199,7 +203,8 @@ function createAssistantRouting({
   passStaleTiming = STALE_TIMING,
   conversationLimit = NO_CONVERSATION_LIMIT,
   limitResume,
-  now = Date.now
+  now = Date.now,
+  resumeFixCheck = null
 }) {
   const routingState = createAssistantRoutingState({ systemRoot, allowAuto });
   const dispatchRequest = createRequestDispatch({
@@ -399,7 +404,14 @@ function createAssistantRouting({
     recheckStale: (...args) => outcomes.recheckStalePass(...args),
     startCheck: (...args) => outcomes.startPlanCheck(...args),
     isClosing: () => admission.isClosing(),
-    staleTiming: passStaleTiming
+    staleTiming: passStaleTiming,
+    // A fix check an earlier editor left unended runs again here, as `vibe64-helper pass fix check` runs it.
+    resumeFixCheck: resumeFixCheck || ((context, check) => checkFix({
+      passRun: passRuns,
+      context: { ...context, sourceRoot: sessionSourcePath(context.session) },
+      session: context.session,
+      checks: { runner: checkRunner }
+    }, check))
   });
   // A pass whose conversation reaches the zap's size is zapped at a turn's end and carried on in a fresh conversation
   // with one brief, as the person's message carries an open pass on (passConversationZap.js).

@@ -15,8 +15,13 @@
 // starts a queue's next pass), its Vibe64 note naming each finding's result and its checks. Nothing is carried on
 // when anything else came first: a request after the one that waited (the person's message carried it on), or a run
 // no longer open (finished, abandoned). While a turn runs or a request is under way the carry-on waits for its end
-// (every Main chat turn's end looks again, owedAtTurnEnd). A check whose editor ended before it did (a restart, a
-// crash) ends as interrupted, so the wait never outlives it: the carry-on says to run that check again.
+// (every Main chat turn's end looks again, owedAtTurnEnd). A check whose editor ended before it did is never dropped
+// (F68, 27 Dec 2026: after a hot patch's restart a UX pass found its 128 queued fix checks gone, and a Data pass lost
+// its proof batch, the AI's waiting calls having died with the interrupted turn): after an orderly restart (a planned
+// stop or an update, restartResumes) the next editor runs it again, from the start, and records its result as its own
+// end, so Genesis gets its runs and a wait for it carries the pass on (settleLeftChecks). After a crash, or where the
+// editor can't tell how the one before ended, it ends as interrupted, saying why, so the wait never outlives it and
+// the carry-on says to run that check again: a check that crashed the editor never reruns itself in a loop.
 //
 // A pass's final check never waits silently on code that changed under it either (F52, 26 Dec 2026): a pass's check
 // went check-stale ("the code changed while the final check ran: your next message runs it on the new code") and the
@@ -36,6 +41,7 @@ import { read } from "./assistantRoutingRequests.js";
 import { treeIdentity } from "./planItemChecks.js";
 import { carriedPassRun, checksEndedPassInput, staleCheckPassInput } from "./passRequestAdmission.js";
 import { isPassRequest, passRunOf } from "./passRequests.js";
+import { restartResumes } from "./turnInterruptions.js";
 
 const PASS_FIX_CHECKS_KEY = "pass_fix_checks";
 const SCHEMA_VERSION = 1;
@@ -49,6 +55,9 @@ const STALE_QUIET_MS = 30 * 1000;
 const STALE_BOUND_MS = 15 * 60 * 1000;
 const STALE_TIMING = Object.freeze({ quietMs: STALE_QUIET_MS, boundMs: STALE_BOUND_MS });
 const STALE_RERUN_NOTICE = "The code changed while the final check ran; Vibe64 runs it again on the new code.";
+// Why a fix check its editor left ended without its result.
+const INTERRUPTED = "the editor running it stopped";
+const CRASHED = "the editor running it stopped unexpectedly, so Vibe64 doesn't run it again by itself";
 
 /** The record as the store keeps it, or an empty one. */
 async function readFixChecks(store, sessionId) {
@@ -85,8 +94,11 @@ function span(ms) {
   return `${seconds} second${seconds === 1 ? "" : "s"}`;
 }
 
-/** Whether a check's answer never reached the AI: still running, or ended after its command stopped waiting for it. */
-const unanswered = (check) => !check.endedAt || (Boolean(check.answerBy) && check.endedAt > check.answerBy);
+/**
+ * Whether a check's answer never reached the AI: still running, ended after its command stopped waiting for it, or run
+ * again after a restart (`resumedAt`), whose command died with the editor before.
+ */
+const unanswered = (check) => !check.endedAt || Boolean(check.resumedAt) || (Boolean(check.answerBy) && check.endedAt > check.answerBy);
 
 /**
  * One finding's result, as the carry-on's note says it.
@@ -94,7 +106,9 @@ const unanswered = (check) => !check.endedAt || (Boolean(check.answerBy) && chec
  */
 function resultLine({ n, commit, result = {} }) {
   const at = commit ? ` at ${String(commit).slice(0, 12)}` : "";
-  if (result.interrupted) return `Finding ${n}${at}: its check didn't finish (the editor running it stopped): run vibe64-helper pass fix check ${n} again.`;
+  if (result.interrupted) {
+    return `Finding ${n}${at}: its check didn't finish (${result.reason || INTERRUPTED}): run vibe64-helper pass fix check ${n} again.`;
+  }
   if (result.error) return `Finding ${n}${at}: not proven: ${String(result.error).trim()}${result.ref ? ` (check ${result.ref})` : ""}`;
   return `Finding ${n}${at}: ${result.state || "checked"}; before the fix its tests exited ${result.red?.exit} (check ${result.red?.ref}), ` +
     `at it ${result.green?.exit} (check ${result.green?.ref}).`;
@@ -133,13 +147,16 @@ function endedResult({ result, error }) {
  *   whose check went stale (assistantRoutingPlanChecks.js recheckStalePass), under the lock
  * @param {(sessionId: string, pending: object) => void} dependencies.startCheck starts the check it began, after the lock
  * @param {() => boolean} dependencies.isClosing whether routing is closing: a stale check is then left to the next editor
+ * @param {(context: object, check: { n: number, commit: string }) => Promise<object>} dependencies.resumeFixCheck a
+ *   fix check run again from the start (passLedgerCommands.js checkFix), answering its result or throwing its refusal,
+ *   for one an editor that stopped in order left unended
  * @param {{ warn: Function }} dependencies.logger
  * @param {{ quietMs?: number, boundMs?: number }} [dependencies.staleTiming] STALE_QUIET_MS and STALE_BOUND_MS, unless
  *   a test gives its own
  */
 function createPassCheckWake({
   records, delivery, routingState, passRun, exclusiveAtTurnEnd, requestUnderWay, ownRequest, refusedStep, serverRun, logger,
-  recheckStale, startCheck, isClosing, staleTiming = STALE_TIMING
+  recheckStale, startCheck, isClosing, staleTiming = STALE_TIMING, resumeFixCheck
 }) {
   const staleQuietMs = staleTiming.quietMs ?? STALE_QUIET_MS;
   const staleBoundMs = staleTiming.boundMs ?? STALE_BOUND_MS;
@@ -229,19 +246,66 @@ function createPassCheckWake({
     });
   }
 
-  /** A running check whose editor ended before it did ends as interrupted, so no wait outlives it. */
-  async function endOrphans(store, sessionId, checks) {
-    const orphans = [];
+  /**
+   * Under the turn-end lock: each check whose editor ended before it did (no editor runs it now) is taken by this one,
+   * never dropped. After an orderly restart it runs again here (rerun), named this editor's and `resumedAt` (its
+   * command's caller is gone, so its answer never reaches the AI: a turn that waits on it is carried on); after a
+   * crash, or an end this editor can't read, it ends as interrupted, saying why. Taken in one change of the record, so
+   * neither a second look nor another editor runs it twice. Answers the record's checks after.
+   * @param {object} context
+   * @param {object[]} checks the record's
+   */
+  async function settleLeftChecks(context, checks) {
+    const left = [];
     for (const check of checks) {
-      if (!check.endedAt && check.serverRunId !== serverRun.id && !await serverRun.isRunning(check.serverRunId || "")) orphans.push(check.id);
+      if (check.endedAt || check.serverRunId === serverRun.id || await serverRun.isRunning(check.serverRunId || "")) continue;
+      left.push({ check, why: await whyNotRunAgain(check) });
     }
-    if (!orphans.length) return checks;
-    const record = await changeFixChecks(store, sessionId, (current) => ({
+    if (!left.length) return checks;
+    const at = Date.now();
+    const taken = [];
+    const record = await changeFixChecks(context.runtime.store, context.session.sessionId, (current) => ({
       ...current,
-      checks: current.checks.map((check) => (orphans.includes(check.id) && !check.endedAt
-        ? { ...check, endedAt: Date.now(), result: { interrupted: true } } : check))
+      checks: current.checks.map((check) => {
+        const found = left.find((entry) => entry.check.id === check.id);
+        if (!found || check.endedAt || check.serverRunId !== found.check.serverRunId) return check;
+        if (found.why) return { ...check, endedAt: at, result: { interrupted: true, reason: found.why } };
+        taken.push(check);
+        return { ...check, serverRunId: serverRun.id, resumedAt: at };
+      })
     }));
+    for (const check of taken) rerun(context, check);
     return record.checks;
+  }
+
+  /** Why a check an earlier editor left is not run again here, or "": only one that editor's orderly stop cut. */
+  async function whyNotRunAgain(check) {
+    const ended = await serverRun.endOf(check.serverRunId || "");
+    if (!ended) return INTERRUPTED;
+    return restartResumes(ended.cause) ? "" : CRASHED;
+  }
+
+  /**
+   * A left check run again from the start, after the lock, as routing's own settling: its result or refusal is its end
+   * (ended), which carries on a pass that waited for it. Never fails its caller.
+   */
+  function rerun(context, check) {
+    const sessionId = context.session.sessionId;
+    const store = context.runtime.store;
+    logger.warn({ sessionId, n: check.n, commit: check.commit }, "A pass's fix check the editor before left unended runs again.");
+    const running = (async () => {
+      let outcome;
+      try {
+        outcome = { result: await resumeFixCheck(context, { n: check.n, commit: check.commit }) };
+      } catch (error) {
+        outcome = { error };
+      }
+      await ended(sessionId, store, check.id, outcome);
+    })().catch((error) => {
+      logger.warn({ sessionId, error: error?.message }, "A pass's fix check run again after a restart could not be recorded.");
+    });
+    routingState.settling.add(running);
+    void running.then(() => routingState.settling.delete(running));
   }
 
   /**
@@ -264,7 +328,7 @@ function createPassCheckWake({
       await dropWake();
       return { carried: false };
     }
-    const checks = await endOrphans(store, sessionId, recorded);
+    const checks = await settleLeftChecks(context, recorded);
     const waited = checks.filter((check) => wake.checks.includes(check.id));
     if (waited.some((check) => !check.endedAt)) return { carried: false };
     if ((await requestUnderWay(context, current)).busy) return { carried: false };
@@ -473,14 +537,16 @@ function createPassCheckWake({
   }
 
   /**
-   * At the end of each Main chat turn, and when the chat is reconciled (after a restart), under the turn-end lock: a
-   * recorded wait is carried on once its checks have ended (wakeIfDone), and a recorded stale final check is followed
-   * (followStale). Cheap: one read of a record that is mostly absent. Never fails its caller.
+   * At the end of each Main chat turn, and when the chat is reconciled (after a restart), under the turn-end lock: the
+   * checks an earlier editor left are taken (settleLeftChecks), a recorded wait is carried on once its checks have ended
+   * (wakeIfDone), and a recorded stale final check is followed (followStale). Cheap: one read of a record that is mostly
+   * absent. Never fails its caller.
    * @param {object} context
    */
   async function owedAtTurnEnd(context) {
     if (!routingState.allowAuto) return;
     try {
+      await settleLeftChecks(context, (await readFixChecks(context.runtime.store, context.session.sessionId)).checks);
       await wakeIfDone(context);
       if ((await readFixChecks(context.runtime.store, context.session.sessionId)).stale) followStale(context.session.sessionId);
     } catch (error) {
@@ -488,10 +554,13 @@ function createPassCheckWake({
     }
   }
 
-  /** Whether the session's record holds a pass's wait for its fix checks, or a stale final check to follow. */
+  /**
+   * Whether the session's record holds a pass's wait for its fix checks, a stale final check to follow, or a fix check
+   * not ended that another editor ran, which may have left it.
+   */
   const waiting = async (store, sessionId) => {
-    const { wake, stale } = await readFixChecks(store, sessionId);
-    return Boolean(wake || stale);
+    const { wake, stale, checks } = await readFixChecks(store, sessionId);
+    return Boolean(wake || stale || checks.some((check) => !check.endedAt && check.serverRunId !== serverRun.id));
   };
 
   return Object.freeze({
@@ -506,15 +575,15 @@ function createPassCheckWake({
 }
 
 /**
- * Whether the session's record holds a pass's wait for its fix checks, or a stale final check, which the restart's
- * recovery reconciles (serviceTurnRecovery.js), so a check its editor left running ends and the pass is carried on, and
- * a stale check is followed.
+ * Whether the session's record holds a pass's wait for its fix checks, a stale final check, or a fix check not ended,
+ * which the restart's recovery reconciles (serviceTurnRecovery.js), so a check its editor left runs again or ends and
+ * the pass is carried on, and a stale check is followed.
  * @param {{ metadata?: Record<string, string> }} session
  */
 function passWaitsForFixChecks(session) {
   try {
     const record = JSON.parse(session?.metadata?.[PASS_FIX_CHECKS_KEY] || "null");
-    return Boolean(record?.wake || record?.stale);
+    return Boolean(record?.wake || record?.stale || (Array.isArray(record?.checks) && record.checks.some((check) => !check?.endedAt)));
   } catch {
     return false;
   }

@@ -501,9 +501,10 @@ async function settleUnlessIdle({ routingState, records, serverRun, open, exclus
 }
 
 /**
- * A pass that waited for fix checks, whose request has ended (so reconcile settles nothing of it), is carried on once
- * they have ended, a check an editor no longer running left behind ending as interrupted (passCheckWake.js): after a
- * restart, its recovery reconciles the chat for it. Under the chat's lock, given up like reconcile's own when busy.
+ * A pass that waited for fix checks is carried on once they have ended, and a check an editor no longer running left
+ * behind runs again or ends as interrupted (passCheckWake.js): after a restart, its recovery reconciles the chat for
+ * it, also after a turn the restart cut, whose resume may keep running, so a left check runs again now, never only at
+ * the resumed turn's end. Under the chat's lock, given up like reconcile's own when busy.
  */
 async function wakeWaitingPass({ routingState, admission, open, exclusive, passCheckWake }, sessionId, options) {
   if (!routingState.allowAuto || admission.isClosing()) return;
@@ -1152,7 +1153,7 @@ function createAssistantRoutingOutcomes({
       planChecks.startPlanCheck(sessionId, checking);
       planChecks.startPlanCheck(sessionId, begun);
     }
-    if (!outcome) await wakeWaitingPass({ routingState, admission, open, exclusive, passCheckWake }, sessionId, options);
+    await wakeWaitingPass({ routingState, admission, open, exclusive, passCheckWake }, sessionId, options);
     await passConversationZap.resumeAfterRestart(sessionId, options);
   }
 
