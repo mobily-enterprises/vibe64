@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { resultsReader } from "./testFileResults.js";
+import { listingLoadFailures, resultsReader } from "./testFileResults.js";
 
 /**
  * How a check's runner takes named files and says which files it would run without running a test: what a host runs for
@@ -269,6 +269,20 @@ function resultsOf(runner, runArgv, at) {
   };
 }
 
+// The runners whose listing loads the named files, so a file that can't load fails it (F67, 27 Dec 2026): Playwright's
+// `--list` and `vitest list` import each spec, and a project's own listing may (public Vibe64's browser part lists with
+// Playwright). Their failed listing is read for the named files' load errors (testFileResults.js listingLoadFailures).
+// Every other runner's failed listing is only that: jskit test, jest and go list files without loading them, and pytest's,
+// rspec's, PHPUnit's and cargo's errors are no Node load errors that tie to a file.
+const LOADS_TO_LIST = Object.freeze(["playwright test", "vitest", OWN_RUNNER]);
+
+/**
+ * The named files a failed listing of them could not load, each with its error's lines, or null when its failure is
+ * not theirs (testFileResults.js listingLoadFailures).
+ * @param {string[]} named
+ */
+const loadFailuresOf = (named) => ({ output, exit, sources, cwd }) => listingLoadFailures({ output, exit, files: named, sources, cwd });
+
 /**
  * A runner of the project's own, whose Test files entry says how it lists (`listed with`): given those options and the
  * files, it prints the files it would run, one per line, then `Total: N file(s)`, running no test, as `jskit test
@@ -283,6 +297,7 @@ function declaredPlan(command, named, listWith, resultsLike) {
     runArgv: [...command, ...dashes, ...named],
     listArgv: [...listCommand, ...listWith, ...named],
     read: (output) => totalLine(output),
+    loadFailures: loadFailuresOf(named),
     // Its results are read as the table runner's its entry declares they follow (`results like`), else by its exit.
     ...resultsOf(resultsLike || OWN_RUNNER, [...command, ...dashes, ...named], [...command, ...dashes].length)
   };
@@ -301,7 +316,9 @@ function declaredPlan(command, named, listWith, resultsLike) {
  * @returns {{ runner: string, runArgv: string[], listArgv: string[] | null,
  *   read: (output: string, context: { cwd: string }) => { files: string[] } | { total: number } | null }
  *   | { refusal: { reason: string, fix: string }, lints?: string }} listArgv null: the runner runs exactly the files it
- *   is given, so they are its listing; read gives null for output that is no listing of the runner's
+ *   is given, so they are its listing; read gives null for output that is no listing of the runner's; loadFailures:
+ *   the named files a failed listing couldn't load, or null, always null for a runner whose listing loads no file
+ *   (LOADS_TO_LIST)
  */
 function namedFilesPlan({ argv, files, scripts = {}, listWith = null, lint = false, tests = false, resultsLike = null }) {
   const command = (Array.isArray(argv) ? argv : []).map(String);
@@ -341,6 +358,7 @@ function namedFilesPlan({ argv, files, scripts = {}, listWith = null, lint = fal
     runArgv: [...before, ...take],
     listArgv,
     read: (output, { cwd = "" } = {}) => (runner.read ? runner.read(output, { cwd, files: named }) : filesOf(named, "")),
+    loadFailures: LOADS_TO_LIST.includes(runner.name) ? loadFailuresOf(named) : () => null,
     ...resultsOf(runner.name, [...before, ...take], before.length)
   };
 }

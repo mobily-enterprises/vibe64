@@ -22,7 +22,7 @@ import { usageError } from "./commandUsageError.js";
 import { BY_VIBE64, DEFAULT_FIX_KIND, FIX_KINDS, createGenesisPassRun } from "./genesisPassRun.js";
 import { ledgerLineRanges, passLedgerReads } from "./passLedgerReads.js";
 import { FIX_ON_CURRENT_TREE, provePass } from "./passProof.js";
-import { NO_CHECK_RUNNER, SOURCE_UNREAD, commitHolds } from "./planItemChecks.js";
+import { NO_CHECK_RUNNER, SOURCE_UNREAD, commitHolds, loadFailedOf } from "./planItemChecks.js";
 import { plural } from "./readCoverage/agentCoverageCommand.js";
 
 // Files a coverage query asks about at once: a project's Data pass ticked its 5,726 files by hand 300 a call (23 Dec 2026).
@@ -443,7 +443,11 @@ async function checkFix({ passRun, context, session, checks }, { n, commit }) {
   // Each reference names its runs, then the runner and Verification part each ran with (`ran unit: node --test`), then
   // the mode and the commits it ran on (`current-tree on HEAD <head> with <fix> reverted`).
   const ranWith = (run) => (run.ranWith ? `ran ${run.ranWith}` : "");
-  const redRef = [red.runId, ranWith(red), unrun.length ? `new-on-${short(parent)}:${unrun.join(",")}` : "", `${mode} ${redAt}${why}`]
+  // A file red's listing couldn't load failed there as its test (planItemChecks.js listingFailedRun, F67): its ref says so.
+  const failedToLoad = loadFailedOf(red);
+  const unloaded = failedToLoad.length ? `load-failed:${failedToLoad.map(({ file }) => file).join(",")}` : "";
+  const newOnBase = unrun.length ? `new-on-${short(parent)}:${unrun.join(",")}` : "";
+  const redRef = [red.runId, ranWith(red), newOnBase, unloaded, `${mode} ${redAt}${why}`]
     .filter(Boolean).join(" ");
   const greenRef = [green.runId ?? "", ranWith(green), `${mode} ${greenAt}${why}`].filter(Boolean).join(" ");
   const evidence = { n, commit: sha, red: { exit: redExit, ref: String(redRef) }, green: { exit: green.exit, ref: String(greenRef) } };
@@ -452,7 +456,8 @@ async function checkFix({ passRun, context, session, checks }, { n, commit }) {
   // A part judged by its exit because its entry declares no `results like` says so on the result (runVerdict.js).
   const notes = [...new Set([...ran.verdicts.green.notes || [], ...ran.verdicts.red?.notes || []])];
   const where = { mode, head, base: onTree ? head : parent, ...(onTree ? {} : { parent, fallback }) };
-  return { ...answer, ...evidence, ...where, ...(notes.length ? { notes } : {}) };
+  const loaded = failedToLoad.length ? { loadFailed: failedToLoad } : {};
+  return { ...answer, ...evidence, ...where, ...(notes.length ? { notes } : {}), ...loaded };
 }
 
 /**
@@ -643,6 +648,9 @@ function passCommandText(name, result) {
       : `${state} The fix doesn't revert cleanly on the session's HEAD (${short(result.head)}): ${result.fallback}. So HEAD's ` +
         `tests ran before the fix (on ${short(result.base)}), exiting ${result.red.exit} (${result.red.ref}); on HEAD, ` +
         `${result.green.exit} (${result.green.ref}).`);
+    for (const { file, lines: error } of result.loadFailed || []) {
+      lines.push(`Before the fix, ${file} failed to load, so its listing failed:`, ...error.map((line) => `  ${line}`));
+    }
     for (const note of result.notes || []) lines.push(`Note: ${note}.`);
   }
   if (name === "fix dismiss") lines.push(`Finding ${result.n ?? ""} dismissed: ${result.reason || ""}`.trim());

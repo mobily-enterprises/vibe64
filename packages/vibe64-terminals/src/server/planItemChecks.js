@@ -38,7 +38,7 @@ import { planRunState } from "../shared/planState.js";
 import { currentItemChecks, readItemChecks, readPlanState, readWorkPlan, writeItemCheck } from "./assistantWorkPlan.js";
 import { commitNamed, planStartCommit, planStartCopies, sourceGit } from "./afterPlanBase.js";
 import { createCheckRecords, treeIdentityOf } from "./checkRecords.js";
-import { judgeRun } from "./runVerdict.js";
+import { judgeRun, partsOf } from "./runVerdict.js";
 import { isFolder, ownCheckCopy, pruneWorktrees, removeWorktree, sweepCheckCopies } from "./planCheckCopies.js";
 import { ownedFiles, suiteRoots } from "./testLocation.js";
 
@@ -364,10 +364,36 @@ function countsOf(ran) {
 
 /** A check's own end in a run of several, the failed files its output named, and what its verdict is read with. */
 function partOf(run) {
-  const { label, command, exit, runId, failedFiles, files, ranWith, runner, cwd, output, report, vouched } = run;
-  const kept = Object.entries({ output, report, vouched }).filter(([, value]) => value !== undefined);
+  const { label, command, exit, runId, failedFiles, files, ranWith, runner, cwd, output, report, vouched, loadFailed } = run;
+  const kept = Object.entries({ output, report, vouched, loadFailed }).filter(([, value]) => value !== undefined);
   return { label, command, exit, runId, failedFiles, files, ranWith, runner, cwd, ...Object.fromEntries(kept) };
 }
+
+/**
+ * A red run's answer, or, when the host refused it because its runner's listing failed (`refusal.listing`: the
+ * listing's `exit`, its `output` and the refused check's `runId`) and that failure is the named files' own load error
+ * (the plan's `loadFailures`, Genesis's: every error the listing printed names a named file, a module it imports or a
+ * name it imports from one), the run as it failed: its listing's exit and output, and each file that couldn't load
+ * with its error's lines (`loadFailed`), which runVerdict.js reads as that file's failed test (F67, 27 Dec 2026: a fix
+ * whose spec imports a helper's export the red tree lacks was refused as having run nothing, though that failure is
+ * what the fix cures). Only a red run: a green run whose listing fails is still refused, and so is any listing whose
+ * failure isn't the files' own (no runner, a config that throws, another file's error, a time limit) or whose runner
+ * loads no file to list it.
+ */
+async function listingFailedRun(answer, planned, named, cwd) {
+  const listing = answer?.refusal?.listing;
+  if (!listing) return answer;
+  const sources = Object.fromEntries(await Promise.all(named.map(async (file) =>
+    [file, await readFile(path.join(cwd, file), "utf8").catch(() => "")])));
+  const loadFailed = planned.loadFailures({ output: String(listing.output || ""), exit: listing.exit, sources, cwd });
+  if (!loadFailed) return answer;
+  const failedFiles = loadFailed.map(({ file }) => file);
+  const command = (planned.listArgv || planned.runArgv).join(" ");
+  return { command, counts: null, exit: listing.exit, failedFiles, runId: listing.runId ?? null, output: String(listing.output || ""), loadFailed };
+}
+
+/** The files a red run's listing couldn't load, with their errors' lines (listingFailedRun), of one part or several. */
+const loadFailedOf = (answer) => partsOf(answer).flatMap((part) => (Array.isArray(part?.loadFailed) ? part.loadFailed : []));
 
 /**
  * Runs each file with the Verification check whose runner lists it, each check once with its own files (6 Dec 2026):
@@ -382,7 +408,7 @@ function partOf(run) {
  * with (runVerdict.js): its files, its runner's name, its label, its folder and its output.
  */
 async function runNamed(runner, session, runs, files, cwd, red, connected = []) {
-  const ask = (run, named) => {
+  const ask = async (run, named) => {
     const planned = run.plan(named);
     // Files the check's runner doesn't take are refused here, as a host's listing would, saying which it does take.
     if (planned.refusal) return { refusal: { ...planned.refusal, listed: named.filter((file) => !run.plan([file]).refusal) } };
@@ -390,7 +416,8 @@ async function runNamed(runner, session, runs, files, cwd, red, connected = []) 
     // `resultsArgv`: runArgv with the options its runner's per-test report needs (testFileRunners.js), which the host runs.
     const reported = resultsArgv ? { resultsArgv } : {};
     const asked = { session, label: run.label, argv: run.argv, files: named, runArgv, listArgv, cwd, red, ...reported };
-    return runner.runNamedFiles(connected.length ? { ...asked, connected } : asked);
+    const answer = await runner.runNamedFiles(connected.length ? { ...asked, connected } : asked);
+    return red ? listingFailedRun(answer, planned, named, cwd) : answer;
   };
   const ran = [];
   let left = [...files];
@@ -752,8 +779,10 @@ async function beforeChange({
   if (red?.refusal) return { refusal: red.refusal, ...differ };
   // Its verdict, read from the tests it ran (runVerdict.js), for a run that answered an exit; null for none.
   const verdict = red && Number.isInteger(red.exit) ? judgeRun(red, "red") : null;
+  const failedToLoad = red ? loadFailedOf(red) : [];
   const ranRed = red
     ? { command: red.command, counts: red.counts ?? null, exit: red.exit, runId: red.runId, ranWith: red.ranWith, verdict, ...differ } : {};
+  if (failedToLoad.length) ranRed.loadFailed = failedToLoad;
   const onStart = starts.length ? { connected: starts.map(({ name, commit }) => ({ name, commit })) } : {};
   const unrun = { ...(absent.length ? { newOnBase: absent } : {}), ...(newPart.length ? { newPartOnBase: newPart } : {}) };
   return { ...ranRed, ...unrun, base, ...onStart };
@@ -1041,7 +1070,7 @@ async function recordNamedCheck(context, session, check) {
 
 export {
   BROWSER_CHECKS_ANSWER_MS, CURRENT_STACK, NOTHING_PROVEN_FIX, NO_CHECK_RUNNER, SOURCE_UNREAD, TERMINALS_CHECK_RUNNER_TOKEN,
-  assertCheckRunner, checkPlanItem, commitHolds, connectedCopiesOf, namedCheckRecord, namedChecksPassed, namedFileRuns,
+  assertCheckRunner, checkPlanItem, commitHolds, connectedCopiesOf, loadFailedOf, namedCheckRecord, namedChecksPassed, namedFileRuns,
   playwrightTestDir, plannedRuns, readStackChecks, recordNamedCheck, refuseStaleChecks, runBeforeChange, runNamed,
   runsBrowserChecksNow, sourceUnread, staleItems, sweepPlanCheckCopies, treeIdentity, unreadRefusal, vitestInclude,
   wholeCheckRefusal, withPreChangeWorktree

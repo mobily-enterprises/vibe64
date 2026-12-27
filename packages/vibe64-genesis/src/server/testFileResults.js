@@ -323,6 +323,97 @@ function readTestResults({ runner, output = "", files = [], cwd = "", reportText
   return entry.read({ output: typeof reportText === "string" ? reportText : String(output ?? ""), files: named, cwd: String(cwd || "") });
 }
 
+// A listing that failed because a named file can't load (F67, 27 Dec 2026: a pass's red side ran "nothing" when its spec
+// imported a helper's export the red tree lacks, Playwright's `--list` exiting 1, though that is the very failure the fix
+// cures). A runner that loads its files to list them (Playwright, vitest, a project's own listing) prints each error a
+// file's load threw, as Node and the runner write it: `SyntaxError: The requested module './a.js' does not provide an
+// export named 'b'`, `Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/…/a.js' imported from /…/b.spec.ts`, or an error
+// whose first location (`   at b.spec.ts:2`, `    at /…/a.js:1:7`) or headline names the file. An error ties to a named
+// file when it names that file, a relative module the file imports, or a name the file imports from such a module. The
+// listing is the named files' own failure only when it exited with a code other than 0 and every error it printed (but
+// Playwright's `No tests found`, which follows) ties to one: a runner that isn't there, a config that throws, another
+// file's error, a package the tree's dependencies lack, or a listing with no error at all stays a listing that failed.
+const ERROR_HEAD = /^(?:[A-Z]\w*)?Error(?: \[[A-Z_]+\])?: (.*)$/u;
+const NO_TESTS_FOUND = /^Error: No tests found\b/u;
+const MISSING_EXPORT = /^The requested module '([^']+)' does not provide an export named '([^']+)'/u;
+const MODULE_NOT_FOUND = /^Cannot find module '([^']+)' imported from (\S+)/u;
+// A package the tree can't find is its installed dependencies', never a named file's own load error.
+const PACKAGE_NOT_FOUND = /^Cannot find package '/u;
+const AT_FILE = /^\s*at (?:.*\()?(?:file:\/\/)?(\S+?\.[cm]?[jt]sx?)(?::\d+){1,2}\)?\s*$/u;
+const PATH_IN_HEAD = /(?:file:\/\/)?(\S+?\.[cm]?[jt]sx?)(?=[:\s]|$)/gu;
+const IMPORT_CLAUSE = /\b(?:import|export)\s+([^;'"]*?)\s*\bfrom\s*["']([^"']+)["']|\bimport\s*\(?\s*["']([^"']+)["']/gu;
+// The lines of an error a failed listing shows: enough for its message, its location and its code frame.
+const ERROR_LINES = 20;
+
+/** What `source` imports from each relative module: its path from the check's folder, and the names it takes. */
+function relativeImports(file, source) {
+  const imports = [];
+  for (const [, clause = "", from, bare] of String(source).matchAll(IMPORT_CLAUSE)) {
+    const specifier = from || bare;
+    if (!specifier.startsWith(".")) continue;
+    const braces = /\{([^}]*)\}/u.exec(clause)?.[1] || "";
+    const names = braces.split(",").map((name) => name.trim().replace(/^type\s+/u, "").split(/\s+as\s+/u)[0]).filter(Boolean);
+    if (/^[\w$]+\s*(?:,|$)/u.test(clause.trim())) names.push("default");
+    imports.push({ specifier, module: path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier)), names });
+  }
+  return imports;
+}
+
+/** Whether a printed path is `file`: the same path from the check's folder, or a tail of it (a runner's own root). */
+function samePath(printed, file, cwd) {
+  const own = ownFile(printed, cwd);
+  return own !== "" && (own === file || file.endsWith(`/${own}`));
+}
+
+/** The named file an error ties to, or null (listingLoadFailures). */
+function tiedFile(block, named, cwd) {
+  const [head, ...rest] = block;
+  const message = ERROR_HEAD.exec(head)?.[1] || "";
+  if (PACKAGE_NOT_FOUND.test(message)) return null;
+  const missing = MISSING_EXPORT.exec(message);
+  if (missing) {
+    const [, specifier, name] = missing;
+    return named.find(({ imports }) => imports.some((taken) => taken.specifier === specifier && taken.names.includes(name)))?.file || null;
+  }
+  const notFound = MODULE_NOT_FOUND.exec(message);
+  const location = rest.map((line) => AT_FILE.exec(line)?.[1]).find(Boolean);
+  const inHead = [...message.matchAll(PATH_IN_HEAD)].map((match) => match[1]);
+  const printed = notFound ? [notFound[2]] : [...inHead, ...(location ? [location] : [])];
+  const ties = ({ file, imports }) => printed.some((where) => samePath(where, file, cwd)
+    || imports.some(({ module }) => samePath(where, module, cwd)));
+  return printed.length > 0 ? named.find(ties)?.file || null : null;
+}
+
+/**
+ * The named files a failed listing could not load, each with its error's lines, or null when the listing's failure is
+ * not theirs alone (above: every error it printed ties to a named file, and one does at least).
+ * @param {{ output: string, exit: number, files: string[], sources?: Record<string, string>, cwd?: string }} listing
+ *   output: the listing's output; exit: its exit code; files: the named files, from the check's folder; sources: each
+ *   named file's text as the listing's tree holds it, for what it imports
+ * @returns {{ file: string, lines: string[] }[] | null}
+ */
+function listingLoadFailures({ output = "", exit, files = [], sources = {}, cwd = "" } = {}) {
+  if (!Number.isInteger(exit) || exit === 0) return null;
+  const named = (Array.isArray(files) ? files : []).map((file) => {
+    const own = ownFile(file, "");
+    return { file: own, imports: relativeImports(own, sources[file] ?? sources[own] ?? "") };
+  });
+  const blocks = [];
+  for (const line of linesOf(output)) {
+    if (ERROR_HEAD.test(line)) blocks.push([line]);
+    else if (blocks.length > 0 && line.trim() !== "") blocks.at(-1).push(line);
+  }
+  const errors = blocks.filter(([head]) => !NO_TESTS_FOUND.test(head));
+  if (errors.length === 0) return null;
+  const failed = new Map();
+  for (const block of errors) {
+    const file = tiedFile(block, named, cwd);
+    if (!file) return null;
+    if (!failed.has(file)) failed.set(file, block.slice(0, ERROR_LINES));
+  }
+  return [...failed].map(([file, lines]) => ({ file, lines }));
+}
+
 const listed = (files) => files.join(", ");
 
 /**
@@ -359,4 +450,4 @@ function fixVerdict({ want, files = [], results, runner }) {
   return { ok: true };
 }
 
-export { RESULTS_READERS, SEVERAL, fixVerdict, linesOf, readTestResults, resultsReader, severalRunnersProblem };
+export { RESULTS_READERS, SEVERAL, fixVerdict, linesOf, listingLoadFailures, readTestResults, resultsReader, severalRunnersProblem };

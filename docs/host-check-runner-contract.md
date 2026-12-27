@@ -101,6 +101,15 @@ It answers one of:
   run ids and each check's own answer in `parts`. Files a check refused for a reason of its own (it listed them and
   then ran nothing, or never sent `listed`) are refused with that check's
   `reason` and `fix`, which the item shows, staying **Built**.
+  A listing that ran and exited otherwise than 0 adds `listing` (optional,
+  `{ exit, output, runId }`: its exit code, its output's end and the refused
+  check's id). On a red run only, Vibe64 reads it with the runner's own
+  knowledge (Genesis's `listingLoadFailures`, for a runner whose listing loads
+  the files): when every error it printed names a named file, a module that
+  file imports or a name it imports from one, the files that couldn't load
+  failed there, and the red run holds with the listing's exit, its check id and
+  each file's error lines. Any other failed listing, and every green one, stays
+  a refusal.
 
 The host runs only the Stack's declared check, planned and listed as above,
 never `argv` as it is: a request whose check the Stack in `cwd` doesn't declare

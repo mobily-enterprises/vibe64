@@ -30,6 +30,13 @@ function partVerdict(part, want) {
   const files = (Array.isArray(part?.files) ? part.files : []).filter((file) => !vouched.has(file));
   if (files.length === 0) return null;
   const runner = String(part.runner || "");
+  // A red run whose listing failed because a named file can't load (runNamed's `loadFailed`, F67): each such file's
+  // load is its failed test, as vitest reports a file that fails to load.
+  if (Array.isArray(part.loadFailed) && part.loadFailed.length > 0) {
+    const tests = part.loadFailed.map(({ file }) => ({ file, name: "(the file failed to load)", outcome: "failed" }));
+    const verdict = fixVerdict({ want, files, results: { known: true, tests }, runner });
+    return verdict.ok || verdict.refusal ? verdict : { ok: false, refusal: { code: `not_${want}`, reason: verdict.reason } };
+  }
   // A table runner Genesis reads no per-test report of yet (pytest, go test, …) is judged by its exit, as every runner
   // was before: `byExit` says so on the verdict. Each reader Genesis adds (testFileResults.js's RESULTS_READERS) moves
   // its runner to its tests; a linter is never judged by its exit.
@@ -78,4 +85,4 @@ function judgeParts(verdicts, want) {
   return verdicts.some((verdict) => verdict.ok) ? { ok: true, proven: true } : { ok: false, proven: true, refusal: against.refusal };
 }
 
-export { judgeRun };
+export { judgeRun, partsOf };
