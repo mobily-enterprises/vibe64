@@ -32,6 +32,7 @@ infrastructure or prove a delivered lesson.
 - `packages/vibe64-training/src/server/catalogue.js`
 - `packages/vibe64-training/src/server/installedCatalogue.js`
 - Main: `packages/vibe64-training/src/server/cli.js`
+- `packages/vibe64-training/src/server/trainingPrune.js`
 - `packages/vibe64-training/src/server/installedContent.js`
 - `packages/vibe64-training/src/server/contentInstaller.js`
 - `packages/vibe64-training/src/server/learnerState.js`
@@ -105,6 +106,15 @@ output and cleans only a newly owned failed output. Byte changes while copying f
 the command. Sorted path/hash/size manifests determine lesson identity; installed
 dependencies, Git state and unrelated documents are excluded. The topic manifest
 adds metadata, outline and ordered lesson identities. Nothing is fetched or executed.
+
+`vibe64 training prune <system-root> [--remove]` lists the installed topic
+snapshots that no catalogue entry and no learner record (each `progress.json` and
+`active-lesson.json` below the editor's private state and training state) pins
+and that were installed over a day ago, with install stages and source scratch
+over a day old. It removes them only when run again with `--remove`, each
+snapshot under its install lock (a busy one is left), and refuses to remove
+anything while a record it must read is unreadable. A course update or
+`remove-course` never removes a snapshot itself.
 
 `vibe64 training publish-manifest <course.json> <committed-topic-directory...>`
 selects complete ordered topic releases. It validates clean repository roots and

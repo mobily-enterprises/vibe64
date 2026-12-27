@@ -130,22 +130,20 @@ test("canonical repository pushes are guarded and copy the old ref to backup sto
       "origin",
       "HEAD:refs/heads/unguarded"
     ], worktreeRoot));
-    await assert.rejects(() => run("git", [
-      "push",
-      "--atomic",
-      `--push-option=${CANONICAL_REPOSITORY_PUSH_OPTION}`,
-      "origin",
-      "HEAD:refs/heads/one",
-      "HEAD:refs/heads/two"
-    ], worktreeRoot));
-    assert.equal(await run("git", [
-      "--git-dir",
-      canonicalPath,
-      "for-each-ref",
-      "--format=%(refname)",
-      "refs/heads/one",
-      "refs/heads/two"
-    ], root), "");
+    const guarded = (...refspecs) => run("git", ["push", "--atomic", `--push-option=${CANONICAL_REPOSITORY_PUSH_OPTION}`, "origin", ...refspecs],
+      worktreeRoot);
+    const refsNamed = (...refs) => run("git", ["--git-dir", canonicalPath, "for-each-ref", "--format=%(refname)", ...refs], root);
+    const secondCommit = await run("git", ["rev-parse", "HEAD"], worktreeRoot);
+    // A push that moves a ref moves only that one, so its backup is its own.
+    await run("git", ["commit", "--allow-empty", "-m", "Third value"], worktreeRoot);
+    await assert.rejects(() => guarded("HEAD:refs/heads/main", "HEAD:refs/heads/one"));
+    assert.equal(await refsNamed("refs/heads/one"), "");
+    assert.equal(await run("git", ["--git-dir", canonicalPath, "rev-parse", "refs/heads/main"], root), secondCommit);
+    // A push that only creates refs (a repository's first copy) takes them all at once: there is nothing to back up.
+    await guarded("HEAD:refs/heads/one", "HEAD:refs/heads/two", "HEAD:refs/tags/three");
+    assert.equal(await refsNamed("refs/heads/one", "refs/heads/two", "refs/tags/three"), "refs/heads/one\nrefs/heads/two\nrefs/tags/three");
+    assert.deepEqual((await run("git", ["--git-dir", backupPath, "for-each-ref", "--format=%(objectname)", "refs/vibe64/backups"], root))
+      .split("\n").filter(Boolean), [firstCommit], "creating refs backed nothing up");
   }));
 });
 
@@ -374,7 +372,7 @@ test("GitHub mirror refresh rejects a symlinked storage role", async () => {
   });
 });
 
-test("the canonical repository's guard refuses each push that is not one branch or tag update through the atomic path, saying why", async () => {
+test("the canonical repository's guard refuses each push that is not one branch or tag update, or only new ones, through the atomic path, saying why", async () => {
   await withTemporaryRoot((root) => withSystemGitConfigWithoutHooks(root, async () => {
     const sourceRoot = path.join(root, "source");
     const canonicalPath = path.join(root, "canonical-repository", "repository.git");
@@ -398,7 +396,7 @@ test("the canonical repository's guard refuses each push that is not one branch 
     };
     const refs = () => run("git", ["--git-dir", canonicalPath, "for-each-ref", "--format=%(refname)"], root);
 
-    // One branch update through the atomic path is the one thing it takes.
+    // One branch update through the atomic path is what it takes (or only new refs, which the first test pushes).
     await push("HEAD:refs/heads/feature");
     assert.equal(await run("git", ["--git-dir", canonicalPath, "rev-parse", "refs/heads/feature"], root), firstCommit);
     const before = await refs();
@@ -406,7 +404,9 @@ test("the canonical repository's guard refuses each push that is not one branch 
     await refused(push(":refs/heads/feature"), /Canonical repository refs cannot be deleted\./u);
     await refused(push("HEAD:refs/vibe64/own"), /The canonical repository recovery namespace is managed by Vibe64\./u);
     await refused(push("HEAD:refs/notes/own"), /Canonical repository pushes may update branches or tags only\./u);
-    await refused(push("HEAD:refs/heads/one", "HEAD:refs/tags/two"), /Canonical repository pushes must update exactly one ref per transaction\./u);
+    await run("git", ["-c", "user.name=Vibe64 Test", "-c", "user.email=test@vibe64.invalid", "commit", "--allow-empty", "-m", "Next"], worktreeRoot);
+    await refused(push("HEAD:refs/heads/one", "HEAD:refs/heads/feature"),
+      /Canonical repository pushes must update exactly one ref per transaction, or only create refs\./u);
     await refused(run("git", ["push", "origin", "HEAD:refs/heads/plain"], worktreeRoot),
       /Canonical repository pushes must use the Vibe64 atomic mutation path\./u);
     await refused(run("git", ["push", "--atomic", "--push-option=another", "origin", "HEAD:refs/heads/plain"], worktreeRoot),

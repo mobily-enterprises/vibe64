@@ -679,8 +679,9 @@ test("a staging account's execution is finite, and its receipt sits where only r
   assert.match(operation, /if \(!stagingAccount\) \{\n {6}throw new Error\("Staging environment requires a staging account's own execution\."\);/u);
   assert.match(operation, /\? openStagingExecutionReceipts\(owner, \{ create: true \}\)/u);
   assert.match(operation, /\.\.\.accountUnitLines\(targetUser, \{ receiptRoot, sandboxAllowances \}\)\.map/u);
-  // Inspecting, stopping and releasing find an application's receipt too.
-  assert.equal(source.match(/openAllExecutionReceipts\(owner\)/gu).length, 3);
+  // Inspecting one execution, inspecting or stopping many in one read, removing one's runtime and releasing ended
+  // ones find an application's receipt too.
+  assert.equal(source.match(/openAllExecutionReceipts\(owner\)/gu).length, 4);
 
   // Root's receipt directory for applications: they traverse it, never list it.
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-application-receipts-"));

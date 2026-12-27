@@ -163,8 +163,9 @@ list archived sessions for you, sixty at a time, newest archival first.
 
 An archived session the page cannot open is not in the list: a **session needs
 attention** notice above it names each one and why. Either its archive could not
-be packed (its files are kept where they were, and each time the page opens it
-tries again), or its History record cannot be read (its archive is kept
-unchanged). Use **Check again** to read the list again; if the notice stays, use
+be packed (its files are kept where they were, and History tries again shortly:
+15 minutes after the failure, and sooner when Vibe64 starts or its maintenance
+runs), or its History record cannot be read (its archive is kept unchanged).
+Use **Check again** to read the list again; if the notice stays, use
 **Copy recovery details** and give them to your administrator. Colleague can
 explain the notice, but cannot repair the archive.

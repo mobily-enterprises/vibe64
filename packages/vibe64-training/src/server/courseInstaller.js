@@ -30,6 +30,8 @@ const RELEASE = /^\d+\.\d+\.\d+$/u;
 const SOURCES_DIR = "training-sources";
 const SCRATCH_NAME = /^(catalogue|topic)-[a-f0-9-]{36}$/u;
 const MAX_FILE_BYTES = 256 * 1024;
+// One object's header from `git cat-file --batch-check` or `--batch`: its id, a blob, and its size.
+const BLOB_HEADER = /^(?:[a-f0-9]{40}|[a-f0-9]{64}) blob (0|[1-9][0-9]*)$/u;
 // The installed catalogue's own release limit. An update replaces its older
 // release; an operator frees other places with `vibe64 training remove-course`.
 const MAX_INSTALLED_RELEASES = 16;
@@ -173,7 +175,7 @@ function createTrainingCourseInstaller({
   }
 
   async function git(root, args, options = {}) {
-    const { maxBuffer = 1024 * 1024, timeout = 120_000 } = options;
+    const { input, maxBuffer = 1024 * 1024, outputEncoding = "utf8", timeout = 120_000 } = options;
     // Hooks are disabled; no fetched file is executed. Install runs no authored code.
     const result = await runCommand({
       actor: "daemon",
@@ -183,9 +185,10 @@ function createTrainingCourseInstaller({
       cwd: root,
       envPolicy: "project",
       gitSafeDirectories: [root],
+      ...(input === undefined ? {} : { input }),
       maxBuffer,
       mode: "capture",
-      outputEncoding: "utf8",
+      outputEncoding,
       purpose: "source",
       runtimes: ["git"],
       timeout
@@ -214,24 +217,42 @@ function createTrainingCourseInstaller({
       }
       const commit = (await git(root, ["rev-parse", "FETCH_HEAD"])).trim();
       if (!COMMIT.test(commit)) throw invalid("its fetched revision is not a commit.");
-      const readJson = async file => {
-        let size;
-        try {
-          size = Number((await git(root, ["cat-file", "-s", `${commit}:${file}`])).trim());
-        } catch {
-          throw invalid(`${file} is missing.`);
-        }
-        if (!Number.isSafeInteger(size) || size > MAX_FILE_BYTES) throw invalid(`${file} exceeds its ${MAX_FILE_BYTES}-byte limit.`);
-        try {
-          return JSON.parse(await git(root, ["cat-file", "blob", `${commit}:${file}`], { maxBuffer: MAX_FILE_BYTES * 2 }));
-        } catch {
-          throw invalid(`${file} is not valid JSON.`);
-        }
+      // Every file's size, then every blob, each in one Git process however many files are read.
+      const readJsonFiles = async files => {
+        if (!files.length) return [];
+        const request = files.map(file => `${commit}:${file}\n`).join("");
+        const headers = (await git(root, ["cat-file", "--batch-check"], { input: request })).split("\n");
+        let total = 0;
+        files.forEach((file, index) => {
+          const size = Number(BLOB_HEADER.exec(headers[index] || "")?.[1] ?? Number.NaN);
+          if (!Number.isSafeInteger(size)) throw invalid(`${file} is missing.`);
+          if (size > MAX_FILE_BYTES) throw invalid(`${file} exceeds its ${MAX_FILE_BYTES}-byte limit.`);
+          total += size;
+        });
+        const bytes = Buffer.from(await git(root, ["cat-file", "--batch"], {
+          input: request,
+          outputEncoding: "base64",
+          maxBuffer: Math.ceil(((total + files.length * 128) * 4) / 3) + 1024
+        }), "base64");
+        let at = 0;
+        return files.map(file => {
+          const end = bytes.indexOf(10, at);
+          const size = Number(BLOB_HEADER.exec(end < 0 ? "" : bytes.subarray(at, end).toString("ascii"))?.[1] ?? Number.NaN);
+          if (!Number.isSafeInteger(size)) throw invalid(`${file} could not be read.`);
+          const blob = bytes.subarray(end + 1, end + 1 + size);
+          at = end + 1 + size + 1;
+          try {
+            return JSON.parse(blob.toString("utf8"));
+          } catch {
+            throw invalid(`${file} is not valid JSON.`);
+          }
+        });
       };
       let domains, topics;
       try {
-        domains = validateContent(domainsSchema, await readJson("domains.json"), "domains.json");
-        topics = validateContent(topicsSchema, await readJson("topics.json"), "topics.json");
+        const [domainsFile, topicsFile] = await readJsonFiles(["domains.json", "topics.json"]);
+        domains = validateContent(domainsSchema, domainsFile, "domains.json");
+        topics = validateContent(topicsSchema, topicsFile, "topics.json");
       } catch (error) {
         throw error.code ? error : invalid(error.message);
       }
@@ -245,18 +266,22 @@ function createTrainingCourseInstaller({
       }
       const entries = (await git(root, ["ls-tree", "-z", commit, "courses/"])).split("\0").filter(Boolean);
       if (entries.length > MAX_COURSES) throw invalid(`it lists more than ${MAX_COURSES} courses.`);
-      const courses = [];
-      const seen = new Set();
-      for (const entry of entries) {
+      const courseIds = entries.map(entry => {
         const match = /^040000 tree [a-f0-9]{40,64}\tcourses\/([^/]+)$/u.exec(entry);
         if (!match || !COURSE_ID.test(match[1])) throw invalid(`courses/ contains an unexpected entry.`);
+        return match[1];
+      });
+      const courseFiles = await readJsonFiles(courseIds.flatMap(courseId => [`courses/${courseId}/course.json`, `courses/${courseId}/course.lock.json`]));
+      const courses = [];
+      const seen = new Set();
+      for (const [index, courseId] of courseIds.entries()) {
         let course, lock;
         try {
-          course = validateContent(courseSchema, await readJson(`courses/${match[1]}/course.json`), `Course ${match[1]}`);
-          if (course.courseId !== match[1] || !RELEASE.test(course.release) || !course.topics.length) {
-            throw invalid(`course ${match[1]} needs its directory ID, an exact release and at least one topic.`);
+          course = validateContent(courseSchema, courseFiles[index * 2], `Course ${courseId}`);
+          if (course.courseId !== courseId || !RELEASE.test(course.release) || !course.topics.length) {
+            throw invalid(`course ${courseId} needs its directory ID, an exact release and at least one topic.`);
           }
-          lock = validateLock(course, await readJson(`courses/${match[1]}/course.lock.json`));
+          lock = validateLock(course, courseFiles[index * 2 + 1]);
         } catch (error) {
           throw error.code ? error : invalid(error.message);
         }

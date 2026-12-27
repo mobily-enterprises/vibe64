@@ -84,7 +84,12 @@ function createInstalledTrainingCatalogue({ systemRoot }) {
     return { rootExists, catalogueStat };
   }
 
-  async function verifyEntry(entry) {
+  /**
+   * @param {object} entry
+   * @param {Map<string, Promise<object>>} [verifiedTopics] one read's pins already verified: releases and custom
+   *   courses that share a topic verify it once per read, still freshly on every read.
+   */
+  async function verifyEntry(entry, verifiedTopics = new Map()) {
     const references = entry.lock.topics;
     if (!Array.isArray(references) || references.length !== entry.course.topics.length || references.length > 32) {
       throw new Error("The approved course lock must contain every selected whole topic in order.");
@@ -101,7 +106,9 @@ function createInstalledTrainingCatalogue({ systemRoot }) {
         commit: reference?.commit,
         topicHash: reference?.manifestHash
       });
-      const topic = await installed.readTopic(pin);
+      const key = JSON.stringify([pin.topicId, pin.commit, pin.topicHash]);
+      if (!verifiedTopics.has(key)) verifiedTopics.set(key, installed.readTopic(pin));
+      const topic = await verifiedTopics.get(key);
       if (canonicalJson(topic.pin) !== canonicalJson(pin)) {
         throw new Error("Installed topic identity differs from the approved course lock.");
       }
@@ -155,6 +162,7 @@ function createInstalledTrainingCatalogue({ systemRoot }) {
         throw new Error("Installed catalogue revision conflicts with its course inventory.");
       }
       const seen = new Set();
+      const verifiedTopics = new Map();
       for (const entry of catalogue.courses) {
         const identity = `${entry.course.courseId}@${entry.course.release}`;
         if (seen.has(identity)) {
@@ -163,7 +171,7 @@ function createInstalledTrainingCatalogue({ systemRoot }) {
         seen.add(identity);
         // Disabled snapshots are retained and verified too. A missing/corrupt
         // snapshot fails catalogue admission closed, never triggers a repair.
-        const { lessonTitles, topicTitles } = await verifyEntry(entry);
+        const { lessonTitles, topicTitles } = await verifyEntry(entry, verifiedTopics);
         // Read-only display metadata is never part of the saved course/lock.
         // Writers read the default result, without them.
         if (includeLessonTitles) Object.assign(entry, { lessonTitles, topicTitles });

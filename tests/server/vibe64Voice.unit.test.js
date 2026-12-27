@@ -119,7 +119,7 @@ test("canonical voice catalogue action returns the speech service's voices, as C
   assert.equal(received.length, 1);
   assert.equal(received[0].authorization, "Bearer voice-token");
   assert.deepEqual(action.extensions.assistant.transformResult(catalogue), {
-    defaultVoice: "bella", voices: [{ id: "bella", label: "Bella (American female)", language: "en-us" }]
+    defaultVoice: "bella", voices: [{ id: "bella", label: "Bella (American female)", language: "en-us" }], total: 1, truncated: false
   });
 });
 
@@ -147,7 +147,33 @@ test("Colleague lists installed speaking voices by exact id, label and language 
   assert.match(tool.description, /exact id.*British female voice.*changes nothing/su);
   assert.deepEqual(tool.transformResult({ defaultVoice: "bella", engine: "private-engine",
     voices: [{ id: "bella", label: "Bella (American female)", language: "en-us", path: "/private/model" }, { id: "george", label: "George (British male)" }] }),
-  { defaultVoice: "bella", voices: [{ id: "bella", label: "Bella (American female)", language: "en-us" }, { id: "george", label: "George (British male)" }] });
+  { defaultVoice: "bella", voices: [{ id: "bella", label: "Bella (American female)", language: "en-us" }, { id: "george", label: "George (British male)" }],
+    total: 2, truncated: false });
+});
+
+test("a catalogue longer than Colleague's list says it is cut, and a search reaches any installed voice", { timeout: 5000 }, async (t) => {
+  // More voices than the list holds, the one asked for past the cut: Colleague must never read the list as complete.
+  const voices = Array.from({ length: 150 }, (_, index) => ({ id: `voice-${index}`, label: `Voice ${index} (American male)`, language: "en-us" }));
+  voices[140] = { id: "lily", label: "Lily (British female)", language: "en-gb" };
+  const service = http.createServer((request, response) => {
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify({ defaultVoice: "voice-0", voices }));
+  });
+  await new Promise(resolve => service.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => service.close(resolve)));
+  const [action] = createVoiceActions({ voice: createVoice({
+    actionCatalogue: { async execute() { return { ok: true }; } },
+    proxyConfig: { available: true, endpoint: `ws://127.0.0.1:${service.address().port}/v1/voice`, token: "voice-token" }
+  }) });
+  const tool = action.extensions.assistant;
+  const whole = tool.transformResult(await action.execute({}, {}));
+  assert.equal(whole.voices.length, 100);
+  assert.equal(whole.total, 150);
+  assert.equal(whole.truncated, true);
+  assert.match(tool.description, /truncated.*search/su);
+  const narrowed = tool.transformResult(await action.execute({ search: "british FEMALE" }, {}));
+  assert.deepEqual(narrowed, { defaultVoice: "voice-0", voices: [voices[140]], total: 1, truncated: false });
+  assert.deepEqual(tool.transformResult(await action.execute({ search: "en-gb" }, {})).voices, [voices[140]]);
 });
 
 test("public project voice checks exact session ownership and retains native proxy frame order", { timeout: 10000 }, async t => {

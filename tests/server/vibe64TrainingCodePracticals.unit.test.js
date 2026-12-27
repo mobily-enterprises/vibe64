@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -8,7 +10,7 @@ import { createVibe64SessionStore } from "../../packages/vibe64-runtime/src/serv
 import { runVibe64Command } from "@local/vibe64-execution/server";
 import { runTrainingCli } from "../../packages/vibe64-training/src/server/cli.js";
 import { validateTopic } from "../../packages/vibe64-training/src/server/content.js";
-import { createInstalledTrainingContent } from "../../packages/vibe64-training/src/server/installedContent.js";
+import { createInstalledTrainingContent, pinnedLessonKey } from "../../packages/vibe64-training/src/server/installedContent.js";
 import { createTrainingLearnerState } from "../../packages/vibe64-training/src/server/learnerState.js";
 import { createTrainingDeclaredCheckOwner } from "../../packages/vibe64-training/src/server/declaredCheck.js";
 import { createTrainingCodeAuthorship } from "../../packages/vibe64-training/src/server/codeAuthorship.js";
@@ -524,4 +526,44 @@ test("a code step's Check records nothing unless the check confirms this exact o
   assert.deepEqual(await run("other-not-yet").then(value => ({ outcome: value.outcome, recorded: value.recorded })), { outcome: "not-yet-passed", recorded: true });
   reply = input => ({ checkResult: result(input), authorship: "learner" });
   assert.deepEqual(await run("learner-pass").then(value => ({ outcome: value.outcome, recorded: value.recorded })), { outcome: "passed", recorded: true });
+});
+
+// Each installed-content read verifies the whole pinned topic. A learner's editor saves, made while typing inside the
+// ledger lock, read no lesson at all, and a Check verifies the topic only for the content it reads, never again for
+// the learner-state reads around it.
+test("a learner's saves verify no lesson content, and a Check verifies only the content it reads", async t => {
+  const f = await fixture(t, entered);
+  const realReadFile = fs.readFile;
+  let verified = 0;
+  const readMock = t.mock.method(fs, "readFile", async (...args) => {
+    if (String(args[0]).endsWith(`${path.sep}bundle.json`)) verified += 1;
+    return realReadFile(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    let edit = 0;
+    const savesVerify = async count => {
+      verified = 0;
+      for (let index = 0; index < count; index += 1) {
+        edit += 1;
+        await f.learnerSave(`// edit ${edit}\n${solved}`);
+      }
+      return verified;
+    };
+    assert.deepEqual([await savesVerify(1), await savesVerify(6)], [0, 0], "a save reads no lesson, however many are made");
+    const { progress } = await f.learners.readState({ actor: f.actor });
+    const key = pinnedLessonKey(progress.attempts.find(value => value.attemptId === f.attemptId).pin);
+    verified = 0;
+    const lesson = await f.content.readLesson(key);
+    await f.content.readCheck({ ...key, checkId: lesson.lesson.checks[0].id });
+    await f.content.readExercise(key);
+    const contentReads = verified;
+    verified = 0;
+    const result = await f.checks().runCodeCheck({ ...f.input, observationId: randomUUID() });
+    assert.equal(result.checkResult.outcome, "passed");
+    assert.equal(verified, contentReads, "the learner-state reads of a Check verify no lesson");
+  } finally {
+    readMock.mock.restore();
+    syncBuiltinESMExports();
+  }
 });

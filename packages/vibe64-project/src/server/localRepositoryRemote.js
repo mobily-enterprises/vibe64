@@ -10,6 +10,8 @@ import { runProjectSourceExclusive } from "./projectSourceMutationLock.js";
 // Freshness is only a transport observation. Git owns the configuration and refs.
 // readable-check: allow no-process-state - per-process: when this process last checked each local folder's remote and the commits it saw there; Git keeps the configuration and refs
 const observations = new Map();
+// Each fetch's place in the order fetches started: a fetch outside the lock can finish after a later Pull or Push.
+let fetchesStarted = 0;
 
 function safeText(value = "") {
   return String(value).replace(/(https?:\/\/)[^\s/@]+@/gu, "$1[credentials]@").slice(0, 3000);
@@ -154,6 +156,7 @@ async function localRepositoryRemote(project, input = {}, options = {}) {
   }
   async function fetchState(state) {
     const checked = {
+      attempt: ++fetchesStarted,
       configId: state.configId,
       attemptedAt: new Date().toISOString(),
       checkedAt: "",
@@ -173,8 +176,8 @@ async function localRepositoryRemote(project, input = {}, options = {}) {
       const previous = observations.get(root);
       if (previous?.configId === state.configId) checked.checkedAt = previous.checkedAt;
     }
-    observations.set(root, checked);
-    return checked;
+    // A fetch that started earlier never replaces what a later one saw.
+    if ((observations.get(root)?.attempt ?? 0) < checked.attempt) observations.set(root, checked);
   }
   async function publicState(state) {
     const observation = observations.get(root);
@@ -189,7 +192,8 @@ async function localRepositoryRemote(project, input = {}, options = {}) {
     const localAhead = known && state.head && upstreamCommit ? await count(upstreamCommit, state.head) : null;
     const outgoing = known && state.head && state.push ? await count(pushCommit, state.head) : null;
     // What the page shows, and nothing that grows with the folder's files or the remote's branches: this runs on
-    // every background refresh, inside the project source lock. The Switch dialog offers the local branches.
+    // every background refresh, inside the project source lock (its remotes are asked before it). The Switch dialog
+    // offers the local branches.
     const localBranches = (await git(["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"])).split("\n").filter(Boolean);
     const target = (value) => value ? { remote: value.remote, branch: value.branch, url: safeText(value.url) } : null;
     return {
@@ -264,6 +268,18 @@ async function localRepositoryRemote(project, input = {}, options = {}) {
     }
     observations.delete(root);
   }
+  // A fetch asks the remote before taking the project source lock: each Git call to a slow or unreachable remote may
+  // wait 60 s, and Save and every other source operation of the project would wait behind it. Asking writes only the
+  // private observation ref and this process's observation, never the folder's files, configuration or branches; the
+  // status read under the lock below uses an observation only while the remote configuration it was made for holds.
+  if (action === "fetch" && await isRepository()) {
+    const state = await readRepository();
+    const prior = observations.get(root);
+    if (input.background !== true || prior?.configId !== state.configId ||
+        Date.now() - Date.parse(prior?.attemptedAt || "") >= 60_000) {
+      await fetchState(state);
+    }
+  }
   return runExclusive(project.projectRuntimeRoot, async () => {
     if (!await isRepository()) {
       if (action !== "init") {
@@ -291,13 +307,8 @@ async function localRepositoryRemote(project, input = {}, options = {}) {
       branch: state.branch
     }, "Git remote operation started.");
     try {
-      if (action === "fetch") {
-        const prior = observations.get(root);
-        if (input.background !== true || prior?.configId !== state.configId ||
-            Date.now() - Date.parse(prior?.attemptedAt || "") >= 60_000) {
-          await fetchState(state);
-        }
-      } else {
+      // A fetch asked its remotes before the lock (above).
+      if (action !== "fetch") {
         assertReview(state);
         if (action === "configure") {
           await configureRemotes(state);

@@ -101,6 +101,12 @@ function createCodexHelperPreparation({
         "Vibe64 project runtime state is unavailable for Codex helper ownership."
       );
     }
+    // Each session the records name is read once in this restoration, however many of its helper records there are.
+    const sessionReads = new Map();
+    const readSession = (id) => {
+      if (!sessionReads.has(id)) sessionReads.set(id, effectiveRuntime.getSessionWithoutSource(id));
+      return sessionReads.get(id);
+    };
     return {
       projectRuntimeRoot,
       context: {
@@ -110,7 +116,7 @@ function createCodexHelperPreparation({
         async prepareRecord(record, ledger) {
           const currentSession = normalizeText(session?.sessionId) === record.sessionId
             ? session
-            : await effectiveRuntime.getSessionWithoutSource(record.sessionId);
+            : await readSession(record.sessionId);
           return prepareCodexAppServerHelperThreadRestore(record, {
             ledger,
             runtime: effectiveRuntime,

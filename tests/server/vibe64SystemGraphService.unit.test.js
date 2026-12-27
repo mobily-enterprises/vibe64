@@ -234,6 +234,24 @@ test('validated City reads share an unchanged snapshot and invalidate replacemen
   });
 });
 
+// One session's status reads both its Cities; a second session open on Architecture reads its own two. A Machine City
+// is tens of MiB of JSON to read, parse and validate again, and the call web cache already keeps two sessions.
+test('two sessions reading their Cities in turn reuse each loaded City', async () => {
+  await withTempRoot(async root => {
+    async function reloadsInSecondRound(roots) {
+      const round = () => Promise.all(roots.flatMap(source => [readGenesisCity(source, 'machine'), readGenesisCity(source, 'program')]));
+      for (const source of roots) await writeCities(source);
+      const first = await round();
+      const second = await round();
+      return second.filter((record, position) => record !== first[position]).length;
+    }
+    const other = path.join(root, '..', '..', 'session-2', 'source');
+    const one = await reloadsInSecondRound([root]);
+    const two = await reloadsInSecondRound([root, other]);
+    assert.equal(two, one, `Cities read again in the second round: ${one} with one session, ${two} with two`);
+  });
+});
+
 test('loaded Cities are released after two idle minutes and when a scan starts', async (t) => {
   await withTempRoot(async root => {
     await writeCities(root);

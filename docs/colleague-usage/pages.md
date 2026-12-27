@@ -79,7 +79,9 @@ is restored. Deleting a page removes it from everyone's stars.
 
 ## Bring back an earlier version
 
-A page keeps its last ten versions. Open the page and choose **Versions**: each
+A page keeps its last ten versions of its layout and, apart from them, its last
+five data refreshes, so frequent refreshes never push out the AI's versions.
+Open the page and choose **Versions**: each
 kept version shows when it was made and by whom. Choose **Bring back** beside
 one to make it the page's newest version, with the title it had then. The
 versions after it stay in the list, so this can itself be undone. An archived page must be restored first.

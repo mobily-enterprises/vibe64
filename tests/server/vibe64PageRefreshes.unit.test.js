@@ -114,8 +114,8 @@ async function refreshWorld(t) {
   const publishPagesChanged = async (change) => {
     world.announced.push(change.pages);
   };
-  world.startPages = () => {
-    const pages = createPagesService({ now: () => iso(clock()), clock, project, logger: quietLogger, publishPagesChanged, refreshTaskPollMs: 20 });
+  world.startPages = (dependencies = {}) => {
+    const pages = createPagesService({ now: () => iso(clock()), clock, project, logger: quietLogger, publishPagesChanged, refreshTaskPollMs: 20, ...dependencies });
     world.services.push(pages);
     world.pages = pages;
     return pages;
@@ -505,6 +505,49 @@ test("a schedule refreshes on time, and turns missed while Vibe64 was stopped co
   assert.deepEqual([stale.id, stale.outcome, stale.message], ["stale-run", "cancelled", "Vibe64 stopped while this refresh ran."]);
   await assert.rejects(stat(path.join(world.pagesRoot, ".refresh-runs")), { code: "ENOENT" });
   assert.equal((await world.read(page.id)).refresh.running, null);
+});
+
+test("pages falling due together check out the project and run their scripts a few at a time, however many fall due", async (t) => {
+  // The most scripts under way at once when `count` pages fall due together, as after a restart's catch-up.
+  async function mostAtOnce(context, count) {
+    const world = await refreshWorld(context);
+    const pageIds = [];
+    for (let index = 0; index < count; index += 1) {
+      const page = await world.publish({ total: index });
+      await world.setCommand(page.id, TOTAL_SCRIPT, { every: "15m" });
+      pageIds.push(page.id);
+    }
+    await world.pages.closeRefreshes();
+    const held = Promise.withResolvers();
+    let running = 0;
+    let most = 0;
+    let started = 0;
+    world.skew += 20 * MINUTE;
+    world.startPages({
+      async runCommand() {
+        started += 1;
+        running += 1;
+        most = Math.max(most, running);
+        await held.promise;
+        running -= 1;
+        return { ok: false, exitCode: 1, stdout: "", stderr: "" };
+      }
+    });
+    await world.pages.resumeRefreshes();
+    await until(() => started > 0, "the first script to start");
+    // jskit-test: fixed-wait - a run that would start beside the first is already checking out the project (a git clone of its own), and nothing it does before its script starts is announced; the scheduler's queue is private to it, so the window in which every page falling due could reach its script is waited out before the scripts are let go
+    await delay(750);
+    held.resolve();
+    for (const pageId of pageIds) await world.settled(pageId, 1);
+    assert.equal(started, count, "every page's turn ran");
+    return most;
+  }
+  // Each world installs the one command gateway provider and releases it when its own subtest ends.
+  let few = 0;
+  let many = 0;
+  await t.test("two pages due", async (context) => { few = await mostAtOnce(context, 2); });
+  await t.test("eight pages due", async (context) => { many = await mostAtOnce(context, 8); });
+  assert.equal(many, few);
 });
 
 test("stopping the scheduler waits for a start's pickup still under way, which picks up no more projects", async () => {

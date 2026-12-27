@@ -102,6 +102,9 @@ function createReleaseOrchestrator({
     now
   });
   const releaseCache = new Map(); // commit -> { packaging, versions }, the current saved commit's only
+  // `<commit> <package ids>` -> the Android source facts, the current saved commit's only: every Review, target toggle
+  // and Publish (3 to 4 plans) plans again, and reading them exports the whole saved commit.
+  const androidSourceCache = new Map();
   let starting = false;
 
   async function savedRelease(baseline) {
@@ -114,6 +117,25 @@ function createReleaseOrchestrator({
       }));
     }
     return releaseCache.get(baseline.commit);
+  }
+
+  /**
+   * The Android preflight facts: the saved source's once per saved commit and app packages, the tools' as they are now.
+   */
+  async function androidFacts(baseline, release, packageIds, androidTools) {
+    const key = `${baseline.commit} ${packageIds.join(",")}`;
+    if (!androidSourceCache.has(key)) {
+      for (const cached of androidSourceCache.keys()) if (!cached.startsWith(`${baseline.commit} `)) androidSourceCache.delete(cached);
+      androidSourceCache.set(key, repository.withCheckout(baseline.repositoryRoot, baseline.commit, (root) =>
+        packaging.gatherAndroidSourceFacts({ sourceRoot: root, packaging: release.packaging, packageIds })).catch((error) => {
+        androidSourceCache.delete(key);
+        throw error;
+      }));
+    }
+    const packages = await androidSourceCache.get(key);
+    if (!packages) return null;
+    const toolchain = await packaging.gatherAndroidToolchainFacts({ toolchains: androidTools || {}, baseEnvironment });
+    return { packages, toolchain, developerVerification: null };
   }
 
   /**
@@ -354,13 +376,7 @@ function createReleaseOrchestrator({
         message: "Unlock your publishing keys to check sign-ins."
       }]));
     const android = hasAndroid
-      ? await repository.withCheckout(baseline.repositoryRoot, baseline.commit, (root) => packaging.gatherAndroidFacts({
-        sourceRoot: root,
-        packaging: release.packaging,
-        packageIds: built.filter((entry) => entry.packer === "capacitor").map(({ id }) => id),
-        toolchains: androidTools || {},
-        baseEnvironment
-      }))
+      ? await androidFacts(baseline, release, built.filter((entry) => entry.packer === "capacitor").map(({ id }) => id), androidTools)
       : null;
     const context = {
       baseline: { saved: baseline.saved, pushed: baseline.pushed, commit: baseline.commit, remote: baseline.remote },
@@ -569,8 +585,8 @@ function createReleaseOrchestrator({
     return { id: record.id, status: runs.interruptedOr(record).status, log: record.log || [] };
   }
 
-  async function listHistory({ limit = 30 } = {}) {
-    return (await history.list({ limit })).map(runs.interruptedOr).map(summarizeRelease);
+  async function listHistory({ limit = 30, kind = "" } = {}) {
+    return (await history.list({ limit, kind })).map(runs.interruptedOr).map(summarizeRelease);
   }
 
   return Object.freeze({

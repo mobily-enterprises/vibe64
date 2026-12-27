@@ -19,11 +19,13 @@ import {
   MAX_CHANGE_FILE_LIMIT,
   boundedDiff,
   boundedInteger,
-  changedFileRecords,
+  changedFileNames,
   exactFileDiffPathspecs,
+  pageLineStatArgs,
   pageRecords,
   parseGitHistoryRecords,
-  safeChangePath
+  safeChangePath,
+  withLineStats
 } from "./gitRecords.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 
@@ -302,20 +304,20 @@ async function repositoryVersionFiles({
   commit = commitObjectId(commit);
   await assertReachableCommit(context, commit, snapshot, runCommand);
   const comparison = await versionComparison(context, commit, runCommand);
-  const [statusResult, statResult] = await Promise.all([
-    git(context, ["diff-tree", "--no-commit-id", "-r", "-M", "--name-status", "-z", ...comparison.args], { runCommand }),
-    git(context, ["diff-tree", "--no-commit-id", "-r", "-M", "--numstat", "-z", ...comparison.args], { runCommand })
-  ]);
-  const files = changedFileRecords(output(statusResult), output(statResult));
-  const { items, ...page } = pageRecords(files, {
+  const statusResult = await git(context, ["diff-tree", "--no-commit-id", "-r", "-M", "--name-status", "-z", ...comparison.args], {
+    runCommand
+  });
+  const { items, ...page } = pageRecords(changedFileNames(output(statusResult)), {
     defaultLimit: DEFAULT_CHANGE_FILE_LIMIT,
     limit,
     maxLimit: MAX_CHANGE_FILE_LIMIT,
     offset
   });
+  // Lines are counted for the page's files alone.
+  const statResult = items.length ? await git(context, pageLineStatArgs(comparison.args, items), { runCommand }) : null;
   return {
     commit,
-    files: items,
+    files: withLineStats(items, statResult ? output(statResult) : ""),
     historySnapshotCommit: snapshot,
     ...page,
     ok: true,

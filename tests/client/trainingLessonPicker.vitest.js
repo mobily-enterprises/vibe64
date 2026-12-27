@@ -188,6 +188,15 @@ describe("Training lesson picker prerequisite", () => {
     expect(html).not.toContain("This lesson is complete.");
   });
 
+  it("counts the ended lessons older than the newest 20 the read returns, and says they are not listed", async () => {
+    const learning = pickerLearning(pickerAttempt());
+    learning.history = [{ ...pickerAttempt(), attemptId: "22222222-2222-4222-8222-222222222222", ended: { reason: "restart", revision: 4, requestId: "end-one" } }];
+    learning.historyOlder = 8;
+    const html = await renderPicker({ catalogueResult: { ...pickerCatalogue(), courses: [] }, learningResult: learning, canResume: false });
+    expect(html).toContain("Saved lesson history (9)");
+    expect(html).toContain("8 older ended lessons are not listed.");
+  });
+
   it("shows only supplied matching completion counts and refuses a mismatched saved lesson result", async () => {
     const learning = pickerLearning(pickerAttempt());
     learning.completion = { lessonCode: "V64-START-00", lessonHash: pickerHash, required: 3, passed: 2, completed: false };
@@ -347,6 +356,20 @@ describe("Training courses", () => {
     expect(courseProgress(course, [passed("V64-START-00", "e".repeat(64))]).lessons[0].status).toBe("not-started");
     course.lessons[1].required = false;
     expect(courseProgress(course, [passed("V64-START-00", pickerHash)]).total).toBe(1);
+  });
+
+  // 27 Dec 2026: the picker named an earlier completed version's release from the history, which lists only the newest
+  // 20 ended lessons, so an older one read as "Completed in an earlier release".
+  it("names the release of a lesson's earlier completed version from every saved attempt, not only the newest 20", () => {
+    const ended = (index, code, hash, release) => ({ ...pickerAttempt(), attemptId: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+      pin: { ...pickerAttempt().pin, course: { courseId: "getting-started", release }, lesson: { code, hash } },
+      ended: { reason: "finished", revision: index + 1, requestId: `end-${index}` } });
+    const earlier = ended(0, "V64-START-01", "e".repeat(64), "0.1.5");
+    const newer = Array.from({ length: 20 }, (_, index) => ended(index + 1, "V64-START-00", pickerHash, "0.1.6"));
+    const learning = { ...pickerLearning(), lessonProgress: [passed("V64-START-01", "e".repeat(64))],
+      history: newer, historyOlder: 1, attempts: [earlier, ...newer] };
+    const state = mountPicker({ learningResult: learning });
+    expect(state.summaries[0].progress.lessons[1].earlier).toEqual({ release: "0.1.5" });
   });
 
   it("starts the course's first not-completed lesson through the original start intent", async () => {

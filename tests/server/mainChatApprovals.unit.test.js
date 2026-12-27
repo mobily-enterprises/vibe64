@@ -123,6 +123,24 @@ test("queued messages are text only and limited to five waiting per sender", asy
   assert.equal(entries().filter((entry) => entry.status === "waiting").length, 6);
 });
 
+// The queue keeps up to 200 entries in the session's metadata, decided ones with their text, and rewrites the whole
+// value on every change: a queued message is held to the longest Main chat takes (1 MiB, its send route's body limit).
+test("a queued message, and each edit of it, is held to Main chat's own 1 MB limit, refused with what to do", async () => {
+  const { service, sent, entries } = harness();
+  const tooLong = "x".repeat(1024 * 1024 + 1);
+  const refused = { statusCode: 400, code: "vibe64_main_chat_approval_message_too_long", message: /longer than Main chat takes \(1 MB\)\. Shorten it/u };
+  await assert.rejects(service.sendAgentMessage("s1", { message: tooLong, messageId: "message-long", vibe64User: ana }), refused);
+  assert.equal(entries().length, 0);
+  const fits = "y".repeat(1024 * 1024);
+  await service.sendAgentMessage("s1", { message: fits, messageId: "message-fits", vibe64User: ana });
+  await assert.rejects(service.editMainChatApproval("s1", "message-fits", { text: tooLong, expectedRevision: 1, vibe64User: ana }),
+    refused);
+  await assert.rejects(service.approveMainChatApproval("s1", "message-fits",
+    { expectedRevision: 1, text: tooLong, vibe64User: owner }, {}), refused);
+  assert.deepEqual(entries().map(({ text, status, revision }) => [text.length, status, revision]), [[fits.length, "waiting", 1]]);
+  assert.equal(sent.length, 0);
+});
+
 test("only the sender edits or withdraws a waiting message, at its current revision", async () => {
   const { service, entries, sessionEvents } = harness();
   await service.sendAgentMessage("s1", { message: "First words", messageId: "message-0002", vibe64User: ana });

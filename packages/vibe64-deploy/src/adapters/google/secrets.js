@@ -14,7 +14,8 @@ import { KIND_LABEL, REMOVED_LABEL, SECRET_KIND, googleLabels, itemOfLabel, secr
 // the accounts of the deployment's services that no longer run a secret read it no more (a scope narrowed), every
 // version but the one it pinned and the latest is destroyed (each enabled version is billed), and a removed secret no
 // service runs is deleted, as is a service's own secret of before (`<service>-<KEY>`, labelled as the service's item),
-// held by value before Production's secrets were the provider's.
+// held by value before Production's secrets were the provider's; one still run keeps the versions run, the one before
+// them and its latest, and the rest are destroyed.
 
 const ENVIRONMENT = "production";
 
@@ -106,8 +107,23 @@ function createGoogleSecrets({ secrets, listAll, orNull, orExisting, P, shareSec
               if (version.state === "DESTROYED" || keep.has(last(version.name))) continue;
               await secrets("POST", `/${id}/versions/${last(version.name)}:destroy`, { body: {} });
             }
-          } else if (itemOfLabel(own[LABEL.item])?.startsWith("service.") && !own[CONSUMER_LABEL] && !used.has(id)) {
-            await orNull(() => secrets("DELETE", `/${id}`));
+          } else if (itemOfLabel(own[LABEL.item])?.startsWith("service.") && !own[CONSUMER_LABEL]) {
+            if (!used.has(id)) {
+              await orNull(() => secrets("DELETE", `/${id}`));
+              continue;
+            }
+            // Still run: each release that gives it by value adds a version, so all but those run, the one before them
+            // (what the release before ran) and the latest are destroyed. One a service reads as "latest" is left whole.
+            const run = used.get(id);
+            if (run.has("latest")) continue;
+            const versions = (await listAll("secretmanager", `v1/${P}/secrets/${id}/versions`, "versions")).filter((version) => version.state !== "DESTROYED");
+            const numbers = versions.map((version) => Number(last(version.name)));
+            const oldest = Math.min(...[...run].map(Number));
+            const before = numbers.filter((number) => number < oldest).sort((left, right) => right - left)[0];
+            const keep = new Set([...run, ...[before, Math.max(...numbers)].filter((number) => number !== undefined).map(String)]);
+            for (const version of versions) {
+              if (!keep.has(last(version.name))) await secrets("POST", `/${id}/versions/${last(version.name)}:destroy`, { body: {} });
+            }
           }
         }
       }

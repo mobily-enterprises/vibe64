@@ -3,13 +3,24 @@ export const ERD_HEADER_HEIGHT = 64;
 export const ERD_ROW_HEIGHT = 28;
 export const ERD_FOOTER_HEIGHT = 28;
 export const ERD_LAYOUT_MAX_BYTES = 4 * 1024 * 1024;
+// The most tables the ERD places and the Data overview covers: what a saved layout and an overview hold. A database with
+// more shows its schema's first ones, saying so (tablesShownNotice), rather than a layout that cannot save and an
+// overview whose review never ends.
+export const DIAGRAM_TABLE_LIMIT = 2_000;
+
+/** "Showing 2,000 of 2,345 tables." when a schema of `total` tables is past DIAGRAM_TABLE_LIMIT, "" otherwise. */
+export function tablesShownNotice(total) {
+  return total > DIAGRAM_TABLE_LIMIT
+    ? `Showing ${DIAGRAM_TABLE_LIMIT.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} tables.`
+    : "";
+}
 
 /**
  * The browser and agent inspection use the same table rectangles and field ports.
  */
 export function buildErdNodes(schema, layout) {
   const records = new Map((layout.nodes || []).map((node) => [node.table, node]));
-  const nodes = (schema.tables || []).map((table) => {
+  const nodes = (schema.tables || []).slice(0, DIAGRAM_TABLE_LIMIT).map((table) => {
     const record = records.get(table.qualifiedName) || {};
     const columns = erdColumns(table, schema.relationships, layout.columnMode, record.expanded);
     return {

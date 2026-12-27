@@ -131,3 +131,44 @@ test("the open-sessions list reads one plan record per session, at 2 and at 20 s
     "plan history and agent runs add no plan reads"
   );
 });
+
+// A list that includes History first publishes any archived session left unpublished, from the same status read the
+// list makes: reading every session's status twice would double its cost with every open session.
+async function historyListStatusReads(t, sessionCount) {
+  return withTemporaryRoot(async (targetRoot) => {
+    const store = createVibe64SessionStore({ projectContextRoot: targetRoot, projectRuntimeRoot: projectRuntimeRoot(targetRoot) });
+    for (let index = 0; index < sessionCount; index += 1) {
+      await store.createSession({ runtimeKind: "genesis", sessionId: `history-${index}` });
+    }
+    // A session's files open through its held folder (/proc/self/fd/<n>/status), so a status read is named by its file.
+    let statusReads = 0;
+    const count = (file) => {
+      if (path.basename(String(file)) === "status") statusReads += 1;
+    };
+    const originalOpen = fs.open;
+    const originalReadFile = fs.readFile;
+    t.mock.method(fs, "open", async (...args) => {
+      count(args[0]);
+      return originalOpen(...args);
+    });
+    t.mock.method(fs, "readFile", async (...args) => {
+      count(args[0]);
+      return originalReadFile(...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      const listed = await store.listSessionSummaries({});
+      assert.equal(listed.length, sessionCount);
+      return statusReads;
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+  });
+}
+
+test("a list that includes History reads each session's status once for the list and once for its summary, at 2 and at 20 sessions", async (t) => {
+  const small = await historyListStatusReads(t, 2);
+  const large = await historyListStatusReads(t, 20);
+  assert.deepEqual([small / 2, large / 20], [2, 2], "status reads per session do not grow with the archived-list step");
+});

@@ -52,9 +52,14 @@ function recordingFile(filePath) {
   return [root, `${id}/${path.basename(filePath)}`];
 }
 
-async function writeJsonFile(filePath, value) {
+/** Makes JSON text, and a newline, a recording file's whole content, through a new temporary file. */
+async function writeJsonText(filePath, text) {
   const [root, relativePath] = recordingFile(filePath);
-  await writeFileBeneath(root, relativePath, `${JSON.stringify(value, null, 2)}\n`, { ...RECORDING_FILES, fileMode: 0o660 });
+  await writeFileBeneath(root, relativePath, `${text}\n`, { ...RECORDING_FILES, fileMode: 0o660 });
+}
+
+async function writeJsonFile(filePath, value) {
+  await writeJsonText(filePath, JSON.stringify(value, null, 2));
 }
 
 /** Appends values to a log as JSON lines, in order, with one append. */
@@ -169,8 +174,14 @@ function createTraceReader(directory, { limits = USAGE_RECORDING_LIMITS } = {}) 
   const functions = new Map();
   const problems = { malformedLines: 0, diagnostics: 0, skippedFiles: 0 };
   const diagnosticCodes = new Map();
+  // The counts, kept as lines come: the listed scopes, and each function any of them ran.
+  const listedFunctions = new Set();
+  let listedCount = 0;
   let hitsBytes = 0;
   let truncated = false;
+
+  /** Whether a scope is one listedScopes() lists once it has run project code. */
+  const listable = (scopeId, scope) => scope.kind && scope.kind !== "background" && scopeId !== USAGE_READINESS_REQUEST_ID;
 
   function applyLine(file, line) {
     if (usageTraceLineProblem(line) || (!file.header && line.type !== "header") || (file.header && line.type === "header")) {
@@ -206,14 +217,20 @@ function createTraceReader(directory, { limits = USAGE_RECORDING_LIMITS } = {}) 
           label: line.label ?? null,
           startedAt: line.startedAt,
           endedAt: line.endedAt ?? null,
-          hits: new Map()
+          hits: new Map(),
+          summary: null
         });
       }
     } else if (line.type === "hits") {
       if (!scopes.has(line.scope)) {
-        scopes.set(line.scope, { kind: usageScopeKind(line.scope), label: null, startedAt: null, endedAt: null, hits: new Map() });
+        scopes.set(line.scope, {
+          kind: usageScopeKind(line.scope), label: null, startedAt: null, endedAt: null, hits: new Map(), summary: null
+        });
       }
-      const hits = scopes.get(line.scope).hits;
+      const scope = scopes.get(line.scope);
+      const { hits } = scope;
+      const listed = listable(line.scope, scope);
+      const ranBefore = hits.size > 0;
       let unknown = false;
       for (const [functionIndex, count] of line.counts) {
         const key = file.functions.get(functionIndex);
@@ -221,8 +238,15 @@ function createTraceReader(directory, { limits = USAGE_RECORDING_LIMITS } = {}) 
           unknown = true;
           continue;
         }
-        hits.set(key, hits.has(key) ? mergeCount(hits.get(key), count) : count);
+        if (hits.has(key)) {
+          hits.set(key, mergeCount(hits.get(key), count));
+        } else {
+          hits.set(key, count);
+          scope.summary = null;
+          if (listed) listedFunctions.add(key);
+        }
       }
+      if (listed && !ranBefore && hits.size > 0) listedCount += 1;
       if (unknown) problems.malformedLines += 1;
     } else if (line.type === "diagnostic") {
       problems.diagnostics += 1;
@@ -328,8 +352,7 @@ function createTraceReader(directory, { limits = USAGE_RECORDING_LIMITS } = {}) 
    * readiness check, like background work, does not.
    */
   function listedScopes() {
-    return [...scopes.entries()].filter(([id, scope]) => scope.kind !== "background" && id !== USAGE_READINESS_REQUEST_ID &&
-      scope.kind && scope.hits.size > 0);
+    return [...scopes.entries()].filter(([id, scope]) => listable(id, scope) && scope.hits.size > 0);
   }
 
   /**
@@ -358,9 +381,24 @@ function createTraceReader(directory, { limits = USAGE_RECORDING_LIMITS } = {}) 
       .sort(compareFunctions);
   }
 
+  /** The listed scopes and the functions they ran, kept as lines come, so a live recording's poll walks none. */
   function counts() {
-    const listed = listedScopes();
-    return { requests: listed.length, functions: new Set(listed.flatMap(([, scope]) => [...scope.hits.keys()])).size };
+    return { requests: listedCount, functions: listedFunctions.size };
+  }
+
+  /**
+   * How many functions a scope ran, and in how many files: a request's row. Kept until the scope runs a function it
+   * had not, so listing a live recording's requests again walks only the requests that ran something new.
+   */
+  function scopeSummary(scopeId) {
+    const scope = scopes.get(scopeId);
+    if (!scope) return { functions: 0, files: 0 };
+    if (!scope.summary) {
+      const files = new Set();
+      for (const key of scope.hits.keys()) files.add(functions.get(key).path);
+      scope.summary = { functions: scope.hits.size, files: files.size };
+    }
+    return scope.summary;
   }
 
   /**
@@ -411,6 +449,7 @@ function createTraceReader(directory, { limits = USAGE_RECORDING_LIMITS } = {}) 
     poll,
     problems: copyProblems,
     scopeFunctions,
+    scopeSummary,
     scopes: readScopes,
     tracerStates,
     truncated: readTruncated
@@ -431,8 +470,8 @@ async function readInteractions(directory) {
     .filter((row) => USAGE_INTERACTION_ID_PATTERN.test(String(row.id || "")));
 }
 
-function requestRow(id, fields, reader, plumbing) {
-  const ran = reader.scopeFunctions(id, plumbing);
+function requestRow(id, fields, reader) {
+  const ran = reader.scopeSummary(id);
   return {
     id,
     method: fields.method ?? null,
@@ -442,8 +481,8 @@ function requestRow(id, fields, reader, plumbing) {
     startedAt: fields.startedAt ?? null,
     durationMs: fields.durationMs ?? null,
     interaction: fields.interaction ?? null,
-    functionCount: ran.length,
-    fileCount: new Set(ran.map((entry) => entry.path)).size
+    functionCount: ran.functions,
+    fileCount: ran.files
   };
 }
 
@@ -455,9 +494,8 @@ function requestRow(id, fields, reader, plumbing) {
  */
 async function recordingRequestRows(directory, reader, options = {}) {
   const { runLabel = null } = options;
-  const plumbing = reader.plumbingKeys();
   const logged = await readRequestLog(directory);
-  const rows = logged.map((row) => requestRow(row.id, row, reader, plumbing));
+  const rows = logged.map((row) => requestRow(row.id, row, reader));
   const seen = new Set(logged.map((row) => row.id));
   for (const [id, scope] of reader.listedScopes()) {
     if (seen.has(id)) continue;
@@ -468,14 +506,14 @@ async function recordingRequestRows(directory, reader, options = {}) {
       path: scope.kind === "local-request" ? rest.join(" ") || null : scope.kind === "run" ? scope.label || runLabel : null,
       startedAt: scope.startedAt,
       durationMs: Number.isFinite(durationMs) ? durationMs : null
-    }, reader, plumbing));
+    }, reader));
   }
   for (const [id, scope] of reader.backgroundScopes()) {
-    rows.push({ ...requestRow(id, { startedAt: scope.startedAt }, reader, plumbing), kind: "background" });
+    rows.push({ ...requestRow(id, { startedAt: scope.startedAt }, reader), kind: "background" });
   }
   const readiness = reader.scopes().get(USAGE_READINESS_REQUEST_ID);
   if (readiness?.hits.size) {
-    rows.push({ ...requestRow(USAGE_READINESS_REQUEST_ID, { startedAt: readiness.startedAt }, reader, plumbing), kind: "readiness" });
+    rows.push({ ...requestRow(USAGE_READINESS_REQUEST_ID, { startedAt: readiness.startedAt }, reader), kind: "readiness" });
   }
   return rows.sort((left, right) => String(left.startedAt || "").localeCompare(String(right.startedAt || "")) ||
     left.id.localeCompare(right.id));
@@ -497,5 +535,6 @@ export {
   readJsonFile,
   recordingRequestRows,
   unionFunctions,
-  writeJsonFile
+  writeJsonFile,
+  writeJsonText
 };

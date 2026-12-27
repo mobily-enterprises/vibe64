@@ -191,33 +191,6 @@ function representedColumns(columns = [], table = {}) {
   return represented;
 }
 
-function usableRowKey(row = [], columns = [], table = {}) {
-  const represented = representedColumns(columns, table);
-  let nullKey = false;
-  for (const key of Array.isArray(table.keys) ? table.keys : []) {
-    if (!key.columns.every((columnName) => represented.has(columnName))) {
-      continue;
-    }
-    const values = key.columns.map((columnName) => row[represented.get(columnName)]);
-    if (values.some((value) => value == null)) {
-      nullKey = true;
-      continue;
-    }
-    return {
-      key,
-      values: key.columns.map((column, index) => ({
-        column,
-        value: values[index]
-      }))
-    };
-  }
-  return {
-    key: null,
-    nullKey,
-    values: []
-  };
-}
-
 function missingKeyReason(table = {}, columns = []) {
   const represented = representedColumns(columns, table);
   const key = (Array.isArray(table.keys) ? table.keys : [])[0];
@@ -249,95 +222,69 @@ function ambiguousSourceTables(columns = []) {
   return ambiguous;
 }
 
-function cellEditMetadata(row = [], columns = []) {
-  const ambiguousTables = ambiguousSourceTables(columns);
-  const identities = new Map();
-  for (const resultColumn of columns) {
-    const table = resultColumn.source?.table;
-    if (table && !identities.has(table.qualifiedName)) {
-      identities.set(table.qualifiedName, usableRowKey(row, columns, table));
-    }
+/**
+ * Why a result column cannot be edited whatever its row, or "" when a row identifying its source row can edit it.
+ */
+function readOnlyColumnReason(resultColumn, ambiguousTables) {
+  const source = resultColumn.source;
+  if (!source) {
+    return "Calculated or derived results are read-only.";
   }
-  return columns.map((resultColumn) => {
-    const source = resultColumn.source;
-    if (!source) {
-      return {
-        editable: false,
-        reason: "Calculated or derived results are read-only."
-      };
-    }
-    if (ambiguousTables.has(source.table.qualifiedName)) {
-      return {
-        editable: false,
-        reason: "This source table appears more than once or projects a physical column more than once, so its row identity is ambiguous."
-      };
-    }
-    if (source.table.updatable !== true) {
-      return {
-        editable: false,
-        reason: `The source ${source.table.kind === "view" ? "view" : "table"} is read-only.`
-      };
-    }
-    if (source.column.immutable) {
-      return {
-        editable: false,
-        reason: "Generated and identity columns are read-only."
-      };
-    }
-    const identity = identities.get(source.table.qualifiedName);
-    if (!identity?.key) {
-      return {
-        editable: false,
-        reason: missingKeyReason(source.table, columns)
-      };
-    }
-    return {
-      column: source.column.name,
-      editable: true,
-      key: {
-        columns: identity.values,
-        name: identity.key.name,
-        primary: identity.key.primary === true
-      },
-      originalValue: row[resultColumn.index],
-      table: {
-        name: source.table.name,
-        schema: source.table.schema
-      }
-    };
-  });
+  if (ambiguousTables.has(source.table.qualifiedName)) {
+    return "This source table appears more than once or projects a physical column more than once, so its row identity is ambiguous.";
+  }
+  if (source.table.updatable !== true) {
+    return `The source ${source.table.kind === "view" ? "view" : "table"} is read-only.`;
+  }
+  if (source.column.immutable) {
+    return "Generated and identity columns are read-only.";
+  }
+  return "";
 }
 
-function rowEditMetadata(row = [], columns = []) {
+/**
+ * What a result lets a person change, each fact once (shared/queryResultEdits.js reads a cell's or a row's edit from
+ * it): each column's source column or read-only reason; each source table's keys whose columns the result holds, by the
+ * result column holding each; and for each row, the first of those keys whose values it holds non-null, per source.
+ */
+function resultEdits(rows = [], columns = []) {
   const ambiguousTables = ambiguousSourceTables(columns);
-  const tables = new Map();
+  const tables = [];
+  const sourceIndexes = new Map();
   for (const column of columns) {
     const table = column.source?.table;
-    if (table && !tables.has(table.qualifiedName)) {
-      tables.set(table.qualifiedName, table);
+    if (table && !sourceIndexes.has(table.qualifiedName)) {
+      sourceIndexes.set(table.qualifiedName, tables.length);
+      tables.push(table);
     }
   }
-  return [...tables.values()].flatMap((table) => {
-    const identity = usableRowKey(row, columns, table);
-    if (
-      !identity.key ||
-      ambiguousTables.has(table.qualifiedName) ||
-      !PHYSICAL_TABLE_KINDS.has(table.kind)
-    ) {
-      return [];
-    }
-    return [{
-      key: {
-        columns: identity.values,
-        name: identity.key.name,
-        primary: identity.key.primary === true
-      },
-      table: {
-        name: table.name,
-        schema: table.schema
-      }
-    }];
+  const sources = tables.map((table) => {
+    const represented = representedColumns(columns, table);
+    return {
+      deletable: !ambiguousTables.has(table.qualifiedName) && PHYSICAL_TABLE_KINDS.has(table.kind),
+      keys: (Array.isArray(table.keys) ? table.keys : [])
+        .filter((key) => key.columns.every((column) => represented.has(column)))
+        .map((key) => ({
+          columns: key.columns.map((column) => ({ column, index: represented.get(column) })),
+          name: key.name,
+          primary: key.primary === true
+        })),
+      noKeyReason: missingKeyReason(table, columns),
+      table: { name: table.name, schema: table.schema }
+    };
   });
+  return {
+    columns: columns.map((resultColumn) => {
+      const reason = readOnlyColumnReason(resultColumn, ambiguousTables);
+      return reason
+        ? { reason }
+        : { column: resultColumn.source.column.name, source: sourceIndexes.get(resultColumn.source.table.qualifiedName) };
+    }),
+    rows: rows.map((row) => sources.map((source) => source.keys.findIndex((key) => (
+      key.columns.every(({ index }) => row[index] != null)
+    )))),
+    sources
+  };
 }
 
 function publicColumns(columns = []) {
@@ -360,13 +307,12 @@ function normalizeRawResponse(raw, schema = {}, connection = {}, sql = "") {
     const bounded = boundedRows(resultSet.rows);
     return {
       ...bounded,
-      cellMeta: bounded.rows.map((row) => cellEditMetadata(row, columns)),
       columns: publicColumns(columns),
       command,
+      edits: resultEdits(bounded.rows, columns),
       fullRowCount: resultSet.fullRowCount,
       kind: "result-set",
-      ...(resultSet.rowCountMoreThan != null ? { rowCountMoreThan: resultSet.rowCountMoreThan } : {}),
-      rowMeta: bounded.rows.map((row) => rowEditMetadata(row, columns))
+      ...(resultSet.rowCountMoreThan != null ? { rowCountMoreThan: resultSet.rowCountMoreThan } : {})
     };
   }
   // MySQL and SQLite report no command for a write, so it is the statement's own verb.

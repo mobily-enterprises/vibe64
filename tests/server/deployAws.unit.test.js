@@ -608,6 +608,39 @@ test("private names AWS failed to make are refused with AWS's reason, not tried 
   assert.equal(refused.message, "AWS could not make the deployment's private names: The namespace limit of this account is reached.");
 });
 
+/** The deployment's own private names, made before this test's Deploy (tagged as its own), listed after `others` namespaces of the account. */
+function namespaceAfter(standIn, record, others) {
+  const { servicediscovery } = standIn.handlers;
+  for (let index = 0; index < others; index += 1) servicediscovery.CreatePrivateDnsNamespace({ Name: `other-${index}.internal`, Vpc: "vpc-elsewhere" });
+  servicediscovery.CreatePrivateDnsNamespace({ Name: `v64-${shortOf(record)}-names.internal`, Vpc: "vpc-elsewhere", Tags: [{ Key: LABEL.deployment, Value: record.deploymentId }] });
+  standIn.advance();
+  standIn.advance();
+  return standIn.view().namespaces.find((one) => one.name === `v64-${shortOf(record)}-names.internal`).id;
+}
+
+test("the deployment's private names past Cloud Map's first page of namespaces are found, never made again", async () => {
+  for (const others of [3, 150]) {
+    const { standIn, adapter, record } = awsWorld();
+    namespaceAfter(standIn, record, others);
+    const before = standIn.requests().length;
+    await settled(standIn, () => adapter.createResource(BUCKET_SPEC(adapter, record)));
+    assert.deepEqual(standIn.requests().slice(before).filter((request) => request.action === "CreatePrivateDnsNamespace").length, 0, `${others} other namespaces`);
+  }
+});
+
+test("a service's private name past Cloud Map's first page of the namespace's names is found, never made again", async () => {
+  for (const others of [3, 150]) {
+    const { standIn, run, record } = awsWorld();
+    const namespace = namespaceAfter(standIn, record, 0);
+    // Names a deployment had before (an entry stays when its service goes), then web's own, kept since an earlier Deploy.
+    for (let index = 0; index < others; index += 1) standIn.handlers.servicediscovery.CreateService({ NamespaceId: namespace, Name: `gone-${index}` });
+    standIn.handlers.servicediscovery.CreateService({ NamespaceId: namespace, Name: "shop-web", HealthCheckCustomConfig: { FailureThreshold: 1 } });
+    const first = await run({ record, commit: "c1" });
+    assert.equal(first.outcome, "live", `${others} other names: ${first.message}`);
+    assert.equal(standIn.view().names.filter((one) => one.name === "shop-web").length, 1);
+  }
+});
+
 test("a group's machines still taking a version are asked again at the next step: a refresh under way, or one that began since the read", async () => {
   const { standIn, adapter, run, record } = awsWorld();
   const first = await run({ record, commit: "c1" });

@@ -64,6 +64,10 @@ import { trustedConversationFolder } from "@local/vibe64-core/server/trustedSess
 
 const conversationStreams = createConversationStreams();
 const conversationMessageIds = new WeakMap();
+// The session folders a chat read opens in an archived session (sessionArchiveAccess.js's parts): Main chat's
+// transcript and the temporary chats' folders, or only the latter for their records.
+const TRANSCRIPTS = Object.freeze({ parts: ["conversation-log", "conversations"] });
+const CONVERSATIONS = Object.freeze({ parts: ["conversations"] });
 
 function conversationRecordHasMessage(record, messageId) {
   let ids = conversationMessageIds.get(record);
@@ -240,7 +244,7 @@ function createSessionConversationStore({
       throw vibe64Error("Invalid integration setup request.", "vibe64_invalid_integration_setup_request");
     }
     return archiveAccess.withReadableSessionPaths(sessionId, async (sessionPaths) =>
-      (await readConversationTurn(sessionPaths, turnId)).integrationSetup || null);
+      (await readConversationTurn(sessionPaths, turnId)).integrationSetup || null, TRANSCRIPTS);
   }
 
   /**
@@ -596,18 +600,18 @@ function createSessionConversationStore({
         if (user) return user;
       }
       return null;
-    }));
+    }), TRANSCRIPTS);
   }
 
   async function readSessionConversation(sessionId, conversationId) {
     return archiveAccess.withReadableSessionPaths(sessionId, async (paths) => {
       const text = await readTextIfExists(recordFiles.conversationRecordPath(paths, conversationId), paths.sessionRoot);
       return text ? JSON.parse(text) : null;
-    });
+    }, CONVERSATIONS);
   }
 
   async function listSessionConversations(sessionId) {
-    return archiveAccess.withReadableSessionPaths(sessionId, recordFiles.readConversationsFromPaths);
+    return archiveAccess.withReadableSessionPaths(sessionId, recordFiles.readConversationsFromPaths, CONVERSATIONS);
   }
 
   async function writeSessionConversation(sessionId, conversationId, patch) {
@@ -657,7 +661,7 @@ function createSessionConversationStore({
       // transcript writes within that lease as well as between root mutations.
       return write ? enqueueSessionMutation(scopedPaths.conversationLogRoot, run) : run();
     };
-    if (!write) return archiveAccess.withReadableSessionPaths(sessionId, operation);
+    if (!write) return archiveAccess.withReadableSessionPaths(sessionId, operation, TRANSCRIPTS);
     return sessionRecords.mutateSession(sessionId, operation, { changed: () => changes.made });
   }
 
@@ -707,7 +711,7 @@ function createSessionConversationStore({
   function conversationMessageIdExistsForRenewal(sessionId, messageId) {
     return archiveAccess.withReadableSessionPathsForRenewal(sessionId, (paths) => (
       conversationRecordTransaction(paths, (transaction) => transaction.hasMessage(String(messageId ?? "").trim()))
-    ));
+    ), TRANSCRIPTS);
   }
 
   function writeConversationUserMessage(scope, input) {

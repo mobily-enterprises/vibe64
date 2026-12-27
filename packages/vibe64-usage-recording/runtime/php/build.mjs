@@ -88,8 +88,28 @@ function compile({ phpConfig, compiler, cacheRoot, env }) {
 }
 
 /**
+ * The module of another PHP that the scan directory's ini file loads now, which
+ * this build replaces: { modulePath, phpApi }, or null. A machine records one PHP
+ * at a time (module.js).
+ * @param {string} iniPath
+ * @param {string} modulePath this build's module
+ */
+function replacedModule(iniPath, modulePath) {
+  let text;
+  try {
+    text = fs.readFileSync(iniPath, "utf8");
+  } catch {
+    return null;
+  }
+  const named = /^extension="(.*)"$/mu.exec(text)?.[1] || "";
+  if (!named || named === modulePath) return null;
+  return { modulePath: named, phpApi: path.basename(path.dirname(named)).replace(/-[0-9a-f]{16}$/u, "") };
+}
+
+/**
  * Builds, or reuses, the PHP usage module for the PHP that php-config names,
- * proves PHP loads it, and writes the scan directory's ini file for it.
+ * proves PHP loads it, and writes the scan directory's ini file for it, saying
+ * which other PHP's module it replaces there (switchedFrom).
  * @param {object} [options]
  * @param {string} [options.phpConfig] php-config's path; found on PATH when empty
  * @param {boolean} [options.force] rebuild a cached module
@@ -132,12 +152,13 @@ function buildPhpUsageModule({ phpConfig = "", force = false, env = process.env 
     throw new Error(`PHP ${phpVersion} did not load ${modulePath}:\n${check.output.trim()}`);
   }
   const scanDirectory = phpUsageScanDirectory(env);
+  const switchedFrom = replacedModule(path.join(scanDirectory, PHP_USAGE_INI_NAME), modulePath);
   writeFileAtomicSync(path.join(scanDirectory, PHP_USAGE_INI_NAME), [
     "; Written by Vibe64. Loads the usage recorder into recorded processes only.",
     `extension="${modulePath}"`,
     ""
   ].join("\n"), { durable: false });
-  return { cached, modulePath, phpApi, phpBinary, phpVersion, scanDirectory };
+  return { cached, modulePath, phpApi, phpBinary, phpVersion, scanDirectory, switchedFrom };
 }
 
 const USAGE = [
@@ -187,6 +208,8 @@ function main(argv) {
       `PHP usage recorder ${result.cached ? "already built" : "built"} for PHP ${result.phpVersion} (${result.phpApi}).`,
       `Module: ${result.modulePath}`,
       `Recorded processes load it from: ${result.scanDirectory}`,
+      ...(result.switchedFrom ? [`It replaces the recorder built for PHP API ${result.switchedFrom.phpApi}: this machine records one PHP `
+        + "at a time, so recording that PHP again needs this build run with its php-config."] : []),
       ""
     ].join("\n"));
   } catch (error) {

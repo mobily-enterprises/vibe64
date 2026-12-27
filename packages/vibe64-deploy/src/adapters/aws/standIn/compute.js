@@ -105,6 +105,24 @@ function createStandInCompute(world) {
       return { taskDefinition: definition, tags: lowerTags(body.tags) };
     },
     DescribeTaskDefinition: (body) => ({ taskDefinition: definitionOf(required(body, "taskDefinition")) }),
+    // ECS answers at most 100 a page (maxResults), newest first when asked DESC; a family prefix also matches the
+    // families that only start with it.
+    ListTaskDefinitions: (body) => {
+      const found = [...taskDefinitions.values()]
+        .filter((one) => one.family.startsWith(body.familyPrefix ?? "") && one.status === (body.status ?? "ACTIVE"))
+        .sort((left, right) => left.family.localeCompare(right.family) || left.revision - right.revision);
+      if (body.sort === "DESC") found.reverse();
+      const from = Number(body.nextToken ?? 0);
+      const size = Math.min(Number(body.maxResults ?? 100), 100);
+      const page = found.slice(from, from + size);
+      return { taskDefinitionArns: page.map((one) => one.taskDefinitionArn), ...(from + size < found.length ? { nextToken: String(from + size) } : {}) };
+    },
+    DeregisterTaskDefinition: (body) => {
+      const found = taskDefinitions.get(required(body, "taskDefinition"));
+      if (!found) throw ecsError("ClientException", "The specified task definition does not exist.");
+      found.status = "INACTIVE";
+      return { taskDefinition: found };
+    },
     ListServices: (body) => {
       const cluster = clusterOf(body.cluster ?? "default");
       return { serviceArns: [...services.values()].filter((one) => one.cluster === cluster.arn && one.status !== "INACTIVE").map((one) => one.arn) };
@@ -203,7 +221,7 @@ function createStandInCompute(world) {
       if (repositories.has(name)) throw fault(400, "RepositoryAlreadyExistsException", `The repository with name '${name}' already exists in the registry with id '${world.account}'`);
       const one = {
         arn: `arn:aws:ecr:${world.region}:${world.account}:repository/${name}`, name, uri: `${world.account}.dkr.ecr.${world.region}.amazonaws.com/${name}`,
-        mutability: body.imageTagMutability ?? "MUTABLE", images: new Map(), tags: body.tags ?? [], created: at()
+        mutability: body.imageTagMutability ?? "MUTABLE", images: new Map(), pushedAt: new Map(), tags: body.tags ?? [], created: at()
       };
       repositories.set(name, one);
       return { repository: repositoryView(one) };
@@ -217,15 +235,28 @@ function createStandInCompute(world) {
       const one = repositories.get(required(body, "repositoryName"));
       if (!one) throw fault(400, "RepositoryNotFoundException", `The repository with name '${body.repositoryName}' does not exist in the registry with id '${world.account}'`);
       const wanted = (body.imageIds ?? []).map((image) => image.imageTag);
-      const tags = wanted.length > 0 ? wanted : [...one.images.keys()];
-      const missing = tags.find((tag) => !one.images.has(tag));
+      const missing = wanted.find((tag) => !one.images.has(tag));
       if (missing) throw fault(400, "ImageNotFoundException", `The image with imageId {imageDigest:'null', imageTag:'${missing}'} does not exist within the repository with name '${one.name}'`);
-      return { imageDetails: tags.map((tag) => ({ registryId: world.account, repositoryName: one.name, imageDigest: one.images.get(tag), imageTags: [tag], imagePushedAt: at() })) };
+      const detail = (tag) => ({ registryId: world.account, repositoryName: one.name, imageDigest: one.images.get(tag), imageTags: [tag], imagePushedAt: one.pushedAt.get(tag) });
+      if (wanted.length > 0) return { imageDetails: wanted.map(detail) };
+      // Without imageIds, ECR answers a page of at most maxResults (100 when not given, at most 1000) and a nextToken.
+      const max = Math.min(Number(body.maxResults ?? 100), 1000);
+      const from = body.nextToken ? Number(body.nextToken) : 0;
+      const tags = [...one.images.keys()];
+      return { imageDetails: tags.slice(from, from + max).map(detail), ...(from + max < tags.length ? { nextToken: String(from + max) } : {}) };
+    },
+    PutLifecyclePolicy: (body) => {
+      const one = repositories.get(required(body, "repositoryName"));
+      if (!one) throw fault(400, "RepositoryNotFoundException", `The repository with name '${body.repositoryName}' does not exist in the registry with id '${world.account}'`);
+      const policy = JSON.parse(required(body, "lifecyclePolicyText"));
+      if (!Array.isArray(policy.rules) || policy.rules.length === 0) throw fault(400, "InvalidParameterException", "Invalid parameter at 'LifecyclePolicyText' failed to satisfy constraint: 'Lifecycle policy validation failure'");
+      one.lifecyclePolicy = body.lifecyclePolicyText;
+      return { registryId: world.account, repositoryName: one.name, lifecyclePolicyText: one.lifecyclePolicy };
     },
     BatchDeleteImage: (body) => {
       const one = repositories.get(required(body, "repositoryName"));
       if (!one) throw fault(400, "RepositoryNotFoundException", `The repository with name '${body.repositoryName}' does not exist in the registry with id '${world.account}'`);
-      const imageIds = (body.imageIds ?? []).filter((image) => one.images.delete(image.imageTag));
+      const imageIds = (body.imageIds ?? []).filter((image) => one.pushedAt.delete(image.imageTag) && one.images.delete(image.imageTag));
       return { imageIds, failures: [] };
     }
   };
@@ -277,10 +308,18 @@ function createStandInCompute(world) {
     if (!repository) return fail("BUILD", `denied: repository for ${build.image} not found`);
     if (repository.mutability === "IMMUTABLE" && repository.images.has(tag)) return fail("BUILD", `tag invalid: The image tag '${tag}' already exists in the '${repository.name}' repository and cannot be overwritten because the repository is immutable.`);
     repository.images.set(tag, `sha256:${String(world.seq).padStart(64, "0")}`);
+    repository.pushedAt.set(tag, at());
     return Object.assign(build, { buildStatus: "SUCCEEDED", currentPhase: "COMPLETED", phases: [...build.phases, { phaseType: "BUILD", phaseStatus: "SUCCEEDED" }] });
   }
 
   // --- Cloud Map ----------------------------------------------------------------------------------------------------
+
+  // Cloud Map's lists answer at most MaxResults (at most 100, and 100 when not given) and a NextToken for the rest.
+  const pageOf = (body, key, all) => {
+    const max = Math.min(Number(body.MaxResults ?? 100), 100);
+    const from = body.NextToken ? Number(body.NextToken) : 0;
+    return { [key]: all.slice(from, from + max), ...(from + max < all.length ? { NextToken: String(from + max) } : {}) };
+  };
 
   // A private DNS namespace is a Route 53 private hosted zone of its own.
   const namespaceView = (one) => ({ Id: one.id, Arn: one.arn, Name: one.name, Type: one.type, Properties: { DnsProperties: { HostedZoneId: one.hostedZone } } });
@@ -288,7 +327,7 @@ function createStandInCompute(world) {
   const servicediscovery = {
     ListNamespaces: (body) => {
       const type = (body.Filters ?? []).find((one) => one.Name === "TYPE")?.Values?.[0];
-      return { Namespaces: [...namespaces.values()].filter((one) => !type || one.type === type).map(namespaceView) };
+      return pageOf(body, "Namespaces", [...namespaces.values()].filter((one) => !type || one.type === type).map(namespaceView));
     },
     GetNamespace: (body) => {
       const one = namespaces.get(required(body, "Id"));
@@ -317,7 +356,7 @@ function createStandInCompute(world) {
     },
     ListServices: (body) => {
       const namespace = (body.Filters ?? []).find((one) => one.Name === "NAMESPACE_ID")?.Values?.[0];
-      return { Services: [...names.values()].filter((one) => !namespace || one.namespace === namespace).map((one) => ({ Id: one.id, Arn: one.arn, Name: one.name })) };
+      return pageOf(body, "Services", [...names.values()].filter((one) => !namespace || one.namespace === namespace).map((one) => ({ Id: one.id, Arn: one.arn, Name: one.name })));
     },
     CreateService: (body) => {
       const namespace = namespaces.get(required(body, "NamespaceId"));
@@ -554,7 +593,7 @@ function createStandInCompute(world) {
     autoscaling,
     advance,
     view: () => ({
-      clusters: [...clusters.values()], taskDefinitions: [...taskDefinitions.values()], services: [...services.values()], repositories: [...repositories.values()].map(({ images, ...one }) => ({ ...one, tags: tagsObject(one.tags), images: [...images.keys()] })),
+      clusters: [...clusters.values()], taskDefinitions: [...taskDefinitions.values()], services: [...services.values()], repositories: [...repositories.values()].map(({ images, pushedAt, ...one }) => ({ ...one, tags: tagsObject(one.tags), images: [...images.keys()] })),
       projects: [...projects.values()], builds: [...builds.values()], namespaces: [...namespaces.values()], names: [...names.values()], scalingGroups: [...groups.values()]
     })
   };

@@ -225,8 +225,12 @@ test("choice, self-check and reader saves record learner results and notify only
   await assert.rejects(f.execute("step.answer", { ...base, stepId: "which-side", selected: [], requestId: "answer-3" }), { code: "ACTION_VALIDATION_FAILED" });
   await assert.rejects(f.execute("step.done", { ...base, stepId: "which-side", requestId: "done-x" }), { code: "VIBE64_TRAINING_CHECK_NOT_SELF" });
   assert.equal((await f.execute("step.done", { ...base, stepId: "reflect", requestId: "done-1" })).outcome, "passed");
+  const notices = f.published.length;
   const saved = await f.execute("reader.save", { ...base, stepId: "reflect", scroll: 120 });
   assert.deepEqual(saved.reader, { attemptId: attempt.attemptId, stepId: "reflect", scroll: 120 });
+  // No tab applies another's reader position to a lesson it already shows, so a notice would only make every tab
+  // reread the whole lesson on each scroll pause.
+  assert.equal(f.published.length, notices, "a reader position notifies nobody");
   const read = await f.execute("lesson.read", base);
   assert.deepEqual(read.results.map(value => [value.stepId, value.kind, value.outcome, value.origin]), [
     ["which-side", "choice", "not-yet-passed", "learner"], ["which-side", "choice", "passed", "learner"], ["reflect", "self", "passed", "learner"]]);
@@ -241,7 +245,6 @@ test("choice, self-check and reader saves record learner results and notify only
   assert.deepEqual(read.reader, { attemptId: attempt.attemptId, stepId: "reflect", scroll: 120 });
   const payload = reason => ({ learnerId: "42", attemptId: attempt.attemptId, reason });
   assert.deepEqual(changed(f), [
-    [VIBE64_TRAINING_LEARNER_CHANGED_EVENT, "all_clients", payload("steps")],
     [VIBE64_TRAINING_LEARNER_CHANGED_EVENT, "all_clients", payload("steps")],
     [VIBE64_TRAINING_LEARNER_CHANGED_EVENT, "all_clients", payload("steps")],
     [VIBE64_TRAINING_LEARNER_CHANGED_EVENT, "all_clients", payload("steps")]], "replays and refusals publish nothing");

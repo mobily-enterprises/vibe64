@@ -8,6 +8,7 @@ import * as stateUpgrades from "../../packages/vibe64-core/src/server/stateUpgra
 import { upgradePlanOnFlag } from "../../packages/vibe64-terminals/src/server/planOnFlagUpgrade.js";
 import { upgradePassLedgerMove } from "../../packages/vibe64-terminals/src/server/passLedgerMoveUpgrade.js";
 import { upgradePassRuns } from "../../packages/vibe64-terminals/src/server/passRunUpgrade.js";
+import { moveColleagueArchivedChats } from "../../packages/vibe64-colleague/src/server/archivedChatsUpgrade.js";
 import { upgradePlanReviewOnly } from "../../packages/vibe64-terminals/src/server/planReviewOnlyUpgrade.js";
 import { upgradeRequestsNeverWait } from "../../packages/vibe64-terminals/src/server/requestsNeverWaitUpgrade.js";
 import { IO_COUNTED, bytesRead, rssGrowthDuring } from "./processIo.js";
@@ -37,7 +38,8 @@ const PROMPT_HINTS_PRIVATE_ID = "20261224-prompt-hints-private";
 const HELPER_OWNERS_OTHER_KINDS_ID = "20261225-helper-owners-other-kinds";
 const PASS_LEDGERS_PRIVATE_ID = "20261225-pass-ledgers-private";
 const PASS_RUNS_ID = "20261226-pass-runs";
-const owners = { upgradePlanReviewOnly, upgradeRequestsNeverWait, upgradePlanOnFlag, upgradePassLedgerMove, upgradePassRuns };
+const COLLEAGUE_ARCHIVED_CHATS_ID = "20261227-colleague-archived-chats";
+const owners = { upgradePlanReviewOnly, upgradeRequestsNeverWait, upgradePlanOnFlag, upgradePassLedgerMove, upgradePassRuns, moveColleagueArchivedChats };
 const MiB = 1024 * 1024;
 const GiB = 1024 * MiB;
 
@@ -101,11 +103,11 @@ test("an archived session's private chat records are only read by the routing up
 
   const before = await snapshot(systemRoot);
   const check = await run(systemRoot, false);
-  assert.deepEqual(check.pending, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID, SESSION_RENEWAL_RECORDS_ID, SESSION_REPOSITORY_RECORDS_ID, HELPER_OWNERS_ID, SESSION_REPOSITORY_AUTHORITY_ID, REPOSITORY_WORKFLOW_PRIVATE_ID, PLANNED_RESTARTS_PRIVATE_ID, LEARNER_RECORDS_PRIVATE_ID, ASSISTANT_SETTINGS_PRIVATE_ID, SESSION_CREATORS_ID, PROJECT_RECORDS_PRIVATE_ID, CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID, PASS_RUNS_ID]);
+  assert.deepEqual(check.pending, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID, SESSION_RENEWAL_RECORDS_ID, SESSION_REPOSITORY_RECORDS_ID, HELPER_OWNERS_ID, SESSION_REPOSITORY_AUTHORITY_ID, REPOSITORY_WORKFLOW_PRIVATE_ID, PLANNED_RESTARTS_PRIVATE_ID, LEARNER_RECORDS_PRIVATE_ID, ASSISTANT_SETTINGS_PRIVATE_ID, SESSION_CREATORS_ID, PROJECT_RECORDS_PRIVATE_ID, CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID, PASS_RUNS_ID, COLLEAGUE_ARCHIVED_CHATS_ID]);
   assert.deepEqual(await snapshot(systemRoot), before, "the check writes nothing, the archived session's private records included");
 
   const applied = await run(systemRoot, true);
-  assert.deepEqual(applied.applied, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID, SESSION_RENEWAL_RECORDS_ID, SESSION_REPOSITORY_RECORDS_ID, HELPER_OWNERS_ID, SESSION_REPOSITORY_AUTHORITY_ID, REPOSITORY_WORKFLOW_PRIVATE_ID, PLANNED_RESTARTS_PRIVATE_ID, LEARNER_RECORDS_PRIVATE_ID, ASSISTANT_SETTINGS_PRIVATE_ID, SESSION_CREATORS_ID, PROJECT_RECORDS_PRIVATE_ID, CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID, PASS_RUNS_ID]);
+  assert.deepEqual(applied.applied, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID, SESSION_RENEWAL_RECORDS_ID, SESSION_REPOSITORY_RECORDS_ID, HELPER_OWNERS_ID, SESSION_REPOSITORY_AUTHORITY_ID, REPOSITORY_WORKFLOW_PRIVATE_ID, PLANNED_RESTARTS_PRIVATE_ID, LEARNER_RECORDS_PRIVATE_ID, ASSISTANT_SETTINGS_PRIVATE_ID, SESSION_CREATORS_ID, PROJECT_RECORDS_PRIVATE_ID, CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID, PASS_RUNS_ID, COLLEAGUE_ARCHIVED_CHATS_ID]);
   assert.deepEqual(await savedRequest(records.main), JSON.parse(current({ messageId: "kept-main" })));
   assert.deepEqual(await savedRequest(records.helper), JSON.parse(current({ messageId: "kept-helper" })));
   const backups = path.join(stateUpgrades.upgradeBackupsRoot(systemRoot), REVIEW_ONLY_ID);
@@ -123,10 +125,10 @@ test("a session still open beside an archived one, both saved at schema version 
   await store.writeMetadataValue("open", "assistant_routing_request", request({ messageId: "open-main" }));
 
   const check = await run(systemRoot, false);
-  assert.deepEqual(check.pending, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID, SESSION_RENEWAL_RECORDS_ID, SESSION_REPOSITORY_RECORDS_ID, HELPER_OWNERS_ID, SESSION_REPOSITORY_AUTHORITY_ID, REPOSITORY_WORKFLOW_PRIVATE_ID, PLANNED_RESTARTS_PRIVATE_ID, LEARNER_RECORDS_PRIVATE_ID, ASSISTANT_SETTINGS_PRIVATE_ID, SESSION_CREATORS_ID, PROJECT_RECORDS_PRIVATE_ID, CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID, PASS_RUNS_ID],
+  assert.deepEqual(check.pending, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID, SESSION_RENEWAL_RECORDS_ID, SESSION_REPOSITORY_RECORDS_ID, HELPER_OWNERS_ID, SESSION_REPOSITORY_AUTHORITY_ID, REPOSITORY_WORKFLOW_PRIVATE_ID, PLANNED_RESTARTS_PRIVATE_ID, LEARNER_RECORDS_PRIVATE_ID, ASSISTANT_SETTINGS_PRIVATE_ID, SESSION_CREATORS_ID, PROJECT_RECORDS_PRIVATE_ID, CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID, PASS_RUNS_ID, COLLEAGUE_ARCHIVED_CHATS_ID],
     "a check leaves a version 7 request to plan-review-only, still to run before requests-never-wait");
   const applied = await run(systemRoot, true);
-  assert.deepEqual(applied.applied, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID, SESSION_RENEWAL_RECORDS_ID, SESSION_REPOSITORY_RECORDS_ID, HELPER_OWNERS_ID, SESSION_REPOSITORY_AUTHORITY_ID, REPOSITORY_WORKFLOW_PRIVATE_ID, PLANNED_RESTARTS_PRIVATE_ID, LEARNER_RECORDS_PRIVATE_ID, ASSISTANT_SETTINGS_PRIVATE_ID, SESSION_CREATORS_ID, PROJECT_RECORDS_PRIVATE_ID, CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID, PASS_RUNS_ID]);
+  assert.deepEqual(applied.applied, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID, SESSION_RENEWAL_RECORDS_ID, SESSION_REPOSITORY_RECORDS_ID, HELPER_OWNERS_ID, SESSION_REPOSITORY_AUTHORITY_ID, REPOSITORY_WORKFLOW_PRIVATE_ID, PLANNED_RESTARTS_PRIVATE_ID, LEARNER_RECORDS_PRIVATE_ID, ASSISTANT_SETTINGS_PRIVATE_ID, SESSION_CREATORS_ID, PROJECT_RECORDS_PRIVATE_ID, CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID, PASS_RUNS_ID, COLLEAGUE_ARCHIVED_CHATS_ID]);
   assert.deepEqual(JSON.parse(await store.readMetadataValue("open", "assistant_routing_request")), JSON.parse(current({ messageId: "open-main" })));
   assert.deepEqual(await savedRequest(records.main), JSON.parse(current({ messageId: "kept-main" })));
   assert.deepEqual(await savedRequest(records.helper), JSON.parse(current({ messageId: "kept-helper" })));

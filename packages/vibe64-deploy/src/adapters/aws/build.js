@@ -3,8 +3,8 @@
 // declaration beside it (<tag>.json), and built by the deployment's CodeBuild project (base.js BUILDSPEC) into the
 // deployment's ECR as <images>/<app>:<tag>. The tag is the first 32 hexadecimal digits of the upload's SHA-256, so the
 // same upload is built once: an image already in ECR, or a build under way (its id kept at <tag>.build), is not
-// started again; one whose build succeeded but whose image is gone from ECR (removed by hand or by a lifecycle rule) is
-// built again. Nothing of Vibe64's is in the build: the project's role is the account's, its source the bucket.
+// started again; one whose build succeeded but whose image is gone from ECR (removed by hand or by pruneImages) is built
+// again. Nothing of Vibe64's is in the build: the project's role is the account's, its source the bucket.
 //
 // While a build runs, the calls that need its image answer a retryable refusal, so the engine's next step asks again.
 import { createHash } from "node:crypto";
@@ -14,6 +14,11 @@ import { adapterError, keyValueTags } from "./context.js";
 import { asList } from "./xml.js";
 
 const TAG_LENGTH = 32;
+// How many images each of the deployment's repositories keeps (the person's answer, 27 Dec 2026): the newest ten, and
+// every image a service runs or ran last, however old (pruneImages), never an ECR lifecycle rule: it counts by push time
+// alone, so Deploys that built an image and never went live would push out the one a service runs. An older image
+// removed is built again from its release while the bucket keeps it (builtImage).
+const IMAGES_KEPT = 10;
 const BUILD_ENDED_BADLY = new Set(["FAILED", "FAULT", "TIMED_OUT", "STOPPED"]);
 // CodeBuild's one state of a build that hasn't ended.
 const BUILDING = "IN_PROGRESS";
@@ -135,4 +140,39 @@ async function declarationOf(ctx, app, tag) {
   return JSON.parse(kept.text);
 }
 
-export { builtImage, declarationOf, tagOfUpload, uploadRelease };
+/**
+ * Once a Deploy is live (services.js pruneSuperseded): each of the deployment's image repositories keeps its newest
+ * IMAGES_KEPT images and every image `inUse` names (the images of the revisions and versions its services keep); the
+ * others are deleted. Its cost follows the images the Deploys since the last one added.
+ * @param {any} ctx @param {Set<string>} inUse image URIs, `<repository URI>:<tag>`
+ */
+async function pruneImages(ctx, inUse) {
+  const base = await ensureBase(ctx);
+  const repositories = [];
+  let token;
+  do {
+    const page = await ctx.client.json("ecr", "DescribeRepositories", { maxResults: 1000, ...(token ? { nextToken: token } : {}) });
+    repositories.push(...asList(page.repositories).filter((one) => String(one.repositoryName).startsWith(`${base.repositoryPrefix}/`)));
+    token = page.nextToken || undefined;
+  } while (token);
+  for (const repository of repositories) {
+    const { tags } = await ctx.client.json("ecr", "ListTagsForResource", { resourceArn: repository.repositoryArn });
+    if (!ctx.isOwn(tags)) continue;
+    const images = [];
+    do {
+      const page = await ctx.client.json("ecr", "DescribeImages", { repositoryName: repository.repositoryName, maxResults: 1000, ...(token ? { nextToken: token } : {}) });
+      images.push(...asList(page.imageDetails));
+      token = page.nextToken || undefined;
+    } while (token);
+    const gone = images.sort((left, right) => Number(right.imagePushedAt) - Number(left.imagePushedAt)).slice(IMAGES_KEPT)
+      .map((image) => asList(image.imageTags))
+      .filter((imageTags) => !imageTags.some((tag) => inUse.has(`${repository.repositoryUri}:${tag}`)))
+      .flatMap((imageTags) => imageTags.map((imageTag) => ({ imageTag })));
+    // ECR deletes at most 100 images a call.
+    for (let index = 0; index < gone.length; index += 100) {
+      await ctx.client.json("ecr", "BatchDeleteImage", { repositoryName: repository.repositoryName, imageIds: gone.slice(index, index + 100) });
+    }
+  }
+}
+
+export { IMAGES_KEPT, builtImage, declarationOf, pruneImages, tagOfUpload, uploadRelease };

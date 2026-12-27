@@ -117,6 +117,10 @@ It needs `php-config` and PHP's headers from your PHP's development package
 (for example `php8.3-dev`) and a C compiler. Add
 `--php-config=/path/to/php-config` to build for a PHP that is not first on
 PATH, and `--force` to rebuild. A build is reused for the same PHP version.
+A computer records one PHP at a time: building for another PHP version makes
+recordings load that PHP's module, and the command says which PHP it replaced
+("It replaces the recorder built for PHP API …"); to record that PHP again, run
+the command again with its `--php-config`.
 When a Vibe64 update changes the recorder, the dialog asks for the command
 again. The module loads only into recorded processes, through
 `PHP_INI_SCAN_DIR`. Your own PHP settings and extensions keep loading as

@@ -33,6 +33,7 @@ connection and share one query-ownership boundary.
 - Main: `packages/vibe64-database-tools/src/server/queryExecutor.js`
 - `packages/vibe64-database-tools/src/server/sqlPolicy.js`
 - `packages/vibe64-database-tools/src/shared/sqlStatement.js`
+- `packages/vibe64-database-tools/src/shared/queryResultEdits.js`
 - `packages/vibe64-database-tools/src/server/databaseDialect.js`
 - `packages/vibe64-database-tools/src/server/boundedResultClients.js`
 - `tests/server/databaseBoundedResults.unit.test.js`
@@ -130,6 +131,11 @@ in the URL whatever it said, so a key a cell edit binds is the stored one; the
 URL's client flags are left out too, as fields have none, so no
 `MULTI_STATEMENTS` flag turns multiple statements back on.
 Any requested query runs only through the session's read-only database identity.
+A result says once what it lets a person change (`edits` from `queryExecutor.js`):
+each column's source table and column or why it is read-only, each source
+table's whole keys and whether its rows can be deleted, and each row's key per
+source table; the browser reads a cell's or row's edit from those facts and the
+row's own values (`queryResultEdits.js`), not from a copy carried in every cell.
 
 `runDatabaseAssistant()` delegates the original response-count and abort ordering
 and the structured reply/tool protocol to JSKIT's `runBoundedAssistantToolLoop()`.

@@ -1023,3 +1023,38 @@ test("a stepped draft lesson is readable only through the trusted author-preview
   assert.equal((await author.readLesson(f.input)).steps.length, 5);
   assert.deepEqual((await author.readChoiceAnswer({ ...f.input, stepId: "which-side" })).answer, [1]);
 });
+
+// Each lesson read verifies its whole pinned topic. The first courses.list after a start reads every lesson of every
+// installed topic to decide who may take it: a topic is verified once for all its lessons, not once per lesson.
+test("the first courses.list verifies each topic as often for eight lessons as for two", async t => {
+  const verificationsFor = async lessonCount => {
+    const f = await fixture(t);
+    const lessons = [...f.metadata.vibe64Training.lessons];
+    for (let index = 3; index <= lessonCount; index += 1) {
+      const code = `LESSON-0${index}`;
+      lessons.push({ code, descriptor: `training/lessons/${code}/lesson.json`, status: "published", required: false });
+      await f.write(`training/lessons/${code}/lesson.json`, { ...f.lesson, code, title: `Lesson ${index}`, visuals: [], exercise: undefined,
+        checks: undefined, assessments: [f.lesson.assessments[0]] });
+      await f.write(`training/lessons/${code}/lesson.md`, `# Lesson ${index}\n<a id="answer"></a>\nAnswer it.\n`);
+    }
+    await f.write("package.json", { ...f.metadata, version: "0.2.0", vibe64Training: { ...f.metadata.vibe64Training, lessons } });
+    const installed = await f.install();
+    const { catalogue } = await titleCatalogue({ ...f, installed });
+    const { execute } = titleActions(f, catalogue);
+    const realReadFile = fs.readFile;
+    let verified = 0;
+    const readMock = t.mock.method(fs, "readFile", async (...args) => {
+      if (String(args[0]).endsWith(`${path.sep}bundle.json`)) verified += 1;
+      return realReadFile(...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.equal((await execute()).courses[0].lessons.length, lessonCount);
+      return verified;
+    } finally {
+      readMock.mock.restore();
+      syncBuiltinESMExports();
+    }
+  };
+  assert.equal(await verificationsFor(8), await verificationsFor(2));
+});

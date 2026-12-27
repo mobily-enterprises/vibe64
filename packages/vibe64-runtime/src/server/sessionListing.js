@@ -14,6 +14,15 @@ import { readDirectoryEntries, sortedDirectoryNames } from "./sessionStoreLayout
 import { pathExists } from "@local/vibe64-core/server/core";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 
+// How long a list shows an archived session whose publication failed as unavailable before it packs it again; startup
+// and the host's maintenance retry it whenever they run.
+const ARCHIVE_RETRY_AFTER_MS = 15 * 60 * 1000;
+// Each session's last failed publication, by its session folder, removed once it is published. Every store of a
+// project in this process shares it; another process keeps its own and retries on its own wait, which costs at most one
+// more attempt each 15 minutes.
+// readable-check: allow no-process-state - per-process: this process's retry wait after its own failed attempts
+const failedPublications = new Map();
+
 /**
  * An archived session's summary as a list shows one it cannot open: its identity and where its files are.
  * @param {{ archivePath?: string, sessionId: string, sessionRoot?: string, unavailable: object }} entry
@@ -79,12 +88,23 @@ function createSessionListing({
   /**
    * Publishes each archived session left unpublished. One that cannot be
    * published is reported and stays for the next attempt; the others go on.
+   * A list passes the records it has just read (readUnarchivedSessionRecords), so their statuses are read once, and
+   * `afterFailure`, so a session that failed less than ARCHIVE_RETRY_AFTER_MS ago is reported with that failure and not
+   * packed again on every list.
+   * @param {Array<{ sessionId: string, status: string }>} [unarchivedRecords]
+   * @param {{ afterFailure?: boolean }} [options]
    */
-  async function recoverSessionArchives() {
+  async function recoverSessionArchives(unarchivedRecords, { afterFailure = false } = {}) {
     const recovered = [];
     const failures = [];
-    for (const record of await readUnarchivedSessionRecords()) {
+    for (const record of unarchivedRecords || await readUnarchivedSessionRecords()) {
       if (record.status !== VIBE64_SESSION_STATUS.ARCHIVED) continue;
+      const key = storePaths.paths(record.sessionId).sessionRoot;
+      const failed = failedPublications.get(key);
+      if (afterFailure && failed && state.now().getTime() - failed.at < ARCHIVE_RETRY_AFTER_MS) {
+        failures.push(failed.failure);
+        continue;
+      }
       try {
         const session = await sessionRecords.readSessionForRenewal(record.sessionId);
         if (
@@ -96,15 +116,18 @@ function createSessionListing({
           continue;
         }
         await archivePublishing.publishSessionArchive(record.sessionId);
+        failedPublications.delete(key);
         recovered.push(record.sessionId);
       } catch (error) {
-        failures.push({
+        const failure = {
           code: toText(error?.code) || "vibe64_session_archive_recovery_failed",
           error: toText(error?.message) || `Archived session ${record.sessionId} could not be published.`,
           ok: false,
           ...(error?.retryable === true ? { retryable: true } : {}),
           sessionId: record.sessionId
-        });
+        };
+        failedPublications.set(key, { at: state.now().getTime(), failure });
+        failures.push(failure);
       }
     }
     return { failures, recovered };
@@ -118,7 +141,7 @@ function createSessionListing({
     if (archivedListed) {
       // Terminal status plus an unpublished closing tree is resumed atomically.
       // One that still cannot be published is listed as unavailable below.
-      unpublished = (await recoverSessionArchives()).failures;
+      unpublished = (await recoverSessionArchives(unarchivedRecords, { afterFailure: true })).failures;
       unarchivedRecords = unarchivedRecords.filter((record) => (
         record.status !== VIBE64_SESSION_STATUS.ARCHIVED
       ));
@@ -157,8 +180,8 @@ function createSessionListing({
 
   /**
    * The archived sessions an archived list cannot show as usable, each with why (`unavailable`, as the runtime's
-   * availability check gives it): one whose archive could not be published, which every archived list tries again,
-   * and one whose archive record cannot be read. Its files are left as they are.
+   * availability check gives it): one whose archive could not be published, which an archived list tries again once
+   * ARCHIVE_RETRY_AFTER_MS has passed, and one whose archive record cannot be read. Its files are left as they are.
    * @param {{ listed: Set<string>, unpublished: object[], unreadable: object[] }} found
    */
   async function unavailableArchiveEntries({ listed, unpublished, unreadable }) {
@@ -173,7 +196,7 @@ function createSessionListing({
             code: failure.code,
             detail: failure.error,
             message: "This session was archived, but Vibe64 could not pack it into History. Its files are kept where " +
-              "they are, and History tries again each time it opens. If this stays, ask your Vibe64 administrator to " +
+              "they are, and History tries again shortly. If this stays, ask your Vibe64 administrator to " +
               "check them with the recovery details."
           }
         });

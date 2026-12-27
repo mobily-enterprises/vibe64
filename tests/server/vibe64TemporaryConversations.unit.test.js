@@ -853,6 +853,40 @@ test("AI task conversations take no temporary chat number, so the chats run 1, 2
   });
 });
 
+// 27 Dec 2026: the list read every chat's whole transcript on each session open and reconnect; a tab reads its own chat,
+// and the AI reads one with the read tool.
+test("the temporary chat list carries no messages, so it reads no transcript turns, at 2 saved messages as at 60", async () => {
+  await withTemporaryRoot(async (root) => {
+    const { service, store } = await conversationFixture(root);
+    await service.createTemporaryConversation("one", { conversationId: "chat" });
+    let turnsRead = 0;
+    const { readConversationLog, readConversationLogPage } = store;
+    store.readConversationLog = async (...args) => {
+      const log = await readConversationLog(...args);
+      turnsRead += log.length;
+      return log;
+    };
+    store.readConversationLogPage = async (...args) => {
+      const page = await readConversationLogPage(...args);
+      turnsRead += page.conversationLog.length;
+      return page;
+    };
+    const listed = async (messages) => {
+      for (let index = (await store.readConversationLog({ sessionId: "one", conversationId: "chat" })).length; index < messages; index += 1) {
+        await store.writeConversationUserMessage({ sessionId: "one", conversationId: "chat" }, {
+          messageId: `saved-${index}`, text: `Saved question ${index}`
+        });
+      }
+      turnsRead = 0;
+      const [conversation] = (await service.listTemporaryConversations("one")).conversations;
+      assert.equal(conversation.conversationId, "chat");
+      return [turnsRead, conversation.messages.length];
+    };
+    assert.deepEqual([await listed(2), await listed(60)], [[0, 0], [0, 0]]);
+    assert.equal((await service.readTemporaryConversation("one", { conversationId: "chat" })).messages.length, 12);
+  });
+});
+
 test("renaming a temporary chat saves a plain name without the assistant's lease", { timeout: 5000 }, async () => {
   await withTemporaryRoot(async (root) => {
     const { service, store, events, restart } = await conversationFixture(root);
@@ -1162,7 +1196,10 @@ test("temporary conversations survive a new service, stream and reconcile withou
     assert.equal(restored.title, "Investigate");
     assert.equal(restored.status, "inProgress");
     assert.equal(restored.agentSettings.model, "main-model", "a new chat runs on its mode's model");
-    assert.deepEqual(restored.messages.map((message) => message.text), ["Edit this file", "Editing"]);
+    // The list carries no messages; the chat's own read has them.
+    assert.deepEqual(restored.messages, []);
+    assert.deepEqual((await restart().readTemporaryConversation("one", { conversationId: "chat" })).messages
+      .map((message) => message.text), ["Edit this file", "Editing"]);
     native.messages[0] = { id: "answer", role: "assistant", text: "Edited.", complete: true };
     native.status = "completed";
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -1734,7 +1771,7 @@ test("temporary replies retain their routed identity across multiple native mess
     await f.service.readTemporaryConversation("one", { conversationId: "chat" }, f.options);
     row.messages.push({ role: "thinking", id: "review-progress", text: "Checking the result.", complete: true });
     await f.finish("Reviewed the file.");
-    const snapshot = (await f.restart().listTemporaryConversations("one", f.options)).conversations[0];
+    const snapshot = await f.restart().readTemporaryConversation("one", { conversationId: "chat" }, f.options);
     const codeIds = ["member-code", "code-start", "code-progress", "reply-turn-1"];
     const reviewIds = ["review-start", "review-progress", "reply-turn-2"];
     for (const id of [...codeIds, ...reviewIds]) {
@@ -2892,8 +2929,9 @@ test("showing a settled temporary chat answers from its saved transcript without
     for (const view of [shown, listed]) {
       assert.equal(view.status, "completed");
       assert.equal(view.deferredReconciliation, undefined);
-      assert.deepEqual(view.messages.filter(message => message.role === "assistant").map(message => message.text), ["It uses Vite."]);
     }
+    assert.deepEqual(shown.messages.filter(message => message.role === "assistant").map(message => message.text), ["It uses Vite."]);
+    assert.deepEqual(listed.messages, [], "the list carries no messages");
     assert.ok(listed.purposes, "a settled chat still lists its modes");
   });
 });

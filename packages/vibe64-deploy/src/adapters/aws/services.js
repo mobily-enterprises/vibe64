@@ -26,13 +26,15 @@
 // Each service's tasks or machines start with a role of its own (base.js serviceRole), which reads, by ARN, the secrets
 // its spec names, added as it is given them; once a Deploy is live, what it no longer runs is taken away
 // (narrowSecretReads), so a secret a scope no longer gives a service is read by it no more, while a revision ECS puts
-// back, or a machine of the version before, still starts until then.
+// back, or a machine of the version before, still starts until then. Once live too, each service keeps the revision or
+// template version it runs and the one before it, and the older ones go with the specs no kept one names
+// (pruneSuperseded): every roll adds one, and a launch template stops at 10,000 versions.
 import { createHash } from "node:crypto";
 
 import { LABEL } from "../../record.js";
 import { shellWord } from "../mobilynet/declaration.js";
 import { allowSecrets, dropRole, ensureBase, ensureSecurityGroup, notOurs, servicePath, serviceRole, serviceRoleName, unless } from "./base.js";
-import { builtImage, declarationOf, uploadRelease } from "./build.js";
+import { builtImage, declarationOf, pruneImages, uploadRelease } from "./build.js";
 import { SERVICE_PORT, adapterError, keyValueTags, lowerTags, tagSpecification, tagsOf, tokenOf } from "./context.js";
 import { routeTo, targetGroupOf } from "./domain.js";
 import { NAMES_IMAGE, READY_HOOK, READY_SECONDS, specPlaceOf, userDataOf } from "./machine.js";
@@ -189,6 +191,8 @@ async function fargateThing(ctx, one) {
     secretRevisions: secretRevisionsOf(ctx, spec),
     reaches: String(tags[REACHES_TAG] ?? "").split(",").filter(Boolean),
     specs: serving ? [spec, serving] : [spec],
+    // The revision it was last given, which it runs once ECS rolled it out.
+    given: wanted,
     // The revisions its tasks run or start with (its PRIMARY and ACTIVE deployments'), whose roles are in use.
     revisions: deployments.filter((deployment) => ["PRIMARY", "ACTIVE"].includes(deployment.status)).map((deployment) => deployment.taskDefinition)
   };
@@ -277,7 +281,7 @@ async function ownServices(ctx) {
 async function servicesNow(ctx) {
   const things = await ownServices(ctx);
   const idOf = new Map(things.filter((one) => one.state !== "deleting").map((one) => [itemOf(one.labels), one.id]));
-  return things.map(({ reaches, specs, revisions, template, ...thing }) => ({ ...thing, connections: reaches.filter((name) => idOf.has(name)).map((name) => ({ to: idOf.get(name), port: SERVICE_PORT })) }));
+  return things.map(({ reaches, specs, revisions, template, given, ...thing }) => ({ ...thing, connections: reaches.filter((name) => idOf.has(name)).map((name) => ({ to: idOf.get(name), port: SERVICE_PORT })) }));
 }
 
 /**
@@ -331,6 +335,98 @@ async function narrowSecretReads(ctx) {
   return new Set(things.flatMap((one) => one.specs.flatMap(arnsOf)));
 }
 
+// --- Letting go of what no service runs -----------------------------------------------------------------------------
+
+/**
+ * Of a numbered history (a family's revisions, a template's versions), those kept: the ones in use and the newest one
+ * before the oldest of them, what the run before this one ran. With none in use, all of them.
+ * @param {number[]} numbers @param {Set<number>} inUse
+ */
+function keptOf(numbers, inUse) {
+  const used = numbers.filter((number) => inUse.has(number));
+  if (used.length === 0) return new Set(numbers);
+  const oldest = Math.min(...used);
+  const before = numbers.filter((number) => number < oldest).sort((left, right) => right - left)[0];
+  return new Set(before === undefined ? used : [...used, before]);
+}
+
+const familyOf = (arn) => String(arn).split("/").pop().split(":")[0];
+
+/** Deregisters a Fargate service's revisions but those it runs and the one before: the places of the kept ones' specs. */
+async function pruneRevisions(ctx, one) {
+  const family = ctx.nameOf(`service-${itemOf(one.labels)}`, 255);
+  const arns = [];
+  let token;
+  do {
+    const page = await ctx.client.json("ecs", "ListTaskDefinitions", { familyPrefix: family, status: "ACTIVE", maxResults: 100, ...(token ? { nextToken: token } : {}) });
+    // A prefix matches the families that only start with it too (another service's, `web` and `web2`).
+    arns.push(...asList(page.taskDefinitionArns).filter((arn) => familyOf(arn) === family));
+    token = page.nextToken || undefined;
+  } while (token);
+  const kept = keptOf(arns.map(revisionNumberOf), new Set([one.given, ...one.revisions].map(revisionNumberOf)));
+  const places = [];
+  for (const arn of arns) {
+    if (!kept.has(revisionNumberOf(arn))) await ctx.client.json("ecs", "DeregisterTaskDefinition", { taskDefinition: arn });
+    else places.push((await ctx.client.json("ecs", "DescribeTaskDefinition", { taskDefinition: arn })).taskDefinition.containerDefinitions[0].dockerLabels?.[SPEC_LABEL]);
+  }
+  return places;
+}
+
+/**
+ * Deletes a group's template versions but the one its machines run, the one before and the template's default (which
+ * EC2 never deletes): the places of the kept ones' specs.
+ */
+async function pruneTemplateVersions(ctx, one) {
+  const { id, version } = one.template;
+  const versions = [];
+  let token;
+  do {
+    const page = await ctx.client.query("ec2", "DescribeLaunchTemplateVersions", { LaunchTemplateId: id, MaxResults: 200, ...(token ? { NextToken: token } : {}) });
+    versions.push(...asList(page.launchTemplateVersionSet?.item));
+    token = page.nextToken || undefined;
+  } while (token);
+  const kept = keptOf(versions.map((entry) => Number(entry.versionNumber)), new Set([Number(version)]));
+  for (const entry of versions) if (String(entry.defaultVersion) === "true") kept.add(Number(entry.versionNumber));
+  const gone = versions.map((entry) => Number(entry.versionNumber)).filter((number) => !kept.has(number));
+  // EC2 deletes at most 200 versions a call.
+  for (let index = 0; index < gone.length; index += 200) {
+    await ctx.client.query("ec2", "DeleteLaunchTemplateVersions", { LaunchTemplateId: id, LaunchTemplateVersion: gone.slice(index, index + 200).map(String) });
+  }
+  return versions.filter((entry) => kept.has(Number(entry.versionNumber))).map((entry) => specPlaceOf(entry.launchTemplateData?.userData));
+}
+
+/** Deletes a service's specs in the releases bucket (`specs/<item>/`) but those at `places`; none known, none. */
+async function pruneSpecs(ctx, item, places) {
+  const keep = new Set(places.map((place) => /^s3:\/\/[^/]+\/(\S+) [0-9a-f]{64}$/u.exec(String(place ?? ""))?.[1]).filter(Boolean));
+  if (keep.size === 0) return;
+  const bucket = ctx.nameOf("releases");
+  const keys = [];
+  let token;
+  do {
+    const { xml } = await ctx.client.s3("GET", bucket, "", { query: { "list-type": "2", prefix: `specs/${item}/`, ...(token ? { "continuation-token": token } : {}) } });
+    keys.push(...asList(xml?.Contents).map((entry) => String(entry.Key)));
+    token = String(xml?.IsTruncated) === "true" ? xml.NextContinuationToken : undefined;
+  } while (token);
+  for (const key of keys.filter((one) => !keep.has(one))) await ctx.client.s3("DELETE", bucket, key);
+}
+
+/**
+ * Once a Deploy is live (secrets.js deployed): each service keeps the task definition revisions or launch template
+ * versions it runs and the one before them, what the Deploy before ran (ECS's rollback, a machine of the version
+ * before); the older ones are deregistered or deleted, and its specs no kept one names go from the releases bucket.
+ * Each image repository keeps the images of the kept ones and its newest (build.js pruneImages). A service being
+ * deleted is left as it is. Its cost follows what the Deploys since the last one added, a few per service.
+ */
+async function pruneSuperseded(ctx) {
+  const inUse = new Set();
+  for (const one of (await ownServices(ctx)).filter((thing) => thing.state !== "deleting")) {
+    const places = one.template ? await pruneTemplateVersions(ctx, one) : await pruneRevisions(ctx, one);
+    await pruneSpecs(ctx, itemOf(one.labels), places);
+    for (const place of places) if (place) inUse.add((await specAt(ctx, place)).image);
+  }
+  await pruneImages(ctx, inUse);
+}
+
 // --- Security groups, names, settings and links ----------------------------------------------------------------------
 
 /** A security group of the deployment's VPC by name, or a retryable refusal while it isn't made. */
@@ -381,8 +477,16 @@ async function putReaches(ctx, base, group, connections) {
 
 /** The service's entry in the deployment's private names, made once. */
 async function namesServiceOf(ctx, base, name, machine) {
-  const listed = await ctx.client.json("servicediscovery", "ListServices", { Filters: [{ Name: "NAMESPACE_ID", Values: [base.namespace.id], Condition: "EQ" }], MaxResults: 100 });
-  const found = asList(listed.Services).find((one) => one.Name === name);
+  // Cloud Map answers 100 names a page, and a name stays when its service goes: one past the first page is found too.
+  let found;
+  let token;
+  do {
+    const page = await ctx.client.json("servicediscovery", "ListServices", {
+      Filters: [{ Name: "NAMESPACE_ID", Values: [base.namespace.id], Condition: "EQ" }], MaxResults: 100, ...(token ? { NextToken: token } : {})
+    });
+    found = asList(page.Services).find((one) => one.Name === name);
+    token = page.NextToken || undefined;
+  } while (!found && token);
   if (found) return { id: found.Id, arn: found.Arn };
   const { Service } = await ctx.client.json("servicediscovery", "CreateService", {
     Name: name,
@@ -758,4 +862,6 @@ async function deleteService(ctx, id) {
   if (!others.some((one) => serviceRoleName(ctx, itemOf(one.labels), isGroupId(one.id)) === role)) await allowSecrets(ctx, role, [], { only: true });
 }
 
-export { changeService, createService, deleteService, linkResource, narrowSecretReads, needsMachine, putSettings, readRefresh, releaseService, servicesNow, unlinkResource };
+export {
+  changeService, createService, deleteService, linkResource, narrowSecretReads, needsMachine, pruneSuperseded, putSettings, readRefresh, releaseService, servicesNow, unlinkResource
+};

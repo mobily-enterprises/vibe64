@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -7,13 +7,14 @@ import test from "node:test";
 import { npmPacker } from "../../packages/vibe64-packaging/src/server/packers/npm/index.js";
 import {
   __testables,
+  pruneResultStore,
   publishTarget,
   runBuildStage,
   runPackagingTool,
   withStageCredentials
 } from "../../packages/vibe64-packaging/src/server/stages.js";
 
-const { BUILD_ENVIRONMENT_PASSTHROUGH } = __testables;
+const { BUILD_ENVIRONMENT_PASSTHROUGH, KEPT_BUILDS_PER_PACKAGE } = __testables;
 
 const PLAN_HASH = `sha256:${"c".repeat(64)}`;
 const TOKEN = "npm_SECRETvalue0123456789";
@@ -306,4 +307,72 @@ test("the npm packer reads package.json only from inside the saved source", asyn
   }).catch((error) => error);
   assert.notEqual(recipe.packageName, "secret-name", "the packer read a package.json outside the source");
   assert.equal(recipe.code, "vibe64_path_outside_root");
+});
+
+/** A finished build of `packageId` in the store, its manifest written `ageDays` before NOW, as Stage 1 leaves one. */
+async function storedBuild(store, plan, packageId, ageDays) {
+  const directory = path.join(store, plan, packageId);
+  await mkdir(path.join(directory, "files"), { recursive: true });
+  await writeFile(path.join(directory, "files", `${packageId}.tgz`), "tarball", { mode: 0o444 });
+  await writeFile(path.join(directory, "manifest.json"), "{}", { mode: 0o444 });
+  const at = (NOW - ageDays * DAY_MS) / 1000;
+  await utimes(path.join(directory, "manifest.json"), at, at);
+  return directory;
+}
+
+async function leftover(folder, ageHours) {
+  await mkdir(folder, { recursive: true });
+  const at = (NOW - ageHours * 60 * 60 * 1000) / 1000;
+  await utimes(folder, at, at);
+}
+
+const NOW = Date.parse("2026-12-27T12:00:00Z");
+const DAY_MS = 24 * 60 * 60 * 1000;
+const planOf = (index) => String(index).padStart(64, "b");
+
+// Every plan hash wrote a whole artifact set, an app release's about 50-100 MB, and nothing removed one.
+test("the result store keeps each package's newest builds and those a caller needs, at a few builds and at two hundred", async (t) => {
+  const kept = {};
+  for (const count of [5, 200]) {
+    const { store } = await workspace(t);
+    // Plan 0 is the oldest; the web bundle of each plan sits beside its app package, as an app's Content does.
+    for (let index = 0; index < count; index += 1) {
+      await storedBuild(store, planOf(index), "app", count - index);
+      if (index % 2 === 0) await storedBuild(store, planOf(index), "web", count - index);
+    }
+    const newest = path.join(store, planOf(count - 1), "app");
+    await leftover(path.join(newest, "signed", `phone.partial-${"1".repeat(8)}-1111-1111-1111-${"1".repeat(12)}`), 30);
+    await leftover(path.join(newest, "signed", `phone.partial-${"2".repeat(8)}-2222-2222-2222-${"2".repeat(12)}`), 2);
+    await leftover(path.join(store, planOf(count - 1), `app.partial-${"3".repeat(8)}-3333-3333-3333-${"3".repeat(12)}`), 48);
+    await leftover(path.join(store, planOf(count - 1), `web.partial-${"4".repeat(8)}-4444-4444-4444-${"4".repeat(12)}`), 1);
+
+    const { removed } = await pruneResultStore({ resultStore: store, keep: [`sha256:${planOf(1)}`, "not a plan"], now: () => NOW });
+
+    const builds = {};
+    for (const plan of (await readdir(store)).sort()) {
+      for (const name of await readdir(path.join(store, plan))) (builds[name] ||= []).push(plan);
+    }
+    const apps = Array.from({ length: KEPT_BUILDS_PER_PACKAGE }, (_, index) => planOf(count - 1 - index));
+    assert.deepEqual(builds.app, [planOf(1), ...apps].sort(), "the newest three, and the plan a caller still needs");
+    const webs = Array.from({ length: count }, (_, index) => index).filter((index) => index % 2 === 0).slice(-KEPT_BUILDS_PER_PACKAGE).map(planOf);
+    assert.deepEqual(builds.web, webs, "each package counts its own builds");
+    assert.deepEqual(Object.keys(builds).sort(), ["app", "web", `web.partial-${"4".repeat(8)}-4444-4444-4444-${"4".repeat(12)}`].sort(),
+      "a run's leftover from more than a day ago goes; one from today may still be running");
+    assert.deepEqual(await readdir(path.join(newest, "signed")), [`phone.partial-${"2".repeat(8)}-2222-2222-2222-${"2".repeat(12)}`]);
+    assert.equal((await readdir(store)).length, new Set([...builds.app, ...builds.web]).size, "a plan's folder goes with its last build");
+    kept[count] = { builds: builds.app.length + builds.web.length, removed: removed.length };
+  }
+  assert.equal(kept[5].builds, kept[200].builds, "what stays does not grow with what the store held");
+  assert.equal(kept[200].removed, 200 + 100 - kept[200].builds + 2);
+});
+
+test("pruning the result store never follows a link out of it", async (t) => {
+  const { root, store } = await workspace(t);
+  const outside = path.join(root, "outside");
+  await storedBuild(outside, planOf(9), "app", 30);
+  for (let index = 0; index < 4; index += 1) await storedBuild(store, planOf(index), "app", 10 - index);
+  await symlink(path.join(outside, planOf(9)), path.join(store, planOf(9)));
+  await pruneResultStore({ resultStore: store, now: () => NOW });
+  assert.equal(await exists(path.join(outside, planOf(9), "app", "manifest.json")), true);
+  assert.equal(await exists(path.join(store, planOf(0))), false);
 });

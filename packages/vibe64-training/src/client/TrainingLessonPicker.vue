@@ -92,6 +92,9 @@ const savedAttempt = computed(() => !learningInvalid.value && props.learningResu
   props.learningResult.available === true ? props.learningResult.active : null);
 const history = computed(() => !learningInvalid.value && props.learningResult?.ok === true &&
   props.learningResult.available === true ? props.learningResult.history : []);
+// The read returns the newest 20 ended lessons and counts the older ones.
+const historyOlder = computed(() => history.value.length && Number.isSafeInteger(props.learningResult.historyOlder)
+  ? props.learningResult.historyOlder : 0);
 const completion = computed(() => savedAttempt.value ? props.learningResult.completion : null);
 // A different lesson may be started while one is in progress: the server
 // refuses it once and the host asks to archive the current one first.
@@ -131,6 +134,10 @@ const startingHere = (course, lesson) => props.starting && startedFrom.value?.le
 const courseKey = course => JSON.stringify([course.courseId, course.release]);
 const lessonProgress = computed(() => !learningInvalid.value && props.learningResult?.ok === true &&
   props.learningResult.available === true ? props.learningResult.lessonProgress || [] : []);
+// Every retained attempt (at most 32): an earlier completed version of a lesson is named by the release of any of them,
+// and the history lists only the newest 20 ended ones.
+const retainedAttempts = computed(() => !learningInvalid.value && props.learningResult?.ok === true &&
+  props.learningResult.available === true && Array.isArray(props.learningResult.attempts) ? props.learningResult.attempts : history.value);
 const releaseOrder = (left, right) => {
   const a = left.split(".").map(Number), b = right.split(".").map(Number);
   return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
@@ -140,7 +147,7 @@ const releaseOrder = (left, right) => {
 const superseded = course => !course.enabled && courses.value.some(other => other.courseId === course.courseId && other.enabled &&
   releaseOrder(other.release, course.release) > 0);
 const summaries = computed(() => courses.value.map(course => ({ course, key: courseKey(course),
-  progress: courseProgress(course, lessonProgress.value, savedAttempt.value, history.value, { canTryPreviews: canTryPreviews.value }) }))
+  progress: courseProgress(course, lessonProgress.value, savedAttempt.value, retainedAttempts.value, { canTryPreviews: canTryPreviews.value }) }))
   .filter(summary => !superseded(summary.course) || summary.progress.activeHere));
 const availableCourses = computed(() => props.availableResult?.ok === true && Array.isArray(props.availableResult.courses)
   ? props.availableResult.courses : []);
@@ -421,7 +428,7 @@ const uniqueLessonCount = computed(() => new Set(summaries.value.flatMap(({ cour
     </template>
 
     <details v-if="history.length" class="tlp-history training-lesson-picker__history">
-      <summary><v-icon :icon="icons.history" size="20" /><span>Saved lesson history ({{ history.length }})</span><v-icon class="tlp-chevron" :icon="icons.chevronDown" size="18" /></summary>
+      <summary><v-icon :icon="icons.history" size="20" /><span>Saved lesson history ({{ history.length + historyOlder }})</span><v-icon class="tlp-chevron" :icon="icons.chevronDown" size="18" /></summary>
       <ol>
         <li v-for="attempt in history" :key="attempt.attemptId">
           <strong>{{ attempt.pin.lesson.code }}</strong> · {{ attempt.pin.course.courseId }} · {{ attempt.pin.course.release }}
@@ -430,6 +437,7 @@ const uniqueLessonCount = computed(() => new Set(summaries.value.flatMap(({ cour
           <p>Lesson hash · <code>{{ attempt.pin.lesson.hash }}</code></p>
         </li>
       </ol>
+      <p v-if="historyOlder">{{ historyOlder }} older ended {{ historyOlder === 1 ? "lesson is" : "lessons are" }} not listed.</p>
     </details>
   </section>
 </template>

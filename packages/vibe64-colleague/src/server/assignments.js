@@ -124,8 +124,8 @@ function createAssignmentOperations({
   }
   // The current instruction's user messages, in transcript order: each found
   // by its ID through the transcript's message index, in the current
-  // conversation and then in earlier ones only for IDs not found yet, instead
-  // of reading every kept conversation in full.
+  // conversation and then in earlier ones (each read from its own file) only
+  // for IDs not found yet, instead of reading every kept conversation in full.
   async function userMessages(state, context) {
     requireUser(context);
     const missing = new Set(context.colleague.userMessageIds);

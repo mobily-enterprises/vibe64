@@ -118,7 +118,7 @@ async function fixture(t, genesis = {}) {
     passRun: fake.passRun,
     ...extra
   });
-  return { root, sourceRoot, store, reads, queries, listed, fake, changes, counted, run: (args, extra) => command(extra)("session-1", { args }) };
+  return { root, sourceRoot, store, reads, queries, listed, fake, changes, counted, command, run: (args, extra) => command(extra)("session-1", { args }) };
 }
 
 test("a tick submits to Genesis only the named files read whole since the run started, always as host:vibe64", async (t) => {
@@ -211,6 +211,33 @@ test("a tick with no files asks Genesis's status as often for 3,000 files read a
   assert.equal(asked[3000].statuses, asked[300].statuses, "the statuses do not grow with the files");
   assert.ok(asked[3000].statuses <= 2, `at most the starting status and one after: ${asked[3000].statuses}`);
   assert.ok(asked[3000].ticks <= 2, `the files go to Genesis in big batches: ${asked[3000].ticks}`);
+});
+
+// A tick with no files swept every file read since the run started, ticked ones too: each call of a 5,726-file pass asked
+// read coverage about all of them, 300 at a time, and sent them all to Genesis again. A tick is never undone, so a later
+// sweep asks only about the files not yet seen ticked: as many for 3,000 files read before as for 300.
+test("a later tick with no files asks coverage and Genesis only about the files not yet ticked", async (t) => {
+  const asked = {};
+  for (const size of [300, 3000]) {
+    const files = Array.from({ length: size }, (_, index) => `src/e${String(index).padStart(4, "0")}.js`);
+    const later = ["src/later-a.js", "src/later-b.js", "src/later-c.js"];
+    const f = await fixture(t, { unread: [...files, ...later] });
+    for (const file of files) f.reads.set(file, [whole(12, 4)]);
+    const managePass = f.command();
+    assert.equal((await managePass("session-1", { args: ["tick"] })).pass.ticked.length, size);
+    for (const file of later) f.reads.set(file, [whole(12, 5)]);
+    const [queriesBefore, ticksBefore] = [f.queries.length, f.fake.of("tick").length];
+    const result = await managePass("session-1", { args: ["tick"] });
+    assert.deepEqual(result.pass.ticked, later);
+    assert.equal(result.pass.unread, 0);
+    asked[size] = {
+      coverage: f.queries.slice(queriesBefore).reduce((total, query) => total + query.files.length, 0),
+      genesis: f.fake.of("tick").slice(ticksBefore).reduce((total, input) => total + input.files.length, 0)
+    };
+    t.diagnostic(`${size} files ticked before: the next tick asks coverage about ${asked[size].coverage}, Genesis about ${asked[size].genesis}`);
+  }
+  assert.deepEqual(asked[3000], asked[300], "a later tick's questions do not grow with the files ticked before");
+  assert.deepEqual(asked[3000], { coverage: 3, genesis: 3 });
 });
 
 // 24 Dec 2026, security pass: `--person` wrote "(the person)" on the ledger the person reads, so the AI could close a

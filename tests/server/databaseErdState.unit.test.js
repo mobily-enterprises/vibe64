@@ -6,6 +6,7 @@ import { createDatabaseLayoutChangedPublisher } from "../../packages/vibe64-data
 import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { dataOverviewSchema } from "../fixtures/dataOverviewSchema.js";
 import { inspectErdLayout } from "../../packages/vibe64-database-tools/src/server/erdLayout.js";
+import * as erdModel from "../../packages/vibe64-database-tools/src/shared/erdModel.js";
 
 function stateStore() {
   const records = new Map();
@@ -28,6 +29,7 @@ test("ERD positions, views, groups, pins and focus are shared across users, not 
   assert.equal(saved.views[0].nodes[0].expanded, true);
   assert.equal(saved.views[0].groups[0].name, "Sales");
   assert.equal(saved.views[0].viewport.zoom, 0.7);
+  assert.equal(saved.viewport, undefined, "the camera is each viewer's own: the shared layout keeps none");
   assert.equal(saved.revision, 1);
   assert.equal((await readErdLayout(store, "other-session")).nodes.length, 0);
 });
@@ -178,7 +180,8 @@ test("agent ERD moves retain exact routed paths, reject stale batches and preser
   const current = await readErdLayout(store, "session");
   assert.deepEqual(current.views, saved.views);
   assert.deepEqual(current.groups, saved.groups);
-  assert.deepEqual(current.viewport, saved.viewport);
+  assert.equal(current.viewport, undefined);
+  assert.equal(before.viewport, undefined, "an inspection shows no camera: each viewer has its own");
   assert.deepEqual(current.nodes[0], saved.nodes[0]);
   assert.deepEqual(inspectErdLayout(schema, current).inspection.connections, moved.connections);
   const reopened = await service.readErd({ sessionId: "session" });
@@ -247,6 +250,14 @@ test("a browser save based on a revision since replaced is refused, keeping the 
   const current = await save({ nodes: [{ table: "orders", x: 760, y: 190 }], revision: 2 });
   assert.equal(current.ok, true);
   assert.equal(current.layout.revision, 3);
+  // A save that names no revision could be based on any of them, so it is refused too: it never overwrites unseen.
+  for (const revision of [undefined, null, "3", -1, 1.5]) {
+    const unnamed = await save({ nodes: [{ table: "orders", x: 1, y: 1 }], ...(revision === undefined ? {} : { revision }) });
+    assert.equal(unnamed.ok, false, `revision ${String(revision)}`);
+    assert.equal(unnamed.code, "vibe64_database_erd_layout_revision_required");
+    assert.match(unnamed.error, /reload/iu);
+  }
+  assert.deepEqual((await readErdLayout(store, "session")).nodes.map(({ x, y }) => [x, y]), [[760, 190]], "nothing was overwritten");
 });
 
 test("service publishes a scoped hint only after a successful shared save, without executing SQL", async (t) => {
@@ -273,7 +284,7 @@ test("service publishes a scoped hint only after a successful shared save, witho
     } })
   });
   t.after(() => service.close());
-  const layout = { nodes: [{ table: "orders", x: 100, y: 200 }] };
+  const layout = { nodes: [{ table: "orders", x: 100, y: 200 }], revision: 0 };
   const result = await runWithProjectRequestContext({ slug: "project" }, () => service.saveLayout({
     sessionId: "session", vibe64User: { username: "alice", role: "owner" }, layout
   }));
@@ -283,10 +294,81 @@ test("service publishes a scoped hint only after a successful shared save, witho
     audience: "all_clients", event: "vibe64.database.layout.changed",
     payload: { projectSlug: "project", sessionId: "session" }
   });
-  const memberSave = await runWithProjectRequestContext({ slug: "project" }, () => service.saveLayout({ sessionId: "session", vibe64User: { role: "member", username: "bob" }, layout }));
+  const memberSave = await runWithProjectRequestContext({ slug: "project" }, () => service.saveLayout({ sessionId: "session", vibe64User: { role: "member", username: "bob" }, layout: { ...layout, revision: 1 } }));
   assert.equal(memberSave.ok, true);
   assert.equal(memberSave.layout.revision, 2);
   store.writeJsonArtifact = async () => { throw new Error("disk unavailable"); };
-  assert.equal((await service.saveLayout({ sessionId: "session", layout })).ok, false);
+  assert.equal((await service.saveLayout({ sessionId: "session", layout: { ...layout, revision: 2 } })).ok, false);
   assert.equal(events.length, 2);
+});
+
+// `database erd inspect` gave every table its bounds and fields, hidden ones too, and every routed path with its points:
+// about 250 KB of an agent's context at 300 tables, and megabytes at 2,000 (27 Dec 2026 data pass). Hidden tables are
+// named only, and above 300 visible tables so are the visible ones, with no paths and a notice asking for a smaller scope.
+function wideSchema(count) {
+  const name = (index) => `public.t${String(index).padStart(4, "0")}`;
+  const relationships = Array.from({ length: Math.min(count - 1, 12) }, (_, index) => ({
+    id: `fk_${index}`, constraintName: `fk_${index}`, columns: ["parent_id"], referencedColumns: ["id"],
+    sourceTable: name(index + 1), referencedTable: name(index)
+  }));
+  return {
+    engine: "postgresql", database: "erd_test", schemas: [{ name: "public" }], relationships,
+    tables: Array.from({ length: count }, (_, index) => ({
+      name: name(index).slice(7), schema: "public", qualifiedName: name(index), kind: "table",
+      columns: [{ name: "id", nativeType: "integer", nullable: false }, { name: "parent_id", nativeType: "integer", nullable: true },
+        ...Array.from({ length: 8 }, (_, field) => ({ name: `field_${field}`, nativeType: "text", nullable: true }))],
+      keys: [{ name: `${name(index).slice(7)}_pkey`, columns: ["id"], primary: true }]
+    }))
+  };
+}
+const wideLayout = (schema, extra = {}) => ({
+  revision: 1, focusTable: "", activeGroup: "", columnMode: "all", groups: [], routes: [],
+  nodes: schema.tables.map((table, index) => ({ table: table.qualifiedName, x: (index % 40) * 400, y: Math.floor(index / 40) * 500 })),
+  ...extra
+});
+
+test("an ERD inspection names hidden tables only, and above 300 visible tables names them all and lists no paths", () => {
+  const focused = wideSchema(40);
+  const { inspection } = inspectErdLayout(focused, wideLayout(focused, { focusTable: "public.t0005" }));
+  const hidden = inspection.nodes.filter((node) => !node.visible);
+  assert.equal(hidden.length, 37, "t0004, t0005 and t0006 stay in focus");
+  assert.deepEqual(hidden[0], { table: "public.t0000", visible: false });
+  assert.ok(hidden.every((node) => Object.keys(node).join() === "table,visible"), "a hidden table carries no fields or bounds");
+  assert.deepEqual(inspection.nodes.find((node) => node.table === "public.t0005").fields.slice(0, 2), ["id", "parent_id"]);
+  assert.equal(inspection.notice, undefined);
+
+  const atLimit = wideSchema(300);
+  const detailed = inspectErdLayout(atLimit, wideLayout(atLimit)).inspection;
+  assert.equal(detailed.notice, undefined);
+  assert.equal(detailed.connections.length, 12);
+  assert.ok(detailed.nodes.every((node) => node.fields.length === 10 && Number.isFinite(node.width)));
+
+  const sizes = [301, 1200].map((count) => {
+    const schema = wideSchema(count);
+    const named = inspectErdLayout(schema, wideLayout(schema)).inspection;
+    assert.match(named.notice, new RegExp(`shows ${count} tables, more than the 300 .*focus a table or show one table group`));
+    assert.deepEqual(named.connections, []);
+    assert.ok(named.nodes.every((node) => Object.keys(node).join() === "table,visible" && node.visible));
+    assert.deepEqual({ total: named.metrics.totalRelationships, routed: named.metrics.routedConnections }, { total: 12, routed: 12 },
+      "the metrics still count every routed connection");
+    return Buffer.byteLength(JSON.stringify(named.nodes)) / count;
+  });
+  assert.ok(Math.abs(sizes[1] - sizes[0]) < 1, `each table costs its name only: ${sizes.join(" vs ")} bytes per table`);
+});
+
+// A layout holds at most 2,000 tables, but the ERD placed every table of the schema, so a database of more could never
+// save its layout (27 Dec 2026 data pass). The ERD places the schema's first 2,000 and says how many there are.
+test("the ERD places at most 2,000 tables, which save, and says how many the schema has", async () => {
+  const { buildErdNodes, tablesShownNotice } = erdModel;
+  const store = stateStore();
+  const few = wideSchema(40);
+  assert.equal(buildErdNodes(few, { nodes: [] }).length, 40);
+  assert.equal(tablesShownNotice(few.tables.length), "");
+  const many = wideSchema(2345);
+  const nodes = buildErdNodes(many, { nodes: [] });
+  assert.equal(nodes.length, 2000);
+  assert.deepEqual([nodes[0].id, nodes.at(-1).id], ["public.t0000", "public.t1999"], "the schema's first tables");
+  const saved = await saveErdLayout(store, "session", { nodes: nodes.map((node, index) => ({ table: node.id, x: index, y: 0 })) });
+  assert.equal(saved.nodes.length, 2000);
+  assert.equal(tablesShownNotice(many.tables.length), "Showing 2,000 of 2,345 tables.");
 });

@@ -17,7 +17,9 @@
 //     made); one no service has any more is deleted once a Deploy is live (services.js narrowSecretReads, dropRole);
 //   - its releases bucket and its image build (CodeBuild), which builds each service's upload with the Containerfile it
 //     carries (image.js) and pushes it to the deployment's ECR. The build holds no credential of Vibe64's: its role is
-//     the account's own.
+//     the account's own. Each upload under releases/ is kept RELEASES_KEPT_DAYS, as on Google Cloud (a release AWS no
+//     longer holds is built again from a new Deploy, build.js); the specs/ machines read as they start are not expired
+//     by age (services.js prunes those no kept revision names).
 //
 // A part found under its name that isn't tagged as this deployment's is refused, never changed.
 import { createHash } from "node:crypto";
@@ -27,6 +29,11 @@ import { SUBNETS, VPC_CIDR, adapterError, keyValueTags, lowerTags, tagSpecificat
 import { asList, escapeText } from "./xml.js";
 
 const LOG_RETENTION_DAYS = 30;
+// How long the releases bucket keeps each upload under releases/ (the person's answer, 27 Dec 2026), as Google Cloud's
+// build bucket keeps each release's source.
+const RELEASES_KEPT_DAYS = 90;
+const RELEASES_LIFECYCLE = `<LifecycleConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Rule><ID>vibe64-releases</ID>`
+  + `<Filter><Prefix>releases/</Prefix></Filter><Status>Enabled</Status><Expiration><Days>${RELEASES_KEPT_DAYS}</Days></Expiration></Rule></LifecycleConfiguration>`;
 const ROLE_PATH = "/vibe64/";
 const SECRETS_POLICY = "vibe64-secrets";
 // IAM is eventually consistent: ECS refuses a role, and EC2 an instance profile, made seconds before. A service's new
@@ -207,8 +214,16 @@ async function ensureNetwork(ctx) {
  */
 async function ensureNamespace(ctx, vpcId) {
   const name = `${ctx.nameOf("names")}.internal`;
-  const listed = await ctx.client.json("servicediscovery", "ListNamespaces", { Filters: [{ Name: "TYPE", Values: ["DNS_PRIVATE"], Condition: "EQ" }] });
-  const found = asList(listed.Namespaces).find((one) => one.Name === name);
+  // Cloud Map answers 100 namespaces a page: one past the first is the deployment's still, never one to make again.
+  let found;
+  let token;
+  do {
+    const page = await ctx.client.json("servicediscovery", "ListNamespaces", {
+      Filters: [{ Name: "TYPE", Values: ["DNS_PRIVATE"], Condition: "EQ" }], MaxResults: 100, ...(token ? { NextToken: token } : {})
+    });
+    found = asList(page.Namespaces).find((one) => one.Name === name);
+    token = page.NextToken || undefined;
+  } while (!found && token);
   if (found) {
     if (!ctx.isOwn((await ctx.client.json("servicediscovery", "ListTagsForResource", { ResourceARN: found.Arn })).Tags)) throw notOurs("The Cloud Map namespace", name);
     return { id: found.Id, name, hostedZone: found.Properties?.DnsProperties?.HostedZoneId };
@@ -335,6 +350,7 @@ async function ensureBase(ctx) {
   };
 
   await ensureBucket(ctx, bucket, ctx.tagsFor("base.releases"));
+  await client.s3("PUT", bucket, "", { query: { lifecycle: "" }, body: RELEASES_LIFECYCLE, md5: md5Of(RELEASES_LIFECYCLE) });
   const project = ctx.nameOf("image", 150);
   const projects = asList((await client.json("codebuild", "BatchGetProjects", { names: [project] })).projects);
   if (projects.length > 0 && !ctx.isOwn(projects[0].tags)) throw notOurs("The CodeBuild project", project);
@@ -446,6 +462,6 @@ async function dropRole(ctx, name, { profile = false } = {}) {
 }
 
 export {
-  BUILDSPEC, SECRET_READS_MOST, allowSecrets, bucketTags, dropRole, ensureBase, ensureBucket, ensureSecurityGroup, md5Of, notOurs, servicePath, serviceRole,
+  BUILDSPEC, RELEASES_KEPT_DAYS, SECRET_READS_MOST, allowSecrets, bucketTags, dropRole, ensureBase, ensureBucket, ensureSecurityGroup, md5Of, notOurs, servicePath, serviceRole,
   serviceRoleName, unless
 };

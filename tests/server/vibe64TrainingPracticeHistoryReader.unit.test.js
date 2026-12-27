@@ -12,6 +12,7 @@ import { createPracticeHistoryReader } from "../../packages/vibe64-training/src/
 import { upgradeLearningPracticeHistory } from "../../packages/vibe64-training/src/server/practiceHistoryUpgrade.js";
 import { createVibe64SessionStore } from "../../packages/vibe64-runtime/src/server/sessionStore.js";
 import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
+import { IO_COUNTED, bytesRead, rssGrowthDuring } from "./processIo.js";
 
 // The 20261008-learning-practice-history upgrade runs on state from before 20261203-trusted-records and
 // 20261224-project-records-private, which kept a session's trusted records in its own folder and a project's record
@@ -301,4 +302,60 @@ test("the practice-history upgrade refuses an invalid or unauthorized backup man
   await f.writeManifest({ version: 1, files: [{ path: `projects/${f.source.projectSlug}/unrelated.json` }] });
   await assert.rejects(f.upgrade(), /has an unrelated or duplicate frozen replacement/u);
   await assert.rejects(f.boundScope(), { code: "vibe64_learning_session_scope_mismatch" });
+});
+
+// An upgrade's cost follows what it changes, never what is stored (docs/state-upgrades.md, the size rule): it decides on
+// each learner's progress and each prepared practice's project record and initial session, so with the same learner
+// its check and apply read, hold and take what a small workspace's do, whatever sits beside them: GBs of the practice
+// session's own files, its project's other sessions, other projects' files and archives.
+test("the practice-history upgrade reads, holds and takes the same with GBs and thousands of files beside the practice as without", IO_COUNTED, async t => {
+  const MiB = 1024 * 1024;
+  const GiB = 1024 * MiB;
+  const sparse = async (filePath, size) => {
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.writeFile(filePath, "");
+    await fs.truncate(filePath, size);
+  };
+  const runs = {};
+  for (const [name, large] of [["small", false], ["large", true]]) {
+    const f = await upgradeFixture(t);
+    const store = createVibe64SessionStore({ projectContextRoot: f.runtimeRoot, projectRuntimeRoot: f.runtimeRoot });
+    const scale = large ? { sessions: 30, beside: 3000, archives: 4 } : { sessions: 0, beside: 3, archives: 1 };
+    if (large) {
+      for (const file of ["big.bin", "transcript.jsonl"]) await sparse(path.join(store.paths(f.sessionId).artifactsRoot, file), 256 * MiB);
+    }
+    for (let index = 0; index < scale.sessions; index += 1) {
+      await store.createSession({ sessionId: `later-${index}`, runtimeKind: "genesis" });
+      await sparse(path.join(store.paths(`later-${index}`).artifactsRoot, "big.bin"), 64 * MiB);
+    }
+    for (let index = 0; index < scale.beside; index += 1) {
+      await fs.mkdir(path.join(f.systemRoot, "projects/other/beside"), { recursive: true });
+      await fs.writeFile(path.join(f.systemRoot, "projects/other/beside", `f${index}.json`), "{\"stays\":true}");
+    }
+    for (let index = 0; index < scale.archives; index += 1) {
+      await sparse(path.join(f.systemRoot, `project-archives/p${index}/runtime-state.tgz`), large ? GiB : MiB);
+    }
+    const before = bytesRead();
+    const started = performance.now();
+    let checked = 0;
+    let checkMs = 0;
+    const { rssGrowth } = await rssGrowthDuring(async () => {
+      await f.upgrade();
+      checked = bytesRead();
+      checkMs = performance.now() - started;
+      await f.upgrade({ apply: true });
+    });
+    runs[name] = { checkRead: checked - before, applyRead: bytesRead() - checked, checkMs: Math.round(checkMs),
+      applyMs: Math.round(performance.now() - started - checkMs), rssGrowth };
+    assert.deepEqual(await f.boundScope(), { schemaVersion: 1, ...f.source.scope, conversationId: f.sessionId });
+  }
+  const summary = JSON.stringify(runs);
+  for (const phase of ["checkRead", "applyRead"]) {
+    assert.ok(runs.large[phase] - runs.small[phase] < 2 * MiB, `${phase} grows: ${summary}`);
+  }
+  assert.ok(runs.large.rssGrowth - runs.small.rssGrowth < 96 * MiB, `memory grows: ${summary}`);
+  // The proof of "does not grow" is the bytes and memory above; the time is only relative, so a loaded machine slows
+  // both runs alike.
+  assert.ok(runs.large.applyMs < runs.small.applyMs * 4 + 2_000, `large apply time: ${summary}`);
+  t.diagnostic(summary);
 });

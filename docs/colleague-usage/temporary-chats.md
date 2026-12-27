@@ -119,7 +119,8 @@ header is narrow). While a chat's assistant is working, its tab shows a working
 dot, and a screen reader hears **assistant working** in the tab's name, as it
 hears **unread messages**. Open that chat to clear its unread indicator; opening the
 **Session actions** menu alone does not. Returning to the view or reloading
-restores saved chats and their history; it does not send the request again, and
+restores saved chats and their history; a reply already there when a chat is
+restored is not marked unread, only one that arrives after. It does not send the request again, and
 showing a finished chat's history does not start its AI. After a reload Main chat
 shows first; your temporary chats are waiting under **Temporary AI**.
 
@@ -239,8 +240,9 @@ Colleague can explain any of this, and offer to do the supported steps for you.
 An explanation or an offer does nothing by itself; Colleague acts only when you
 ask it to or accept its offer:
 
-- **List** the session's temporary chats and **read** one's status and recent
-  messages. AI tasks are not in that list; Colleague reads them as AI tasks.
+- **List** the session's temporary chats (their names and status, without
+  messages) and **read** one's status and recent messages. AI tasks are not in
+  that list; Colleague reads them as AI tasks.
 - **Create** a temporary chat, only when you ask for a chat of your own. It
   appears among your tabs; creating it neither selects it nor sends anything.
   When you ask, it can copy

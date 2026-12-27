@@ -135,3 +135,21 @@ test("an archive still retires every document nothing references, and keeps each
   // History follows the archive: the plan archived now is listed by a summary read at once.
   assert.equal((await readWorkPlanPage(f.context, { summary: true })).history.length, 11);
 });
+
+test("an archive reads the same bytes at 10 and 300 archived plans", async (t) => {
+  // An archive's cleanup sweep read and hashed every document an archived plan references, only to keep it (26 Dec
+  // 2026: 1,765 bytes at 10 archived plans, 26,728 at 300).
+  const measured = {};
+  for (const archived of [10, 300]) {
+    const f = await sessionWithHistory(t, archived);
+    // The editor has shown the plan once since the last archive.
+    assert.equal((await readWorkPlanPage(f.context, { summary: true })).history.length, archived);
+    const current = await readWorkPlan(f.context);
+    const archive = await cost(f, () => manageWorkPlan(f.context, {
+      operation: "archive", expectedRevision: current.revision, expectedProgressRevision: current.progressRevision
+    }, "senior"));
+    assert.equal(archive.result.history.length, archived + 1);
+    measured[archived] = archive.bytes;
+  }
+  assert.equal(measured[300], measured[10], JSON.stringify(measured));
+});

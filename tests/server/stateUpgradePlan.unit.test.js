@@ -64,7 +64,7 @@ async function upgradeIdsFrom(id) {
 const KNOWN_PENDING = [chatUpgradeId, "20261125-agent-run-history", "20261129-chat-history-segments", "20261130-chat-history-revisions", "20261201-private-secret-stores", "20261202-former-secret-stores-removed", "20261203-archived-learn-transcripts", "20261203-session-secret-values", "20261203-publishing-private-store", "20261203-trusted-records", "20261205-plan-review-only", "20261211-requests-never-wait", "20261215-plan-on-flag", "20261224-pass-ledgers",
   "20261224-session-renewal-records", "20261224-session-repository-records", "20261224-helper-owners", "20261224-session-repository-authority", "20261224-repository-workflow-private",
   "20261224-planned-restarts-private", "20261224-learner-records-private", "20261224-assistant-settings-private", "20261224-session-creators", "20261224-project-records-private",
-  "20261224-crash-records-private", "20261224-personal-profile-private", "20261224-prompt-hints-private", "20261225-helper-owners-other-kinds", "20261225-pass-ledgers-private", "20261226-pass-runs"];
+  "20261224-crash-records-private", "20261224-personal-profile-private", "20261224-prompt-hints-private", "20261225-helper-owners-other-kinds", "20261225-pass-ledgers-private", "20261226-pass-runs", "20261227-colleague-archived-chats"];
 
 /**
  * A workspace's state with `active` live sessions and `archived` archived ones in each of two projects, every chat
@@ -102,7 +102,7 @@ async function workspace(t, { active, archived, turns = 40 }) {
     // records in sessionSecretsUpgrade.unit.test.js and planReviewOnlyUpgrade.unit.test.js.
     run: (apply) => runStateUpgrades({ systemRoot, projectsRoot: path.join(root, "sources"), apply, upgradeChatTranscriptLogs,
       upgradeAgentRunHistory, upgradeChatHistorySegments, upgradeChatHistoryRevisions, moveSessionSecretValues: async () => {},
-      upgradePlanReviewOnly: async () => {}, upgradeRequestsNeverWait: async () => {}, upgradePlanOnFlag: async () => {}, upgradePassLedgerMove: async () => {}, upgradePassRuns: async () => {}, report: (_level, message) => messages.push(message) }),
+      upgradePlanReviewOnly: async () => {}, upgradeRequestsNeverWait: async () => {}, upgradePlanOnFlag: async () => {}, upgradePassLedgerMove: async () => {}, upgradePassRuns: async () => {}, moveColleagueArchivedChats: async () => {}, report: (_level, message) => messages.push(message) }),
     // How many times this upgrade read every chat of a project since the last call.
     preparations() {
       const count = messages.filter((message) => message.startsWith(`${chatUpgradeId}: `) && / chat\(s\) to convert /u.test(message)).length;

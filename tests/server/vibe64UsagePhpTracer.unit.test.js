@@ -700,3 +700,38 @@ test("the build command runs through a symlinked package folder", () => {
     assert.match(result.stdout, /^PHP usage recorder (already built|built) for PHP /u);
   }
 });
+
+// One machine records one PHP at a time: its scan folder loads the module of the PHP built last. A build for another PHP
+// API takes the recorder from the PHP built before, and says so, rather than leaving that PHP's recordings to find out.
+test("a build for another PHP says it replaces the recorder of the PHP built before, which records again once built for it", () => {
+  const root = path.join(SCRATCH, "two-phps");
+  const script = (file, lines) => fs.writeFileSync(file, `#!/bin/sh\n${lines.join("\n")}\n`, { mode: 0o755 });
+  // A php-config and PHP of the API given, which load any module, and a compiler that writes the file it is asked for.
+  const phpOf = (api, version) => {
+    const folder = path.join(root, api);
+    fs.mkdirSync(folder, { recursive: true });
+    script(path.join(folder, "php"), [
+      'case "$*" in',
+      `  *-i) printf 'PHP Version => ${version}\\nPHP Extension Build => API${api},NTS\\n' ;;`,
+      "  *-m) echo vibe64_usage ;;",
+      "esac"
+    ]);
+    script(path.join(folder, "php-config"), [`case "$1" in --includes) echo -I${folder} ;; --php-binary) echo ${folder}/php ;; esac`]);
+    return path.join(folder, "php-config");
+  };
+  const cc = path.join(root, "cc");
+  fs.mkdirSync(root, { recursive: true });
+  script(cc, ['while [ $# -gt 0 ]; do if [ "$1" = -o ]; then : > "$2"; fi; shift; done']);
+  const env = { PATH: process.env.PATH, HOME: SCRATCH, CC: cc, VIBE64_USAGE_PHP_MODULE_CACHE: path.join(root, "cache") };
+
+  const first = buildPhpUsageModule({ phpConfig: phpOf("20230831", "8.3.0"), env });
+  const again = buildPhpUsageModule({ phpConfig: phpOf("20230831", "8.3.0"), env });
+  const command = spawnSync(process.execPath, [path.resolve(PHP_EXTENSION_DIRECTORY, "../build.mjs"),
+    `--php-config=${phpOf("20240924", "8.4.0")}`], { encoding: "utf8", env, timeout: 60000 });
+  assert.equal(command.status, 0, command.stderr);
+  assert.deepEqual([first.switchedFrom, again.switchedFrom], [null, null], "the first build and a build for the same PHP replace nothing");
+  assert.match(command.stdout, /^PHP usage recorder built for PHP 8\.4\.0 \(20240924-nts\)\.$/mu);
+  assert.match(command.stdout, new RegExp("^It replaces the recorder built for PHP API 20230831-nts: this machine records one PHP at a "
+    + "time, so recording that PHP again needs this build run with its php-config\\.$", "mu"));
+  assert.match(fs.readFileSync(path.join(phpUsageScanDirectory(env), PHP_USAGE_INI_NAME), "utf8"), /modules\/20240924-nts-/u);
+});

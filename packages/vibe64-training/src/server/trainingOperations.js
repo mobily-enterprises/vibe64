@@ -4,6 +4,7 @@ import {
   attemptSummary,
   boundedResult,
   completionProjection,
+  historyProjection,
   pick,
   practiceSlug,
   preparedAttemptId,
@@ -185,11 +186,13 @@ function createTrainingOperations({
       const lessons = [];
       const unusable = [];
       for (const topic of entry.lock.topics) {
-        for (const lesson of topic.lessons) {
-          const listed = await lessonListedFor(actor, topic, lesson);
-          if (listed === "unusable") unusable.push({ topic, lesson });
-          else if (listed) lessons.push({ topic, lesson });
-        }
+        // Started together (at most 64), a topic's lesson reads verify its pinned topic once, not once per lesson:
+        // installed content verifies overlapping reads of one pin together.
+        const listed = await Promise.all(topic.lessons.map(lesson => lessonListedFor(actor, topic, lesson)));
+        topic.lessons.forEach((lesson, index) => {
+          if (listed[index] === "unusable") unusable.push({ topic, lesson });
+          else if (listed[index]) lessons.push({ topic, lesson });
+        });
       }
       courses.push({ entry, lessons, unusable });
     }
@@ -283,7 +286,7 @@ function createTrainingOperations({
       completion: completionProjection(result.completion),
       lessonProgress: (result.lessonCompletions || []).map(value =>
         pick(value, ["lessonCode", "lessonHash", "required", "passed", "completed", "open"])),
-      history: result.progress.attempts.filter(value => value.ended).map(attemptProjection),
+      ...historyProjection(result.progress.attempts),
       attempts,
       // An unreadable mode record must not hide the learner's progress.
       ...(modeAvailable ? await learners.readLearningMode({ actor, includeTitle: true })

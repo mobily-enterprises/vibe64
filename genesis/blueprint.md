@@ -254,8 +254,9 @@ comparisons, dashboards, diagrams and status overviews that everyone with access
 to the project can open. A page belongs to the project, never to the repository,
 and records who made it, in which session and when it last changed. The list has
 Current and Archived tabs; a page can be opened, archived and restored, and only
-an archived page can be deleted. A page keeps its last ten versions, and any of
-them can be brought back as the newest. Any page link in the chat, the AI's or
+an archived page can be deleted. A page keeps its last ten layout versions and,
+apart from them, its last five data refreshes, and any of them can be brought
+back as the newest. Any page link in the chat, the AI's or
 one a person pastes, shows as a card with the page's title, last update and Open,
 which shows the page beside the chat, like Preview, with Open in new tab for the
 whole screen. Each person can star the pages they come back to, on a page's

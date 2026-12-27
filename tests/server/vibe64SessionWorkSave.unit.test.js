@@ -16,7 +16,8 @@ import {
   recoverSessionWorkSave,
   retireSessionWorkSave,
   saveSessionWork as saveManagedSessionWorkImplementation,
-  saveSessionWorkDirect as saveSessionWorkImplementation
+  saveSessionWorkDirect as saveSessionWorkImplementation,
+  sessionOwnMessages
 } from "../../packages/vibe64-terminals/src/server/sessionWorkSave.js";
 import {
   checkSessionUpdates,
@@ -193,6 +194,26 @@ function managedGitProject(root, canonicalRepositoryPath) {
     repositoryMode: "managed_git"
   };
 }
+
+// Save's request to its child process, which carries its message, is held to 1 MiB: past about 1,500 commits of a few
+// hundred bytes since the saved version, the session's own messages whole no longer fit, and Save failed.
+test("Save keeps the session's own commit messages whole up to 256 KB, then each one's subject, then how many more", () => {
+  const commits = (count) => Array.from({ length: count }, (_value, index) =>
+    `Change ${index} of the shop\n\n${`Why change ${index} was made. `.repeat(20)}`);
+  const few = commits(5);
+  assert.equal(sessionOwnMessages(few), few.join("\n\n"));
+  const sizes = [600, 1600, 20000].map((count) => {
+    const message = sessionOwnMessages(commits(count));
+    assert.ok(Buffer.byteLength(message) <= 256 * 1024, `${count} commits: ${Buffer.byteLength(message)} bytes`);
+    return message;
+  });
+  // 600 long messages are about 300 KB: each keeps its subject, oldest first.
+  assert.deepEqual(sizes[0].split("\n").slice(0, 2), ["Change 0 of the shop", "Change 1 of the shop"]);
+  assert.equal(sizes[0].split("\n").length, 600);
+  assert.match(sizes[2], /\n\.\.\.and \d+ more commits$/u);
+  const kept = sizes[2].split("\n").length - 1;
+  assert.equal(sizes[2].split("\n").at(-1), `...and ${20000 - kept} more commits`);
+});
 
 test("Save uses two foreground managed jobs and defers disposable cache maintenance", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-save-stages-"));

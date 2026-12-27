@@ -13,6 +13,7 @@ import { createSessionArchiveKind } from "../../packages/vibe64-ai-tasks/src/ser
 import { sessionArchiveState } from "../../src/lib/vibe64SessionArchiveState.js";
 import { createSessionsService } from "./vibe64SessionsTestHelpers.js";
 import { sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
+import { sourceEditorIndexDirectory } from "../../packages/vibe64-source-editor/src/server/searchIndex.js";
 import { Vibe64SessionRuntime } from "@local/vibe64-runtime/server/runtime";
 import {
   checkpointRefs,
@@ -631,6 +632,28 @@ test("a failure in the record-keeping after the source is removed keeps the sess
     const retried = await sessions.archiveSession(sessionId, {});
     assert.equal(retried.ok, true);
     assert.equal(retried.status, "archived");
+  }));
+});
+
+// Data pass answers, 27 Dec 2026 (c125-F5): the source editor's indexes of a session's source (its search index and
+// file names, in the project's state) outlived the session; nothing removed them. They go with its archive.
+test("archiving a session removes the source editor's indexes of its source, and leaves another session's", async () => {
+  await withTemporaryRoot(async (targetRoot) => withOwnTmpdir(targetRoot, async () => {
+    const sessionId = "indexed";
+    const { runtime, worktreePath } = await sessionWithTemporaryFolder(targetRoot, sessionId);
+    const index = sourceEditorIndexDirectory({ runtime, sourceRoot: worktreePath });
+    const another = sourceEditorIndexDirectory({ runtime, sourceRoot: testSessionSourcePath(targetRoot, "another") });
+    for (const folder of [index, another]) await writeProjectFile(folder, "status.json", "{\"state\":\"ready\"}");
+    await writeProjectFile(index, "content.sqlite", "index");
+    const project = {
+      async createRuntime() { return runtime; },
+      createRuntimeWithoutSource() { return this.createRuntime(); },
+      async releaseSessionResources() { return { ok: true }; }
+    };
+    const sessions = createSessionsService({ project, terminals: { async closeSessionTerminals() {} }, publishSessionChanged: async () => null });
+    const archived = await sessions.archiveSession(sessionId, {});
+    assert.equal(archived.status, "archived", JSON.stringify(archived));
+    assert.deepEqual([await pathExists(index), await pathExists(another)], [false, true]);
   }));
 });
 

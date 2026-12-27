@@ -170,37 +170,47 @@ function fileMatchScore(filePath = "", queryTokens = []) {
   return lowerPath.includes(lowerQuery) ? 4 : 99;
 }
 
-function sortFileMatches(matches = [], query = "") {
-  const queryTokens = sourceEditorFileQueryTokens(query);
-  return matches
-    .map((file) => ({ file, score: fileMatchScore(file.path, queryTokens) }))
-    .sort((left, right) => (
-      left.score - right.score || left.file.path.localeCompare(right.file.path)
-    ))
-    .map(({ file }) => file);
+function compareRankedFiles(left, right) {
+  return left.score - right.score || left.path.localeCompare(right.path);
 }
 
+/**
+ * The best `limit` matches in rank order, kept while matching: a path that
+ * ranks below the last one kept costs one comparison, so a loose query over
+ * every path in a large index never orders all of its matches. Equal ranks
+ * keep index order, as a stable sort of every match would.
+ */
 function sourceEditorFileMatches(index, input) {
   const query = normalizeSourceEditorQuery(input.query);
   const queryTokens = sourceEditorFileQueryTokens(query);
   const limit = sourceEditorResultLimit(input.limit, SOURCE_EDITOR_FILE_MATCH_LIMIT);
-  const matches = [];
+  const ranked = [];
+  let matched = 0;
   for (const relativePath of index.paths) {
-    if (filePathMatchesQuery(relativePath, queryTokens)) {
-      matches.push({
-        language: sourceEditorLanguageForPath(relativePath),
-        name: path.posix.basename(relativePath),
-        path: relativePath
-      });
-      if (!queryTokens.length && matches.length >= limit + 1) {
-        break;
+    if (!filePathMatchesQuery(relativePath, queryTokens)) continue;
+    matched += 1;
+    const candidate = { path: relativePath, score: fileMatchScore(relativePath, queryTokens) };
+    if (ranked.length < limit || compareRankedFiles(candidate, ranked.at(-1)) < 0) {
+      let low = 0;
+      let high = ranked.length;
+      while (low < high) {
+        const middle = (low + high) >> 1;
+        if (compareRankedFiles(candidate, ranked[middle]) < 0) high = middle;
+        else low = middle + 1;
       }
+      ranked.splice(low, 0, candidate);
+      if (ranked.length > limit) ranked.pop();
     }
+    if (!queryTokens.length && matched > limit) break;
   }
   return {
-    files: sortFileMatches(matches, query).slice(0, limit),
+    files: ranked.map(({ path: relativePath }) => ({
+      language: sourceEditorLanguageForPath(relativePath),
+      name: path.posix.basename(relativePath),
+      path: relativePath
+    })),
     query,
-    truncated: index.truncated || matches.length > limit
+    truncated: index.truncated || matched > limit
   };
 }
 

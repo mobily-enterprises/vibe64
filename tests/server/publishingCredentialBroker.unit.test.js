@@ -12,13 +12,57 @@ import test from "node:test";
 import { createAgeStore } from "../../packages/vibe64-packaging/src/server/keys/index.js";
 import { createCredentialBroker } from "../../packages/vibe64-publishing/src/server/credentialBroker.js";
 
-async function brokerWithKeys(t) {
+async function brokerWithKeys(t, packaging = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-publishing-accounts-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const keys = createAgeStore({ directory: path.join(root, "keys"), workFactor: 10 });
   await keys.create({ passphrase: "correct horse battery staple", windowMs: 60_000 });
-  return { keys, broker: createCredentialBroker({ keys, packaging: {}, baseEnvironment: {}, tempFolder: async () => root }) };
+  return { keys, broker: createCredentialBroker({ keys, packaging, baseEnvironment: {}, tempFolder: async () => root }) };
 }
+
+// Two requests at once (a double click, two tabs) both pass the "not there yet" check before either stores its key:
+// the second must be refused, never replace the first, whose install key may already sign the app.
+test("two install keys for one app at once keep the first and refuse the second", async (t) => {
+  let arrived = 0;
+  let bothArrived;
+  const gate = new Promise((resolve) => { bothArrived = resolve; });
+  const packaging = {
+    async generateSideloadKey({ sink }) {
+      const mine = (arrived += 1);
+      if (arrived === 2) bothArrived();
+      await gate;
+      const certificateSha256 = String(mine).repeat(64);
+      await sink({ keystore: Buffer.from(`keystore ${mine}`), password: Buffer.from(`password ${mine}`), certificateSha256 });
+      return { certificateSha256, algorithm: "RSA-4096" };
+    }
+  };
+  const { keys, broker } = await brokerWithKeys(t, packaging);
+  const target = { id: "phone", destination: "android-sideload", package: "notes", settings: {} };
+  const outcomes = await Promise.allSettled([1, 2].map(() => broker.createSideloadKey({ target, appName: "Notes", javaHome: "/unused" })));
+  const kept = outcomes.filter(({ status }) => status === "fulfilled");
+  const refused = outcomes.filter(({ status }) => status === "rejected");
+  assert.equal(kept.length, 1, "one install key is made");
+  assert.equal(refused.length, 1, "the other request is refused");
+  assert.equal(refused[0].reason.code, "vibe64_publishing_key_exists");
+  assert.equal(refused[0].reason.message, "notes already has an install key.");
+  const stored = JSON.parse(keys.read("android-sideload:notes").toString("utf8"));
+  const entry = (await keys.status()).entries.find(({ id }) => id === "android-sideload:notes");
+  assert.equal(entry.certificateSha256, kept[0].value.certificateSha256, "the key kept is the one its request reported");
+  assert.equal(Buffer.from(stored.keystore, "base64").toString(), `keystore ${kept[0].value.certificateSha256[0]}`);
+});
+
+test("two accounts added under one name at once keep the first token and refuse the second", async (t) => {
+  const { keys, broker } = await brokerWithKeys(t);
+  const tokens = ["npm_FIRSTTOKEN", "npm_SECONDTOKEN"];
+  const outcomes = await Promise.allSettled(tokens.map((token) => broker.addAccount({ kind: "npm", label: "npm", token })));
+  // Each request reads the index before it stores, and either read can finish first: the first to store is kept.
+  assert.deepEqual(outcomes.map(({ status }) => status).sort(), ["fulfilled", "rejected"]);
+  const kept = outcomes.findIndex(({ status }) => status === "fulfilled");
+  const refused = outcomes[1 - kept];
+  assert.equal(refused.reason.code, "vibe64_publishing_account_exists");
+  assert.match(refused.reason.message, /already have an account of this kind with this name/u);
+  assert.equal(keys.read(`account:${outcomes[kept].value.id}`).toString(), tokens[kept]);
+});
 
 test("adding an account under a name its kind already has is refused, and the first account keeps its token", async (t) => {
   const { keys, broker } = await brokerWithKeys(t);

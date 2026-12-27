@@ -1,13 +1,15 @@
 // A project's pages in its Vibe64 state, never in the repository:
 //
 //   <project state>/pages/<page id>/page.json        title, who made it, its session, times, archived
-//   <project state>/pages/<page id>/versions/<n>/    the files of version n; the last ten are kept
+//   <project state>/pages/<page id>/versions/<n>/    the files of version n: the last ten layout versions and the
+//                                                    last five data-only ones are kept
 //
 // A version's folder is written beside the others and renamed into place,
 // and page.json is replaced in one step after it, so a reader sees the
-// previous version or the new one, never half of one.
+// previous version or the new one, never half of one. A version's files are never changed once written, so a data-only
+// version links its unchanged files to the version before it and writes only its data.json.
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { copyFile, link, lstat, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { serializeByKey, writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
@@ -91,12 +93,16 @@ async function readPageRecord(folder, pageId) {
   return record;
 }
 
+// A filesystem that refuses a hard link gets a copy instead.
+const LINK_REFUSED = new Set(["EPERM", "EMLINK", "ENOTSUP", "EOPNOTSUPP", "EXDEV"]);
+
 /**
  * Writes a version's files into a new folder beside the kept versions and
- * renames it to its number.
+ * renames it to its number. A file with a `source` (an earlier version's
+ * unchanged file) is linked to it rather than written.
  * @param {string} folder
  * @param {number} number
- * @param {PageFile[]} files
+ * @param {(PageFile | { path: string, source: string, bytes: number })[]} files
  */
 async function writeVersion(folder, number, files) {
   const versions = path.join(folder, VERSIONS_DIR);
@@ -106,15 +112,25 @@ async function writeVersion(folder, number, files) {
     for (const file of files) {
       const target = path.join(incoming, ...file.path.split("/"));
       await mkdir(path.dirname(target), { recursive: true });
-      await writeFile(target, file.content, { flag: "wx" });
+      if (!("source" in file)) {
+        await writeFile(target, file.content, { flag: "wx" });
+      } else {
+        await link(file.source, target).catch((error) => {
+          if (!LINK_REFUSED.has(error?.code)) throw error;
+          return copyFile(file.source, target);
+        });
+      }
     }
+    // The caller holds the page, and its record names no version this number yet: a folder already there is one whose
+    // write stopped before page.json named it, which would refuse this rename, and every later one, for good.
+    await removeTree(path.join(versions, String(number)));
     await rename(incoming, path.join(versions, String(number)));
   } finally {
     await removeTree(incoming);
   }
 }
 
-function versionEntry({ number, title, files, by, sessionId, at, restoredFrom = 0 }) {
+function versionEntry({ number, title, files, by, sessionId, at, restoredFrom = 0, dataOnly = false }) {
   return {
     number,
     title,
@@ -122,9 +138,29 @@ function versionEntry({ number, title, files, by, sessionId, at, restoredFrom = 
     createdBy: by,
     sessionId,
     files: files.length,
-    bytes: files.reduce((total, file) => total + file.content.length, 0),
-    ...(restoredFrom ? { restoredFrom } : {})
+    bytes: files.reduce((total, file) => total + ("source" in file ? file.bytes : file.content.length), 0),
+    ...(restoredFrom ? { restoredFrom } : {}),
+    ...(dataOnly ? { dataOnly: true } : {})
   };
+}
+
+/**
+ * Every file of a kept version, by its path and size, without its content.
+ * @param {string} versionFolder
+ * @returns {Promise<{ path: string, source: string, bytes: number }[]>}
+ */
+async function listVersionFiles(versionFolder) {
+  const files = [];
+  async function walk(folder, prefix) {
+    for (const entry of await readdir(folder, { withFileTypes: true })) {
+      const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const source = path.join(folder, entry.name);
+      if (entry.isDirectory()) await walk(source, relative);
+      else if (entry.isFile()) files.push({ path: relative, source, bytes: (await lstat(source)).size });
+    }
+  }
+  await walk(versionFolder, "");
+  return files;
 }
 
 /**
@@ -225,12 +261,14 @@ function createPageStore({ now = () => new Date().toISOString() } = {}) {
   }
 
   /**
-   * Appends a version to a current page, keeping the last ten; the caller holds the page.
+   * Appends a version to a current page, keeping its last ten layout versions and its last five data-only ones
+   * (PAGE_LIMITS); the caller holds the page.
    * @param {string} folder
    * @param {PageRecord} current
-   * @param {{ title?: string, files: PageFile[], by: PageAuthor, sessionId: string, restoredFrom?: number }} input
+   * @param {{ title?: string, files: (PageFile | { path: string, source: string, bytes: number })[], by: PageAuthor,
+   *   sessionId: string, restoredFrom?: number, dataOnly?: boolean }} input
    */
-  async function appendVersion(folder, current, { title, files, by, sessionId, restoredFrom = 0 }) {
+  async function appendVersion(folder, current, { title, files, by, sessionId, restoredFrom = 0, dataOnly = false }) {
     if (current.archived) {
       throw vibe64Error(
         `Page ${current.id} is archived. Restore it from the Pages list before changing it.`,
@@ -243,8 +281,13 @@ function createPageStore({ now = () => new Date().toISOString() } = {}) {
     const number = current.version + 1;
     await writeVersion(folder, number, files);
     const versionTitle = title || current.title;
-    const versions = [...current.versions, versionEntry({ number, title: versionTitle, files, by: maker, sessionId, at, restoredFrom })]
-      .slice(-PAGE_LIMITS.versionsKept);
+    const added = versionEntry({ number, title: versionTitle, files, by: maker, sessionId, at, restoredFrom, dataOnly });
+    const every = [...current.versions, added];
+    const keep = new Set([
+      ...every.filter((version) => !version.dataOnly).slice(-PAGE_LIMITS.versionsKept),
+      ...every.filter((version) => version.dataOnly).slice(-PAGE_LIMITS.dataVersionsKept)
+    ]);
+    const versions = every.filter((version) => keep.has(version));
     const record = { ...current, title: versionTitle, updatedAt: at, updatedBy: maker, version: number, versions };
     await writeJsonFileAtomic(path.join(folder, PAGE_RECORD_FILE), record);
     const kept = new Set(versions.map((version) => String(version.number)));
@@ -267,8 +310,9 @@ function createPageStore({ now = () => new Date().toISOString() } = {}) {
   }
 
   /**
-   * A new version of a current page that keeps every file of the current one but its
-   * data.json, which `data` replaces: a refresh changes the numbers, never the layout.
+   * A new data-only version of a current page that keeps every file of the current one but its
+   * data.json, which `data` replaces: a refresh changes the numbers, never the layout. The kept
+   * files are linked to the current version's, so only data.json is written.
    * @param {string} pagesRoot
    * @param {string} pageId
    * @param {{ data: Buffer, by: PageAuthor, sessionId: string }} input
@@ -277,12 +321,13 @@ function createPageStore({ now = () => new Date().toISOString() } = {}) {
     const folder = pageFolder(pagesRoot, pageId);
     return exclusive(folder, async () => {
       const current = await read(pagesRoot, pageId);
-      const kept = await readVersionFiles(path.join(folder, VERSIONS_DIR, String(current.version)));
+      const kept = await listVersionFiles(path.join(folder, VERSIONS_DIR, String(current.version)));
       const files = [...kept.filter((file) => file.path !== "data.json"), { path: "data.json", content: data }];
-      if (files.reduce((total, file) => total + file.content.length, 0) > PAGE_LIMITS.maxTotalBytes) {
+      const bytes = files.reduce((total, file) => total + ("source" in file ? file.bytes : file.content.length), 0);
+      if (bytes > PAGE_LIMITS.maxTotalBytes) {
         throw vibe64Error("A page holds at most 20 MiB.", "vibe64_pages_files_invalid", { status: 400, params: { pageId } });
       }
-      return appendVersion(folder, current, { files, by, sessionId });
+      return appendVersion(folder, current, { files, by, sessionId, dataOnly: true });
     });
   }
 

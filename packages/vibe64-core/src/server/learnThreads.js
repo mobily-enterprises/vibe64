@@ -7,7 +7,7 @@ import { privateStatePath } from "./privateStores.js";
 // thread, and Learn mode without a lesson has one learner-level lobby thread.
 // Colleague owns the thread files; Training closes an attempt by asking
 // Colleague (its optional vibe64.colleague capability) to release its thread
-// (stop using it and drop its live runtime) and then moves or removes the file.
+// (stop using it and drop its live runtime) and then moves or removes the file, with the folder of its kept chats.
 
 const ATTEMPT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const LEARNER_KEY_PATTERN = /^[\w-]{1,512}$/u;
@@ -43,6 +43,16 @@ function learnThreadRuntimeRoot({ systemRoot, learnerKey, attemptId = "" } = {})
 }
 
 /**
+ * Where a Colleague record keeps the chats it was started fresh from, one file each (<scopeId>.json, written once) and
+ * their message IDs (message-ids.json): the folder beside the record named after it, as its summaries' -summaries
+ * folder is (conversation.json's conversation-previous/, a Learn thread's learn/<thread>-previous/). Training moves or
+ * removes a Learn thread's with its file.
+ */
+function archivedChatsFolder(recordFile) {
+  return path.join(path.dirname(recordFile), `${path.basename(recordFile, ".json")}-previous`);
+}
+
+/**
  * The learner key Training uses for the person: their actor, or on the local
  * editor (no signed-in person) this computer's user.
  */
@@ -50,4 +60,4 @@ function learnThreadLearnerKey(actor = null) {
   return practiceLearnerKey(actor || currentOsUser());
 }
 
-export { learnThreadFile, learnThreadLearnerKey, learnThreadRuntimeRoot };
+export { archivedChatsFolder, learnThreadFile, learnThreadLearnerKey, learnThreadRuntimeRoot };

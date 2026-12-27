@@ -106,6 +106,10 @@ so open that session's file again and redo them there.
 Folders you opened in Repo's file tree are open again, with their contents,
 when you come back to the session in this browser.
 This browser remembers them for the 50 sessions you used most recently.
+Searching Repo for text finds it in every file up to 8 MiB; a larger file (a
+database dump or a built bundle) is not searched, and the results say how many
+files were left out. Open such a file, or ask the AI to search it, instead.
+The session's search index is removed when the session is archived.
 The Session area is read only: you can open, download and copy from it, but not
 create, edit, rename, move or delete.
 

@@ -19,11 +19,25 @@ const MAIN_CHAT_APPROVALS_METADATA = "main_chat_approvals";
 const WAITING_PER_SENDER = 5;
 const KEPT_ENTRIES = 200;
 const NOTE_MAX_LENGTH = 500;
+// The longest message Main chat takes: its send route reads a body of at most 1 MiB (the server's request limit). A
+// queued message and each edit of one are held to the same, so the queue's kept entries, decided ones too, are bounded.
+const MESSAGE_MAX_BYTES = 1024 * 1024;
 // Leaves room for the delivery id, which conversations limit to 128 word characters.
 const ENTRY_ID_PATTERN = /^[A-Za-z0-9_-]{8,100}$/u;
 
 function failure(message, code, statusCode) {
   return new AppError(statusCode, message, { code });
+}
+
+/** Refuses a message longer than Main chat takes, saying what to do. */
+function requireMessageFits(text) {
+  if (Buffer.byteLength(String(text || "")) > MESSAGE_MAX_BYTES) {
+    throw failure(
+      "This message is longer than Main chat takes (1 MB). Shorten it, or split it into several messages, and send it again.",
+      "vibe64_main_chat_approval_message_too_long",
+      400
+    );
+  }
 }
 
 function person(vibe64User = null) {
@@ -168,6 +182,7 @@ function createMainChatApprovals({
         400
       );
     }
+    requireMessageFits(message);
     const sender = person(vibe64User);
     const id = ENTRY_ID_PATTERN.test(messageId) ? messageId : crypto.randomUUID();
     const team = await readWorkspaceTeam();
@@ -205,6 +220,7 @@ function createMainChatApprovals({
 
   async function edit(sessionId, approvalId, { text: nextText, expectedRevision }, { vibe64User }) {
     if (!normalizeText(nextText)) throw failure("Write a message, or withdraw it.", "vibe64_agent_message_input_required", 400);
+    requireMessageFits(nextText);
     return change(sessionId, "main-chat-approval-updated", (approvals) => {
       const entry = entryFor(approvals, approvalId);
       requireSender(entry, vibe64User);
@@ -251,6 +267,7 @@ function createMainChatApprovals({
     vibe64User, browserAuthority = null, hold = (_messageId, run) => run({})
   }) {
     requireOwner(vibe64User);
+    requireMessageFits(editedText);
     const entry = await change(sessionId, "main-chat-approval-approved", (approvals) => {
       const current = entryFor(approvals, approvalId);
       requireState(current, ["waiting", "sending"], expectedRevision);

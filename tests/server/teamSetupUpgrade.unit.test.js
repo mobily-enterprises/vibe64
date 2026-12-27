@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, truncate, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -8,6 +8,7 @@ import ownerTeamAiSetups from "../../packages/vibe64-core/src/server/stateUpgrad
 import { upgradeTeamSetupRouting } from "../../packages/vibe64-accounts/src/server/teamSetupRoutingUpgrade.js";
 import { __testables, upgradeTeamSetupSessions } from "../../packages/vibe64-terminals/src/server/teamSetupSessionUpgrade.js";
 import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
+import { IO_COUNTED, bytesRead, rssGrowthDuring } from "./processIo.js";
 
 // This upgrade runs on state from before 20261203-trusted-records, which kept a session's trusted records in
 // its own folder: the upgrade command runs it so (inTrustedRecordsFormerPlace), and so does this file.
@@ -196,4 +197,68 @@ test("the numbered upgrade converts sessions then routing, each with its own bac
   const after = await snapshot(systemRoot);
   await ownerTeamAiSetups.run({ ...context, apply: true });
   assert.deepEqual(await snapshot(systemRoot), after, "a retry changes nothing");
+});
+
+// An upgrade's cost follows what it changes, never what is stored (docs/state-upgrades.md, the size rule): its sessions'
+// part decides on each session's metadata and chats' records, read once, and its routing part on one file, so what a
+// large workspace adds is sessions already on the owner and team setups and never what sits beside them: GBs of session
+// files, archives and backups, and thousands of other files.
+test("the numbered upgrade reads, holds and takes the same with GBs and thousands of files beside the sessions as without", IO_COUNTED, async (t) => {
+  const MiB = 1024 * 1024;
+  const GiB = 1024 * MiB;
+  const sparse = async (filePath, size) => {
+    await mkdir(path.dirname(filePath), { recursive: true });
+    await writeFile(filePath, "");
+    await truncate(filePath, size);
+  };
+  const runs = {};
+  for (const [name, large] of [["small", false], ["large", true]]) {
+    const systemRoot = await mkdtemp(path.join(os.tmpdir(), `vibe64-team-setup-bounds-${name}-`));
+    t.after(() => rm(systemRoot, { recursive: true, force: true }));
+    const projectRuntimeRoot = path.join(systemRoot, "projects/project-one");
+    const store = createVibe64SessionStore({ projectContextRoot: systemRoot, projectRuntimeRoot });
+    await store.createSession({ sessionId: "active", runtimeKind: "genesis" });
+    await store.writeMetadataValue("active", "assistant_routing", JSON.stringify({ mode: "senior", review: true, workflowEngineId: "claude" }));
+    const file = path.join(systemRoot, "ai-connections/routing.json");
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify({ schemaVersion: 4, revision: 1, orchestrators: { claude: { senior: opus, junior: opusMedium, sharedBackup: flash } } }));
+    const scale = large ? { current: 30, beside: 3000, archives: 4 } : { current: 0, beside: 3, archives: 1 };
+    for (let index = 0; index < scale.current; index += 1) {
+      const sessionId = `current-${index}`;
+      await store.createSession({ sessionId, runtimeKind: "genesis" });
+      await store.writeMetadataValue(sessionId, "assistant_routing", JSON.stringify({ mode: "senior", review: true }));
+      await sparse(path.join(store.paths(sessionId).artifactsRoot, "big.bin"), 64 * MiB);
+    }
+    for (let index = 0; index < scale.beside; index += 1) {
+      await mkdir(path.join(projectRuntimeRoot, "beside"), { recursive: true });
+      await writeFile(path.join(projectRuntimeRoot, "beside", `f${index}.json`), "{\"stays\":true}");
+    }
+    for (let index = 0; index < scale.archives; index += 1) {
+      await sparse(path.join(systemRoot, `project-archives/p${index}/runtime-state.tgz`), large ? GiB : MiB);
+    }
+    const backupRoot = path.join(systemRoot, "upgrades/backups/20261023-owner-team-ai-setups/run");
+    const context = { systemRoot, backupRoot, report: () => {}, upgradeTeamSetupSessions, upgradeTeamSetupRouting };
+    const before = bytesRead();
+    const started = performance.now();
+    let checked = 0;
+    let checkMs = 0;
+    const { rssGrowth } = await rssGrowthDuring(async () => {
+      await ownerTeamAiSetups.run({ ...context, apply: false });
+      checked = bytesRead();
+      checkMs = performance.now() - started;
+      await ownerTeamAiSetups.run({ ...context, apply: true });
+    });
+    runs[name] = { checkRead: checked - before, applyRead: bytesRead() - checked, checkMs: Math.round(checkMs),
+      applyMs: Math.round(performance.now() - started - checkMs), rssGrowth };
+    assert.deepEqual(JSON.parse(await store.readMetadataValue("active", "assistant_routing")), { mode: "senior", review: true });
+  }
+  const summary = JSON.stringify(runs);
+  for (const phase of ["checkRead", "applyRead"]) {
+    assert.ok(runs.large[phase] - runs.small[phase] < 2 * MiB, `${phase} grows: ${summary}`);
+  }
+  assert.ok(runs.large.rssGrowth - runs.small.rssGrowth < 96 * MiB, `memory grows: ${summary}`);
+  // The proof of "does not grow" is the bytes and memory above; the time is only relative, so a loaded machine slows
+  // both runs alike, with a floor for its 30 more sessions' records.
+  assert.ok(runs.large.applyMs < runs.small.applyMs * 4 + 2_000, `large apply time: ${summary}`);
+  t.diagnostic(summary);
 });

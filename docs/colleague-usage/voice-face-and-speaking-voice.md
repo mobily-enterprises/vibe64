@@ -64,7 +64,9 @@ female voices. If only one voice is installed it is shown but cannot be changed.
 Server model setup is an operator task.
 Colleague can list the installed voices with their names and languages, so it can
 match "a British female voice" to an installed one or say none matches; you
-then choose it in **Speaking voice**.
+then choose it in **Speaking voice**. Its list holds up to 100 voices and says
+when more are installed; it then searches them by name or language before
+saying none matches.
 
 Loading **Speaking voice** performs a read-only, authorized catalogue check. It
 does not start the microphone, open an audio connection or send an assistant

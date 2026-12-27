@@ -71,6 +71,7 @@ import {
   defaultTableQuery
 } from "../../packages/vibe64-database-tools/src/shared/sqlQuoting.js";
 import { statementWrites } from "../../packages/vibe64-database-tools/src/shared/sqlStatement.js";
+import { cellEdit, rowSources } from "../../packages/vibe64-database-tools/src/shared/queryResultEdits.js";
 import {
   createService as createDatabaseService
 } from "../../packages/vibe64-database-tools/src/server/service.js";
@@ -446,14 +447,22 @@ test("query provenance keeps aliases and joins editable while derived fields sta
     "label",
     "calculated"
   ]);
-  assert.equal(result.cellMeta[0][0].editable, true);
-  assert.equal(result.cellMeta[0][1].editable, true);
-  assert.deepEqual(result.cellMeta[0][1].key.columns, [{ column: "id", value: 7 }]);
-  assert.equal(result.cellMeta[0][2].editable, true);
-  assert.deepEqual(result.cellMeta[0][3].key.columns, [{ column: "id", value: 3 }]);
-  assert.equal(result.cellMeta[0][4].editable, false);
-  assert.match(result.cellMeta[0][4].reason, /derived/u);
-  assert.deepEqual(result.rowMeta[0].map((source) => source.table), [{
+  assert.equal(cellEdit(result, 0, 0).editable, true);
+  assert.equal(cellEdit(result, 0, 1).editable, true);
+  assert.deepEqual(cellEdit(result, 0, 1).key.columns, [{ column: "id", value: 7 }]);
+  // The edit a cell sends back is whole: its table, column, row key and the value it was read with.
+  assert.deepEqual(cellEdit(result, 0, 1), {
+    column: "title",
+    editable: true,
+    key: { columns: [{ column: "id", value: 7 }], name: "books_pkey", primary: true },
+    originalValue: "Dune",
+    table: { name: "books", schema: "public" }
+  });
+  assert.equal(cellEdit(result, 0, 2).editable, true);
+  assert.deepEqual(cellEdit(result, 0, 3).key.columns, [{ column: "id", value: 3 }]);
+  assert.equal(cellEdit(result, 0, 4).editable, false);
+  assert.match(cellEdit(result, 0, 4).reason, /derived/u);
+  assert.deepEqual(rowSources(result, 0).map((source) => source.table), [{
     name: "books",
     schema: "public"
   }, {
@@ -467,8 +476,24 @@ test("query provenance keeps aliases and joins editable while derived fields sta
     rowCount: 1,
     rows: [["Dune"]]
   }, schema, { engine: "postgresql" });
-  assert.equal(missingIdentity.cellMeta[0][0].editable, false);
-  assert.match(missingIdentity.cellMeta[0][0].reason, /include public\.books\.id/iu);
+  assert.equal(cellEdit(missingIdentity, 0, 0).editable, false);
+  assert.match(cellEdit(missingIdentity, 0, 0).reason, /include public\.books\.id/iu);
+
+  // A row whose key is NULL (an outer join's missing side) edits nothing of that table, while the next row does.
+  const outerJoin = normalizeRawResponse({
+    command: "SELECT",
+    fields: [{ columnID: 1, dataTypeID: 23, name: "id", tableID: 42 }, { columnID: 2, dataTypeID: 25, name: "title", tableID: 42 }],
+    rowCount: 2,
+    rows: [[null, null], [8, "Emma"]]
+  }, schema, { engine: "postgresql" });
+  assert.equal(cellEdit(outerJoin, 0, 1).editable, false);
+  assert.match(cellEdit(outerJoin, 0, 1).reason, /no non-null source identity/u);
+  assert.deepEqual(rowSources(outerJoin, 0), []);
+  assert.deepEqual(cellEdit(outerJoin, 1, 1).key.columns, [{ column: "id", value: 8 }]);
+  assert.deepEqual(rowSources(outerJoin, 1), [{
+    key: { columns: [{ column: "id", value: 8 }], name: "books_pkey", primary: true },
+    table: { name: "books", schema: "public" }
+  }]);
 
   const selfJoin = normalizeRawResponse({
     command: "SELECT",
@@ -491,9 +516,50 @@ test("query provenance keeps aliases and joins editable while derived fields sta
     rowCount: 1,
     rows: [[7, 8, "Dune", "Dune Messiah"]]
   }, schema, { engine: "postgresql" });
-  assert.equal(selfJoin.cellMeta[0].every((cell) => cell.editable === false), true);
-  assert.match(selfJoin.cellMeta[0][0].reason, /ambiguous/iu);
-  assert.deepEqual(selfJoin.rowMeta[0], []);
+  assert.equal([0, 1, 2, 3].every((column) => cellEdit(selfJoin, 0, column).editable === false), true);
+  assert.match(cellEdit(selfJoin, 0, 0).reason, /ambiguous/iu);
+  assert.deepEqual(rowSources(selfJoin, 0), []);
+});
+
+// A table's own page is SELECT * of up to 500 rows: its edit metadata (each cell's key, table and value again) once came
+// to several times the rows themselves. Each column's and source table's facts are sent once per result now, and each
+// row only names the key it is identified by, so a column added costs the same at 5 rows as at 500.
+test("a result's edit metadata is sent once per column, not once per cell", () => {
+  const wide = (columnCount) => ({
+    relationships: [],
+    tables: [{
+      columns: Array.from({ length: columnCount }, (_, index) => ({
+        databaseIdentity: { columnId: index + 1, tableId: "7" },
+        immutable: false,
+        name: index === 0 ? "id" : `column_${index}`,
+        nativeType: index === 0 ? "integer" : "text"
+      })),
+      keys: [{ columns: ["id"], name: "wide_pkey", primary: true }],
+      kind: "table",
+      name: "wide",
+      physicalId: "7",
+      qualifiedName: "public.wide",
+      schema: "public",
+      updatable: true
+    }]
+  });
+  const metadataBytes = (rowCount, columnCount) => {
+    const { rows: _rows, ...rest } = normalizeRawResponse({
+      command: "SELECT",
+      fields: Array.from({ length: columnCount }, (_, index) => ({
+        columnID: index + 1, dataTypeID: index === 0 ? 23 : 25, name: index === 0 ? "id" : `column_${index}`, tableID: 7
+      })),
+      rowCount,
+      rows: Array.from({ length: rowCount }, (_, row) => Array.from({ length: columnCount }, (_, column) => (
+        column === 0 ? row + 1 : `value ${row}.${column}`
+      )))
+    }, wide(columnCount), { engine: "postgresql" });
+    return Buffer.byteLength(JSON.stringify(rest));
+  };
+  const perAddedColumn = (rowCount) => (metadataBytes(rowCount, 30) - metadataBytes(rowCount, 3)) / 27;
+  const few = perAddedColumn(5);
+  const many = perAddedColumn(500);
+  assert.ok(many < few * 2, `each added column costs ${Math.round(few)} bytes at 5 rows and ${Math.round(many)} at 500`);
 });
 
 test("MySQL result provenance uses the same normalized query contract", () => {
@@ -519,8 +585,8 @@ test("MySQL result provenance uses the same normalized query contract", () => {
   assert.deepEqual(result.rows, [[7, "Dune"]]);
   assert.deepEqual(result.columns.map((column) => column.label), ["book_id", "title"]);
   assert.equal(result.columns[0].databaseType, "integer");
-  assert.equal(result.cellMeta[0][1].editable, true);
-  assert.deepEqual(result.cellMeta[0][1].key.columns, [{ column: "id", value: 7 }]);
+  assert.equal(cellEdit(result, 0, 1).editable, true);
+  assert.deepEqual(cellEdit(result, 0, 1).key.columns, [{ column: "id", value: 7 }]);
   assert.equal(result.command, "COMMAND");
 
   const select = normalizeRawResponse([[[7]], [{ name: "id", type: 8 }]], schema, { engine: "mysql" }, "SELECT 7");
@@ -1385,8 +1451,8 @@ test("database assistant uses one selected-provider secondary conversation", asy
     executeReadQuery: async (sql) => {
       executed.push(sql);
       return {
-        cellMeta: [[{ editable: false }]],
         columns: [{ index: 0, label: "id" }, { index: 1, label: "title" }],
+        edits: { columns: [{ reason: "Calculated or derived results are read-only." }], rows: [[]], sources: [] },
         fullRowCount: 1,
         kind: "result-set",
         rows: [[7, "Dune"]]
@@ -1448,7 +1514,7 @@ test("database assistant uses one selected-provider secondary conversation", asy
     returnedCount: 2,
     truncated: false
   }]);
-  assert.equal(Object.hasOwn(answer.queries[0].result, "cellMeta"), false);
+  assert.equal(Object.hasOwn(answer.queries[0].result, "edits"), false);
 });
 
 test("database assistant availability describes the resolved Helper destination", () => {

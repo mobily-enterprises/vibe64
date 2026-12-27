@@ -605,7 +605,8 @@ a learner's pinned revision or substitute a newer one as an automatic repair.
 Only the new invocation's UUID install directory is removed on failure. A process
 killed during installation can leave `training/.install-<UUID>` behind; an operator may
 inspect and remove that particular abandoned stage after confirming its writer
-has stopped. It is not a published snapshot. Persistent files under
+has stopped, or list and remove every stage older than a day with
+`vibe64 training prune` (below). It is not a published snapshot. Persistent files under
 `training/.install-locks/` are lock identities, not stale work indicators: do not
 unlink them to clear contention. New private parent directories use mode 0700
 and the pin uses 0600; existing paths are not recursively repaired. Installation
@@ -631,7 +632,8 @@ separate entry. Enablement is the only mutable field; `removeCourse` deletes a
 whole entry. The catalogue keeps at most 16 course releases in a file bounded to
 1 MiB. Only a course Update (its older releases) and the operator's
 `remove-course` remove entries; installed topic content is never removed with
-them, so saved attempts keep their pinned lessons. New directories use 0700 and catalogue records use 0600.
+them, so saved attempts keep their pinned lessons (the operator's `prune`
+removes only the snapshots nothing pins). New directories use 0700 and catalogue records use 0600.
 
 Every read freshly verifies all entries, including disabled ones, against installed
 topic pins and the original `createCourseLock` owner. The approved lock must exactly
@@ -741,8 +743,10 @@ retired format 1 is refused (`VIBE64_TRAINING_LESSON_VERSION`). A learner keeps
 at most 32 attempts: a new reservation drops the oldest ended attempts (with
 their reader position) until the count and byte bounds fit, and is never
 refused for space. `completedLessons` (at most 256 `{code,hash,completedAt}`)
-records every finished lesson content and is never pruned, so the course list
-keeps a lesson completed after its attempts are gone.
+records each finished lesson content, so the course list keeps a lesson
+completed after its attempts are gone. It keeps the latest 256: the 257th
+finished lesson content takes the oldest one's place, and that oldest lesson
+then reads as not completed (the bound keeps the record within its 128 KiB).
 
 `endAttempt` takes reason `finished` (refused with
 `VIBE64_TRAINING_LESSON_END_INCOMPLETE` unless every required step has passed; adds
@@ -1014,6 +1018,8 @@ vibe64 training installed-courses /absolute/vibe64/state
 vibe64 training enable-course /absolute/path/to/course.json /absolute/path/to/course.lock.json /absolute/vibe64/state 0
 vibe64 training disable-course first-course 0.1.0 /absolute/vibe64/state 1
 vibe64 training remove-course first-course 0.1.0 /absolute/vibe64/state 2
+vibe64 training prune /absolute/vibe64/state
+vibe64 training prune /absolute/vibe64/state --remove
 ```
 
 `install-topic` derives the exact pin from the clean committed topic repository;
@@ -1033,6 +1039,25 @@ release definitions, and serializes writes. A stale revision requires a new read
 and deliberate retry. An unconfirmed save requires inspecting the current
 catalogue before assuming whether it changed. Invalid state is reported without
 repair. Do not unlink owner lock files.
+
+Installed topic content is never removed automatically: a course update or
+`remove-course` drops only a catalogue entry, so each old topic revision stays
+installed. `prune` lists the installed snapshots nothing pins any more and the
+scratch a killed install left; it removes nothing. Run it again with `--remove`
+to remove exactly what it lists. A snapshot stays while the catalogue
+(`training/catalogue.json`, disabled entries included) or any learner record
+pins it: every `progress.json` and `active-lesson.json` below the editor's
+private state (`editor-private/`, each learner store a host keeps there
+included) and below `training/` (the layout before learner records moved). A
+snapshot installed within the last day stays too (an install enables its course,
+and a trial reserves its attempt, only after its snapshot is in place), and so
+does an install stage (`training/.install-<UUID>`) or source scratch
+(`training-sources/<kind>-<UUID>`) younger than a day. A removed snapshot's
+install lock goes with it, under that lock; one an installer holds is listed as
+`busy` and left for a later prune. A learner or catalogue record it cannot read
+is listed under `unreadable`, and `--remove` then removes nothing, naming it.
+Removing a snapshot deletes its teaching content for good: read the list before
+removing.
 
 Generating `course.lock.json`, installing topic content and enabling a course are
 separate deliberate steps. Review and approve exact source commits, hashes and

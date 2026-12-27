@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import fs, { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -39,8 +40,9 @@ const claudeSelection = JSON.stringify({ engineId: "claude", agentId: "claude", 
 // in a folder of the test's own under /tmp (a socket path holds at most 107 bytes). `startFeature` starts a terminals
 // feature on it, as a server start does; each one shuts down, and the files go, when the test ends. `listProjects(n)`
 // makes the catalogue list n projects: the session's ("shop") and closed ones with nothing asleep, each in a context
-// of its own whose runtime state is empty. `sessionListings` counts every listing of a project's sessions, and
-// `sessionReads` names each session read on its own. `addOpenSessions(n)` adds n more active sessions, none asleep.
+// of its own whose runtime state is empty. `sessionListings` counts every listing of a project's sessions, full or
+// summaries, and `sessionReads` names each session read on its own. `addOpenSessions(n)` adds n more active sessions,
+// none asleep, and answers their ids; `writeAgentRuns(sessionId, n)` gives a session n finished agent runs.
 async function startSleepFixture(t) {
   const cleanups = [];
   t.after(async () => {
@@ -63,11 +65,13 @@ async function startSleepFixture(t) {
     inspectSourceByDefault: false
   });
   let sessionListings = 0;
-  const listSessions = runtime.listSessions.bind(runtime);
-  runtime.listSessions = (...input) => {
-    sessionListings += 1;
-    return listSessions(...input);
-  };
+  for (const listing of ["listSessions", "listSessionSummaries"]) {
+    const list = runtime[listing].bind(runtime);
+    runtime[listing] = (...input) => {
+      sessionListings += 1;
+      return list(...input);
+    };
+  }
   const sessionReads = [];
   const getSessionWithoutSource = runtime.getSessionWithoutSource.bind(runtime);
   runtime.getSessionWithoutSource = (sessionId, ...input) => {
@@ -81,7 +85,8 @@ async function startSleepFixture(t) {
     createSessionStore() { return {}; },
     async createRuntime() {
       if (contextSlug === "shop") return runtime;
-      return { stateRoot: otherRuntimeRoot(), async listSessions() { sessionListings += 1; return []; } };
+      const none = async () => { sessionListings += 1; return []; };
+      return { stateRoot: otherRuntimeRoot(), listSessions: none, listSessionSummaries: none };
     },
     createRuntimeWithoutSource(options) { return this.createRuntime(options); },
     currentProjectRuntimeRoot() { return contextSlug === "shop" ? runtimeRoot : otherRuntimeRoot(); },
@@ -140,10 +145,18 @@ async function startSleepFixture(t) {
   cleanups.push(() => closeTerminalSessionsForNamespace(outputTargetTerminalNamespace(session.sessionId)));
   return {
     async addOpenSessions(count) {
+      const added = [];
       for (let index = 0; index < count; index += 1) {
         addedSessions += 1;
-        await createOpenSession(`2026-12-21_10-00-${String(addedSessions).padStart(2, "0")}`);
+        added.push((await createOpenSession(`2026-12-21_10-00-${String(addedSessions).padStart(2, "0")}`)).sessionId);
       }
+      return added;
+    },
+    async writeAgentRuns(sessionId, count) {
+      const folder = runtime.store.paths(sessionId).agentRunsRoot;
+      await mkdir(folder, { recursive: true });
+      await Promise.all(Array.from({ length: count }, (_, index) => writeFile(path.join(folder, `run_${index}.json`),
+        JSON.stringify({ events: [], id: `run_${index}`, state: "completed", updatedAt: "2026-12-21T10:00:00.000Z" }))));
     },
     listProjects(count) {
       otherSlugs = Array.from({ length: count - 1 }, (_, index) => `closed-${index + 1}`);
@@ -399,6 +412,44 @@ test("rebuilding an unreadable sleeping Previews record reads none of the projec
     await restarted.shutdown();
   }
   assert.deepEqual(awakeReads, [0, 0], "the awake sessions are judged from their listing, with 1 of them or 10");
+});
+
+// Agent-run files are never pruned while a session lives: the listing that rebuilds the record judges each session from
+// its status and metadata, so it reads none of them, at 2 awake sessions of 2 runs or 20 of 50.
+test("rebuilding an unreadable sleeping Previews record reads no session's agent runs, however many sessions and runs", async (t) => {
+  const fixture = await startSleepFixture(t);
+  const first = await fixture.startFeature();
+  await putRunningPreviewToSleep(fixture, first.terminals);
+  await first.shutdown();
+  const recordPath = path.join(fixture.runtimeRoot, "runtime", "sleeping-previews.json");
+
+  const awake = [];
+  const runReads = [];
+  for (const [sessions, runs] of [[2, 2], [20, 50]]) {
+    awake.push(...await fixture.addOpenSessions(sessions - awake.length));
+    await Promise.all(awake.map((sessionId) => fixture.writeAgentRuns(sessionId, runs)));
+    await writeFile(recordPath, "{ not json");
+    const restarted = await fixture.startFeature();
+    // Each run file is opened through its agent-runs folder (sessionListRunReads.unit.test.js counts them the same way).
+    let reads = 0;
+    const originalOpen = fs.open;
+    t.mock.method(fs, "open", async (...args) => {
+      if (String(args[0]).includes(`${path.sep}agent-runs`)) reads += 1;
+      return originalOpen(...args);
+    });
+    syncBuiltinESMExports();
+    let recovered;
+    try {
+      recovered = await restarted.terminals.recoverSleepingPreviews();
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+    runReads.push(reads);
+    assert.deepEqual(recovered.failed[0].repaired.sessionIds, [fixture.sessionId], "the rebuilt record names the sleeping session alone");
+    await restarted.shutdown();
+  }
+  assert.deepEqual(runReads, [0, 0], "no agent-run file is read, at 2 sessions of 2 runs or 20 of 50");
 });
 
 // The sleeping Preview of one session, as the proxy registry keeps it: the access the Preview had awake (its token, read

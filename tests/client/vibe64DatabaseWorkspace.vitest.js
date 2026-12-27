@@ -849,7 +849,14 @@ describe("Database result cells and saved snippets", () => {
     const part = mountPart(DatabaseQueryResults, {
       queryResult: {
         kind: "result-set", durationMs: 4, columns: [{ index: 0, label: "name", databaseType: "text" }],
-        rows: [["Ada"]], cellMeta: [[{ editable: true }]], rowMeta: [[]]
+        rows: [["Ada"]],
+        edits: {
+          columns: [{ column: "name", source: 0 }], rows: [[0]],
+          sources: [{
+            deletable: false, keys: [{ columns: [{ column: "name", index: 0 }], name: "people_name_key", primary: false }],
+            noKeyReason: "", table: { name: "people", schema: "public" }
+          }]
+        }
       }
     });
     try {

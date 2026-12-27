@@ -8,7 +8,7 @@ import { sessionTranscripts } from "./readCoverage/sessionReadCoverage.js";
 import { shellCommandsFrom, transcriptEnds } from "./readCoverage/readCoverageReads.js";
 import { readStackChecks } from "./planItemChecks.js";
 
-// How many transcripts' shell commands a session's turn shell runs keep, the oldest dropped first.
+// How many transcripts' whole-suite runs a session's turn shell runs keep, the oldest dropped first.
 const SCANNED_TRANSCRIPTS = 4096;
 
 // Words a command runs another command behind: `timeout 600 npm test`, `env CI=1 npm test`, `time npm test`.
@@ -110,23 +110,33 @@ function wholeSuiteShellRun(line, declared) {
  *   session's Main chat's and its helpers' (sessionTranscripts)
  */
 function createTurnShellRuns(homes, { stack = readStackChecks, transcripts = (session) => sessionTranscripts(session, homes) } = {}) {
-  // Each transcript's shell commands from a turn's start on, as far as they were read: a plan outcome reads only what
-  // was written since the last one (23 Dec 2026: every outcome of a Master pass's turn read its 150 helpers'
-  // transcripts whole again, tens of megabytes, as none was there when the turn started).
+  // Each transcript's whole-suite runs from a turn's start on, as far as it was read, and the Stack they were read
+  // against: a plan outcome reads only what was written since the last one (23 Dec 2026: every outcome of a Master
+  // pass's turn read its 150 helpers' transcripts whole again, tens of megabytes, as none was there when the turn
+  // started), and reads only those new commands against the Stack (26 Dec 2026, data pass: each outcome read every
+  // command since the turn's start again, from a copy of them all kept for up to 4096 transcripts).
   // readable-check: allow no-process-state - per-process: what this process read of files on disk, kept while each is as it read it
   const scanned = new Map();
-  async function commandsSince(file, offset) {
+  async function runsSince(file, offset, knownNow) {
     const kept = scanned.get(file);
     const goesOn = kept && kept.from === offset;
     const read = await shellCommandsFrom(file, goesOn ? kept.end : offset);
     scanned.delete(file);
     // The transcript replaced or cut since: read again from the turn's start.
-    if (goesOn && (read.ino !== kept.ino || read.from !== kept.end)) return commandsSince(file, offset);
-    if (read.ino === null) return [];
-    const commands = goesOn ? [...kept.commands, ...read.commands] : read.commands;
-    scanned.set(file, { from: offset, end: read.end, ino: read.ino, commands });
+    if (goesOn && (read.ino !== kept.ino || read.from !== kept.end)) return runsSince(file, offset, knownNow);
+    if (read.ino === null) return { commands: 0, runs: [] };
+    const commands = (goesOn ? kept.commands : 0) + read.commands.length;
+    let entry = { from: offset, end: read.end, ino: read.ino, commands, stack: "", runs: [] };
+    if (commands) {
+      const { known, stack } = await knownNow();
+      // The Stack changed since its commands were read: read them again from the turn's start against this one.
+      if (goesOn && kept.commands && kept.stack !== stack) return runsSince(file, offset, knownNow);
+      const runs = read.commands.map(({ command }) => wholeSuiteShellRun(command, known)).filter(Boolean);
+      entry = { ...entry, stack, runs: goesOn ? [...kept.runs, ...runs] : runs };
+    }
+    scanned.set(file, entry);
     while (scanned.size > SCANNED_TRANSCRIPTS) scanned.delete(scanned.keys().next().value);
-    return commands;
+    return entry;
   }
   async function files(session) {
     const found = await transcripts(session);
@@ -138,12 +148,15 @@ function createTurnShellRuns(homes, { stack = readStackChecks, transcripts = (se
   }
   /** The whole-suite runs the transcripts record since `cursors`, each as its words read. */
   async function wholeSuiteRuns(context, cursors) {
-    const commands = [];
-    for (const file of await files(context.session)) commands.push(...await commandsSince(file, cursors?.[file]?.offset ?? 0));
-    if (!commands.length) return [];
-    const declared = await stack(sessionSourcePath(context.session));
-    const known = { verification: declared.verification.map((entry) => entry.argv), scripts: declared.scripts };
-    return commands.map(({ command }) => wholeSuiteShellRun(command, known)).filter(Boolean);
+    // The Stack is read once an outcome, and only when a transcript has commands since the turn started.
+    let declared = null;
+    const knownNow = () => (declared ??= stack(sessionSourcePath(context.session)).then((found) => {
+      const known = { verification: found.verification.map((entry) => entry.argv), scripts: found.scripts };
+      return { known, stack: JSON.stringify(known) };
+    }));
+    const runs = [];
+    for (const file of await files(context.session)) runs.push(...(await runsSince(file, cursors?.[file]?.offset ?? 0, knownNow)).runs);
+    return runs;
   }
   return Object.freeze({
     start,

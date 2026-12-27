@@ -10,6 +10,7 @@ export {
   VIBE64_PUBLISH_ARTIFACTS_CONTRACT,
   artifactsDigest,
   buildStageEnvironment,
+  pruneResultStore,
   publishTarget,
   readArtifacts,
   readBackTarget,
@@ -50,7 +51,12 @@ export {
 export { CAPACITOR_SHELL_TEMPLATE } from "./packers/capacitor/shellTemplate/index.js";
 export { UNFINISHED_RELEASE_STATUSES, nextBuildNumbers } from "./release/buildNumbers.js";
 export { answeredReleaseMessage, assertAnswerAllowsRelease } from "./release/answeredRelease.js";
-export { VIBE64_ANDROID_PREFLIGHT_CHECKS, gatherAndroidFacts } from "./preflight/android.js";
+export {
+  VIBE64_ANDROID_PREFLIGHT_CHECKS,
+  gatherAndroidFacts,
+  gatherAndroidSourceFacts,
+  gatherAndroidToolchainFacts
+} from "./preflight/android.js";
 export {
   ANDROID_TERMS_URL,
   androidSdkLicence,

@@ -11,12 +11,25 @@ import {
   sessionRepositoryProject
 } from "@local/vibe64-core/server/projectRepository";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
-import { canonicalRepositoryBackupPath, upkeepGitRepository } from "@local/vibe64-execution/server";
+import { canonicalRepositoryBackupPath, pruneCanonicalBackups, upkeepGitRepository } from "@local/vibe64-execution/server";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 
 // Only a hang bound while the server runs: a first run on a repository that grew for months repacks all of it, which
 // takes minutes. The server's stop ends upkeep at once (createRepositoryUpkeep).
 const GIT_UPKEEP_HANG_MS = 60 * 60_000;
+
+/**
+ * The project's repositories Vibe64 keeps: its canonical one when its Git is Vibe64's own (managed Git), and its GitHub
+ * mirror when it is on GitHub; "" where it has none.
+ */
+function projectRepositories(session = {}, project = {}) {
+  const repositoryProject = sessionRepositoryProject(project, session);
+  const mode = normalizeRepositoryMode(repositoryProject.repositoryMode || repositoryProject.repository?.mode);
+  return {
+    canonical: mode === PROJECT_REPOSITORY_MODE_MANAGED_GIT ? normalizeText(repositoryProject.canonicalRepositoryPath) : "",
+    mirror: mode === PROJECT_REPOSITORY_MODE_GITHUB ? normalizeText(repositoryProject.githubMirrorPath) : ""
+  };
+}
 
 /**
  * The repositories a session's Git work writes: its source and its connected copies, and the project's canonical
@@ -26,10 +39,7 @@ const GIT_UPKEEP_HANG_MS = 60 * 60_000;
  * @param {string} [sourcePath] the session's source, when its record does not name it yet
  */
 function sessionUpkeepRepositories(session = {}, project = {}, sourcePath = "") {
-  const repositoryProject = sessionRepositoryProject(project, session);
-  const mode = normalizeRepositoryMode(repositoryProject.repositoryMode || repositoryProject.repository?.mode);
-  const canonical = normalizeText(repositoryProject.canonicalRepositoryPath);
-  const mirror = normalizeText(repositoryProject.githubMirrorPath);
+  const { canonical, mirror } = projectRepositories(session, project);
   let copies = [];
   try {
     copies = sessionConnectedCopies(session).map(copy => copy.path);
@@ -39,8 +49,8 @@ function sessionUpkeepRepositories(session = {}, project = {}, sourcePath = "") 
   return [
     normalizeText(sourcePath || session.sourcePath || session.metadata?.source_path),
     ...copies,
-    ...(mode === PROJECT_REPOSITORY_MODE_MANAGED_GIT && canonical ? [canonical, canonicalRepositoryBackupPath(canonical)] : []),
-    ...(mode === PROJECT_REPOSITORY_MODE_GITHUB && mirror ? [mirror] : [])
+    ...(canonical ? [canonical, canonicalRepositoryBackupPath(canonical)] : []),
+    ...(mirror ? [mirror] : [])
   ].filter(repositoryPath => path.isAbsolute(repositoryPath));
 }
 
@@ -58,9 +68,11 @@ function sessionUpkeepRepositories(session = {}, project = {}, sourcePath = "") 
  * @param {string} [input.procRoot]
  * @param {Set<string>} [input.running] the repositories whose upkeep runs now
  * @param {AbortSignal | null} [input.signal] stops its Git commands, and the repositories not reached yet
+ * @param {() => number} [input.now] the clock the canonical repository's backups are aged by (pruneCanonicalBackups)
  */
 async function upkeepSessionRepositories({
   logger,
+  now = Date.now,
   procRoot = "/proc",
   project = {},
   runCommand,
@@ -90,13 +102,9 @@ async function upkeepSessionRepositories({
   } catch (error) {
     failed(error);
   }
-  for (const repositoryPath of repositories) {
-    if (signal?.aborted) break;
-    // Claimed before anything waits, so another run reaching the same repository meanwhile leaves it to this one.
-    if (running.has(repositoryPath)) continue;
-    running.add(repositoryPath);
+  const gitIn = (repositoryPath) => (args, { cwd, input }) => {
     const roots = [repositoryPath, path.dirname(repositoryPath)];
-    const runGit = (args, { cwd }) => runCommand({
+    return runCommand({
       actor: "daemon",
       allowedRoots: roots,
       args,
@@ -116,14 +124,37 @@ async function upkeepSessionRepositories({
       purpose: "source",
       runtimes: ["git"],
       session: { sessionId },
+      ...(input !== undefined ? { input } : {}),
       ...(signal ? { signal } : {}),
       timeout: GIT_UPKEEP_HANG_MS
     });
+  };
+  const canonicalPath = repositories.length ? projectRepositories(session, project).canonical : "";
+  const backupPath = canonicalRepositoryBackupPath(canonicalPath);
+  for (const repositoryPath of repositories) {
+    if (signal?.aborted) break;
+    // Claimed before anything waits, so another run reaching the same repository meanwhile leaves it to this one.
+    if (running.has(repositoryPath)) continue;
+    running.add(repositoryPath);
+    const runGit = gitIn(repositoryPath);
     try {
       // A repository not made yet (a mirror before its first refresh) has nothing to keep up.
       if (!await lstat(repositoryPath).catch(() => null)) continue;
+      // The backups nothing needs go before Git's upkeep, which then packs what is left; a failure leaves them all.
+      const backups = repositoryPath === backupPath
+        ? await pruneCanonicalBackups({
+          backupPath,
+          canonicalPath,
+          now: now(),
+          runBackupGit: runGit,
+          runCanonicalGit: gitIn(canonicalPath)
+        }).catch((error) => {
+          failed(error, repositoryPath);
+          return null;
+        })
+        : null;
       const result = await upkeepGitRepository({ procRoot, repositoryPath, runGit });
-      results.push({ repositoryPath, ...result });
+      results.push({ repositoryPath, ...result, ...(backups ? { backups } : {}) });
       if (result.maintenance === "held") {
         logOperationalEvent(logger, "warn", {
           component: "vibe64.git_upkeep",

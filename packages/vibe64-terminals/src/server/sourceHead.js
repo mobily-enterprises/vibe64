@@ -18,6 +18,13 @@ const HEAD_BYTES = 4096;
 const PACKED_REFS_BYTES = 64 * 1024 * 1024;
 // Git follows a symbolic ref this many times at most; deeper is left to Git.
 const REF_DEPTH = 5;
+// The last answer read from each source's packed-refs, by its path: the ref asked, its commit and the file's identity
+// then (device, inode, size, modified and changed times). Git replaces packed-refs by renaming a new file over it, and
+// any write changes its changed time, which no process can set, so an unchanged identity is an unchanged file: a poll
+// at an idle source reads a packed-refs of thousands of refs once, not on every poll. The sources most recently asked.
+const PACKED_ANSWERS_KEPT = 256;
+// readable-check: allow no-process-state - per-process: a cache of a file's contents, checked against the file on every read
+const packedAnswers = new Map();
 
 // Thrown for a file that is there but no regular one Vibe64 reads: a link, a pipe, a device, a folder, or too long.
 class NotPlain extends Error {
@@ -59,6 +66,26 @@ function packedRef(text, name) {
   return null;
 }
 
+/** The commit `name` has in a Git folder's packed-refs ("" when it has none), read again only once the file changed. */
+async function packedRefCommit(gitFolder, name) {
+  const file = path.join(gitFolder, "packed-refs");
+  const entry = await lstat(file, { bigint: true }).catch(() => null);
+  const identity = entry?.isFile()
+    ? `${entry.dev}:${entry.ino}:${entry.size}:${entry.mtimeNs}:${entry.ctimeNs}`
+    : "";
+  const kept = identity ? packedAnswers.get(file) : undefined;
+  if (kept && kept.identity === identity && kept.name === name) return kept.commit;
+  const packed = await regularText(file, PACKED_REFS_BYTES);
+  const commit = packed === null ? "" : packedRef(packed, name) || "";
+  packedAnswers.delete(file);
+  if (identity) {
+    // Kept with the identity read before the file was: a file changed meanwhile has another, and is read again.
+    packedAnswers.set(file, { identity, name, commit });
+    if (packedAnswers.size > PACKED_ANSWERS_KEPT) packedAnswers.delete(packedAnswers.keys().next().value);
+  }
+  return commit;
+}
+
 /** HEAD's commit from the Git folder's files, or NotPlain. @param {string} root */
 async function headFromFiles(root) {
   const gitFolder = path.join(root, ".git");
@@ -77,8 +104,7 @@ async function headFromFiles(root) {
       value = loose.trim();
       continue;
     }
-    const packed = await regularText(path.join(gitFolder, "packed-refs"), PACKED_REFS_BYTES);
-    value = packed === null ? "" : packedRef(packed, name) || "";
+    value = await packedRefCommit(gitFolder, name);
     if (!COMMIT.test(value)) throw new NotPlain();
   }
   throw new NotPlain();

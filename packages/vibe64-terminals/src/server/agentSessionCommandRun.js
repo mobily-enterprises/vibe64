@@ -464,23 +464,33 @@ async function sessionCommandCwd(cwd = "", sourceRoot = "") {
 const COMMAND_RUN_FILES = Object.freeze({ links: "none", area: "the command's run folder" });
 
 /**
- * The start of a file the command left in its run folder, at most `maxBytes`.
+ * A file the command left in its run folder, at most `maxBytes` of it: the whole file, or one longer than that as its
+ * start and its end (where a run's failures and last error are) with a line between saying how many bytes were left
+ * out, so a cut answer never passes for the whole output.
  * @param {string} filePath
  * @param {number} [maxBytes]
  */
 async function readBoundedFile(filePath = "", maxBytes = AGENT_SESSION_COMMAND_OUTPUT_MAX_BYTES) {
   const { handle } = await openFileBeneath(path.dirname(filePath), path.basename(filePath), COMMAND_RUN_FILES);
+  const readAt = async (position, size) => {
+    const buffer = Buffer.allocUnsafe(size);
+    const { bytesRead } = await handle.read(buffer, 0, size, position);
+    return buffer.subarray(0, bytesRead).toString("utf8");
+  };
   try {
     const stats = await handle.stat();
     if (!stats.isFile()) return "";
-    const fileSize = Number(stats.size || 0);
-    const readSize = Math.min(Math.max(0, fileSize), maxBytes);
-    if (readSize === 0) {
+    const fileSize = Math.max(0, Number(stats.size || 0));
+    if (fileSize === 0) {
       return "";
     }
-    const buffer = Buffer.allocUnsafe(readSize);
-    const { bytesRead } = await handle.read(buffer, 0, readSize, 0);
-    return buffer.subarray(0, bytesRead).toString("utf8");
+    if (fileSize <= maxBytes) {
+      return await readAt(0, fileSize);
+    }
+    const headSize = Math.floor(maxBytes / 2);
+    const tailSize = maxBytes - headSize;
+    const omitted = fileSize - headSize - tailSize;
+    return `${await readAt(0, headSize)}\n[${omitted} bytes of output left out here]\n${await readAt(fileSize - tailSize, tailSize)}`;
   } finally {
     await handle.close();
   }

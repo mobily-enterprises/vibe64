@@ -500,3 +500,25 @@ test("database-qualified MySQL source is rejected as invalid without rewriting o
     rings: [["bookings"]], positions: { bookings: { x: 150, y: -80 } }
   });
 });
+
+// reviewedTables and the actors hold at most 2,000 tables, so in a database of more the overview's coverage never
+// emptied its unreviewed list and "new tables only" never finished (27 Dec 2026 data pass). It covers the schema's first
+// 2,000 tables, counting every one in tableCount; a table past them that an actor names is still not missing.
+test("the overview covers at most 2,000 tables, complete once those are reviewed, and counts every table", () => {
+  const schemaOf = (count) => ({ relationships: [], tables: Array.from({ length: count }, (_, index) =>
+    ({ qualifiedName: `public.t${String(index).padStart(4, "0")}` })) });
+  const small = dataOverviewCoverage(schemaOf(8), { actors: [] });
+  assert.deepEqual({ total: small.total, tableCount: small.tableCount, unreviewed: small.unreviewed.length }, { total: 8, tableCount: 8, unreviewed: 8 });
+  const schema = schemaOf(2345);
+  const names = schema.tables.map((table) => table.qualifiedName);
+  const definition = {
+    actors: [{ table: "public.t0000", name: "First", description: "", tables: ["public.t0000", "public.t2100"] }],
+    reviewedTables: names.slice(0, 2000)
+  };
+  const coverage = dataOverviewCoverage(schema, definition);
+  assert.deepEqual({ total: coverage.total, tableCount: coverage.tableCount, reviewed: coverage.reviewed },
+    { total: 2000, tableCount: 2345, reviewed: 2000 });
+  assert.deepEqual(coverage.unreviewed, [], "new tables only has nothing left to do");
+  assert.deepEqual(coverage.missing, [], "public.t2100 exists, past the tables the overview covers");
+  assert.equal(coverage.others.length, 1999);
+});

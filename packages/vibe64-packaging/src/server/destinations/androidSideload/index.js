@@ -19,6 +19,9 @@ import { artifactFiles, noReadBackCredentials, settingsOf, withToolHome } from "
 import { SIDELOAD_KEY_ALIAS, exportCertificateSha256, generateSideloadKey } from "./key.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
+// The proof's one format. A later format must re-sign a build whose signed folder holds a proof of an older one: that
+// folder is moved aside (never deleted), then the build signed again (the person's answer, 27 Dec 2026). A folder whose
+// proof is missing or damaged stays refused (storedMeanwhile), since its APK may be the one already handed out.
 const SIDELOAD_PROOF_CONTRACT = "vibe64.android-sideload-proof.v1";
 const KEYSTORE = Object.freeze({
   id: "android-sideload-keystore",
@@ -239,11 +242,36 @@ async function upload({ target, version, artifacts, credentials, toolchains, tem
       await writeFile(path.join(partial, "proof.json"), canonicalJson(proof), { mode: 0o444 });
       await mkdir(path.dirname(directory), { recursive: true });
       await rename(partial, directory);
+    } catch (error) {
+      if (!["EEXIST", "ENOTEMPTY"].includes(error?.code)) throw error;
+      return await storedMeanwhile(directory, artifacts);
     } finally {
       await removeTree(partial);
     }
     return { file: path.join(directory, name), sha256: `sha256:${signedSha256}`, certificateSha256 };
   }, { tempRoot });
+}
+
+/**
+ * What upload answers when its signed APK folder is already stored: another publish of the same build stored it after
+ * this one's read back found nothing, and its proof answers (the read back after the upload checks it as ever). A
+ * folder with no proof of this build that reads is never replaced: it is refused, named, for the person to remove.
+ */
+async function storedMeanwhile(directory, artifacts) {
+  const stored = await readProof(directory);
+  if (stored?.artifactsDigest !== artifacts.digest) {
+    throw publishError(
+      "VIBE64_PUBLISH_SIGNED_APK_UNPROVEN",
+      `A signed APK of this build is already stored in ${directory}, with no proof that reads, so it was not replaced. ` +
+        "Remove that folder, then publish again.",
+      { directory }
+    );
+  }
+  return {
+    file: path.join(directory, stored.file),
+    sha256: `sha256:${stored.signedSha256}`,
+    certificateSha256: stored.certificateSha256
+  };
 }
 
 /**

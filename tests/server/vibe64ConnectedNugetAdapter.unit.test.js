@@ -88,10 +88,11 @@ function toolchain(state) {
     const targets = await readFile(path.join(dir, "Directory.Build.targets"), "utf8").catch(() => "");
     const active = targets.includes("<Vibe64ConnectedActive>true</Vibe64ConnectedActive>") && targets.includes(`== '${project}'`);
     const swapped = active && !state.resolveAsPackage ? /<ProjectReference Include="([^"]*)"/u.exec(targets)?.[1] : null;
+    const id = /<PackageReference Remove="([^"]*)"/u.exec(targets)?.[1] || "Example.Library";
     const libraries = {
-      "Example.Library/1.0.0": swapped
+      [`${id}/1.0.0`]: swapped
         ? { type: "project", path: path.relative(dir, swapped), msbuildProject: path.relative(dir, swapped) }
-        : { type: "package", path: "example.library/1.0.0" }
+        : { type: "package", path: `${id.toLowerCase()}/1.0.0` }
     };
     await mkdir(path.join(dir, "obj"), { recursive: true });
     await writeFile(path.join(dir, "obj", "project.assets.json"), JSON.stringify({ version: 3, libraries }));
@@ -167,7 +168,7 @@ test("nuget: apply swaps the package for its connected project beside the consum
   assert.equal(applied.output, `[Connected] Library: src/App/App.csproj uses Example.Library from ${csproj}.`);
   assert.equal(await readFile(targets, "utf8"), expectedTargets(project, csproj));
   assert.match(await readFile(path.join(app, ".git", "info", "exclude"), "utf8"),
-    /# BEGIN Vibe64 managed connected nuget packages files\n\/src\/App\/Directory\.Build\.targets\n/u);
+    /# BEGIN Vibe64 managed connected nuget packages files\n\/\.development\/nuget\/evaluations\.json\n\/\.development\/nuget\/evaluations\.json\.vibe64-backup-\*\n\/src\/App\/Directory\.Build\.targets\n/u);
   assert.equal(await git(app, "status", "--porcelain", "--untracked-files=all"), "");
   const restores = state.calls.filter(call => call.command === "dotnet" && call.args[0] === "restore");
   assert.deepEqual(restores.map(call => call.args), [["restore", project, "-nologo", "-v:q"]]);
@@ -319,10 +320,10 @@ test("nuget: restore removes Vibe64's imports once no NuGet package is connected
   assert.notEqual(await readFile(targets, "utf8").catch(() => null), null);
 
   assert.deepEqual(await restoreDisconnected({ repositories: [], sessionSourceRoot: app }), [
-    "[Connected] No NuGet package is connected any more: removed src/App/Directory.Build.targets."
+    "[Connected] No NuGet package is connected any more: removed src/App/Directory.Build.targets, .development/nuget/evaluations.json."
   ]);
   assert.equal(await readFile(targets, "utf8").catch(() => null), null);
-  assert.doesNotMatch(await readFile(path.join(app, ".git", "info", "exclude"), "utf8"), /Directory\.Build\.targets/u);
+  assert.doesNotMatch(await readFile(path.join(app, ".git", "info", "exclude"), "utf8"), /Directory\.Build\.targets|evaluations\.json/u);
 
   await writeFile(targets, "<Project />\n");
   assert.deepEqual(await restoreDisconnected({ repositories: [], sessionSourceRoot: app }), []);
@@ -482,4 +483,58 @@ test("nuget: a Directory.Packages.props or packages.lock.json that is a link out
   }));
   await symlink(path.join(outside, "editor-private.lock.json"), path.join(path.dirname(project), "packages.lock.json"));
   assert.doesNotMatch(await shown(), /SECRET/u, "packages.lock.json");
+});
+
+/**
+ * A committed app of `count` projects, each referencing its own package that a connected checkout builds, and the
+ * count of MSBuild evaluations and restores of each project over one whole preparation (every keep, then every apply,
+ * then every proof, as the recipe orders them).
+ */
+async function preparationCounts(t, count) {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "vibe64-connected-nuget-many-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const app = path.join(root, "session", "source");
+  const repositories = [];
+  for (let index = 0; index < count; index += 1) {
+    const project = path.join(app, "src", `App${index}`, `App${index}.csproj`);
+    await mkdir(path.dirname(project), { recursive: true });
+    await writeFile(project, `<Project Sdk="Microsoft.NET.Sdk">\n  <ItemGroup>\n    <PackageReference Include="Example.Library${index}" Version="1.0.0" />\n  </ItemGroup>\n</Project>\n`);
+    const library = path.join(root, "session", "connected", `library${index}`);
+    await mkdir(library, { recursive: true });
+    await writeFile(path.join(library, `Example.Library${index}.csproj`),
+      `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <PackageId>Example.Library${index}</PackageId>\n  </PropertyGroup>\n</Project>\n`);
+    await writeFile(path.join(library, ".gitignore"), "bin/\nobj/\n");
+    await git(library, "init", "-q", "--initial-branch=main");
+    repositories.push({ name: `Library${index}`, repository: `https://github.com/example/library${index}`, relationship: "dependency", type: "nuget", sourceRoot: library });
+  }
+  await writeFile(path.join(app, ".gitignore"), "bin/\nobj/\n");
+  await git(app, "init", "-q", "--initial-branch=main");
+  await git(app, "add", "--all");
+  await git(app, "commit", "-qm", "app");
+  const state = { calls: [] };
+  for (const action of ["keep", "apply", "proof"]) {
+    for (const { repository: each } of repositories) {
+      const result = await runConnectedAdapterStep({ action, repository: each, repositories, sessionSourceRoot: app, runCommand: toolchain(state) });
+      assert.equal(result.ok, true, result.error);
+    }
+  }
+  const perProject = verb => {
+    const counts = new Map();
+    for (const call of state.calls.filter(candidate => candidate.command === "dotnet" && candidate.args[0] === verb)) {
+      counts.set(call.args[1], (counts.get(call.args[1]) || 0) + 1);
+    }
+    return [...new Set(counts.values())];
+  };
+  assert.equal((await inspectConnectedAdapters({ repositories, sessionSourceRoot: app })).every(proof => proof.inEffect), true);
+  return { evaluations: perProject("msbuild"), restores: perProject("restore") };
+}
+
+// Every connection's keep, apply and proof plans every connection and every project: MSBuild evaluated each project
+// once per step, so a preparation's dotnet processes grew with the square of its connections.
+test("nuget: a preparation evaluates each project once and restores it once per step of its own connection, however many connections", async (t) => {
+  const one = await preparationCounts(t, 1);
+  const three = await preparationCounts(t, 3);
+  assert.deepEqual(one.evaluations, [1], "each project is evaluated once in the whole preparation");
+  assert.deepEqual(three.evaluations, one.evaluations, "three connections evaluate each project as often as one does");
+  assert.deepEqual(three.restores, one.restores, "a project is restored only by the steps of the connection it uses");
 });

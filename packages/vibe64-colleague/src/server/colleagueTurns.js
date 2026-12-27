@@ -169,12 +169,8 @@ function createColleagueTurns({
       threads.assertCurrentConversation(state, expected);
       if (serviceState.lifecycle.closed) throw failure("Colleague is shutting down.", "vibe64_colleague_shutting_down");
       if (state.stopping) throw failure("Colleague is stopping its previous turn. Send again once it has stopped.", "vibe64_colleague_turn_stopping");
-      if (state.record.previousConversations.some(old => old.unconfirmedMessages.some(message => message.messageId === input.messageId) ||
-          old.conversationLog.some(turn => turn.messages.some(message => message.messageId === input.messageId)) ||
-          [
-            old.conversationMetadata?.runtime,
-            ...(old.conversationMetadata?.runtime?.predecessors || [])
-          ].some(segment => segment?.request?.messageId === input.messageId))) {
+      // Read once per thread, from the one file the kept chats' IDs are in, never every kept chat.
+      if ([...(await records.archivedMessageIds(state)).values()].some(ids => ids.includes(input.messageId))) {
         throw failure(
           "This message belongs to retained Colleague history. Nothing was resent; write a new message in the current conversation.",
           "ACTION_VALIDATION_FAILED",

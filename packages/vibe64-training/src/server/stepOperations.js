@@ -304,7 +304,8 @@ function createTrainingStepOperations({
 
   async function saveReaderForLearner(input, actor) {
     const { reader, baseline } = await steps.saveReader({ actor, ...pick(input, ["attemptId", "stepId", "scroll"]) });
-    await notify(actor, input.attemptId, "steps");
+    // No notice: no tab applies another's reader position to a lesson it already shows (it restores one only when it
+    // opens the lesson), so a notice would make every tab reread the whole lesson after each scroll pause.
     return {
       ok: true,
       reader: pick(reader, ["attemptId", "stepId", "scroll"]),

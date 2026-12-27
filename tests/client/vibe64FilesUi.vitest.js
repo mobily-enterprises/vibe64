@@ -274,6 +274,59 @@ describe("Files area", () => {
     expect(state.file).toBe(null);
   });
 
+  it("walks every image of a folder listed a page at a time, reading the next pages before it wraps", async () => {
+    const image = (name) => ({ type: "file", name, path: name, size: 1 });
+    // The server lists two entries a page: page one holds a.png and b.png, page two c.png.
+    mocks.responses = (url) => url.includes("offset=2")
+      ? { ok: true, location: "", tree: { children: [image("c.png")], hasMore: false, nextOffset: 3 } }
+      : { ok: true, location: "", tree: { children: [image("a.png"), image("b.png")], hasMore: true, nextOffset: 2 } };
+    const key = (name) => ({ key: name, target: { closest: () => null }, preventDefault: vi.fn(), defaultPrevented: false });
+    const step = async (name) => {
+      state.previewKey(key(name));
+      await settle();
+      await settle();
+    };
+    const { setupState: state } = mount(Vibe64FileArea, { area: "project-drop-zone", base: BASE });
+    await settle();
+    await state.openEntry(state.entries[0]);
+    await step("ArrowRight");
+    expect(state.file.path).toBe("b.png");
+    await step("ArrowRight");
+    expect(state.file.path, "the next image is on the folder's second page").toBe("c.png");
+    await step("ArrowRight");
+    expect(state.file.path, "every page is loaded, so it wraps to the first").toBe("a.png");
+    await step("ArrowLeft");
+    expect(state.file.path, "every page is loaded, so back from the first reaches the folder's last").toBe("c.png");
+
+    // Back from the first image, before the later pages are read, stays there: reaching the folder's last image would
+    // read every page of the folder.
+    await state.loadDirectory("");
+    await state.openEntry(state.entries[0]);
+    expect(state.hasMore).toBe(true);
+    await step("ArrowLeft");
+    expect(state.file.path).toBe("a.png");
+  });
+
+  it("back from a large folder's first image reads none of its later pages", async () => {
+    // A folder of 1,000 images, listed 20 a page: 50 pages.
+    const page = (offset) => {
+      const children = Array.from({ length: 20 }, (_, index) => {
+        const name = `${String(offset + index).padStart(4, "0")}.png`;
+        return { type: "file", name, path: name, size: 1 };
+      });
+      return { ok: true, location: "", tree: { children, hasMore: offset + 20 < 1000, nextOffset: offset + 20, total: 1000 } };
+    };
+    mocks.responses = (url) => page(Number(new URL(url, "http://files").searchParams.get("offset") || 0));
+    const { setupState: state } = mount(Vibe64FileArea, { area: "project-drop-zone", base: BASE });
+    await settle();
+    await state.openEntry(state.entries[0]);
+    const before = mocks.requests.length;
+    state.previewKey({ key: "ArrowLeft", target: { closest: () => null }, preventDefault: vi.fn(), defaultPrevented: false });
+    for (let index = 0; index < 60; index += 1) await settle();
+    expect(mocks.requests.slice(before).filter((request) => request.url.includes("/tree?")).length).toBeLessThanOrEqual(2);
+    expect(state.previousImageUnlisted, "Previous is off while the folder's last image is unlisted").toBe(true);
+  });
+
   it("reloads after moving an item out and tells the host where it went", async () => {
     mocks.responses = () => tree([]);
     const instance = mount(Vibe64FileArea, { area: "project-drop-zone", base: BASE, onTransferred: vi.fn() });

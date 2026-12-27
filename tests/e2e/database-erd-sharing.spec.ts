@@ -98,7 +98,7 @@ async function sharedDiagramServer(frontend: string, { largeTable = false, schem
           assistantRequests.push(body);
           result = { ok: true, answer: `Explanation of ${body.messages.at(-1).table}`, intent: "explain", sql: "", queries: [] };
         } else if (match[2] === "/queries") {
-          result = { ok: true, kind: "result-set", columns: [], rows: [], cellMeta: [], durationMs: 0 };
+          result = { ok: true, kind: "result-set", columns: [], rows: [], edits: { columns: [], rows: [], sources: [] }, durationMs: 0 };
         } else {
           throw new Error(`Unexpected database request: ${request.method} ${url.pathname}`);
         }
@@ -758,7 +758,6 @@ for (const view of ["Overview", "ERD"] as const) {
       await browser.startTracing(page, { categories: ["-*", "toplevel", "blink.user_timing"] });
       tracing = true;
       // The cards and connections an input draws again, and its wall-clock latency, in that same window.
-      const inputs: number[] = [];
       const latencies: number[] = [];
       const drawnAgainByInput: string[][] = [];
       const drawnAgainBy = async (input: () => Promise<void>) => {
@@ -769,7 +768,6 @@ for (const view of ["Overview", "ERD"] as const) {
             performance.mark("erd-input-drawn");
             resolve({ end: performance.now(), drawnAgain: [...new Set<string>((window as any).erdDrawn)].sort() });
           }))));
-        inputs.push(start);
         latencies.push(end - start);
         drawnAgainByInput.push(drawnAgain);
         return drawnAgain;
@@ -830,14 +828,10 @@ for (const view of ["Overview", "ERD"] as const) {
         }
         expect(await diagram.locator(".vue-flow__node-table").evaluateAll(nodes => nodes.map((node: HTMLElement) => node.style.transform))).toEqual(positions);
         await expect(diagram.getByText("Arranging tables…", { exact: true })).toHaveCount(0);
-        if (view === "ERD") {
-          const finalZoom = Number(previous!.match(/scale\(([^)]+)\)/)![1]);
-          await poll(() => (server.saves.at(-1)?.layout as { viewport: { zoom: number } } | undefined)?.viewport.zoom).toBeCloseTo(finalZoom, 5);
-          // The final camera is saved, without a write/reload for every tick. The camera saves once it has settled
-          // for 600 ms after a gesture ends, so a host slow enough to pause that long between two ticks saves there.
-          const pauses = inputs.slice(1).filter((input, index) => input - inputs[index] > 600).length;
-          expect(server.saves.length - savesBeforeZoom).toBeLessThanOrEqual(2 + pauses);
-        } else expect(server.saves).toHaveLength(0);
+        // The camera is this viewer's own: zooming writes and reloads nothing, neither for a tick nor once it settles
+        // (@erd-camera waits past that settling), and the diagram keeps the camera the last tick left.
+        expect(server.saves).toHaveLength(view === "ERD" ? savesBeforeZoom : 0);
+        await expect(camera).toHaveAttribute("style", previous!);
       }
       await testInfo.attach(`${interaction}-drawn-again`, {
         body: JSON.stringify({ view, interaction, tables: schema.tables.length, shown, drawnAgainByInput }), contentType: "application/json"
@@ -1917,29 +1911,57 @@ test("@erd-controls a saved view chosen while the previous change is saving stay
   } finally { releaseSave(); await context.close().catch(() => {}); await server.close(); }
 });
 
-test("@erd-camera zoom saves after settling and closing the page cancels a pending camera save", async ({ browser, baseURL }) => {
+// The camera (zoom and pan) is each viewer's own (27 Dec 2026 data pass): it once saved 600 ms after a gesture settled,
+// writing the whole shared layout and making every viewer reload, and closing the page cancelled that pending save. Now
+// a zoom saves nothing, open or closed, and a shared save neither carries the camera nor moves this viewer's.
+test("@erd-camera zoom saves nothing, and a shared save neither carries nor moves this viewer's camera", async ({ browser, baseURL }) => {
   const server = await sharedDiagramServer(baseURL!);
   const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
   try {
     const page = await context.newPage();
+    const sent: unknown[] = [];
+    page.on("request", request => { if (request.method() === "PUT" && request.url().endsWith("/layout")) sent.push(request.postDataJSON()); });
     await openDiagram(page, server.url);
     await waitForDiagramViewport(page);
     const diagram = page.locator(".database-erd");
+    const camera = diagram.locator(".vue-flow__transformationpane");
     const box = (await diagram.locator(".vue-flow__pane").boundingBox())!;
     const before = server.saves.length;
+    const sentBefore = sent.length;
+    const fitted = await camera.getAttribute("style");
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.wheel(0, -100);
     await waitForDiagramViewport(page);
+    const zoomed = await camera.getAttribute("style");
+    expect(zoomed).not.toBe(fitted);
+    // jskit-test: fixed-wait - the window, past the 600 ms after which a settled camera was once saved, in which an open view must send no save for a zoom: a save that never comes has no event the test could wait for, so only time past that settling shows none comes
+    await new Promise(resolve => setTimeout(resolve, 850));
     expect(server.saves).toHaveLength(before);
+    expect(sent).toHaveLength(sentBefore);
+    await expect(camera).toHaveAttribute("style", zoomed!);
+    // A shared change saves once, at once, with no camera, and leaves this viewer's camera where it was.
+    await diagramAction(page, "All columns");
     await poll(() => server.saves.length).toBe(before + 1);
-    const camera = diagram.locator(".vue-flow__transformationpane");
-    const savedCamera = await camera.getAttribute("style");
+    expect(sent).toHaveLength(sentBefore + 1);
+    expect((sent.at(-1) as { layout: Record<string, unknown> }).layout).not.toHaveProperty("viewport");
+    expect(server.saves.at(-1)!.layout).not.toHaveProperty("viewport");
+    await waitForDiagramViewport(page);
+    await expect(camera).toHaveAttribute("style", zoomed!);
+    // All columns grows the cards, so the zoom that closing must not save starts over bare canvas, not a card's columns.
+    const bare = await diagram.locator(".vue-flow__pane").evaluate((pane) => {
+      const { left, top, width, height } = pane.getBoundingClientRect();
+      for (let y = top + height / 2; y < top + height - 4; y += 16) for (let x = left + 8; x < left + width - 8; x += 16) {
+        if (document.elementFromPoint(x, y) === pane) return { x, y };
+      }
+      return null;
+    });
+    expect(bare, "bare canvas to zoom over").not.toBeNull();
+    await page.mouse.move(bare!.x, bare!.y);
     await page.mouse.wheel(0, 100);
-    await expect(camera).not.toHaveAttribute("style", savedCamera!);
+    await expect(camera).not.toHaveAttribute("style", zoomed!);
     expect(server.saves).toHaveLength(before + 1);
     await page.close();
-    // Deliberately outwait the camera debounce to catch writes from a closed view.
-    // jskit-test: fixed-wait - the window, past the camera's 600 ms save debounce, in which a closed view must send no save: once closed, the page can report nothing, and a save sent as it closes (a keepalive fetch or beacon, which the browser delivers after the page is gone) or by a debounce that outlived it has no event the test could wait for, so only time past the debounce shows none comes
+    // jskit-test: fixed-wait - the window, past the 600 ms after which a settled camera was once saved, in which a closed view must send no save: once closed, the page can report nothing, and a save sent as it closes (a keepalive fetch or beacon, which the browser delivers after the page is gone) or by a timer that outlived it has no event the test could wait for, so only time past that settling shows none comes
     await new Promise(resolve => setTimeout(resolve, 850));
     expect(server.saves).toHaveLength(before + 1);
   } finally { await context.close(); await server.close(); }

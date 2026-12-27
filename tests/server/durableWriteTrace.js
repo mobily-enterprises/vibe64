@@ -1,10 +1,10 @@
 // Records, in order, what makes a replaced file durable: each fsync (of a file
-// or a folder, by the path it was opened at), each rename and each open,
+// or a folder, by the path it was opened at), each rename, link and open,
 // through both the promise and the synchronous file APIs. A test proves a
 // durable replacement with assertDurablyReplaced: the new file's data reached
 // the disk, after it was last opened, before it was renamed over the target,
-// and the folder after the rename (or, for a file made once in place,
-// assertDurablyCreated). Each open is recorded too, so a sync counts only for
+// and the folder after the rename (or, for a file made once, in place or
+// linked to its name, assertDurablyCreated). Each open is recorded too, so a sync counts only for
 // what was written since the file was last opened.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -15,8 +15,8 @@ const OPENED_THROUGH_DESCRIPTOR = /^\/proc\/self\/fd\/(\d+)(?:\/(.*))?$/u;
 
 /**
  * Starts recording for the rest of test t, and returns the events: { op:
- * "open", path }, { op: "fsync", path } and { op: "rename", from, to }, paths
- * absolute.
+ * "open", path }, { op: "fsync", path }, { op: "rename", from, to } and
+ * { op: "link", from, to }, paths absolute.
  */
 async function traceDurableWrites(t) {
   const events = [];
@@ -64,6 +64,11 @@ async function traceDurableWrites(t) {
   replace(fs.promises, "rename", (rename) => async function tracedRename(from, to) {
     const event = { op: "rename", from: resolved(from), to: resolved(to) };
     await Reflect.apply(rename, this, [from, to]);
+    events.push(event);
+  });
+  replace(fs.promises, "link", (link) => async function tracedLink(from, to) {
+    const event = { op: "link", from: resolved(from), to: resolved(to) };
+    await Reflect.apply(link, this, [from, to]);
     events.push(event);
   });
 
@@ -122,11 +127,28 @@ function assertDurablyReplaced(events, target) {
 }
 
 /**
- * Asserts a file made once in place was made durably: the file synced, and
- * its folder synced after it.
+ * Asserts a file made once was made durably: the file synced and its folder
+ * synced after it, or, for one linked to its name (writeFileAtomic's
+ * exclusive), a file beside it synced after it was last opened and before
+ * the link, and the folder synced after the link.
  */
 function assertDurablyCreated(events, target) {
   const file = path.resolve(target);
+  const linked = events.findLastIndex((event) => event.op === "link" && event.to === file);
+  if (linked !== -1) {
+    const { from } = events[linked];
+    assert.equal(path.dirname(from), path.dirname(file), `${file} was linked from another folder: ${from}`);
+    const opened = events.slice(0, linked).findLastIndex((event) => event.op === "open" && event.path === from);
+    assert.ok(
+      events.slice(opened + 1, linked).some((event) => event.op === "fsync" && event.path === from),
+      `${file}'s data was not synced to disk before it was linked (${from})`
+    );
+    assert.ok(
+      events.slice(linked + 1).some((event) => event.op === "fsync" && event.path === path.dirname(file)),
+      `${file}'s folder was not synced to disk after it was linked`
+    );
+    return;
+  }
   const synced = events.findLastIndex((event) => event.op === "fsync" && event.path === file);
   assert.notEqual(synced, -1, `${file}'s data was not synced to disk`);
   assert.ok(

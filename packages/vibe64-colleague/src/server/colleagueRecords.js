@@ -1,4 +1,7 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
+import { archivedChatsFolder } from "@local/vibe64-core/server/learnThreads";
 import { createConversationTranscript, createConversationStorage } from "@jskit-ai/assistant-core/server/conversation";
 import { createServiceToolCatalog } from "@jskit-ai/assistant-core/server";
 import { createSchema } from "@jskit-ai/kernel/shared/validators";
@@ -8,6 +11,7 @@ import { assignmentCommands, assignmentSummary, createAssignmentOperations } fro
 import { COLLEAGUE_MODEL_UNAVAILABLE, failure } from "./colleagueFailure.js";
 import { colleagueHistoryMessages, publicWatch, releaseObserver } from "./colleaguePresentation.js";
 import { ACTION_COLLEAGUE_ASSIGNMENT_CREATE, ACTION_COLLEAGUE_CONTEXT_READ } from "./colleagueActions.js";
+import { archivedChatMessageIds } from "./conversationRecord.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").ActionCatalogue} ActionCatalogue */
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEvents} RuntimeEvents */
@@ -134,7 +138,7 @@ function createColleagueRecords({
         });
       }
       const record = state.record.runtimeId === key ? state.record :
-        state.record.previousConversations.find(old => old.runtimeId === key);
+        await readArchivedChat(state, state.record.previousConversations.find(old => old.runtimeId === key));
       // A record keeps the compaction summary its conversation runtime writes, when it has one.
       return {
         metadata: record.conversationMetadata || {},
@@ -223,6 +227,65 @@ function createColleagueRecords({
     }
   }
 
+  /**
+   * A chat the thread was started fresh from, read from its own file (archivedChatsFolder), which Start fresh wrote once
+   * and nothing changes: entry is its index entry in the record.
+   */
+  async function readArchivedChat(state, entry) {
+    const unavailable = () => failure("This previous Colleague conversation could not be read. Its file is missing or " +
+      "damaged; restore it from a backup.", "colleague_history_invalid", 409, {
+      messageCode: "vibe64_colleague_previous_conversation_unreadable"
+    });
+    if (!entry) throw unavailable();
+    let chat;
+    try {
+      chat = JSON.parse(await readFile(path.join(archivedChatsFolder(state.file), `${entry.scopeId}.json`), "utf8"));
+    } catch (error) {
+      if (error.code === "ENOENT" || error instanceof SyntaxError) throw unavailable();
+      throw error;
+    }
+    if (chat?.scopeId !== entry.scopeId || chat.runtimeId !== entry.runtimeId || !Array.isArray(chat.conversationLog)) throw unavailable();
+    return chat;
+  }
+
+  /**
+   * The message IDs of every chat the thread was started fresh from, which a send never reuses: read once, from the one
+   * file Start fresh keeps them in (message-ids.json beside the kept chats), and for a kept chat that file lacks, from
+   * the chat's own file.
+   * @returns {Promise<Map<string, string[]>>} each kept chat's IDs by its scope ID
+   */
+  function archivedMessageIds(state) {
+    state.archivedMessageIds ||= (async () => {
+      const listed = await readFile(path.join(archivedChatsFolder(state.file), "message-ids.json"), "utf8")
+        .then(JSON.parse, error => error.code === "ENOENT" ? {} : Promise.reject(error));
+      const ids = new Map();
+      for (const entry of state.record.previousConversations) {
+        ids.set(entry.scopeId, Array.isArray(listed?.[entry.scopeId]) ? listed[entry.scopeId]
+          : archivedChatMessageIds(await readArchivedChat(state, entry)));
+      }
+      return ids;
+    })().catch(error => {
+      state.archivedMessageIds = null;
+      throw error;
+    });
+    return state.archivedMessageIds;
+  }
+
+  /**
+   * Keeps the chat Start fresh rotates out in its own file, written once, and its message IDs with the others', before
+   * the record names it: a Start fresh stopped part way leaves files no record names, which its retry writes again, and
+   * which nothing reads (the IDs read are those of the chats the record names). The IDs read so far stay those of the
+   * chats the record names; Start fresh forgets them once the record names this one.
+   */
+  async function writeArchivedChat(state, chat) {
+    const folder = archivedChatsFolder(state.file);
+    const options = { directoryMode: 0o700, fileMode: 0o600 };
+    await writeFileAtomic(path.join(folder, `${chat.scopeId}.json`), JSON.stringify(chat), options);
+    const ids = new Map(await archivedMessageIds(state));
+    ids.set(chat.scopeId, archivedChatMessageIds(chat));
+    await writeFileAtomic(path.join(folder, "message-ids.json"), JSON.stringify(Object.fromEntries(ids)), options);
+  }
+
   async function persist(state, conversation = null, expectedRuntimeId = null) {
     const operation = state.saving.then(async () => {
       // A released Learn thread's file belongs to Training now.
@@ -233,8 +296,9 @@ function createColleagueRecords({
         });
       }
       assignments.suspendDependencies(state);
-      // Each save is a durable rewrite of the whole record, which a busy disk delays; JSKIT's storage saves after each
-      // of its transactions and the service after each of its changes, and about one save in five changes nothing.
+      // Each save is a durable rewrite of the whole record (with only an index entry for each chat it was started fresh
+      // from, whose own file is written once), which a busy disk delays; JSKIT's storage saves after each of its
+      // transactions and the service after each of its changes, and about one save in five changes nothing.
       // The file then already holds that text (only this save writes it while the service holds the record), so it is
       // left as it is.
       const text = JSON.stringify({ ...state.record, ...conversation });
@@ -360,6 +424,9 @@ function createColleagueRecords({
     summaries,
     catalog,
     persist,
+    readArchivedChat,
+    archivedMessageIds,
+    writeArchivedChat,
     publishBrowserChange,
     publishReply,
     snapshot

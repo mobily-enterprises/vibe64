@@ -60,8 +60,8 @@
             <v-btn color="primary" variant="flat" :loading="busy" @click="save">Save</v-btn>
           </template>
           <template v-else>
-            <template v-if="imageSiblings.length > 1">
-              <v-btn icon="$chevronLeft" aria-label="Previous image" title="Previous image (←)" variant="text" @click="stepImage(-1)" />
+            <template v-if="imageSiblings.length > 1 || hasMore">
+              <v-btn icon="$chevronLeft" aria-label="Previous image" title="Previous image (←)" variant="text" :disabled="previousImageUnlisted" @click="stepImage(-1)" />
               <v-btn icon="$chevronRight" aria-label="Next image" title="Next image (→)" variant="text" @click="stepImage(1)" />
             </template>
             <v-btn v-bind="barAction('$download', 'Download')" aria-label="Download file" :loading="downloading.includes(file.path)" @click="download(file.path)" />
@@ -299,6 +299,7 @@ const {
   location,
   openEntry,
   openLocation,
+  previousImageUnlisted,
   refresh,
   stepImage
 } = browser;

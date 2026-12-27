@@ -28,7 +28,6 @@ const USAGE_QUERY_LIMITS = Object.freeze({
   joinFunctions: 1500,
   routeRequests: 200
 });
-const CALL_WEB_CACHE_SESSIONS = 2;
 const NEAR_LINES = 3;
 
 const pointBefore = (left, right) => left.line - right.line || left.column - right.column;
@@ -615,7 +614,6 @@ function matchRoutes(index, input = {}) {
 const __testables = Object.freeze({ USAGE_QUERY_LIMITS });
 
 export {
-  CALL_WEB_CACHE_SESSIONS,
   joinFunctions,
   matchRoutes,
   readCallsWeb,

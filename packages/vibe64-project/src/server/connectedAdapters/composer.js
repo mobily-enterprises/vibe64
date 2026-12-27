@@ -90,6 +90,7 @@ async function composerPlan({ connections, sessionSourceRoot }) {
   const locked = new Map(lockedPackages(lock).map(entry => [entry.name, entry.version]));
   const required = new Set([...Object.keys(manifest.require || {}), ...Object.keys(manifest["require-dev"] || {})]);
   const packages = [];
+  const holders = new Map();
   for (const connection of connections) {
     const root = await realRoot(connection);
     const own = await optionalJson(root, "composer.json");
@@ -100,6 +101,12 @@ async function composerPlan({ connections, sessionSourceRoot }) {
         "vibe64_connected_composer_manifest_invalid"
       );
     }
+    // Composer takes a package from the first path repository that holds it: a second connection of it would never apply.
+    const twin = holders.get(own.name.toLowerCase());
+    if (twin) {
+      throw connectionError(connection, `it and ${twin.name} both hold the Composer package ${own.name}; connect it once.`, "vibe64_connected_composer_duplicate");
+    }
+    holders.set(own.name.toLowerCase(), connection);
     if (!locked.has(own.name) && !required.has(own.name)) {
       const why = `The session's composer.json and composer.lock do not use ${own.name}, so nothing would take it from the connected copy.`;
       unused.set(connection.repository, why);

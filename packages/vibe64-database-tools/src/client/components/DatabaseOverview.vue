@@ -6,6 +6,7 @@
         <strong>{{ activeGroup ? activeGroup.name : 'Data overview' }}</strong>
         <span v-if="activeGroup">{{ countText(actorSchema.tables.length, "table") }}</span>
         <span v-else>{{ graph.coverage.classified }} / {{ graph.coverage.total }} tables classified</span>
+        <span v-if="!activeGroup && tablesShownNotice(graph.coverage.tableCount)" role="status">{{ tablesShownNotice(graph.coverage.tableCount) }}</span>
       </div>
       <div ref="diagramControls" class="database-overview__controls">
         <template v-if="!activeGroup">
@@ -163,6 +164,7 @@ import { countText } from "../databaseText.js";
 import { useDataOverviewMap } from "../composables/useDataOverviewMap.js";
 import { dataOverviewGraph, editedDataOverview } from "../dataOverviewModel.js";
 import { DATA_OVERVIEW_ABSTRACTIONS, DATA_OVERVIEW_PATH, validateDataOverview } from "../../shared/dataOverview.js";
+import { tablesShownNotice } from "../../shared/erdModel.js";
 import "@vue-flow/core/dist/style.css";
 import "@vue-flow/core/dist/theme-default.css";
 

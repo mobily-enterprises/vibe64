@@ -445,3 +445,25 @@ test("a course release whose topic carries v2 step lessons installs and projects
   const listed = (await f.catalogue.readCatalogue()).courses.find(entry => entry.course.release === "0.2.0");
   assert.equal(listed.enabled, true);
 });
+
+// The catalogue allows 64 courses: reading their course.json and course.lock.json takes the same Git processes for
+// one course as for many, never a few per course.
+test("reading the available catalogue spawns as many Git processes for twelve courses as for one", async (t) => {
+  const f = await fixture(t);
+  const gitCommandsFor = async count => {
+    await f.publishCatalogue();
+    for (let index = 1; index < count; index += 1) {
+      const course = { ...f.course, courseId: `more-course-${index}`, title: `More course ${index}` };
+      await write(f.catalogueRoot, `courses/${course.courseId}/course.json`, course);
+      await write(f.catalogueRoot, `courses/${course.courseId}/course.lock.json`, createCourseLock(course, [f.resolved]));
+    }
+    git(f.catalogueRoot, "add", "-A");
+    git(f.catalogueRoot, "commit", "-q", "--allow-empty", "-m", "More courses");
+    const before = f.commands.length;
+    const listed = await f.make().listAvailable();
+    assert.equal(listed.courses.length, count);
+    return f.commands.length - before;
+  };
+  const one = await gitCommandsFor(1);
+  assert.equal(await gitCommandsFor(12), one);
+});

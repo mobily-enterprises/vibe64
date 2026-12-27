@@ -2008,6 +2008,42 @@ test("a repeated launch restart read reads no server file again while nothing ch
   assert.deepEqual({ small, large }, { small: 0, large: 0 });
 });
 
+test("a repeated launch restart read hashes no dirty server file again while none changed, however many are dirty", async (t) => {
+  // Files dirty at launch stay dirty while the session works; each status read asks whether one changed since.
+  async function repeatedReads(size) {
+    const root = await launchRestartRepository(t, `dirty-${size}`);
+    for (let index = 0; index < size; index += 1) {
+      await writeFile(path.join(root, "server", `file-${index}.js`), `export const value = ${index};\n`);
+    }
+    await runGit(root, ["add", "."]);
+    await runGit(root, ["commit", "-m", "Initial app"]);
+    const settled = new Date(Date.now() - 60_000);
+    for (let index = 0; index < size; index += 1) {
+      const file = path.join(root, "server", `file-${index}.js`);
+      await writeFile(file, `export const value = ${index + 1000};\n`);
+      await utimes(file, settled, settled);
+    }
+    const baseline = await serverRestartBaseline(root);
+    let reads = 0;
+    const readFile = (...args) => {
+      reads += 1;
+      return readFileBeneath(...args);
+    };
+    assert.equal((await launchRestartState({ baseline, worktreePath: root }, { readFile })).stale, false);
+    reads = 0;
+    assert.equal((await launchRestartState({ baseline, worktreePath: root }, { readFile })).stale, false);
+    const repeated = reads;
+    // An edit of the same size is still seen: its file's change time and modification time moved.
+    await writeFile(path.join(root, "server", "file-0.js"), "export const value = 2000;\n");
+    const edited = await launchRestartState({ baseline, worktreePath: root }, { readFile });
+    assert.deepEqual({ changedFiles: edited.changedFiles, stale: edited.stale }, { changedFiles: ["server/file-0.js"], stale: true });
+    return repeated;
+  }
+  const small = await repeatedReads(3);
+  const large = await repeatedReads(30);
+  assert.deepEqual({ small, large }, { small: 0, large: 0 });
+});
+
 test("a launch's readiness marker counts only on a line of its own, whatever spinner and colour surround it", () => {
   const marker = "__VIBE64_LAUNCH_READY__shop_3000";
   assert.equal(launchReadinessMarkerLineSeen(`starting\r\n\u001b[32m⠴ ${marker} ⠦\u001b[0m\r\nlistening\n`, marker), true);

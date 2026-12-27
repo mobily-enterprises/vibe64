@@ -50,6 +50,9 @@ function useVibe64FileAreaBrowser({
   const folderLabel = computed(() => breadcrumbs.value.map((crumb) => crumb.title).join(" › "));
   const folderName = computed(() => breadcrumbs.value.at(-1).title);
   const imageSiblings = computed(() => file.value?.image ? entries.value.filter((entry) => entry.type === "file" && filePreviewImageType(entry.name)) : []);
+  // The open image is the folder's first while more of the folder is unlisted: the image before it, the folder's last,
+  // would take reading every page of the folder, so Previous waits until the folder is listed.
+  const previousImageUnlisted = computed(() => hasMore.value && Boolean(file.value?.image) && imageSiblings.value[0]?.path === file.value.path);
 
   // A quiet reload refreshes the listing without leaving an open file.
   async function loadDirectory(target = "", append = false, { quiet = false, focus: focusFolder = false } = {}) {
@@ -143,9 +146,28 @@ function useVibe64FileAreaBrowser({
     focus.rowElement(path)?.focus();
   }
 
-  function stepImage(step) {
-    const images = imageSiblings.value;
-    const index = images.findIndex((entry) => entry.path === file.value.path);
+  // The folder is listed a page at a time: a step past the loaded images (or from an image they do not hold yet) reads
+  // the folder's next pages first, so the arrows reach every image and wrap only at the folder's real ends. Back from
+  // the first image wraps only once the folder is listed (previousImageUnlisted).
+  let stepping = false;
+  async function stepImage(step) {
+    if (stepping || (step < 0 && previousImageUnlisted.value)) return;
+    const path = file.value?.path;
+    let images = imageSiblings.value;
+    let index = images.findIndex((entry) => entry.path === path);
+    stepping = true;
+    try {
+      while (hasMore.value && (index < 0 || index + step < 0 || index + step >= images.length)) {
+        const listed = entries.value.length;
+        await loadDirectory(directory.value, true, { quiet: true });
+        if (file.value?.path !== path) return;
+        if (entries.value.length <= listed) break;
+        images = imageSiblings.value;
+        index = images.findIndex((entry) => entry.path === path);
+      }
+    } finally {
+      stepping = false;
+    }
     if (images.length > 1) void openEntry(images[(index + step + images.length) % images.length]);
   }
 
@@ -210,6 +232,7 @@ function useVibe64FileAreaBrowser({
     location,
     openEntry,
     openLocation,
+    previousImageUnlisted,
     refresh,
     reloadListing,
     stepImage

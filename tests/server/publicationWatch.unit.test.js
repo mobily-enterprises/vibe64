@@ -5,14 +5,18 @@ import { publicationWatchSource } from "../../packages/vibe64-publishing/src/ser
 import { createWatchSources, stateObservation, stateWatchUpdate } from "../../packages/vibe64-colleague/src/server/watchSources.js";
 
 // The project's latest release, watched by Colleague: one reader of the
-// publication state action, under the watcher's own access.
+// publication history action, under the watcher's own access. The stand-in
+// answers as the history does: the records of the kind asked for, newest first,
+// up to the limit.
 function stateActions(states) {
   const calls = [];
   return {
     calls,
     async execute({ actionId, input, context }) {
       calls.push({ actionId, input, projectSlug: context.projectSlug, channel: context.channel });
-      return structuredClone(states.shift());
+      const state = structuredClone(states.shift());
+      if (!state?.releases) return state;
+      return { ...state, releases: state.releases.filter((record) => !input.kind || record.kind === input.kind).slice(0, input.limit ?? 30) };
     }
   };
 }
@@ -45,8 +49,10 @@ test("the publication watch source registers with Colleague and reports live onc
   }
   assert.deepEqual(reasons, [["Nothing has been released from this project yet.", ""], ["v1.0.0 is being released.", ""],
     ["v1.0.0 is published on every target.", "live"], ["v1.0.0 is published on every target.", ""]]);
-  assert.ok(actions.calls.every(call => call.actionId === "vibe64.publication.state.read" && call.projectSlug === "books" &&
+  assert.ok(actions.calls.every(call => call.actionId === "vibe64.publication.history.list" && call.projectSlug === "books" &&
     call.channel === "automation"), "every reading names the watched project under the watcher's own context");
+  // Only the latest release: never the whole publishing state (Git status, saved checkout, keys, tools) per tick.
+  assert.ok(actions.calls.every(call => call.input.kind === "release" && call.input.limit === 1), JSON.stringify(actions.calls));
 });
 
 test("failed reports a failed or partial release and changed reports every change", async () => {

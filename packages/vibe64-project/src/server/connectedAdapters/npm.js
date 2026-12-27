@@ -420,11 +420,26 @@ async function keepCopiesOutOfGit({ connection, copies, runCommand, writeGitExcl
  * @property {(tree: string, paths: string[]) => Promise<void>} writeGitExcludes
  */
 
-/** Every typed npm connection's packages by name: what a swap puts in place of each published copy. */
+/**
+ * Every typed npm connection's packages by name: what a swap puts in place of each published copy. A package two
+ * connections hold (a fork beside the original) is refused: each would swap the same installed copy, and the second
+ * swap would take the published copy the first kept aside for one of its own.
+ */
 async function connectedPackagesOf(npmConnections, reads = null) {
   const connected = new Map();
+  const holders = new Map();
   for (const other of npmConnections) {
-    for (const entry of await packagesOf(other, reads).catch(() => [])) connected.set(entry.name, entry);
+    for (const entry of await packagesOf(other, reads).catch(() => [])) {
+      const twin = holders.get(entry.name);
+      if (twin && twin.repository !== other.repository) {
+        throw vibe64Error(
+          `Connected ${other.name} and ${twin.name} both hold the npm package ${entry.name}; connect it once.`,
+          "vibe64_connected_npm_duplicate"
+        );
+      }
+      holders.set(entry.name, other);
+      connected.set(entry.name, entry);
+    }
   }
   return connected;
 }
@@ -511,6 +526,7 @@ async function proveNpm({ connection, npmConnections, trees, reads = null }) {
   const packages = await packagesOf(connection, reads);
   const copies = await copiesByPackage(packages, trees, reads);
   if (!copies.length) return notUsed(unusedReason(packages));
+  const connected = await connectedPackagesOf(npmConnections, reads);
   const states = new Map();
   for (const tree of trees) states.set(tree, await readState(tree));
   for (const copy of copies) {
@@ -545,7 +561,7 @@ async function proveNpm({ connection, npmConnections, trees, reads = null }) {
       return { inEffect: false, reason: `Files were added to or removed from ${entry.name} in the connected copy and are not synced yet.` };
     }
   }
-  const needs = await missingDependencies({ connected: await connectedPackagesOf(npmConnections, reads), copies, packages });
+  const needs = await missingDependencies({ connected, copies, packages });
   if (needs.length) return { inEffect: false, reason: `${dependencyText(needs)}.` };
   const used = [...new Set(copies.map(copy => copy.name))];
   return { inEffect: true, reason: "", packages: used, copies: copies.length };

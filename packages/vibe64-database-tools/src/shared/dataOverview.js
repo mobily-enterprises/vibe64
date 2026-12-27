@@ -1,4 +1,5 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime/errors";
+import { DIAGRAM_TABLE_LIMIT } from "./erdModel.js";
 
 export const DATA_OVERVIEW_PATH = "data-overview.json";
 export const DATA_OVERVIEW_MAX_BYTES = 256 * 1024;
@@ -24,7 +25,7 @@ export const DATA_OVERVIEW_INSTRUCTIONS = [
   "Choose supporting tables explicitly, even several relationships away. A broader Booking actor may contain invoice groups, checklists and transactions; a smaller one may contain only bookings and invoice groups, leaving Checklists and Transactions as separate actors. Follow the application's meaning and the user's preference.",
   "A PostgreSQL partition is part of its parent table, as the database's catalog says (its schema table has partitionOf): list only the partitioned parent table (public.order_events), never a partition. Partitions are left out of the overview's schema and coverage, so those added or dropped later never appear as Other tables or missing tables. Name patterns never decide this.",
   "Preserve existing authored groupings unless the task requires changing them. After a schema change, classify new tables, update renamed/removed references, then run vibe64-helper database refresh and vibe64-helper database overview --json to check coverage and warnings.",
-  "abstraction is none (each physical table is its own actor), balanced (business actors with supporting tables), or high (a few broad business actors). Follow the generation request's selected level and scope. reviewedTables records every exact table name you have reviewed, including tables deliberately left under Other tables. Preserve this record on incremental work. For new-tables-only generation, process coverage.unreviewed only; preserve existing actors, memberships, names and manual choices, while allowing new tables to join existing actors. Full regeneration may replace the grouping and should review all current tables.",
+  "abstraction is none (each physical table is its own actor), balanced (business actors with supporting tables), or high (a few broad business actors). Follow the generation request's selected level and scope. reviewedTables records every exact table name you have reviewed, including tables deliberately left under Other tables. Preserve this record on incremental work. For new-tables-only generation, process coverage.unreviewed only; preserve existing actors, memberships, names and manual choices, while allowing new tables to join existing actors. Full regeneration may replace the grouping and should review all current tables. The overview covers at most 2000 tables, the schema's first: coverage.total counts those, coverage.tableCount every table the database has.",
   'Also author "rings": [["public.bookings"],["public.contacts","public.dogs","public.payments"]]. Rings run from the important business concepts in the centre out to smaller supporting concepts; each ring lists actors clockwise from the top. Include every actor exactly once. Choose the centre from application meaning, not just table count or technical foreign-key degree. Keep closely related actors in neighbouring angular sectors across rings. Use a few central actors, then major domains, then peripheral services. Vibe64 packs sparse rings together and calculates readable card sizes, compact spacing and routes. Preserve existing placement during incremental work, adding new actors near related concepts.',
   "Balanced should normally produce 5–10 actors; high should normally produce 3–5. These are useful targets, not quotas: use fewer for small schemas and explain any necessary excess. Avoid making each small feature or infrastructure service its own actor. Group related capabilities into understandable business concepts; put administration together where appropriate.",
   'For balanced and high, also write "mainRelationships": ["exact relationship reference from schema.relationships"]. MySQL references use table:constraint_name without a database prefix; PostgreSQL retains schema.table:constraint_name. Choose the real foreign keys that best express the main business connections between actors. Typically each concept has one or two main connections. Do not select every cross-actor FK: workspace ownership, created_by/updated_by, audit authorship, shared attachments and similar administrative dependencies usually belong only in the detailed view. Keep any such relationship that is itself central to this application. An empty list is valid when no business links exist. Preserve existing choices on incremental work, adding main connections for new concepts where needed. Not abstract may omit this field to show all connections.',
@@ -151,17 +152,22 @@ export function validateDataOverview(value) {
 
 export function dataOverviewCoverage(schema = {}, definition = { actors: [] }) {
   // A partition is part of its parent table (partitionOf, from the database's catalog): the parent covers it.
-  const tables = new Set((schema.tables || []).filter((table) => !table.partitionOf).map((table) => table.qualifiedName));
+  const schemaTables = (schema.tables || []).filter((table) => !table.partitionOf).map((table) => table.qualifiedName);
+  const existing = new Set(schemaTables);
+  // The overview covers the schema's first DIAGRAM_TABLE_LIMIT tables, all reviewedTables holds; tableCount says how
+  // many there are.
+  const tables = new Set(schemaTables.slice(0, DIAGRAM_TABLE_LIMIT));
   const assigned = new Set(definition.actors.flatMap((actor) => actor.tables));
   const relationships = new Set((schema.relationships || []).map((relationship) => relationship.id));
   const reviewed = new Set([...(definition.reviewedTables || []), ...assigned]);
   return {
     total: tables.size,
+    tableCount: existing.size,
     classified: [...tables].filter((table) => assigned.has(table)).length,
     others: [...tables].filter((table) => !assigned.has(table)),
     reviewed: [...tables].filter((table) => reviewed.has(table)).length,
     unreviewed: [...tables].filter((table) => !reviewed.has(table)),
-    missing: [...assigned].filter((table) => !tables.has(table)),
+    missing: [...assigned].filter((table) => !existing.has(table)),
     missingRelationships: (definition.mainRelationships || []).filter((id) => !relationships.has(id))
   };
 }

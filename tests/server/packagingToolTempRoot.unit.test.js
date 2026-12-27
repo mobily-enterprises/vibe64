@@ -181,9 +181,14 @@ test("twine's check and upload keep the pypirc and twine's home in the caller's 
 
 test("gh keeps its configuration and the release notes in the caller's folder", async (t) => {
   const folders = await managedHost(t);
-  // A repository with no releases yet.
+  // A repository with no releases yet: no release has the tag, as GitHub answers it (404), and the list is empty.
   const api = await emptyServer(t, (request, response) => {
     response.setHeader("content-type", "application/json");
+    if (request.url.startsWith("/repos/acme/shop/releases/tags/")) {
+      response.statusCode = 404;
+      response.end(JSON.stringify({ message: "Not Found" }));
+      return;
+    }
     response.end(request.url.startsWith("/repos/acme/shop/releases") ? "[]" : "{}");
   });
   const artifacts = await storedBuild(path.join(folders.work, "build"), { "shop-linux.tar.gz": "shop" });

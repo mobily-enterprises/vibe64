@@ -82,7 +82,7 @@ async function fixture(t, { savedPackaging = null, failing = new Set(), failingB
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-publishing-orchestrator-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const runtimeRoot = path.join(root, "publishing");
-  const calls = { builds: [], publishes: [], tags: [], pushes: [], dryRuns: [], versionCodes: [], prepared: [], savedReads: [] };
+  const calls = { builds: [], publishes: [], tags: [], pushes: [], dryRuns: [], versionCodes: [], prepared: [], savedReads: [], checkouts: [], prunes: [] };
   const baseline = {
     supported: true, mode: "local_source", repositoryRoot: path.join(root, "project"), branch: "main",
     baselineRef: "refs/heads/main", upstreamRef: "refs/remotes/origin/main", commit: COMMIT, saved: true, pushed: true,
@@ -98,7 +98,7 @@ async function fixture(t, { savedPackaging = null, failing = new Set(), failingB
     },
     existingTags: async () => [],
     subjectsSince: async () => ["Add offline drafts", "Release 1.1.0"],
-    withCheckout: async (_root, _commit, operation) => operation(root),
+    withCheckout: async (_root, commit, operation) => { calls.checkouts.push(commit); return operation(root); },
     fileAtCommit: async () => "# Changelog\n\n## 1.2.0 - 2026-10-23\n\n- Offline drafts.\n\n## 1.1.0 - 2026-10-01\n\n- First.\n",
     createTags: async (_facts, { tags }) => { calls.tags.push(...tags); return { created: tags, existing: [] }; },
     pushTags: async (_facts, tags) => { calls.pushes.push(...tags); return { pushed: tags }; }
@@ -117,7 +117,9 @@ async function fixture(t, { savedPackaging = null, failing = new Set(), failingB
   };
   const packaging = {
     androidTemplate: { id: "vibe64.capacitor-android.v2", capacitor: "9.0.0", buildTools: "36.0.0" },
-    gatherAndroidFacts: async () => null,
+    gatherAndroidSourceFacts: async () => null,
+    gatherAndroidToolchainFacts: async () => ({ java: null, androidSdk: false }),
+    pruneResultStore: async (input) => { calls.prunes.push(input); },
     buildPackage: async ({ packageId, version, planHash, versionCode }) => {
       calls.builds.push(packageId);
       if (versionCode) calls.versionCodes.push(versionCode);
@@ -249,6 +251,19 @@ test("one confirmed plan builds each package once, fans out to every target and 
   assert.equal(state.targets.find(({ id }) => id === "sdk-npm").latest.version, "1.2.0");
   assert.equal((await orchestrator.suggestRelease()).packages.find(({ id }) => id === "sdk").released, true);
   assert.equal(state.releases[0].id, started.releaseId);
+});
+
+// The result store kept every build of every plan for good: nothing removed one.
+test("after each run the result store is pruned, keeping the run's builds and those of every release that has not finished", async (t) => {
+  const failing = new Set(["py-pypi"]);
+  const { orchestrator, calls, runtimeRoot } = await fixture(t, { failing });
+  const plan = await orchestrator.plan();
+  await confirm(orchestrator, plan);
+  const resultStore = path.join(runtimeRoot, "results");
+  assert.deepEqual(calls.prunes, [{ resultStore, keep: [plan.planHash, plan.planHash] }], "the partial release is resumed by its plan, so its builds stay");
+  failing.clear();
+  await confirm(orchestrator, plan);
+  assert.deepEqual(calls.prunes.at(-1), { resultStore, keep: [plan.planHash] });
 });
 
 test("a failing target leaves the release partial and the same confirmed plan resumes only what is left", async (t) => {
@@ -554,4 +569,24 @@ test("a GitHub Releases target is blocked unless it names the repository this pr
   // A plan without a GitHub Releases target does not run the check.
   const npmOnly = await orchestrator.plan({ targetIds: ["sdk-npm"] });
   assert.equal(npmOnly.preflight.checks.some(({ id }) => id === "github-release-repository"), false);
+});
+
+// Every Review, target toggle and Publish plans again (a Publish 3 to 4 times), and an Android plan exported the whole
+// saved commit each time to read the same icon and dependencies.
+test("plans of one saved commit export it for the Android facts once, however many plans run", async (t) => {
+  const checkoutsAfter = async (plans) => {
+    const { orchestrator, calls } = await fixture(t, { app: true });
+    for (let index = 0; index < plans; index += 1) await orchestrator.plan();
+    return calls.checkouts.length;
+  };
+  const one = await checkoutsAfter(1);
+  assert.equal(one, 1);
+  assert.equal(await checkoutsAfter(4), one, "plans of the same saved commit must not export it again");
+});
+
+test("the history of one kind finds the latest release behind more dry runs than a page holds", async (t) => {
+  const { orchestrator, history } = await fixture(t);
+  const release = await history.create({ kind: "release", status: "succeeded" });
+  for (let index = 0; index < 35; index += 1) await history.create({ kind: "dry-run", status: "succeeded" });
+  assert.deepEqual((await orchestrator.listHistory({ kind: "release", limit: 1 })).map(({ id }) => id), [release.id]);
 });

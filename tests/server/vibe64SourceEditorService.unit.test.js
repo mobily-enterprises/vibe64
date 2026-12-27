@@ -8,11 +8,16 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { __testables } from "../../packages/vibe64-source-editor/src/server/filePolicy.js";
+import { __testables, sourceEditorPathExcluded } from "../../packages/vibe64-source-editor/src/server/filePolicy.js";
 import { createService } from "../../packages/vibe64-source-editor/src/server/service.js";
 import { indexedSymbolSelection } from "../../packages/vibe64-source-editor/src/server/explanations.js";
 import { createSourceEditorExplanationCache } from "../../packages/vibe64-source-editor/src/server/explanationCache.js";
-import { shouldCleanupSourceEditorExplanationRecord } from "../../packages/vibe64-source-editor/src/server/explanationRecords.js";
+import { cleanupSourceEditorExplanations } from "../../packages/vibe64-source-editor/src/server/explanationCleanup.js";
+import {
+  shouldCleanupSourceEditorExplanationRecord,
+  sourceEditorExplanationMemoryKey,
+  upsertSourceEditorExplanationCleanupRecord
+} from "../../packages/vibe64-source-editor/src/server/explanationRecords.js";
 import { sourceEditorExplanationFollowupMessage, sourceEditorExplanationPromptCode } from "../../packages/vibe64-source-editor/src/server/explanationText.js";
 import { sourceEditorLanguageForPath } from "../../packages/vibe64-source-editor/src/server/sourceEditorLanguage.js";
 import { readSourceInterpretations } from "../../packages/vibe64-source-editor/src/server/sourceInterpretations.js";
@@ -702,6 +707,111 @@ test("an explanation record is cleaned up when its owner asks, or after 30 minut
   assert.equal(cleanup({ id: "a", originId: "tab-1", updatedAt: minutesAgo(1) }, { originId: "tab-1", activeIds: new Set(["a"]) }), false, "active wins over the tab asking");
 });
 
+test("a streamed explanation rewrites its cleanup ledger when its record changes, not at every progress event", async (t) => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-explanation-ledger-"));
+  t.after(() => rm(tempRoot, { force: true, recursive: true }));
+  const ledgerPath = path.join(tempRoot, "source-editor-explanation-cleanup.json");
+  const context = { sessionId: "session-1", sourceEditorTempRoot: tempRoot };
+  const createdAt = new Date(Date.now() - 2 * 60_000).toISOString();
+  const explanation = (patch = {}) => ({
+    agentThreadId: `thread-${patch.id || "explain-1"}`,
+    agentTurnId: "turn-1",
+    createdAt,
+    id: "explain-1",
+    sourceRange: { path: "src/a.js" },
+    status: "thinking",
+    updatedAt: new Date().toISOString(),
+    ...patch
+  });
+  // The ledger is written atomically, renamed into place: each rename onto it is one rewrite.
+  const fsPromises = createRequire(import.meta.url)("node:fs/promises");
+  const realRename = fsPromises.rename;
+  let ledgerWrites = 0;
+  fsPromises.rename = async (from, to, ...rest) => {
+    if (to === ledgerPath) ledgerWrites += 1;
+    return realRename(from, to, ...rest);
+  };
+  // Each streamed text event writes the explanation again with only a newer updatedAt.
+  const progress = async (events) => {
+    ledgerWrites = 0;
+    for (let event = 0; event < events; event += 1) await upsertSourceEditorExplanationCleanupRecord(context, explanation());
+    return ledgerWrites;
+  };
+  let few;
+  let many;
+  let refreshed;
+  let failed;
+  try {
+    await upsertSourceEditorExplanationCleanupRecord(context, explanation());
+    few = await progress(3);
+    many = await progress(200);
+    // A record last written over a minute ago is written again, so its age, which cleanup reads, stays current.
+    await upsertSourceEditorExplanationCleanupRecord(context, explanation({ id: "explain-2", updatedAt: createdAt }));
+    ledgerWrites = 0;
+    await upsertSourceEditorExplanationCleanupRecord(context, explanation({ id: "explain-2" }));
+    refreshed = ledgerWrites;
+    ledgerWrites = 0;
+    await upsertSourceEditorExplanationCleanupRecord(context, explanation({ status: "failed" }));
+    failed = ledgerWrites;
+  } finally {
+    fsPromises.rename = realRename;
+  }
+  assert.equal(many, few, `ledger rewrites for 3 progress events: ${few}; for 200: ${many}`);
+  assert.equal(refreshed, 1, "a record older than the refresh interval is written again");
+  assert.equal(failed, 1, "a status change is written at once");
+  const ledger = JSON.parse(await readFile(ledgerPath, "utf8"));
+  assert.deepEqual(ledger.records.map(({ id, status }) => ({ id, status })), [
+    { id: "explain-1", status: "failed" },
+    { id: "explain-2", status: "thinking" }
+  ]);
+});
+
+test("a cleanup frees the person's old explanations kept only in memory, however many there are", async (t) => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-explanation-memory-"));
+  t.after(() => rm(tempRoot, { force: true, recursive: true }));
+  const context = { agentAccountIdentity: "user:ada", sessionId: "session-1", sourceEditorTempRoot: tempRoot };
+  const old = new Date(Date.now() - 31 * 60_000).toISOString();
+  const fresh = new Date().toISOString();
+  const kept = ["active", "fresh", "grace-old", "running"];
+  const remainingAfterCleanup = async (count) => {
+    const explanationChats = new Map();
+    const explanationOwners = new Map();
+    const remember = (sessionContext, id, owner, updatedAt) => {
+      const key = sourceEditorExplanationMemoryKey(sessionContext, id);
+      explanationChats.set(key, { createdAt: updatedAt, id, status: "complete", updatedAt });
+      explanationOwners.set(key, owner);
+      return key;
+    };
+    // Answered from the cache, with no helper conversation, so no ledger record names them.
+    for (let index = 0; index < count; index += 1) remember(context, `cached-${index}`, "user:ada", old);
+    remember(context, "active", "user:ada", old);
+    remember(context, "fresh", "user:ada", fresh);
+    remember(context, "grace-old", "user:grace", old);
+    remember({ sessionId: "session-2" }, "other-session", "user:ada", old);
+    const runningKey = remember(context, "running", "user:ada", old);
+    const explanationTurns = new Map([[runningKey, {
+      actorIdentity: "user:ada",
+      controller: new AbortController(),
+      id: "running",
+      projectScope: "global",
+      promise: Promise.resolve(),
+      sessionId: "session-1",
+      updatedAt: fresh
+    }]]);
+    await cleanupSourceEditorExplanations(context, { activeExplanationIds: ["active"] }, {
+      explanationChats,
+      explanationOwners,
+      explanationTurns,
+      terminals: {}
+    });
+    return [...explanationChats.values()].map((record) => record.id).sort();
+  };
+  const few = await remainingAfterCleanup(3);
+  const many = await remainingAfterCleanup(200);
+  assert.deepEqual(few, [...kept, "other-session"].sort(), "3 old explanations in memory");
+  assert.deepEqual(many, few, "200 old explanations in memory");
+});
+
 test('function pseudocode survive restart, expose staleness and isolate people and projects', async t => {
   let generated = 0;
   const fixture = await createSourceEditorFixture({ explanationGenerator() { generated++; return { body: `Describes revision ${generated}.`, executionProfile: resolvedSourceExplanationProfile() }; } });
@@ -951,6 +1061,38 @@ test("source editor pattern matching handles directory excludes", () => {
   assert.equal(pathMatchesPolicyPattern("packages/app/dist/index.js", "dist"), true);
   assert.equal(pathMatchesPolicyPattern("cmake-build-debug/main.o", "cmake-build-*"), true);
   assert.equal(pathMatchesPolicyPattern("src/app.js", "node_modules"), false);
+});
+
+test("a path check compiles each exclude pattern once, however many paths it checks", () => {
+  const policy = { exclude: [".git", ".git/**", "cmake-build-*", "build/**/out", "logs/*.log"] };
+  const NativeRegExp = globalThis.RegExp;
+  let compiled = 0;
+  globalThis.RegExp = new Proxy(NativeRegExp, {
+    construct(target, args) {
+      compiled += 1;
+      return Reflect.construct(target, args);
+    }
+  });
+  const check = (count) => {
+    compiled = 0;
+    let excluded = 0;
+    for (let index = 0; index < count; index += 1) {
+      if (sourceEditorPathExcluded(policy, `src/module-${index}/file-${index}.js`)) excluded += 1;
+      if (sourceEditorPathExcluded(policy, `logs/run-${index}.log`)) excluded += 1;
+    }
+    return { compiled, excluded };
+  };
+  let few;
+  let many;
+  try {
+    few = check(10);
+    many = check(1000);
+  } finally {
+    globalThis.RegExp = NativeRegExp;
+  }
+  assert.equal(few.excluded, 10);
+  assert.equal(many.excluded, 1000);
+  assert.ok(many.compiled <= few.compiled, `patterns compiled for 20 paths: ${few.compiled}; for 2,000: ${many.compiled}`);
 });
 
 test("source editor reports language groups for supported file types", () => {

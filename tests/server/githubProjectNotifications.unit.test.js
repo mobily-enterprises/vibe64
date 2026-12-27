@@ -76,7 +76,10 @@ test("confirmed GitHub mutations refresh their captured project without making n
     ]],
     ["githubIssues", { operation: "state", number: 7, state: "closed" }, [issueRead, { state: "closed", state_reason: "completed" }]],
     ["githubIssues", { operation: "create-label", name: "new-label", color: "aabbcc" }, [labelsRead, { node_id: "L_2", name: "new-label", color: "aabbcc" }]],
-    ["githubIssues", { operation: "set-labels", number: 7, labels: ["bug"], labelMode: "add" }, [labelsRead, issueRead, { data: { addLabelsToLabelable: {} } }]],
+    ["githubIssues", { operation: "set-labels", number: 7, labels: ["bug"], labelMode: "add" }, [
+      { data: { repository: { viewerPermission: "WRITE", issue: { id: "I_7" }, label0: { id: "L_1", name: "bug" } } } },
+      { data: { addLabelsToLabelable: {} } }
+    ]],
     ["githubPullRequests", { operation: "ready", number: 7, review }, [{ data: { repository: { pullRequest: { ...pr, isDraft: true } } } },
       { data: { markPullRequestReadyForReview: { pullRequest: { id: "PR_7", isDraft: false } } } }]],
     ["githubPullRequests", { operation: "update-branch", number: 7, review }, [prRead, { message: "Accepted" }]],

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { chmod, lstat, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import net from "node:net";
 import path from "node:path";
 import test from "node:test";
 
@@ -49,6 +52,39 @@ test("the fallback socket folder refuses one another account could write to or a
   const link = path.join(root, "link");
   await symlink(fresh, link);
   await assert.rejects(prepare(link), { code: "vibe64_listen_socket_directory_unsafe" });
+});
+
+test("a socket another server still listens on is refused, and only a stale one is removed", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "vibe64-listen-socket-"));
+  const socketPath = path.join(root, "server.sock");
+  // A probe that hangs up at once resets the connection: that is the probe's answer, not this server's failure.
+  const running = net.createServer((connection) => connection.on("error", () => {}).end("first"));
+  t.after(async () => {
+    if (running.listening) await new Promise((resolve) => running.close(resolve));
+    await rm(root, { force: true, recursive: true });
+  });
+  running.listen(socketPath);
+  await once(running, "listening");
+
+  // A second editor started on the same path while the first still runs must not take the path over.
+  await assert.rejects(prepareListenSocket(socketPath), (error) => error.code === "vibe64_listen_socket_in_use" &&
+    error.message.includes(socketPath) && /stop it|another/iu.test(error.message));
+  assert.ok((await lstat(socketPath)).isSocket(), "the running server keeps its socket");
+  const answer = net.connect(socketPath);
+  answer.setEncoding("utf8");
+  const [said] = await once(answer, "data");
+  answer.destroy();
+  assert.equal(said, "first", "the running server still answers");
+  await new Promise((resolve) => running.close(resolve));
+
+  // A server that died without closing leaves its socket behind: nobody answers it, so it is removed.
+  const stale = spawn(process.execPath, ["-e",
+    "require('node:net').createServer().listen(process.argv[1], () => process.kill(process.pid, 'SIGKILL'))", socketPath],
+  { stdio: "ignore" });
+  await once(stale, "exit");
+  assert.ok((await lstat(socketPath)).isSocket(), "the killed server left its socket");
+  await prepareListenSocket(socketPath);
+  await assert.rejects(lstat(socketPath), { code: "ENOENT" });
 });
 
 test("a port that is no port is refused by name, never replaced by 3000", (t) => {

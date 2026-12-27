@@ -29,6 +29,65 @@ import { archiveBytes } from "@local/vibe64-execution/server/archiveProgress";
 /** @typedef {import("./types.js").SessionArchiveRecords} SessionArchiveRecords */
 
 /**
+ * The folders of a session that a read may leave packed in its archive. A read names the ones it reads; the
+ * session's own records (session.json, status, metadata) and anything else always come out.
+ */
+const SESSION_ARCHIVE_PARTS = Object.freeze(["agent-runs", "artifacts", "background-tasks", "conversation-log", "conversations"]);
+const ATTACHMENT_ID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/iu;
+
+/**
+ * tar's arguments that leave out every part `parts` does not name, or none without `parts` (the whole session). An
+ * archive names its session folder with or without a leading "./"; an excluded folder leaves out all it holds.
+ * @param {string} sessionId
+ * @param {string[] | undefined} parts
+ */
+function archivePartExclusions(sessionId, parts) {
+  if (!parts) return [];
+  const unknown = parts.filter((part) => !SESSION_ARCHIVE_PARTS.includes(part));
+  if (unknown.length) throw new TypeError(`Unknown session archive part: ${unknown.join(", ")}`);
+  return SESSION_ARCHIVE_PARTS.filter((part) => !parts.includes(part))
+    .flatMap((part) => [`--exclude=${sessionId}/${part}`, `--exclude=./${sessionId}/${part}`]);
+}
+
+/** An archive listing's entries, each without a leading "./"; a folder's ends with "/". @param {string[]} members */
+function archiveEntries(members) {
+  return new Set(members.map((member) => member.replace(/^\.\//u, "")));
+}
+
+/**
+ * Whether attachment expiry has anything to do in an archive, from its listing: a payload to remove, or an entry it
+ * would refuse (one not a folder where a folder belongs, or not an attachment's), which only extraction reports.
+ * @param {Set<string>} entries
+ * @param {string} sessionId
+ */
+function attachmentsToExpire(entries, sessionId) {
+  const root = `${sessionId}/artifacts/attachments/`;
+  if (entries.has(`${sessionId}/artifacts`) || entries.has(`${sessionId}/artifacts/attachments`)) return true;
+  for (const entry of entries) {
+    if (!entry.startsWith(root) || entry === root) continue;
+    const [id, name] = entry.slice(root.length).split("/");
+    if (!ATTACHMENT_ID_PATTERN.test(id) || name === undefined || name === "file") return true;
+  }
+  return false;
+}
+
+/**
+ * Whether artifact expiry has anything to do in an archive, from its listing: one of the paths, a folder at one, or
+ * something not a folder on the way to one.
+ * @param {Set<string>} entries
+ * @param {string} sessionId
+ * @param {string[]} relativePaths
+ */
+function artifactsToExpire(entries, sessionId, relativePaths) {
+  return relativePaths.some((relativePath) => {
+    const segments = relativePath.split("/");
+    return entries.has(`${sessionId}/artifacts/${relativePath}/`) || segments.some((_segment, index) => (
+      entries.has(`${sessionId}/artifacts/${segments.slice(0, index + 1).join("/")}`)
+    ));
+  });
+}
+
+/**
  * Opens archived sessions: extracts an archive for a read or a change,
  * republishes it, prunes its artifacts and attachments, and resolves the
  * readable paths of open and archived sessions.
@@ -46,8 +105,16 @@ function createSessionArchiveAccess({
   recordFiles,
   archiveRecords
 }) {
+  /**
+   * Runs `operation` on the session extracted from its archive, then removes the extraction. `options.parts` names
+   * the session folders it reads (SESSION_ARCHIVE_PARTS), and only those of them come out; without it, all of them.
+   * @param {object} record
+   * @param {(sessionPaths: object, record: object) => Promise<any>} operation
+   * @param {{ temporaryRoot?: string, parts?: string[] }} [options]
+   */
   async function withExtractedSessionArchive(record, operation, options = {}) {
-    const { temporaryRoot = "" } = options;
+    const { temporaryRoot = "", parts } = options;
+    const exclusions = archivePartExclusions(record.sessionId, parts);
     const extractionRoot = path.join(
       temporaryRoot || path.join(storePaths.paths().sessionsRoot, ".archive-read"),
       `${record.sessionId}-${randomUUID()}`
@@ -60,6 +127,7 @@ function createSessionArchiveAccess({
       const extractResult = await runCommand("tar", [
         "-xzf",
         record.archivePath,
+        ...exclusions,
         "-C",
         extractionRoot
       ], {
@@ -120,7 +188,13 @@ function createSessionArchiveAccess({
     };
   }
 
-  async function withReadableSessionPathsForRenewal(sessionId, operation) {
+  /**
+   * @param {string} sessionId
+   * @param {(sessionPaths: object, archiveRecord: object | null) => Promise<any>} operation
+   * @param {{ parts?: string[] }} [options] `parts`: the session folders the operation reads (SESSION_ARCHIVE_PARTS),
+   *   all that an archived session's read extracts besides its own records; without it, the whole session
+   */
+  async function withReadableSessionPathsForRenewal(sessionId, operation, options = {}) {
     const read = async (sessionPaths, archiveRecord) => {
       await recordFiles.assertStoredLearningScope(sessionPaths);
       return operation(sessionPaths, archiveRecord);
@@ -132,7 +206,7 @@ function createSessionArchiveAccess({
     }
     const publishedArchive = await archiveRecords.readSessionArchiveRecord(sessionId);
     if (publishedArchive) {
-      return withExtractedSessionArchive(publishedArchive, read);
+      return withExtractedSessionArchive(publishedArchive, read, { parts: options.parts });
     }
     throw unknownSessionError(activePaths.sessionId);
   }
@@ -160,8 +234,15 @@ function createSessionArchiveAccess({
     });
   }
 
+  /**
+   * @param {string} sessionId
+   * @param {(session: object, changes: object) => Promise<any>} operation
+   * @param {{ beforeWork?: Function, unchanged?: (entries: Set<string>) => any }} [options] `unchanged`: what to
+   *   answer, from the archive's listing, when the operation has nothing to do there (undefined when it has), so the
+   *   archive is not extracted
+   */
   async function withArchivedSession(sessionId, operation, options = {}) {
-    const { beforeWork = doNothing } = options;
+    const { beforeWork = doNothing, unchanged = doNothing } = options;
     if (typeof operation !== "function") {
       throw new TypeError("Archived session work requires an operation.");
     }
@@ -186,7 +267,9 @@ function createSessionArchiveAccess({
           { params: { sessionId: normalizedSessionId } }
         );
       }
-      await archiveRecords.validateSessionArchive(archiveRecord.archivePath);
+      const members = await archiveRecords.validateSessionArchive(archiveRecord.archivePath);
+      const answer = unchanged(archiveEntries(members));
+      if (answer !== undefined) return answer;
       await beforeWork({ stage: "extract", archivePath: archiveRecord.archivePath });
       return withExtractedSessionArchive(archiveRecord, async (sessionPaths, record) => {
         const session = await recordFiles.readSessionFromPaths(sessionPaths, record);
@@ -387,7 +470,7 @@ function createSessionArchiveAccess({
       if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("Archived attachments must use regular directories.");
     }
     for (const entry of await readDirectoryEntries(attachmentRoot)) {
-      if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/iu.test(entry.name) || !entry.isDirectory()) {
+      if (!ATTACHMENT_ID_PATTERN.test(entry.name) || !entry.isDirectory()) {
         throw new Error("Archived attachments contain an unknown entry; inspect it before expiry.");
       }
       const payload = path.join(attachmentRoot, entry.name, "file");
@@ -411,23 +494,25 @@ function createSessionArchiveAccess({
     return { ok: true, attachmentIds: removed.sort() };
   }
 
+  /** Expires archived artifacts; an archive whose listing holds none of them is left unextracted. */
   async function pruneArchivedSessionArtifacts(sessionId, options = {}) {
     const { relativePaths, beforePrune, beforeWork } = options;
-    artifactExpiryRequest(relativePaths, beforePrune);
+    const requested = artifactExpiryRequest(relativePaths, beforePrune);
     return withArchivedSession(
       sessionId,
       (_session, { pruneArtifacts }) => pruneArtifacts(relativePaths, { beforePrune }),
-      { beforeWork }
+      { beforeWork, unchanged: (entries) => artifactsToExpire(entries, sessionId, requested) ? undefined : { ok: true, paths: [] } }
     );
   }
 
+  /** Expires archived attachments; an archive whose listing holds no attachment payload is left unextracted. */
   async function pruneArchivedSessionAttachments(sessionId, options = {}) {
     const { beforePrune, beforeWork } = options;
     if (typeof beforePrune !== "function") throw new TypeError("Attachment expiry requires a host callback.");
     return withArchivedSession(
       sessionId,
       (_session, { pruneAttachments }) => pruneAttachments({ beforePrune }),
-      { beforeWork }
+      { beforeWork, unchanged: (entries) => attachmentsToExpire(entries, sessionId) ? undefined : { ok: true, attachmentIds: [] } }
     );
   }
 
@@ -455,14 +540,19 @@ function createSessionArchiveAccess({
     });
   }
 
-  async function withReadableSessionPaths(sessionId, operation) {
+  /**
+   * @param {string} sessionId
+   * @param {(sessionPaths: object, archiveRecord: object | null) => Promise<any>} operation
+   * @param {{ parts?: string[] }} [options] as withReadableSessionPathsForRenewal's
+   */
+  async function withReadableSessionPaths(sessionId, operation, options = {}) {
     return withReadableSessionPathsForRenewal(sessionId, async (sessionPaths, archiveRecord) => {
       assertNormalSessionIsReadable({
         sessionId: sessionPaths.sessionId,
         status: await recordFiles.readStatusFromPaths(sessionPaths)
       });
       return operation(sessionPaths, archiveRecord);
-    });
+    }, options);
   }
 
   return Object.freeze({

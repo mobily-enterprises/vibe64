@@ -77,11 +77,11 @@ async function sleepingPreviewOrigin(runtime, sessionId) {
 /**
  * The project's open sessions whose Preview sleeps at a public origin, judged from one listing of them and the records
  * it carries: what rebuilds an unreadable sleeping Previews record.
- * @param {{ listSessions: (options: { statusGroup: string }) => Promise<Array<{ sessionId?: string,
+ * @param {{ listSessionSummaries: (options: { statusGroup: string }) => Promise<Array<{ sessionId?: string,
  *   metadata?: Record<string, string>, status?: string }>> }} runtime
  */
 async function asleepAtPublicOrigin(runtime) {
-  const sessions = await runtime.listSessions({ statusGroup: "open" });
+  const sessions = await runtime.listSessionSummaries({ statusGroup: "open" });
   return sessions.filter(session => sleepingOriginOf(session)).map(sessionRecordId).filter(Boolean);
 }
 

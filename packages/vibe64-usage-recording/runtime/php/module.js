@@ -10,6 +10,10 @@ import { fileURLToPath } from "node:url";
 // <cache>/modules/<php api>-<source hash>/vibe64_usage.so  one per PHP API version
 // <cache>/scan/<source hash>/vibe64-usage.ini              loads the latest build
 //
+// So a machine records one PHP at a time: a build for another PHP API points the
+// ini at its own module, and says so, and the PHP built before records again once
+// built again.
+//
 // A recorded process gets the scan directory prepended to PHP_INI_SCAN_DIR, so
 // the module loads only there, never through a global PHP setting.
 const PHP_RUNTIME_DIRECTORY = path.dirname(fileURLToPath(import.meta.url));

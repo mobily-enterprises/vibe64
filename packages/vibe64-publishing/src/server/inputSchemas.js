@@ -41,7 +41,11 @@ const publishingConfirmInput = validator({
 // The AI's words after the opening of the question the person's typed yes answered (personActs.js).
 const publishingAnswerInput = validator({ asked: text(4000, true) });
 const publishingReleaseInput = validator({ releaseId: { type: "string", noTrim: false, required: true, minLength: 10, maxLength: 40 } });
-const publishingHistoryInput = validator({ limit: { type: "integer", required: false, min: 1, max: 100 } });
+const publishingHistoryInput = validator({
+  limit: { type: "integer", required: false, min: 1, max: 100 },
+  // Only releases or only dry runs, newest first: the latest release behind any number of dry runs.
+  kind: { type: "string", enum: ["release", "dry-run"], required: false }
+});
 const publishingPassphraseInput = validator({
   passphrase: secret(1024),
   windowMinutes: { type: "integer", required: false, min: 1, max: 480 }

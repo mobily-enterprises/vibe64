@@ -6,6 +6,7 @@ import { lessonHasSteps } from "./contentSchemas.js";
 import { createCourseLock, readPinnedTopic } from "./catalogue.js";
 import { createTrainingContentInstaller } from "./contentInstaller.js";
 import { createInstalledTrainingCatalogue } from "./installedCatalogue.js";
+import { pruneTrainingStorage } from "./trainingPrune.js";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
@@ -18,7 +19,8 @@ const USAGE = [
   "  enable-course <course.json> <course.lock.json> <system-root> <expected-revision>",
   "  disable-course <courseId> <release> <system-root> <expected-revision>",
   "  remove-course <courseId> <release> <system-root> <expected-revision>",
-  "  publish-manifest <course.json> <committed-topic-directory...>"
+  "  publish-manifest <course.json> <committed-topic-directory...>",
+  "  prune <system-root> [--remove]"
 ].join("\n");
 
 /** A JSON file, or an error that names the file when it is not valid JSON. */
@@ -79,6 +81,15 @@ async function runTrainingCli(args, { write = text => console.log(text) } = {}) 
         release: second,
         expectedRevision
       });
+    write(JSON.stringify({ ok: true, ...result }, null, 2));
+    return 0;
+  }
+  if (args[0] === "prune") {
+    const [, systemRoot, flag] = args;
+    if (!systemRoot || args.length > 3 || (flag !== undefined && flag !== "--remove")) {
+      throw new Error("Usage: vibe64 training prune <system-root> [--remove]");
+    }
+    const result = await pruneTrainingStorage({ systemRoot: path.resolve(systemRoot), remove: flag === "--remove" });
     write(JSON.stringify({ ok: true, ...result }, null, 2));
     return 0;
   }

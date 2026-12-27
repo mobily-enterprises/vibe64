@@ -151,7 +151,7 @@ test("failed ownership writes retain the durable binding and can be retried", as
   assert.deepEqual(JSON.parse(await readFile(registry.registryPath, "utf8")).sessions[0].promptContext, context("main"));
   await registry.register("native-main", context("temporary"), "/workspace");
   assert.deepEqual(registry.get("native-main").promptContext, context("temporary"));
-  assert.deepEqual(await readdir(directory), ["sessions.json"], "no temporary registry file outlives a write");
+  assert.deepEqual((await readdir(directory)).sort(), ["sessions.json", "sessions.lock"], "no temporary registry file outlives a write");
 });
 
 test("Genesis context survives a controller restart at the same native runtime path", async (t) => {
@@ -239,4 +239,40 @@ test("the registry keeps the most recently registered conversations, so its file
   const loaded = await savedIds(restarted.registryPath);
   assert.equal(loaded.length, MAX_SESSIONS);
   assert.equal(loaded[0], "earlier-10");
+});
+
+test("two processes given one runtime directory keep each other's bindings", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-genesis-registry-shared-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // Each registry stands for one process: it loads the file once, at its start.
+  const first = await createVibe64HostContextRegistry(root);
+  t.after(() => first.close());
+  const second = await createVibe64HostContextRegistry(root);
+  t.after(() => second.close());
+  await first.register("first-main", context("main"), "/workspace/first");
+  await second.register("second-main", context("main"), "/workspace/second");
+  await first.register("first-temporary", context("temporary"), "/workspace/first");
+  await second.register("second-temporary", context("temporary"), "/workspace/second");
+  assert.deepEqual(await savedIds(first.registryPath),
+    ["first-main", "second-main", "first-temporary", "second-temporary"]);
+  assert.deepEqual(await vibe64DriverInputFromRegistry({
+    data: { registryPath: first.registryPath }, scope: "session", providerSessionId: "second-main"
+  }), context("main"), "the hook still finds the other process's conversation");
+});
+
+test("two processes registering at the same moment keep both bindings", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-genesis-registry-together-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const first = await createVibe64HostContextRegistry(root);
+  t.after(() => first.close());
+  const second = await createVibe64HostContextRegistry(root);
+  t.after(() => second.close());
+  for (const round of [1, 2, 3]) {
+    await Promise.all([
+      first.register(`first-${round}`, context("main"), "/workspace/first"),
+      second.register(`second-${round}`, context("main"), "/workspace/second")
+    ]);
+  }
+  assert.deepEqual((await savedIds(first.registryPath)).sort(),
+    ["first-1", "first-2", "first-3", "second-1", "second-2", "second-3"]);
 });

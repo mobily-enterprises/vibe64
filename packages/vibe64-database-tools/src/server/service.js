@@ -406,12 +406,19 @@ function createService({
     return databaseResult(async () => {
       const context = await sessionDatabase.sessionContext(input);
       // A save names the revision it was based on: once another save or an agent's move replaced it, it is refused, so
-      // it never overwrites what it did not see (7 Dec 2026: an agent's move vanished under a stale save).
+      // it never overwrites what it did not see (7 Dec 2026: an agent's move vanished under a stale save). A save that
+      // names none could be based on any, so it is refused too.
       const based = input.layout?.revision;
-      const layout = await saveErdLayout(context.store, context.sessionId, input.layout, Number.isSafeInteger(based) ? {
+      if (!Number.isSafeInteger(based) || based < 0) {
+        throw databaseError(
+          "This diagram change did not say which arrangement it was based on, so it was not saved. Reload Database and make the change again.",
+          "vibe64_database_erd_layout_revision_required"
+        );
+      }
+      const layout = await saveErdLayout(context.store, context.sessionId, input.layout, {
         expectedRevision: based,
         conflictMessage: "The diagram changed meanwhile, so this change was not saved. It now shows the latest arrangement."
-      } : {});
+      });
       await publishLayoutChanged(context.sessionId, context.session);
       return {
         layout,

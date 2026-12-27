@@ -20,6 +20,7 @@ import {
   temporaryConversationNamespace,
   routingRequest
 } from "./temporaryConversationRules.js";
+import { NO_MESSAGES } from "./temporaryConversationTurns.js";
 
 /** @typedef {import("./types.js").ReadSessionContext} ReadSessionContext */
 /** @typedef {import("./types.js").ConversationRuntime} ConversationRuntime */
@@ -134,8 +135,9 @@ function createTemporaryConversationLifecycle({
   }
 
   /**
-   * The person's temporary chats, as their tabs and Colleague's list read them. An AI task's conversation
-   * belongs to its task's window, so it is never listed.
+   * The person's temporary chats, as their tabs and Colleague's list read them, without their messages: a tab reads
+   * its chat's own, and the AI reads them with the read tool. An AI task's conversation belongs to its task's window,
+   * so it is never listed.
    */
   async function listTemporaryConversations(sessionId, options = {}) {
     let context;
@@ -146,7 +148,8 @@ function createTemporaryConversationLifecycle({
       const conversations = [];
       for (const record of records) {
         conversations.push(savedOnly
-          ? await chatTurns.savedSnapshot(ctx, record) : await chatTurns.displaySnapshot(ctx, record));
+          ? await chatTurns.savedSnapshot(ctx, record, undefined, NO_MESSAGES)
+          : await chatTurns.displaySnapshot(ctx, record, undefined, NO_MESSAGES));
       }
       return { ok: true, conversations: numberedConversations(conversations) };
     };

@@ -6,7 +6,8 @@
 // - AI connections: ai-connections/, with connections.json (OpenCode's providers and their keys) and
 //   <engine>/<provider>/connection.json (each Codex and Claude Code provider's key);
 // - Development Env values: projects/, with <key>/env/user-values.json;
-// - Colleague's transcripts: colleague/, with <owner>/conversation.json and <learner>/learn/<thread>.json;
+// - Colleague's transcripts: colleague/, with <owner>/conversation.json and <learner>/learn/<thread>.json, and since
+//   27 Dec 2026 each one's kept chats beside it (conversation-previous/, learn/<thread>-previous/);
 // - the state upgrades' backups: upgrades/backups/;
 // - finished project archives: project-archives/<slug>/<bundle>/, finished bundles alone (one being built is built where
 //   it always was, below the state root, and its private part waits in project-archives-building; vibe64-project's

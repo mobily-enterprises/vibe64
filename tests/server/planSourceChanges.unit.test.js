@@ -276,3 +276,15 @@ test("a turn's own changes are files whose content changed during it: never what
   assert.equal(await turnSourceStart({ sessionId: "none", metadata: {} }), null);
   assert.equal(await turnChangedFiles(null, s.session), null);
 });
+
+test("a turn that changes more files than a turn's record keeps says there may be more, never lists a cut list as whole", async (t) => {
+  const s = await session(t);
+  const started = await turnSourceStart(s.session);
+  // A codegen run or an install outside .gitignore: 1001 new files, one past the 1000 a record keeps.
+  await mkdir(path.join(s.source, "generated"));
+  await Promise.all(Array.from({ length: 1001 }, (_, index) =>
+    writeFile(path.join(s.source, "generated", `file-${String(index).padStart(4, "0")}.js`), `export const n = ${index};\n`)));
+  const changes = await turnChangedFiles(started, s.session);
+  assert.equal(changes.files.length, 1000);
+  assert.equal(changes.more, true, "the 1001st file is past the list, so the list is not the whole turn");
+});

@@ -207,9 +207,14 @@ function createMcpTools({
     }, `${verb} via MCP by ${call.access.person.displayName || call.access.person.username || "the local person"}.`);
   }
 
-  async function readLog(call, projectSlug, sessionId, limit = 20) {
+  /** The chat's newest `limit` messages, and whether it has older ones (the read's own page). */
+  async function readLogPage(call, projectSlug, sessionId, limit = 20) {
     const log = await run(call, ACTIONS.CONVERSATION_LOG_READ, { sessionId, limit: String(limit) }, { projectSlug });
-    return log.conversationLog || [];
+    return { conversationLog: log.conversationLog || [], hasMoreBefore: log.pagination?.hasMoreBefore === true };
+  }
+
+  async function readLog(call, projectSlug, sessionId, limit = 20) {
+    return (await readLogPage(call, projectSlug, sessionId, limit)).conversationLog;
   }
 
   async function sessionState(call, projectSlug, session) {
@@ -357,7 +362,8 @@ function createMcpTools({
         "whether the session is waiting on background commands, such as the plan's full test suite (background), " +
         "the questions it waits on the person for, with their options, needsUser with waitsFor, its line, when its plan waits for " +
         "the person (the person's own next message carries it on, never yours), and paused when the person paused its plan. Pass " +
-        "the returned cursor as `since` next time.",
+        "the returned cursor as `since` next time; gap says more messages came after it than this read holds, so the ones " +
+        "between were not read (a larger limit reads more of them).",
       inputSchema: object({
         projectSlug: PROJECT,
         sessionId: SESSION,
@@ -370,13 +376,15 @@ function createMcpTools({
         const sessionId = text(args, "sessionId");
         const since = text(args, "since", { required: false, max: 300 });
         const limit = Number.isInteger(args.limit) ? Math.min(50, Math.max(1, args.limit)) : 10;
-        const [log, session] = await Promise.all([
-          readLog(call, projectSlug, sessionId, limit),
+        const [{ conversationLog: log, hasMoreBefore }, session] = await Promise.all([
+          readLogPage(call, projectSlug, sessionId, limit),
           run(call, ACTIONS.SESSION_INSPECT, { sessionId }, { projectSlug })
         ]);
         const messages = chatMessages(log);
         const after = since ? messages.findIndex(message => message.id === since) : -1;
         const shown = after >= 0 ? messages.slice(after + 1) : messages;
+        // The cursor is older than the newest `limit` messages: the ones between it and them were not read.
+        const gap = Boolean(since) && after < 0 && hasMoreBefore;
         const turn = session.agentSession?.turn;
         const waits = sessionWaitsForPerson(session);
         return {
@@ -389,6 +397,7 @@ function createMcpTools({
           ...(session.planPaused === true ? { paused: true } : {}),
           ...(session.agentSession?.error || turn?.error ? { error: String(session.agentSession?.error || turn?.error) } : {}),
           messages: shown,
+          ...(gap ? { gap: true } : {}),
           pendingQuestions: pendingQuestions(log),
           cursor: messages.at(-1)?.id || since || ""
         };

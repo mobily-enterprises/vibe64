@@ -271,7 +271,9 @@ A change of viewer resets every part.
   `<systemRoot>/training/practice-archives/<learnerKey>/<attemptId>/` with
   `attempt.json` (`{schemaVersion: 1, attemptId, learnerKey, pin, lessonTitle,
   reason: finished|archived, createdAt, archivedAt, stepProgress}`) and
-  `project/<slug>/<UTC>-<slug>/`; its teacher thread, `conversation.json`, is
+  `project/<slug>/<UTC>-<slug>/`; its teacher thread, `conversation.json`, with
+  the chats it was started fresh from (`conversation-previous/`, Core's
+  `archivedChatsFolder`, moved first), is
   renamed out of Colleague's store to the same path in the editor's private
   state (`<systemRoot>/editor-private/training/practice-archives/…`), which no
   session, agent or Preview reads, and deleting the archive removes it first

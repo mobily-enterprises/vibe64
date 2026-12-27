@@ -120,7 +120,8 @@ function createTrainingDeclaredCheckOwner({
   orientationTimeoutMs = DEFAULT_ORIENTATION_TIMEOUT_MS
 }) {
   async function readAttempt(actor, input) {
-    const state = await learners.readState({ actor, includeCompletion: true });
+    // Only the attempt is used: completion would verify the whole pinned topic again on every read.
+    const state = await learners.readState({ actor });
     const attempt = state.progress.attempts.find(value => value.attemptId === state.progress.activeAttemptId);
     if (!attempt || attempt.attemptId !== input.attemptId || attempt.preparation?.phase !== "ready" ||
         attempt.preparation.initialSessionId !== input.sessionId) {

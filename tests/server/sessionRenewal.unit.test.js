@@ -7,6 +7,7 @@ import path from "node:path";
 import test, { after, afterEach } from "node:test";
 
 import { createSessionRenewalController } from "../../packages/vibe64-sessions/src/server/sessionRenewal.js";
+import { createRenewalScheduler } from "../../packages/vibe64-sessions/src/server/sessionRenewalScheduler.js";
 import { restoreRenewalActorWith, restoreStandaloneRenewalActor } from "../../packages/vibe64-sessions/src/server/sessionRenewalActors.js";
 import { inspectSessionRenewalEligibility } from "../../packages/vibe64-sessions/src/server/sessionRenewalRules.js";
 import {
@@ -5565,4 +5566,46 @@ test("retrying a failed renewal whose original session changed is refused in wor
     error.retryable === false &&
     error.message === "This renewal can no longer be retried because the original session changed. Cancel the renewal and start it again."
   ));
+});
+
+test("startup recovery reads as many renewal records at once whether a project kept 40 or 400", async () => {
+  // Renewal records are kept after each renewal ends, so a project's grow with every renewal it ever ran. Reading them
+  // all at once opens one file each at the same moment, and a read that fails (too many open files) leaves a running
+  // renewal unresumed.
+  async function recover(count) {
+    const sessionIds = Array.from({ length: count }, (_value, index) => `kept-renewal-${String(index).padStart(4, "0")}`);
+    let reading = 0;
+    let peak = 0;
+    let reads = 0;
+    const runtime = {
+      store: {
+        listSessionRenewalStateSessionIds: async () => sessionIds,
+        readSessionRenewalStateRecord: async () => {
+          reading += 1;
+          reads += 1;
+          peak = Math.max(peak, reading);
+          await new Promise((resolve) => setImmediate(resolve));
+          reading -= 1;
+          return "";
+        }
+      }
+    };
+    const scheduler = createRenewalScheduler({
+      admission: { isOpen: () => true, runOnce: (_state, run) => run(), trackRecovery: (recovery) => recovery },
+      clearTimeoutFn: clearTimeout,
+      renewalAccess: { runtimeForRenewal: async () => runtime },
+      restoration: {},
+      restoreRenewalActor: async () => {},
+      setTimeoutFn: setTimeout,
+      workflow: {},
+      workflowLockRetryMs: 1_000
+    });
+    const result = await scheduler.resumeSessionRenewals();
+    assert.deepEqual(result, { discoveredSessionIds: [], failures: [], resumedSessionIds: [] });
+    assert.equal(reads, count, "every kept record is still read");
+    return peak;
+  }
+  const few = await recover(40);
+  const many = await recover(400);
+  assert.equal(many, few, `records read at once: ${few} of 40, ${many} of 400`);
 });

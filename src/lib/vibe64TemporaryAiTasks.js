@@ -47,6 +47,19 @@ function temporaryAiMessages(turns = []) {
   })));
 }
 
+/**
+ * Whether `messages` hold an assistant reply with text that `previous` did not hold, by id and text. It runs on every
+ * streamed change of an open chat, so the earlier messages are read once into a lookup, never once for each reply.
+ * @param {Array<{ id?: string, role?: string, text?: string }>} messages
+ * @param {Array<{ id?: string, text?: string }>} previous
+ */
+function temporaryAiHasNewReply(messages = [], previous = []) {
+  const seen = new Set(previous.map((old) => `${old.id}\0${old.text}`));
+  return messages.some((message) => (
+    message.role === "assistant" && Boolean(normalizeText(message.text)) && !seen.has(`${message.id}\0${message.text}`)
+  ));
+}
+
 /** A task as the view reads it, its draft, attachments and messages read from its retained conversation. */
 function temporaryAiTaskView(value) {
   const task = { ...value };
@@ -121,6 +134,7 @@ function temporaryAiTranscript(supplied, { routingRequest, working, scrollKey, a
 }
 
 export {
+  temporaryAiHasNewReply,
   temporaryAiId,
   temporaryAiMessages,
   temporaryAiRequest,

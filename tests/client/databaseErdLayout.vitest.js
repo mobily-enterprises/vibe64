@@ -97,6 +97,41 @@ describe("Database ERD layout", () => {
       }
     }
   });
+
+  it("orders the fallback's walk without re-sorting its queue, so its comparisons grow with n log n, not n squared", () => {
+    // Half the tables are referenced by one other each, so half the walk's nodes are queued as it goes.
+    const schemaOf = (count) => {
+      const tables = Array.from({ length: count }, (_, index) => ({ id: `public.t${String(index).padStart(5, "0")}`, width: 280, height: 180 }));
+      const links = tables.slice(0, count / 2).map((table, index) => ({ id: `fk${index}`, source: table.id, target: tables[index + count / 2].id }));
+      return { tables, links };
+    };
+    const comparisonsPerTable = (count) => {
+      const { tables, links } = schemaOf(count);
+      const original = String.prototype.localeCompare;
+      let comparisons = 0;
+      String.prototype.localeCompare = function countedLocaleCompare(...args) {
+        comparisons += 1;
+        return original.apply(this, args);
+      };
+      try {
+        fallbackErdLayout(tables, links);
+      } finally {
+        String.prototype.localeCompare = original;
+      }
+      return comparisons / count;
+    };
+    const few = comparisonsPerTable(100);
+    const many = comparisonsPerTable(3_000);
+    expect(many / few).toBeLessThan(3);
+
+    const diamond = new Map(fallbackErdLayout(
+      ["a", "b", "c", "d", "z"].map((id) => ({ id })),
+      [{ source: "z", target: "c" }, { source: "a", target: "b" }, { source: "b", target: "c" }, { source: "c", target: "d" }]
+    ).map((position) => [position.id, position.y]));
+    expect(diamond.get("a")).toBe(diamond.get("z"));
+    expect(diamond.get("b")).toBeLessThan(diamond.get("c"));
+    expect(diamond.get("c")).toBeLessThan(diamond.get("d"));
+  });
 });
 
 

@@ -362,6 +362,7 @@ function createExplanationOperations({
       });
       const cleaned = await cleanupSourceEditorExplanations(context, input, {
         explanationChats,
+        explanationOwners,
         explanationTurns: ownedSourceEditorExplanationTurns(context, explanationTurns, explanationOwners),
         terminals
       });
@@ -385,7 +386,13 @@ function createExplanationOperations({
       sessionId,
       sourceEditorTempRoot: sourceEditorTempRoot(temporaryRoot, sessionId)
     };
-    const result = await cleanupSourceEditorExplanations(context, {}, { all: true, explanationChats, explanationTurns, terminals });
+    const result = await cleanupSourceEditorExplanations(context, {}, {
+      all: true,
+      explanationChats,
+      explanationOwners,
+      explanationTurns,
+      terminals
+    });
     forgetSourceEditorExplanationOwners(context, { explanationChats, explanationOwners, explanationTurns });
     for (const failure of result.failures) {
       logOperationalEvent(logger, "warn", {

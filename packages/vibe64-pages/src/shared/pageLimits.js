@@ -8,7 +8,10 @@ const PAGE_LIMITS = Object.freeze({
   maxPathLength: 240,
   maxSegmentLength: 120,
   maxTitleLength: 120,
-  versionsKept: 10
+  // A page's layout versions (made by the AI, or brought back) and, apart from them, its data-only versions (a
+  // refresh's, or the agent command's new data.json): a refresh every 15 minutes once took every place within 2.5 hours.
+  versionsKept: 10,
+  dataVersionsKept: 5
 });
 
 // The optional Vibe64 stylesheet, relative to a page's top folder. Its folder

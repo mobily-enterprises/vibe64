@@ -11,6 +11,7 @@ import { clearStaleGitLocks, upkeepGitRepository } from "../../packages/vibe64-e
 import {
   GIT_UPKEEP_HANG_MS,
   createRepositoryUpkeep,
+  sessionUpkeepRepositories,
   upkeepSessionRepositories
 } from "../../packages/vibe64-terminals/src/server/sessionRepositoryUpkeep.js";
 import { createServiceShutdown } from "../../packages/vibe64-terminals/src/server/serviceShutdown.js";
@@ -36,7 +37,9 @@ async function git(cwd, args) {
 
 async function runCommand(request) {
   try {
-    const { stderr, stdout } = await execFileAsync(request.command, request.args, { cwd: request.cwd, encoding: "utf8" });
+    const running = execFileAsync(request.command, request.args, { cwd: request.cwd, encoding: "utf8" });
+    running.child.stdin.end(request.input ?? "");
+    const { stderr, stdout } = await running;
     return { ok: true, output: stdout, stderr, stdout };
   } catch (error) {
     return { code: "git_failed", ok: false, output: String(error.stderr || error.message), stderr: String(error.stderr || error.message), stdout: "" };
@@ -99,6 +102,16 @@ test("upkeep clears a dead maintenance run's lock and packs a repository that gr
         ["capture", "job", "finite", GIT_UPKEEP_HANG_MS]);
     }
   });
+});
+
+test("a session's upkeep covers its source, the canonical repository and its backups on managed Git, the mirror on GitHub", () => {
+  const session = { metadata: { source_path: "/work/source" }, sessionId: "s1" };
+  const project = (mode) => ({ canonicalRepositoryPath: "/repos/shop/canonical.git", githubMirrorPath: "/repos/shop/mirror.git",
+    repository: { defaultBranch: "main", mode }, repositoryMode: mode, slug: "shop" });
+  assert.deepEqual(sessionUpkeepRepositories(session, project("managed_git")),
+    ["/work/source", "/repos/shop/canonical.git", "/repos/shop/backups.git"]);
+  assert.deepEqual(sessionUpkeepRepositories(session, project("github")), ["/work/source", "/repos/shop/mirror.git"]);
+  assert.deepEqual(sessionUpkeepRepositories(session, project("local_source")), ["/work/source"]);
 });
 
 // Two sessions' Saves reach the same repository (the project's canonical one, its backup or its mirror) at once: the
@@ -486,4 +499,79 @@ test("upkeep refuses a source whose .git names another repository's Git folder, 
     // Only the read that names the folder ran there: no config written, no maintenance, no prune.
     assert.deepEqual(requests.map((args) => args[0]), ["rev-parse"]);
   });
+});
+
+// Data pass answers, 27 Dec 2026 (c109-F1): every update of the canonical repository backs its old value up as a ref in
+// backups.git, and nothing removed one. Upkeep removes those nothing needs: a backup the branch still holds, and past
+// each ref's newest 50, one older than 90 days; in as many Git commands at any number.
+test("upkeep of the canonical backups removes those the branch holds and, past each ref's newest 50, those over 90 days", async () => {
+  const now = Date.parse("2026-12-27T00:00:00.000Z");
+  const DAY = 86_400_000;
+  const stamp = (time) => new Date(time).toISOString().replace(/[-:]/gu, "").replace(/\.\d+Z$/u, "Z");
+  const atSize = ({ old, recent, held: heldCount }) => withTemporaryRoot(async (root) => {
+    const work = path.join(root, "work");
+    await mkdir(work, { recursive: true });
+    await git(work, ["init", "--initial-branch=main"]);
+    const commit = (message) => git(work, ["-c", "maintenance.auto=false", "commit", "--allow-empty", "-m", message]);
+    await commit("one");
+    const held = await git(work, ["rev-parse", "HEAD"]);
+    await commit("two");
+    await git(work, ["checkout", "-b", "replaced", held]);
+    await commit("replaced");
+    const lost = await git(work, ["rev-parse", "HEAD"]);
+    const canonicalPath = path.join(root, "canonical", "repository.git");
+    const backupPath = path.join(root, "canonical", "backups.git");
+    for (const bare of [canonicalPath, backupPath]) await git(root, ["init", "--bare", "--initial-branch=main", bare]);
+    await git(work, ["push", "--quiet", canonicalPath, "main", "main:refs/heads/feature/x"]);
+    await git(work, ["push", "--quiet", backupPath, "main:refs/heads/main", "replaced:refs/heads/replaced"]);
+    const lines = [];
+    const add = (subject, object, time) => lines.push(
+      `create refs/vibe64/backups/${subject}/${stamp(time)}-${object}-${1000 + lines.length} ${object}`);
+    for (let n = 0; n < old; n += 1) add("heads/main", lost, now - (100 + n) * DAY);
+    for (let n = 0; n < recent; n += 1) add("heads/main", lost, now - (1 + n) * DAY);
+    for (let n = 0; n < heldCount; n += 1) add("heads/main", held, now - (n % 2 ? 1 : 200) * DAY - n * 1000);
+    for (let n = 0; n < 3; n += 1) add("heads/feature/x", lost, now - (300 + n) * DAY);
+    lines.push("delete refs/heads/main", "delete refs/heads/replaced");
+    const written = await runCommand({ args: ["--git-dir", backupPath, "update-ref", "--stdin"], command: "git", cwd: root,
+      input: `${lines.join("\n")}\n` });
+    assert.equal(written.ok, true, written.stderr);
+
+    const requests = [];
+    const results = await upkeepSessionRepositories({
+      logger: { warn: (fields) => assert.fail(`upkeep warned: ${JSON.stringify(fields)}`) },
+      now: () => now,
+      project: { canonicalRepositoryPath: canonicalPath, repository: { defaultBranch: "main", mode: "managed_git" },
+        repositoryMode: "managed_git", slug: "shop" },
+      runCommand: (request) => {
+        requests.push(request);
+        return runCommand(request);
+      },
+      session: { metadata: {}, sessionId: "s1" }
+    });
+    const left = (await git(root, ["--git-dir", backupPath, "for-each-ref", "--format=%(refname:lstrip=3) %(objectname)",
+      "refs/vibe64/backups/"])).split("\n").filter(Boolean).map((line) => {
+      const [ref, object] = line.split(" ");
+      const name = ref.slice(ref.lastIndexOf("/") + 1);
+      return { ages: (now - Date.parse(name.slice(0, 15).replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})$/u,
+        "$1-$2-$3T$4:$5:$6Z"))) / DAY, branch: ref.slice(0, ref.lastIndexOf("/")), object };
+    });
+    return { backups: results.find((result) => result.repositoryPath === backupPath)?.backups, held, left, lost,
+      requests: requests.length };
+  });
+
+  const few = await atSize({ held: 2, old: 3, recent: 2 });
+  assert.deepEqual(few.left.filter((backup) => backup.branch === "heads/main").map((backup) => backup.object),
+    Array(5).fill(few.lost), "a few: every backup the branch does not hold is kept, being among its newest 50");
+  assert.equal(few.left.filter((backup) => backup.branch === "heads/feature/x").length, 3, "another branch keeps its own");
+  assert.deepEqual(few.backups, { kept: 8, removed: 2 });
+
+  const many = await atSize({ held: 40, old: 300, recent: 20 });
+  const main = many.left.filter((backup) => backup.branch === "heads/main");
+  assert.equal(main.length, 50, "many: each ref keeps its newest 50");
+  assert.ok(main.every((backup) => backup.object === many.lost), "none the branch still holds");
+  assert.equal(main.filter((backup) => backup.ages < 90).length, 20, "every one under 90 days");
+  assert.ok(Math.max(...main.map((backup) => backup.ages)) < 130, "and the newest of the older ones");
+  assert.equal(many.left.filter((backup) => backup.branch === "heads/feature/x").length, 3);
+  assert.deepEqual(many.backups, { kept: 53, removed: 310 });
+  assert.equal(many.requests, few.requests, `as many Git commands at 363 backups as at 10 (${few.requests}, ${many.requests})`);
 });

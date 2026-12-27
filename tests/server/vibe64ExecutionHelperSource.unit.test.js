@@ -21,6 +21,7 @@ import { executionReceiptLines, openManagedExecutionReceipts } from "../../packa
 import { sessionSecretsFolder, sessionSecretsLines } from "../../packages/vibe64-execution/src/host/sessionSecrets.js";
 import { ensureOwnedFolders, openHandedOverDirectory } from "../../packages/vibe64-execution/src/host/hostFiles.js";
 import {
+  managedExecutionInspections,
   managedExecutionOomBoundary,
   managedExecutionState,
   managedExecutionStopTimeoutMs,
@@ -471,11 +472,11 @@ test("execution Stop of several units queues their stops at once and force-kills
       if (args[0] === "kill") for (const unit of units) killed.add(unit);
       return { status: 0, stdout: "" };
     },
-    readState: ({ unitName }) => ({
+    readStates: (list) => list.map(({ unitName }) => ({
       unitName,
       scopeEmpty: endsAfter[unitName] < 0 || killed.has(unitName) ||
         (signalled.has(unitName) && clock - stoppedAt >= endsAfter[unitName])
-    }),
+    })),
     removeRuntime: ({ executionId }) => released.push(executionId),
     now: () => clock,
     wait: (milliseconds) => { clock += milliseconds; }
@@ -495,6 +496,78 @@ test("execution Stop of several units queues their stops at once and force-kills
     { executionId: "d", ok: true, scopeEmpty: true, stopped: true }
   ]);
   assert.deepEqual(released.sort(), ["a", "b", "c", "d"], "each emptied scope's runtime receipt is released");
+});
+
+// A stop polls its units every 25 ms until they end, and a reconcile inspects every ended execution: each look is one
+// read of all the units it looks at, one `systemctl show` and one opening of the receipts, never one per unit (data
+// pass, 26 Dec 2026: one `systemctl show` and two receipt-folder openings per unit per look, about 770 for a stop of
+// 256 before any poll round).
+test("execution Stop and inspection of many units read all their states at once, however many they name", () => {
+  const executionsOf = (count) => Array.from({ length: count }, (_, index) => ({
+    executionId: `execution-${index}`,
+    unitName: `unit-${index}.service`
+  }));
+  const stopReads = (count) => {
+    let clock = 0;
+    let stoppedAt = null;
+    const reads = [];
+    stopManagedExecutions(executionsOf(count), {}, {
+      termTimeoutMs: 300,
+      run: (command, args) => {
+        if (args[0] === "stop" && args[1] === "--no-block") stoppedAt = clock;
+        return { status: 0, stdout: "" };
+      },
+      // Never asked: each look reads its units together.
+      readState: () => assert.fail("a stop read one unit's state on its own"),
+      readStates: (list) => {
+        reads.push(list.length);
+        return list.map(({ unitName }) => ({ unitName, scopeEmpty: stoppedAt !== null && clock - stoppedAt >= 100 }));
+      },
+      removeRuntime: () => {},
+      now: () => clock,
+      wait: (milliseconds) => { clock += milliseconds; }
+    });
+    return reads;
+  };
+  assert.deepEqual(stopReads(2), [2, 2, 2, 2, 2, 2, 2], "the first look, one after the stops are queued, one each round, the last");
+  assert.equal(stopReads(150).length, stopReads(2).length, "as many reads for 150 units as for 2");
+
+  const inspect = (count, answered = count) => {
+    const calls = { opened: 0, closed: 0, shows: [] };
+    const results = managedExecutionInspections(executionsOf(count), {}, {
+      query: (command, args) => {
+        calls.shows.push([command, args.filter((arg) => arg.endsWith(".service")).length]);
+        // systemctl answers each unit it is asked of, a block each; one it did not answer is unknown.
+        return {
+          status: 0,
+          stdout: executionsOf(answered).map(({ unitName }, index) => index % 2
+            ? `Id=${unitName}\nLoadState=not-found\nActiveState=inactive\nResult=success\nControlGroup=\n`
+            : `Id=${unitName}\nLoadState=loaded\nActiveState=active\nSubState=running\nResult=success\nControlGroup=\n`).join("\n")
+        };
+      },
+      openReceipts: () => {
+        calls.opened += 1;
+        return {
+          close: () => { calls.closed += 1; },
+          result: (executionId) => (Number(executionId.split("-")[1]) % 2 ? { executionId, result: "success" } : {})
+        };
+      }
+    });
+    return { calls, results };
+  };
+  const few = inspect(2);
+  const many = inspect(150);
+  assert.deepEqual(many.calls, { opened: 1, closed: 1, shows: [["systemctl", 150]] }, "one systemctl show of all 150, one opening of the receipts");
+  assert.deepEqual(few.calls, { opened: 1, closed: 1, shows: [["systemctl", 2]] });
+  assert.deepEqual(many.results.slice(0, 4).map(({ executionId, unitName, loadState, activeState, scopeEmpty }) =>
+    ({ executionId, unitName, loadState, activeState, scopeEmpty })), [
+    { executionId: "execution-0", unitName: "unit-0.service", loadState: "loaded", activeState: "active", scopeEmpty: true },
+    { executionId: "execution-1", unitName: "unit-1.service", loadState: "recorded", activeState: "inactive", scopeEmpty: true },
+    { executionId: "execution-2", unitName: "unit-2.service", loadState: "loaded", activeState: "active", scopeEmpty: true },
+    { executionId: "execution-3", unitName: "unit-3.service", loadState: "recorded", activeState: "inactive", scopeEmpty: true }
+  ], "each unit's answer is its own");
+  const unanswered = inspect(3, 2).results[2];
+  assert.deepEqual([unanswered.loadState, unanswered.scopeEmpty], ["unknown", null], "a unit missing from the answer is unknown, never ended");
 });
 
 test("a stop of several executions names a bounded list of the workspace's own, each once", async () => {

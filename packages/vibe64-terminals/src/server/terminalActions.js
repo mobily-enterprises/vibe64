@@ -550,8 +550,8 @@ function createTerminalActions({ terminals }) {
       input: temporaryConversationListInputValidator,
       extensions: {
         assistant: temporaryConversationTool(
-          "List saved temporary conversations in the specified project and session. These are separate from Main chat; " +
-            "AI tasks are listed by the AI task list tool."
+          "List saved temporary conversations in the specified project and session, without their messages: read one " +
+            "conversation for its messages. These are separate from Main chat; AI tasks are listed by the AI task list tool."
         ),
         vibe64: PROJECT_OPERATION
       },

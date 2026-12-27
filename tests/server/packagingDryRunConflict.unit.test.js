@@ -63,6 +63,44 @@ test("npm's dry run says already published only for the same tarball, and a conf
   await assert.rejects(dryRun(), { code: "VIBE64_PUBLISH_VERSION_CONFLICT", message: "npm already has 1.0.0 with different contents. Publish a new version instead." });
 });
 
+// A package that publishes for years has thousands of versions, and its full packument (every version's whole
+// package.json, readme and times) runs to tens of MB, past the 64 MB an answer is read to. The read-back and the dry
+// run need one version's dist and the dist-tags, which npm's abbreviated metadata carries, as npm install reads it.
+test("npm's read-back and dry run read the abbreviated packument, never the full one", async (t) => {
+  const root = await temporaryFolder(t, "vibe64-npm-abbreviated-");
+  const artifacts = await storedBuild(path.join(root, "build"), {
+    "shop-1.0.0.tgz": async (file) => {
+      const source = path.join(root, "source");
+      await mkdir(path.join(source, "package"), { recursive: true });
+      await writeFile(path.join(source, "package", "package.json"), JSON.stringify({ name: "shop", version: "1.0.0" }));
+      execFileSync("tar", ["-czf", file, "-C", source, "package"]);
+    }
+  });
+  const bytes = await readFile(path.join(artifacts.directory, "files", "shop-1.0.0.tgz"));
+  const integrity = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
+  const asked = [];
+  const registry = await listen(t, (request, response) => {
+    if (request.url === "/shop-1.0.0.tgz") return response.end(bytes);
+    const abbreviated = /application\/vnd\.npm\.install-v1\+json/u.test(request.headers.accept || "");
+    asked.push(abbreviated ? "abbreviated" : "full");
+    const versions = {};
+    for (let minor = 0; minor < 2000; minor += 1) {
+      const version = minor === 0 ? "1.0.0" : `0.${minor}.0`;
+      const dist = { integrity: version === "1.0.0" ? integrity : `sha512-${minor}`, tarball: `${registry}/shop-${version}.tgz` };
+      versions[version] = abbreviated ? { name: "shop", version, dist } : { name: "shop", version, dist, readme: "A shop.\n".repeat(100) };
+    }
+    response.setHeader("content-type", abbreviated ? "application/vnd.npm.install-v1+json" : "application/json");
+    response.end(JSON.stringify({ name: "shop", "dist-tags": { latest: "1.0.0" }, versions }));
+  });
+  const target = { id: "npm", destination: "npm", settings: { registry: `${registry}/` } };
+  const request = { target, version: "1.0.0", artifacts, credentials: { files: {} }, baseEnvironment: { PATH: process.env.PATH } };
+
+  const read = await npmDestination.readBack(request);
+  assert.deepEqual([read.published, read.checksum, read.proof.channelVersion, read.proof.tarball], [true, integrity, "1.0.0", `${registry}/shop-1.0.0.tgz`]);
+  assert.equal((await npmDestination.dryRun(request)).alreadyPublished, true);
+  assert.deepEqual(asked, ["abbreviated", "abbreviated"]);
+});
+
 test("PyPI's dry run says already published only for the same files, and a conflict for other ones", async (t) => {
   const root = await temporaryFolder(t, "vibe64-pypi-dry-run-");
   const name = "shop-1.0.0.tar.gz";

@@ -19,21 +19,23 @@ function summary(release) {
 
 /**
  * Colleague's `publication` watch source: the project's latest release, read
- * through the publication state action under the watcher's own project access
- * (and Learn/Develop rule), never from files directly.
+ * through the publication history action under the watcher's own project access
+ * (and Learn/Develop rule), never from files directly. It asks for that one
+ * release: the whole state reads Git and the saved project on every tick, and
+ * its newest 30 records can all be dry runs made after the release.
  * @param {object} dependencies
  * @param {ActionCatalogue} dependencies.actionCatalogue
  */
 function publicationWatchSource({ actionCatalogue }) {
   async function read({ projectSlug }, context) {
-    const state = await actionCatalogue.execute({
-      actionId: PUBLISHING_ACTIONS.STATE_READ,
-      input: {},
+    const latest = await actionCatalogue.execute({
+      actionId: PUBLISHING_ACTIONS.HISTORY_LIST,
+      input: { kind: "release", limit: 1 },
       context: { ...context, projectSlug }
     });
     // Colleague reports a refused reading (ok false) with its own reason.
-    if (state?.ok === false) return state;
-    const release = (state.releases || []).find((record) => record.kind === "release") || null;
+    if (latest?.ok === false) return latest;
+    const release = latest.releases?.[0] || null;
     return {
       fingerprint: JSON.stringify([release?.id || "", release?.status || ""]),
       summary: summary(release),

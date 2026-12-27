@@ -11,8 +11,9 @@ import { changelogSection, failureLog } from "./releaseRecords.js";
 
 /**
  * Release and dry-run records as they run in the background. Each run builds every package of the plan once, into the
- * result store. A dry run then asks each destination what would happen; a release tags the saved commit, publishes
- * every target and reads it back. Every step, outcome and failure is recorded in the release history.
+ * result store, which keeps each package's newest builds once it ends (pruneBuilds). A dry run then asks each
+ * destination what would happen; a release tags the saved commit, publishes every target and reads it back. Every step,
+ * outcome and failure is recorded in the release history.
  * @param {object} dependencies
  * @param {string} dependencies.projectRuntimeRoot
  * @param {string} dependencies.resultStore
@@ -74,7 +75,22 @@ function createReleaseRuns({
     });
   }
 
-  function background(recordId, work) {
+  /**
+   * After a run, the result store keeps each package's newest builds, this run's and those of every release that has
+   * not finished, which confirming it again resumes (packaging's pruneResultStore). A prune that fails is said, and the
+   * run stands as it ended.
+   */
+  async function pruneBuilds(current) {
+    try {
+      const unfinished = (await history.list({ limit: Infinity, kind: "release" }))
+        .filter((record) => record.status !== "succeeded" && record.planHash);
+      await packaging.pruneResultStore({ resultStore, keep: [current.planHash, ...unfinished.map((record) => record.planHash)] });
+    } catch (error) {
+      logger.warn({ error }, "The result store's older builds were not removed; the next run tries again.");
+    }
+  }
+
+  function background(recordId, current, work) {
     const promise = (async () => {
       try {
         await work();
@@ -88,6 +104,7 @@ function createReleaseRuns({
           return record;
         }).catch(recordError => logger.warn({ error: recordError, recordId }, "A failed release run did not record its failure."));
       } finally {
+        await pruneBuilds(current);
         active.delete(recordId);
       }
     })();
@@ -285,14 +302,14 @@ function createReleaseRuns({
    * Starts a dry run of the current plan for its record, in the background.
    */
   function startDryRun(current, recordId) {
-    return background(recordId, () => checkTargets(current, recordId));
+    return background(recordId, current, () => checkTargets(current, recordId));
   }
 
   /**
    * Starts (or resumes) a release of the current plan for its record, in the background.
    */
   function startRelease(current, recordId) {
-    return background(recordId, () => publishTargets(current, recordId));
+    return background(recordId, current, () => publishTargets(current, recordId));
   }
 
   /**

@@ -888,3 +888,41 @@ test("npm: session status walks a tree's node_modules once per call, however man
   assert.equal(await walksFor(connections.slice(0, 1)), 1);
   assert.equal(await walksFor(connections), 1, "three connections walk the tree once, not once each");
 });
+
+// Two connections holding one package (a fork beside the original) would each swap the same installed copy: the second
+// swap found no record of its own and took the published copy the first kept aside, so a disconnection could never put
+// it back. The pair is refused before anything is swapped, in preparation and in status.
+test("npm: a package two connections hold is refused, and the published copy stays where npm installed it", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "vibe64-npm-twins-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const app = path.join(root, "session", "source");
+  await writePackage(app, { name: "app", version: "1.0.0", private: true, dependencies: { "pkg-a": "1.0.0" } }, { ".gitignore": "node_modules/\n" });
+  const installed = path.join(app, "node_modules", "pkg-a");
+  await writePackage(installed, { name: "pkg-a", version: "1.0.0", main: "index.js" }, { "index.js": "module.exports = 'published';\n" });
+  await exec("git", ["init", "-q", "--initial-branch=main"], { cwd: app });
+  const repositories = [];
+  for (const name of ["original", "fork"]) {
+    const copy = path.join(root, "session", "connected", name);
+    await writePackage(copy, { name: "pkg-a", version: "2.0.0", main: "index.js" }, { "index.js": `module.exports = '${name}';\n` });
+    repositories.push({ name, repository: `https://github.com/example/${name}`, relationship: "dependency", type: "npm", sourceRoot: copy });
+  }
+  // Git answers for real; npm lists what the package publishes.
+  const runCommand = async ({ command, args, cwd }) => {
+    if (command === "npm" && args[0] === "pack") return { ok: true, stdout: JSON.stringify([{ name: "pkg-a", files: [{ path: "index.js" }, { path: "package.json" }] }]) };
+    try {
+      const { stdout, stderr } = await exec(command, args, { cwd });
+      return { ok: true, stdout, stderr };
+    } catch (error) {
+      return { ok: false, stdout: String(error.stdout || ""), stderr: String(error.stderr || ""), exitCode: error.code };
+    }
+  };
+  const said = "Connected fork and original both hold the npm package pkg-a; connect it once.";
+  for (const { repository: each } of repositories) {
+    const applied = await runConnectedAdapterStep({ action: "apply", repository: each, repositories, sessionSourceRoot: app, runCommand });
+    assert.deepEqual([applied.ok, applied.code, applied.error], [false, "vibe64_connected_npm_duplicate", said]);
+  }
+  assert.equal(await readFile(path.join(installed, "index.js"), "utf8"), "module.exports = 'published';\n", "the published copy is not swapped");
+  assert.equal(await readFile(path.join(app, "node_modules", ".vibe64-connected", "npm-swaps.json"), "utf8").catch(error => error.code), "ENOENT");
+  const proofs = await inspectConnectedAdapters({ repositories, sessionSourceRoot: app });
+  assert.deepEqual(proofs.map(proof => [proof.inEffect, proof.reason]), [[false, said], [false, said]]);
+});

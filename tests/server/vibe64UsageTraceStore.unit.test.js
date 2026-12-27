@@ -13,6 +13,7 @@ import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionSt
 import { USAGE_RECORDING_LIMITS, USAGE_RECORDING_RETENTION } from "@local/vibe64-usage-recording/shared/contract";
 import { admitUsageRecording } from "../../packages/vibe64-usage-recording/src/server/admission.js";
 import { createService } from "../../packages/vibe64-usage-recording/src/server/service.js";
+import { createRecordingRecords } from "../../packages/vibe64-usage-recording/src/server/recordingRecords.js";
 import {
   appendJsonLines,
   createTraceReader,
@@ -39,6 +40,39 @@ async function temporary(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-usage-store-"));
   t.after(() => rm(root, { force: true, recursive: true }));
   return root;
+}
+
+// A recording of `scopes` requests that each ran the same `perScope` functions, half in each of two files.
+async function requestsRecording(t, scopes, perScope = 20) {
+  const directory = await temporary(t);
+  const lines = [header(10), { type: "tracer", state: "ready" },
+    { type: "file", fileIndex: 0, path: "lib/a.js", hash: HASH }, { type: "file", fileIndex: 1, path: "lib/b.js", hash: HASH },
+    ...Array.from({ length: perScope }, (_, index) => ({ type: "function", functionIndex: index, fileIndex: index % 2, name: `f${index}`,
+      start: { line: index + 1, column: 1 }, end: { line: index + 1, column: 9 } }))];
+  for (let number = 1; number <= scopes; number += 1) {
+    const scope = `r_${String(number).padStart(6, "0")}`;
+    lines.push({ type: "scope", scope, kind: "request", startedAt: at },
+      { type: "hits", scope, counts: Array.from({ length: perScope }, (_, index) => [index, 1]) });
+  }
+  await writeFile(path.join(directory, "hits-nodejs-10.ndjson"), ndjson(lines));
+  const reader = createTraceReader(directory);
+  await reader.poll();
+  return { directory, reader };
+}
+
+// Each walk over a scope's hits from here on: the work that grows with everything a recording holds.
+class WalkedHits extends Map {
+  static walks = 0;
+  keys() { WalkedHits.walks += 1; return super.keys(); }
+  values() { WalkedHits.walks += 1; return super.values(); }
+  entries() { WalkedHits.walks += 1; return super.entries(); }
+  forEach(...args) { WalkedHits.walks += 1; return super.forEach(...args); }
+  [Symbol.iterator]() { WalkedHits.walks += 1; return super[Symbol.iterator](); }
+}
+function countWalks(reader) {
+  WalkedHits.walks = 0;
+  for (const scope of reader.scopes().values()) scope.hits = new WalkedHits(scope.hits);
+  return () => WalkedHits.walks;
 }
 
 function fixtureService(sessionRoot, nowIso) {
@@ -238,6 +272,68 @@ test("the launch readiness check is its own row, outside the counts and plumbing
     { id: "r_000002", kind: undefined, method: null, path: null, status: null }
   ]);
   assert.equal(rows[0].functionCount, 1);
+});
+
+test("a recording's counts take the same work for 3 requests as for 300, and follow new lines", async (t) => {
+  const walksFor = async (scopes) => {
+    const { directory, reader } = await requestsRecording(t, scopes);
+    const walks = countWalks(reader);
+    assert.deepEqual(reader.counts(), { requests: scopes, functions: 20 });
+    const counted = walks();
+    // A new request with a new function, and the launch readiness check's own function, which no count includes.
+    await appendFile(path.join(directory, "hits-nodejs-10.ndjson"), ndjson([
+      ...declare(2, 20, "lib/c.js", 1),
+      ...declare(3, 21, "lib/health.js", 1),
+      { type: "scope", scope: "r_999998", kind: "request", startedAt: at },
+      { type: "hits", scope: "r_999998", counts: [[0, 1], [20, 1]] },
+      { type: "scope", scope: "r_000000", kind: "request", startedAt: at },
+      { type: "hits", scope: "r_000000", counts: [[21, 1]] }
+    ]));
+    await reader.poll();
+    assert.deepEqual(reader.counts(), { requests: scopes + 1, functions: 21 });
+    return counted;
+  };
+  assert.equal(await walksFor(300), await walksFor(3), "the counts walk no request's functions");
+});
+
+test("listing a recording's requests again walks no request's functions, for 3 requests as for 300", async (t) => {
+  const walksFor = async (scopes) => {
+    const { directory, reader } = await requestsRecording(t, scopes);
+    const first = await recordingRequestRows(directory, reader);
+    assert.deepEqual([first.length, first[0].functionCount, first[0].fileCount], [scopes, 20, 2]);
+    const walks = countWalks(reader);
+    assert.deepEqual(await recordingRequestRows(directory, reader), first);
+    const walked = walks();
+    // A request that runs a function in a new file counts it, and so does its row.
+    await appendFile(path.join(directory, "hits-nodejs-10.ndjson"), ndjson([
+      ...declare(2, 20, "lib/c.js", 1),
+      { type: "hits", scope: "r_000001", counts: [[20, 1], [0, 1]] }
+    ]));
+    await reader.poll();
+    const changed = (await recordingRequestRows(directory, reader)).find((row) => row.id === "r_000001");
+    assert.deepEqual([changed.functionCount, changed.fileCount], [21, 3]);
+    return walked;
+  };
+  assert.equal(await walksFor(300), await walksFor(3), "a row's counts are kept until its request runs something new");
+});
+
+test("a recording's index is kept whenever the text written fits the index limit, so its reads need no rebuild", async (t) => {
+  const directory = await temporary(t);
+  // 20,000 logged requests: about 3.5 MiB of rows as compact JSON, 5 MiB indented.
+  await writeFile(path.join(directory, "requests.ndjson"), ndjson(Array.from({ length: 20_000 }, (_, index) => ({
+    id: `r_${String(index + 1).padStart(6, "0")}`, seq: index + 1, method: "GET", path: `/api/items/page-${index}`, status: 200,
+    startedAt: at, durationMs: 1, interaction: null
+  }))));
+  const reader = createTraceReader(directory);
+  const counts = { requests: 0, functions: 0 };
+  const index = { schema: "vibe64.usage-recording.v1", counts, requests: await recordingRequestRows(directory, reader) };
+  const { indexBytes } = USAGE_RECORDING_LIMITS;
+  assert.ok(Buffer.byteLength(JSON.stringify(index)) < indexBytes && Buffer.byteLength(JSON.stringify(index, null, 2)) > indexBytes,
+    "the rows fit the limit only as compact text");
+  const records = createRecordingRecords({ events: { publish: async () => {} }, logger: { warn: () => {} }, now: () => Date.parse(at) });
+  await records.writeIndex({ directory, reader, record: { counts, target: { label: "Preview" } } });
+  const stored = await readJsonFile(path.join(directory, "index.json"), indexBytes);
+  assert.equal(stored?.requests.length, 20_000, "the index written is one its reads accept");
 });
 
 test("trace reads stop at the per-process and per-recording size limits", async (t) => {

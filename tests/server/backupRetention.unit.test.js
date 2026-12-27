@@ -85,6 +85,66 @@ test("project retention removes an expired file through its held folder, never t
   assert.ok(applied.reclaimedBytes > 0);
 });
 
+test("project retention past its scan limit keeps what it removed, says it stopped early, and the next run goes on", async (t) => {
+  const stateRoot = await fixture(t);
+  const root = path.join(stateRoot, "backups");
+  await mkdir(path.join(root, "nested"), { recursive: true });
+  for (let index = 0; index < 12; index += 1) {
+    await writeFile(path.join(root, index % 2 ? "nested" : "", `old-${index}.txt`), "old backup");
+  }
+  const now = Date.now() + 15 * 86400000;
+  const first = await maintainProjectBackups({ stateRoot, now, scanLimit: 5 });
+  assert.equal(first.status, "partial");
+  assert.deepEqual(first.issues.map(({ code }) => code), ["project_backups_scan_limit"]);
+  assert.ok(first.reclaimedBytes > 0, "what the run removed before its limit is reported");
+  let runs = 1;
+  while ((await maintainProjectBackups({ stateRoot, now, scanLimit: 5 })).status === "partial") {
+    runs += 1;
+    assert.ok(runs < 10, "each run goes on past what the last one removed");
+  }
+  assert.deepEqual(await readdir(path.join(root, "nested")), []);
+  assert.deepEqual((await readdir(root)).sort(), ["nested"]);
+});
+
+// Each run started again at the top, and only got further because the expired files it removed stopped counting: with
+// as many kept files as its limit before an expired one, every run stopped at the same place and never reached it.
+test("project retention goes on where the last run stopped, past files it keeps, and reaches an expired file behind them", async (t) => {
+  const stateRoot = await fixture(t);
+  const root = path.join(stateRoot, "backups");
+  const now = Date.now() + 15 * 86400000;
+  await mkdir(path.join(root, "a"), { recursive: true });
+  await mkdir(path.join(root, "b"));
+  for (const name of ["one", "two", "three"]) {
+    await writeFile(path.join(root, "a", name), "fresh backup");
+    await utimes(path.join(root, "a", name), now / 1000, now / 1000);
+  }
+  await writeFile(path.join(root, "b", "old"), "old backup");
+  const statuses = [];
+  for (let run = 0; run < 4 && statuses.at(-1) !== "success"; run += 1) {
+    statuses.push((await maintainProjectBackups({ stateRoot, now, scanLimit: 3 })).status);
+  }
+  assert.deepEqual(await readdir(path.join(root, "b")), [], "the expired file behind the kept ones is removed");
+  assert.deepEqual((await readdir(path.join(root, "a"))).sort(), ["one", "three", "two"], "the fresh files stay");
+  assert.equal(statuses.at(-1), "success", `a run reaches the end: ${statuses}`);
+  // Having reached the end, the next run starts at the top again.
+  assert.equal((await maintainProjectBackups({ stateRoot, now, scanLimit: 3 })).status, "partial");
+});
+
+test("project retention reports unverified entries once, with their count, however many there are", async (t) => {
+  const issuesFor = async (links) => {
+    const stateRoot = await fixture(t);
+    const root = path.join(stateRoot, "backups");
+    await mkdir(root);
+    for (let index = 0; index < links; index += 1) await symlink(stateRoot, path.join(root, `link-${index}`));
+    return (await maintainProjectBackups({ stateRoot })).issues;
+  };
+  const few = await issuesFor(2);
+  const many = await issuesFor(40);
+  assert.equal(few.length, 1);
+  assert.equal(many.length, few.length, "the issues do not grow with the entries");
+  assert.deepEqual(many, [{ code: "project_backups_entry_unverified", count: 40 }]);
+});
+
 test("upgrade retention requires a valid completion ledger, age and an idle upgrade lock", async (t) => {
   const systemRoot = await fixture(t);
   // The ledger, the lock and the backups are all in the editor's private state.

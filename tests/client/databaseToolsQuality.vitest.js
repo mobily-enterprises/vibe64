@@ -121,7 +121,16 @@ const tag = (root, name) => allNodes(root).filter((node) => node.tag === name);
 const buttonWithText = (root, text) => tag(root, "button").find((node) => textOf(node).trim() === text);
 const resultSet = (rows, extra = {}) => ({
   kind: "result-set", durationMs: 3, columns: [{ index: 0, label: "note", databaseType: "text" }], rows,
-  cellMeta: rows.map(() => [{ editable: false, reason: "Read-only: computed column" }]), rowMeta: rows.map(() => []), ...extra
+  edits: { columns: [{ reason: "Read-only: computed column" }], rows: rows.map(() => []), sources: [] }, ...extra
+});
+// The edit metadata of a result whose one column is its table's key: every cell is editable.
+const editableEdits = (rows) => ({
+  columns: [{ column: "note", source: 0 }],
+  rows: rows.map(() => [0]),
+  sources: [{
+    deletable: true, keys: [{ columns: [{ column: "note", index: 0 }], name: "notes_pkey", primary: true }],
+    noKeyReason: "", table: { name: "notes", schema: "public" }
+  }]
 });
 const table = (name, extra = {}) => ({ schema: "public", name, qualifiedName: `public.${name}`, kind: "table", comment: "", columns: [], ...extra });
 
@@ -139,6 +148,20 @@ describe("Database query results", () => {
     expect(textOf(root)).not.toContain("The query returned no rows.");
     buttonWithText(root, "Clear search").props.onClick();
     expect(onSearch).toHaveBeenCalledWith("");
+  });
+
+  // The server returns at most 500 rows of a larger result, and the search finds only in those: a value in row 501 or
+  // later is never found, so a miss there is not "no row matches" (26 Dec 2026 data pass).
+  it("says a search that misses a limited result looked only in the rows loaded, and how to search them all", () => {
+    const rows = Array.from({ length: 500 }, (_, index) => [`row ${index}`]);
+    const root = mount(DatabaseQueryResults, {
+      queryResult: resultSet(rows, { truncated: true, rowCountMoreThan: 500 }), search: "zzz"
+    });
+    const text = textOf(root);
+    expect(text).not.toContain("No result rows match this search.");
+    expect(text).toContain("None of the 500 rows loaded match this search.");
+    expect(text).toContain("add a WHERE condition");
+    expect(buttonWithText(root, "Clear search")).toBeTruthy();
   });
 
   it("shows a re-run in progress over the previous result, and nothing once it is done", () => {
@@ -159,7 +182,7 @@ describe("Database query results", () => {
     expect(allNodes(readOnly).find((node) => node.tag === "span" && node.props.title === long)).toBeTruthy();
     expect(tag(readOnly, "td")[0].props.title).toBe("Read-only: computed column");
     mounted.unmount();
-    const editable = mount(DatabaseQueryResults, { queryResult: resultSet([[long]], { cellMeta: [[{ editable: true }]] }) });
+    const editable = mount(DatabaseQueryResults, { queryResult: resultSet([[long]], { edits: editableEdits([[long]]) }) });
     expect(tag(editable, "button").find((node) => node.props.class === "database-workspace__cell-editor").props.title).toBe(long);
   });
 });

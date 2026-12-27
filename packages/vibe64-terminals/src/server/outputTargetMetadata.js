@@ -218,6 +218,17 @@ async function writePreviewRestore(store, sessionId, restore) {
 }
 
 /**
+ * Deletes a session's launch record, keeping its saved target when `preserveSelection`; the caller holds the session's
+ * lock (mutateSession).
+ */
+function deleteLaunchValues(store, sessionId, preserveSelection) {
+  const names = preserveSelection
+    ? OUTPUT_METADATA_NAMES.filter((name) => ![OUTPUT_METADATA.id, OUTPUT_METADATA.label, OUTPUT_METADATA.parameters].includes(name))
+    : OUTPUT_METADATA_NAMES;
+  return Promise.all(names.map((name) => store.deleteMetadataValue(sessionId, name)));
+}
+
+/**
  * @param {Vibe64SessionStore} store
  * @param {string} [sessionId]
  * @param {object} [options]
@@ -229,38 +240,41 @@ async function clearLaunchMetadata(store, sessionId = "", options = {}) {
   if (!normalizedSessionId || !store) {
     return false;
   }
-  const names = preserveSelection
-    ? OUTPUT_METADATA_NAMES.filter((name) => ![OUTPUT_METADATA.id, OUTPUT_METADATA.label, OUTPUT_METADATA.parameters].includes(name))
-    : OUTPUT_METADATA_NAMES;
-  await store.mutateSession(normalizedSessionId, async () => {
-    await Promise.all(names.map((name) => store.deleteMetadataValue(normalizedSessionId, name)));
-  });
+  await store.mutateSession(normalizedSessionId, () => deleteLaunchValues(store, normalizedSessionId, preserveSelection));
   return true;
 }
 
 /**
+ * Clears the launch record only while it is still `terminalSessionId`'s, deciding again under the lock it deletes in: a
+ * replacement run that recorded itself meanwhile keeps its record (26 Dec 2026, data pass: the old run's late close
+ * read the id outside the lock, then deleted the replacement's record, leaving a running Preview with none). Another
+ * run's record is seen first without the lock, so a close that clears nothing takes no lock, as before.
  * @param {Vibe64SessionStore} store
  * @param {string} [sessionId]
  * @param {string} [terminalSessionId]
  */
 async function clearLaunchMetadataForTerminal(store, sessionId = "", terminalSessionId = "") {
   const normalizedTerminalSessionId = String(terminalSessionId || "").trim();
-  if (
-    !normalizedTerminalSessionId ||
-    !store
-  ) {
+  const normalizedSessionId = String(sessionId || "").trim();
+  if (!normalizedTerminalSessionId || !normalizedSessionId || !store) {
     return false;
   }
-  const currentTerminalId = String(
-    await store.readMetadataValue(sessionId, OUTPUT_METADATA.terminalId) || ""
-  ).trim();
-  if (currentTerminalId !== normalizedTerminalSessionId) {
+  const recorded = async () => String(
+    await store.readMetadataValue(normalizedSessionId, OUTPUT_METADATA.terminalId) || ""
+  ).trim() === normalizedTerminalSessionId;
+  if (!(await recorded())) {
     return false;
   }
-  // A stopped or sleeping Preview keeps its saved target for the Start or wake that runs it again.
-  const preserveSelection = await store.readMetadataValue(sessionId, PREVIEW_STOPPED_METADATA) === "true" ||
-    Boolean(String(await store.readMetadataValue(sessionId, PREVIEW_ASLEEP_METADATA) || "").trim());
-  return clearLaunchMetadata(store, sessionId, { preserveSelection });
+  let cleared = false;
+  await store.mutateSession(normalizedSessionId, async () => {
+    if (!(await recorded())) return;
+    // A stopped or sleeping Preview keeps its saved target for the Start or wake that runs it again.
+    const preserveSelection = await store.readMetadataValue(normalizedSessionId, PREVIEW_STOPPED_METADATA) === "true" ||
+      Boolean(String(await store.readMetadataValue(normalizedSessionId, PREVIEW_ASLEEP_METADATA) || "").trim());
+    await deleteLaunchValues(store, normalizedSessionId, preserveSelection);
+    cleared = true;
+  }, { changed: () => cleared });
+  return cleared;
 }
 
 /**

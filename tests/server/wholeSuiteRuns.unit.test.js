@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { runsWholeSuite } from "../../packages/vibe64-genesis/src/server/testFileRunners.js";
 import { transcriptShellCommands } from "../../packages/vibe64-terminals/src/server/readCoverage/readCoverageReads.js";
-import { wholeSuiteShellRun } from "../../packages/vibe64-terminals/src/server/wholeSuiteRuns.js";
+import { createTurnShellRuns, wholeSuiteShellRun } from "../../packages/vibe64-terminals/src/server/wholeSuiteRuns.js";
 
 // Tests run only at a plan's end: a turn that runs the whole suite in the shell during Implementation is found in its
 // transcript, as the Stack's Verification command or a runner Vibe64 knows given no files of its own.
@@ -55,4 +55,34 @@ test("a transcript's shell commands since a cursor: Claude Code's Bash calls and
     arguments: JSON.stringify({ cmd: "pytest", workdir: "/work/shop" }) } })}\n`);
   assert.deepEqual(await transcriptShellCommands(codex, 0), [{ command: "pytest", cwd: "/work/shop" }]);
   assert.deepEqual(await transcriptShellCommands(path.join(root, "missing.jsonl"), 0), []);
+});
+
+// 26 Dec 2026, data pass: every plan outcome read each transcript's every shell command since the turn started again,
+// from a copy kept in memory for up to 4096 transcripts (a Master pass's helpers' commands, megabytes each pass).
+test("an outcome reads only the commands written since the last one, at 5 commands before it as at 500", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-whole-suite-outcomes-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const bash = (command) => JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "x", name: "Bash", input: { command } }] } }) + "\n";
+  const evaluated = [];
+  for (const before of [5, 500]) {
+    const file = path.join(root, `helper-${before}.jsonl`);
+    await writeFile(file, Array.from({ length: before }, (_, index) => bash(`npm test -- tests/server/item${index}.test.js`)).join(""));
+    // Each command read against the Stack's Verification looks at this command's length once.
+    let looks = 0;
+    const argv = new Proxy(["npm", "run", "verify"], { get: (target, key) => {
+      if (key === "length") looks += 1;
+      return Reflect.get(target, key);
+    } });
+    const runs = createTurnShellRuns({}, {
+      transcripts: async () => ({ main: [file], helpers: [] }),
+      stack: async () => ({ verification: [{ argv }], scripts: {} })
+    });
+    const context = { session: { sessionId: "outcomes" } };
+    assert.deepEqual(await runs.wholeSuiteRuns(context, {}), []);
+    await appendFile(file, bash("npm run verify"));
+    looks = 0;
+    assert.deepEqual(await runs.wholeSuiteRuns(context, {}), ["npm run verify"]);
+    evaluated.push(looks);
+  }
+  assert.equal(evaluated[0], evaluated[1], `commands read at the second outcome: ${evaluated.join(" → ")}`);
 });

@@ -5,6 +5,7 @@ import {
 } from "./sessionRenewalState.js";
 import { actorFromUser, renewalActorsMatch, renewalTransitionActor } from "./sessionRenewalRules.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+import { mapAtMost } from "@local/vibe64-core/server/mapAtMost";
 
 /** @typedef {import("./types.js").RenewalAdmission} RenewalAdmission */
 /** @typedef {import("./types.js").RenewalSessionAccess} RenewalSessionAccess */
@@ -22,6 +23,24 @@ function renewalNeedsWorkflow(state) {
     Boolean(state.commit?.committedAt) &&
     state.maintenance?.status !== "completed"
   );
+}
+
+/**
+ * Renewal records stay after each renewal ends, so startup recovery reads a project's every renewal: this many at a
+ * time, never one open file per record at once, where a read refused for too many open files would leave a running
+ * renewal unresumed.
+ */
+const RENEWAL_STATE_READS_AT_ONCE = 16;
+
+/**
+ * Each session's renewal state, settled in the order of `sessionIds`, read RENEWAL_STATE_READS_AT_ONCE at a time.
+ * @param {object} runtime
+ * @param {string[]} sessionIds
+ * @returns {Promise<PromiseSettledResult<{ sessionId: string, state: object | null }>[]>}
+ */
+async function readRenewalStates(runtime, sessionIds) {
+  const read = async (sessionId) => ({ sessionId, state: await readSessionRenewalState(runtime, sessionId) });
+  return mapAtMost(sessionIds, RENEWAL_STATE_READS_AT_ONCE, read);
 }
 
 function stoppedRecoveryResult({ discoveredSessionIds = [] } = {}) {
@@ -239,10 +258,7 @@ function createRenewalScheduler({
     if (!admission.isOpen()) {
       return stoppedRecoveryResult();
     }
-    const reads = await Promise.allSettled(candidateSessionIds.map(async (sessionId) => ({
-      sessionId,
-      state: await readSessionRenewalState(runtime, sessionId)
-    })));
+    const reads = await readRenewalStates(runtime, candidateSessionIds);
     const states = reads
       .filter((result) => result.status === "fulfilled" && result.value.state)
       .map((result) => result.value.state);

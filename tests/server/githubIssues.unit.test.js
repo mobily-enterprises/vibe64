@@ -450,6 +450,11 @@ const documentation = { name: "documentation", color: "0075ca", description: "Do
 function labelPage(nodes, viewerPermission = "WRITE", pageInfo = { hasNextPage: false, endCursor: "" }) {
   return success({ data: { repository: { viewerPermission, labels: { nodes, pageInfo } } } });
 }
+// A label change's one read: the viewer's permission, the issue's id and each named label (null where none is named so).
+function labelTargets(found, viewerPermission = "WRITE", target = issue) {
+  return success({ data: { repository: { viewerPermission, issue: target && { id: target.id },
+    ...Object.fromEntries(found.map((label, index) => [`label${index}`, label && { id: label.id, name: label.name }])) } } });
+}
 
 test("repository labels retain GitHub colors and include every page", async () => {
   const f = fixture([
@@ -538,16 +543,23 @@ test("creating without labels is allowed; denied or missing labels never silentl
 
 test("triage can replace or clear issue labels; PR numbers and read-only accounts cannot", async () => {
   for (const labels of [["bug"], []]) {
-    const f = fixture([labelPage([bug], "TRIAGE"), success({ data: { repository: { issue } } }), success([])]);
+    const f = fixture([labelTargets(labels.map(() => bug), "TRIAGE"), success([])]);
     await githubIssues(project, { operation: "set-labels", number: 7, labels, vibe64User: user }, f.options);
-    assert.equal(f.calls[2].args[3], "repos/example/project/issues/7/labels");
-    assert.equal(f.calls[2].args[5], "PUT");
-    assert.deepEqual(JSON.parse(f.calls[2].input), { labels });
+    assert.equal(f.calls[1].args[3], "repos/example/project/issues/7/labels");
+    assert.equal(f.calls[1].args[5], "PUT");
+    assert.deepEqual(JSON.parse(f.calls[1].input), { labels });
   }
-  const denied = fixture([labelPage([bug], "READ")]);
+  const denied = fixture([labelTargets([], "READ")]);
   await assert.rejects(githubIssues(project, { operation: "set-labels", number: 7, labels: [], vibe64User: user }, denied.options), { code: "vibe64_issue_labels_denied" });
-  const pr = fixture([labelPage([bug]), success({ data: { repository: { issue: null } } })]);
+  const pr = fixture([labelTargets([bug], "WRITE", null)]);
   await assert.rejects(githubIssues(project, { operation: "set-labels", number: 9, labels: ["bug"], vibe64User: user }, pr.options), { code: "vibe64_issue_not_found" });
+  // A name GitHub matches only in another case, or not at all, is no label of this repository: nothing is written.
+  for (const found of [[null], [{ ...bug, name: "Bug" }]]) {
+    const missing = fixture([labelTargets(found, "WRITE")]);
+    await assert.rejects(githubIssues(project, { operation: "set-labels", number: 7, labels: ["bug"], labelMode: "add", vibe64User: user },
+      missing.options), { code: "vibe64_issue_label_unavailable" });
+    assert.equal(missing.calls.length, 1);
+  }
 });
 
 test("invalid new issues and label payloads are rejected before requests; uncertain creation is never retried", async () => {
@@ -616,17 +628,54 @@ test("comment editing verifies its repository, issue and viewer even for older c
 
 test("add and remove labels use catalog ids and leave unrelated issue labels untouched", async () => {
   for (const labelMode of ["add", "remove"]) {
-    const f = fixture([
-      labelPage([bug, { id: "LA_other", name: "other" }], "TRIAGE"),
-      success({ data: { repository: { issue } } }), success({ data: {} })
-    ]);
-    await githubIssues(project, { operation: "set-labels", number: 7, labels: ["bug"], labelMode, vibe64User: user }, f.options);
-    const payload = JSON.parse(f.calls[2].input);
+    const f = fixture([labelTargets([bug], "TRIAGE"), success({ data: {} })]);
+    await githubIssues(project, { operation: "set-labels", number: 7, labels: ["bug", "bug"], labelMode, vibe64User: user }, f.options);
+    assert.deepEqual(JSON.parse(f.calls[0].input).variables, { owner: "example", name: "project", number: 7, label0: "bug" });
+    const payload = JSON.parse(f.calls[1].input);
     assert.match(payload.query, new RegExp(`${labelMode}Labels${labelMode === "add" ? "To" : "From"}Labelable`));
     assert.deepEqual(payload.variables, { input: { labelableId: "I_seven", labelIds: ["LA_bug"] } });
-    assert.equal(f.calls[2].args[3], "graphql");
-    assert.equal(f.calls[2].userKey, "alice");
+    assert.equal(f.calls[1].args[3], "graphql");
+    assert.equal(f.calls[1].userKey, "alice");
   }
+});
+
+test("a label change makes the same few GitHub calls whatever the repository's label catalog holds", async () => {
+  // A bulk label edit sends one change per selected issue, so each change's cost is paid up to a page of issues at a time.
+  async function callsFor(labelCount) {
+    const catalog = Array.from({ length: labelCount }, (_, index) => ({
+      id: `LA_${index}`, name: `label-${String(index).padStart(4, "0")}`, color: "aabbcc", description: ""
+    }));
+    const wanted = catalog.at(-1);
+    const calls = [];
+    const options = { env: { VIBE64_GITHUB_ACCOUNT_MODE: "user" }, async runCommand(request) {
+      calls.push(request);
+      const body = request.input ? JSON.parse(request.input) : {};
+      const query = String(body.query || "");
+      if (query.startsWith("mutation")) return success({ data: {} });
+      if (query.includes("label(name:")) {
+        const repository = { viewerPermission: "TRIAGE", issue: { id: issue.id } };
+        for (const [key, value] of Object.entries(body.variables)) {
+          const label = /^label\d+$/u.test(key) ? catalog.find((entry) => entry.name === value) : undefined;
+          if (/^label\d+$/u.test(key)) repository[key] = label ? { id: label.id, name: label.name } : null;
+        }
+        return success({ data: { repository } });
+      }
+      // The issue read lists the issue's own labels too, so it is told apart by its issue first.
+      if (query.includes("issue(number")) return success({ data: { repository: { viewerPermission: "TRIAGE", issue } } });
+      if (query.includes("labels(first:100")) {
+        const start = Number(body.variables.cursor || 0);
+        const hasNextPage = start + 100 < catalog.length;
+        return labelPage(catalog.slice(start, start + 100), "TRIAGE", { hasNextPage, endCursor: hasNextPage ? String(start + 100) : null });
+      }
+      throw new Error(`Unexpected GitHub request: ${query.slice(0, 80)}`);
+    } };
+    await githubIssues(project, { operation: "set-labels", number: 7, labels: [wanted.name], labelMode: "add", vibe64User: user }, options);
+    assert.deepEqual(JSON.parse(calls.at(-1).input).variables, { input: { labelableId: issue.id, labelIds: [wanted.id] } });
+    return calls.length;
+  }
+  const few = await callsFor(20);
+  const many = await callsFor(500);
+  assert.equal(many, few, `a 500-label catalog took ${many} GitHub calls against ${few} for 20 labels`);
 });
 
 test("invalid edit inputs and bulk label modes make no GitHub calls", async () => {
@@ -688,10 +737,11 @@ test("an issue GitHub cannot find is refused as unavailable, before any write, f
       { code: "vibe64_issue_not_found", message: "This issue is unavailable or you no longer have access." }, input.operation);
     assert.equal(f.calls.length, 1, `${input.operation} writes nothing`);
   }
-  const labelled = fixture([labelPage([bug], "TRIAGE"), missing()]);
+  const labelled = fixture([graphqlNotFound({ repository: { viewerPermission: "TRIAGE", issue: null, label0: { id: bug.id, name: bug.name } } },
+    "Could not resolve to an Issue with the number of 9.")]);
   await assert.rejects(githubIssues(project, { operation: "set-labels", number: 9, labels: ["bug"], vibe64User: user }, labelled.options),
     { code: "vibe64_issue_not_found" });
-  assert.equal(labelled.calls.length, 2);
+  assert.equal(labelled.calls.length, 1, "set-labels writes nothing");
   const comment = fixture([graphqlNotFound({ node: null }, "Could not resolve to a node with the global id of 'IC_gone'")]);
   await assert.rejects(githubIssues(project, { operation: "edit-comment", number: 7, commentId: "IC_gone", body: "Text", vibe64User: user },
     comment.options), { code: "vibe64_issue_comment_not_found" });

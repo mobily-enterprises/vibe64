@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import test from "node:test";
 
@@ -8,6 +10,7 @@ import {
   clearProjectRuntimeOpenState,
   publicProjectRuntimeOpenState,
   readProjectRuntimeOpenState,
+  touchProjectRuntimeOpenState,
   writeProjectRuntimeOpenState
 } from "@local/vibe64-core/server/projectRuntimeOpenState";
 import {
@@ -123,5 +126,49 @@ test("a closed project with no readable close record has no close reason", async
 
     const opened = await writeProjectRuntimeOpenState({ projectRuntimeRoot: runtimeRoot });
     assert.equal(opened.open, true);
+  });
+});
+
+// 26 Dec 2026 (data pass): activity noted (typing) read the project open, and a Close someone asked for, which runs
+// outside the open queue, removed the marker before the touch wrote it back: the closed project read as open again.
+test("activity noted while the project closes never reopens it", async (t) => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const runtimeRoot = projectRuntimeRoot(targetRoot);
+    await writeProjectRuntimeOpenState({ projectRuntimeRoot: runtimeRoot, projectSlug: "alpha" });
+    const openPath = projectRuntimeOpenStatePath(runtimeRoot);
+    const realReadFile = fs.promises.readFile;
+    const realMkdir = fs.promises.mkdir;
+    const touchRead = Promise.withResolvers();
+    const touchGoesOn = Promise.withResolvers();
+    let held = false;
+    let closeWrites = 0;
+    // The touch stops just after reading the project open, until the Close has run or is seen waiting for it.
+    t.mock.method(fs.promises, "readFile", async (file, ...rest) => {
+      const result = await realReadFile(file, ...rest);
+      if (String(file) === openPath && !held) {
+        held = true;
+        touchRead.resolve();
+        await touchGoesOn.promise;
+      }
+      return result;
+    });
+    t.mock.method(fs.promises, "mkdir", (...args) => {
+      closeWrites += 1;
+      return realMkdir(...args);
+    });
+    syncBuiltinESMExports();
+    t.after(() => {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    });
+    const touching = touchProjectRuntimeOpenState({ projectRuntimeRoot: runtimeRoot });
+    await touchRead.promise;
+    const closing = clearProjectRuntimeOpenState({ projectRuntimeRoot: runtimeRoot, reason: "user-close-project" });
+    await new Promise((resolve) => setImmediate(resolve));
+    // A Close that does not wait for the touch has begun writing its record: it finishes before the touch goes on.
+    if (closeWrites > 0) await closing;
+    touchGoesOn.resolve();
+    const [, closed] = await Promise.all([touching, closing]);
+    assert.deepEqual(await readPublicState(runtimeRoot), { open: false, closeReason: "user-close-project", closedAt: closed.closedAt });
   });
 });

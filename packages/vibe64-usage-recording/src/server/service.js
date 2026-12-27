@@ -197,6 +197,68 @@ function recorderEnvironment({ directory, environment = {}, sourceRoot, target, 
 }
 
 /**
+ * What finished recordings' results are read from, each kept as the promise of its reading, so reads that come together
+ * share one: their trace readers and their indexes. The results view reads one or two recordings at a time, and only
+ * the two last kept of each stay.
+ * @param {{ hitsBytesPerProcess: number, hitsBytesPerRecording: number }} limits
+ */
+function createFinishedReads(limits) {
+  const readers = new Map();
+  const indexes = new Map();
+
+  function remember(cache, directory, value) {
+    cache.delete(directory);
+    cache.set(directory, value);
+    while (cache.size > 2) cache.delete(cache.keys().next().value);
+    // A reading that failed is not kept: the next read tries again.
+    value.catch(() => {
+      if (cache.get(directory) === value) cache.delete(directory);
+    });
+  }
+
+  /** A finished recording's reader, once it has read the recording's trace. */
+  function reader(directory) {
+    if (!readers.has(directory)) {
+      const created = createTraceReader(directory, { limits });
+      remember(readers, directory, created.poll().then(() => created));
+    }
+    return readers.get(directory);
+  }
+
+  /**
+   * A stopped recording's index, read and parsed once while it is kept, so each page of its requests is a slice of
+   * it; null when it has none its reads accept, which is not kept: the next read looks again.
+   */
+  function index(directory) {
+    if (!indexes.has(directory)) {
+      const read = readJsonFile(path.join(directory, "index.json"), USAGE_RECORDING_LIMITS.indexBytes);
+      remember(indexes, directory, read.then((stored) => {
+        if (!Array.isArray(stored?.requests)) throw new Error("A usage recording has no readable index.");
+        return stored;
+      }));
+    }
+    return indexes.get(directory).catch(() => null);
+  }
+
+  /** Keeps the reader a recording that just finished followed its trace with. */
+  function keepReader(directory, followed) {
+    remember(readers, directory, Promise.resolve(followed));
+  }
+
+  function forget(directory) {
+    readers.delete(directory);
+    indexes.delete(directory);
+  }
+
+  return Object.freeze({
+    forget,
+    index,
+    keepReader,
+    reader
+  });
+}
+
+/**
  * @param {object} dependencies
  * @param {ProjectService} dependencies.project
  * @param {TerminalsService} dependencies.terminals
@@ -225,13 +287,12 @@ function createService({
     now
   });
   const recordingTargets = createRecordingTargets({ terminals });
-  const results = createRecordingResults({ readerFor });
+  const results = createRecordingResults({ indexFor: (directory) => finished.index(directory), readerFor });
   // Recordings this process is running or finishing, by id.
   const live = new Map();
   // Sessions whose start is between its checks and its registration.
   const startingSessions = new Set();
-  // Readers of finished recordings: the results view reads one or two at a time.
-  const finishedReaders = new Map();
+  const finished = createFinishedReads(limits);
 
   async function sessionContext(sessionId = "") {
     const id = normalizeText(sessionId);
@@ -305,7 +366,7 @@ function createService({
       await records.changeState(entry, "stopped", { stopReason: "error" }).catch(stateError => logger.warn({ error: stateError, recordingId: entry.record.id }, "Usage recording could not save that it stopped after an error."));
     } finally {
       live.delete(entry.record.id);
-      rememberReader(entry.directory, entry.reader);
+      finished.keepReader(entry.directory, entry.reader);
     }
   }
 
@@ -348,21 +409,9 @@ function createService({
     entry.finished = Promise.resolve();
   }
 
-  function rememberReader(directory, reader) {
-    finishedReaders.delete(directory);
-    finishedReaders.set(directory, reader);
-    while (finishedReaders.size > 2) finishedReaders.delete(finishedReaders.keys().next().value);
-  }
-
-  async function readerFor(directory) {
+  function readerFor(directory) {
     const running = [...live.values()].find((entry) => entry.directory === directory);
-    if (running) return running.reader;
-    if (!finishedReaders.has(directory)) {
-      const reader = createTraceReader(directory, { limits });
-      await reader.poll();
-      rememberReader(directory, reader);
-    }
-    return finishedReaders.get(directory);
+    return running ? Promise.resolve(running.reader) : finished.reader(directory);
   }
 
   function liveEntry({ context, record, directory, tracers, target, outputParameters }) {
@@ -522,7 +571,7 @@ function createService({
           { error, recordingId: recording.id },
           "Usage recording retention could not remove an old recording."
         ));
-        finishedReaders.delete(recording.recordingDirectory);
+        finished.forget(recording.recordingDirectory);
       }
     }
     return kept;
@@ -594,7 +643,7 @@ function createService({
       await entry.finished;
     }
     await deleteRecordingFiles(logger, directory, recordingId);
-    finishedReaders.delete(directory);
+    finished.forget(directory);
     return { ok: true };
   }
 
@@ -731,9 +780,12 @@ function createService({
   async function dismiss({ sessionId, recordingId }) {
     const context = await sessionContext(sessionId);
     const { directory, entry, record } = await recordingFor(context, recordingId);
+    if (entry) {
+      await records.dismiss(entry, isoTime(now()));
+      return { recording: publicRecording(entry.record) };
+    }
     record.dismissedAt ||= isoTime(now());
-    if (entry) await records.writeRecord(entry);
-    else await writeJsonFile(path.join(directory, "recording.json"), record);
+    await writeJsonFile(path.join(directory, "recording.json"), record);
     return { recording: publicRecording(record) };
   }
 

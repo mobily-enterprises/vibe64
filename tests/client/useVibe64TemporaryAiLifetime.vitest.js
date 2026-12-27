@@ -370,6 +370,27 @@ describe("temporary AI mounted lifetime", () => {
     expect(temporary.activeTask.value.messages.at(-1).text).toBe("The name was taken.");
   });
 
+  it("takes a restored chat's first read as its unread baseline, as the saved list carries no messages", async () => {
+    // 27 Dec 2026: the list no longer carries every chat's whole transcript; a tab reads its own chat.
+    const saved = { id: "reply-1", role: "assistant", text: "Saved answer." };
+    let replies = [saved];
+    http.transport.observe("conversation-1", { status: "completed", runId: "turn-1", messages: replies });
+    http.request.mockImplementation(async (url) => url === canonicalPath()
+      ? { ok: true, status: "completed", runId: "turn-1", messages: replies }
+      : { ok: true, conversations: [{ conversationId: "conversation-1", status: "completed", runId: "turn-1" }] });
+    const { temporary, socket } = mountTemporaryAi({ openTask: false });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(temporary.tasks.value).toHaveLength(1);
+    expect(temporary.tasks.value[0].messages.at(-1).text).toBe("Saved answer.");
+    expect(temporary.hasUnreadMessages.value).toBe(false);
+
+    replies = [saved, { id: "reply-2", role: "assistant", text: "A later answer." }];
+    socket.emit("vibe64.session.changed", { ...CLOSED_CONVERSATION, reason: "steer-reply-recorded", conversationTurnChanged: "000002" });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(temporary.tasks.value[0].messages.at(-1).text).toBe("A later answer.");
+    expect(temporary.hasUnreadMessages.value).toBe(true);
+  });
+
   describe("viewers converge on the saved turn state", () => {
     const ROUTE = { reason: "assistant-routing-changed", conversationId: "conversation-1", projectSlug: "project-a", sessionId: "session-1" };
     const request1 = { id: "request-1", role: "user", text: "Swap the Name and Age columns." };

@@ -122,7 +122,16 @@ function standInActions() {
     }),
     scoped("vibe64.sessions.conversation-log.read", (input, context) => {
       logReads += 1;
-      return { ok: true, conversationLog: structuredClone(session(input, context).turns) };
+      // As the real read pages it (pageUnit messages): the newest turns holding `limit` messages, and whether older ones exist.
+      const turns = session(input, context).turns;
+      const limit = Number.parseInt(input.limit, 10) || 10;
+      let start = turns.length;
+      for (let messages = 0; start > 0 && messages < limit;) {
+        start -= 1;
+        messages += turns[start].messages.length;
+      }
+      return { ok: true, conversationLog: structuredClone(turns.slice(start)),
+        pagination: { hasMoreBefore: start > 0, nextBeforeTurnId: start > 0 ? turns[start].turnId : "" } };
     }),
     scoped("vibe64.sessions.work.inspect", async (input, context) => {
       const value = session(input, context);
@@ -719,6 +728,37 @@ test("list_sessions reads a few sessions at a time, with 3 sessions and with 30"
     assert.equal(workReads.total, count, "one work reading per session");
     assert.equal(workReads.most, most, `at most ${most} sessions read at once`);
   }
+});
+
+// 26 Dec 2026 (data pass): read_chat reads the chat's newest `limit` messages, and a cursor older than them was taken as
+// "everything after it": the messages between the cursor and that window never reached the agent, and nothing said so.
+test("read_chat says when more messages came after the cursor than it read, with 3 new messages and with 30", async t => {
+  projectAccess.busy = new Set(["ada"]);
+  const busy = chat("busy-1", "busy");
+  t.after(() => {
+    delete projectAccess.busy;
+    chats.delete("busy-1");
+  });
+  const add = count => {
+    for (let index = 0; index < count; index += 1) {
+      const number = busy.turns.length + 1;
+      busy.turns.push({ turnId: `turn-${number}`, messages: [{ id: `m-${number}`, role: "assistant", text: `Step ${number}` }] });
+    }
+  };
+  const { client } = await signIn("Poller", "ada");
+  t.after(() => client.close());
+  add(1);
+  let { cursor } = (await call(client, "read_chat", { projectSlug: "busy", sessionId: "busy-1" })).value;
+  for (const [count, shown, gap] of [[3, 3, undefined], [30, 10, true]]) {
+    add(count);
+    const read = (await call(client, "read_chat", { projectSlug: "busy", sessionId: "busy-1", since: cursor })).value;
+    assert.equal(read.messages.length, shown, `${count} new messages`);
+    assert.equal(read.messages.at(-1).text, `Step ${busy.turns.length}`);
+    assert.equal(read.gap, gap, `${count} new messages: ${gap ? "some were not read, and it says so" : "all were read"}`);
+    cursor = read.cursor;
+  }
+  const description = (await client.listTools()).tools.find(tool => tool.name === "read_chat").description;
+  assert.match(description, /gap/u);
 });
 
 test("a session whose plan's full test suite runs is in the background state, keeps its question and reads background", async t => {

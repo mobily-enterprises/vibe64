@@ -63,10 +63,13 @@ async function retireUnreferenced(directory, records, documentPath) {
         continue;
       }
       const revision = name.slice(0, 64);
+      // A document a plan references stays, unread: the plan's own read vouches for it, so the sweep's cost follows
+      // the unreferenced documents, not the history.
+      if (retained[kind].has(revision)) continue;
       const file = documentPath(kind, revision);
       const problem = await documentProblem(file, revision);
       if (problem) skipped.push({ path: file, problem });
-      else if (problem === "" && !retained[kind].has(revision)) retired.push(file);
+      else if (problem === "") retired.push(file);
     }
   }
   return removeDocuments(retired, skipped);

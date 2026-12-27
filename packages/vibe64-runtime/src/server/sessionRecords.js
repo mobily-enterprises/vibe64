@@ -65,6 +65,14 @@ const writeEveryEvent = () => true;
  */
 const ARTIFACT_FILES = Object.freeze({ links: "none", area: "the session's artifacts", encoding: "utf8" });
 
+// The session folders each kind of read opens in an archived session (sessionArchiveAccess.js's parts), so its read
+// extracts those and the session's own records (session.json, status, metadata), never the whole archive.
+const RECORDS_ONLY = Object.freeze({ parts: [] });
+const ARTIFACTS = Object.freeze({ parts: ["artifacts"] });
+const AGENT_RUNS = Object.freeze({ parts: ["agent-runs"] });
+const BACKGROUND_TASKS = Object.freeze({ parts: ["background-tasks"] });
+const SESSION_RECORDS = Object.freeze({ parts: ["agent-runs", "background-tasks"] });
+
 /** A JSON record's or artifact's text. */
 function jsonText(value) {
   return `${JSON.stringify(value, null, 2)}\n`;
@@ -353,7 +361,7 @@ function createSessionRecords({
   }
 
   async function readStatusForRenewal(sessionId) {
-    return archiveAccess.withReadableSessionPathsForRenewal(sessionId, recordFiles.readStatusFromPaths);
+    return archiveAccess.withReadableSessionPathsForRenewal(sessionId, recordFiles.readStatusFromPaths, RECORDS_ONLY);
   }
 
   function assertMutableMetadataName(name) {
@@ -408,7 +416,7 @@ function createSessionRecords({
   async function readMetadataValue(sessionId, name) {
     return archiveAccess.withReadableSessionPaths(sessionId, async (sessionPaths) => {
       return toText(await readTextIfExists(metadataFilePath(sessionPaths, name), sessionPaths.sessionRoot));
-    });
+    }, RECORDS_ONLY);
   }
 
   /**
@@ -423,7 +431,7 @@ function createSessionRecords({
         name,
         toText(await readTextIfExists(metadataFilePath(sessionPaths, name), sessionPaths.sessionRoot))
       ]))
-    ));
+    ), RECORDS_ONLY);
   }
 
   async function deleteMetadataValue(sessionId, name) {
@@ -439,7 +447,7 @@ function createSessionRecords({
   }
 
   async function readMetadata(sessionId) {
-    return archiveAccess.withReadableSessionPaths(sessionId, recordFiles.readMetadataFromPaths);
+    return archiveAccess.withReadableSessionPaths(sessionId, recordFiles.readMetadataFromPaths, RECORDS_ONLY);
   }
 
   async function readSessionNativeDescriptor(sessionId) {
@@ -458,11 +466,11 @@ function createSessionRecords({
         archived: Boolean(archiveRecord) || status === VIBE64_SESSION_STATUS.ARCHIVED,
         nativeExecutionRoot: sessionSourcePath(source)
       };
-    });
+    }, RECORDS_ONLY);
   }
 
   async function readSessionSourceDescriptor(sessionId) {
-    return archiveAccess.withReadableSessionPaths(sessionId, recordFiles.readSessionSourceDescriptorFromPaths);
+    return archiveAccess.withReadableSessionPaths(sessionId, recordFiles.readSessionSourceDescriptorFromPaths, RECORDS_ONLY);
   }
 
   async function writeArtifact(sessionId, relativePath, text) {
@@ -474,11 +482,15 @@ function createSessionRecords({
   }
 
   async function readArtifact(sessionId, relativePath) {
-    return archiveAccess.withReadableSessionPaths(sessionId, (sessionPaths) => readArtifactText(sessionPaths, relativePath));
+    return archiveAccess.withReadableSessionPaths(sessionId, (sessionPaths) => readArtifactText(sessionPaths, relativePath), ARTIFACTS);
   }
 
   async function readArtifactForRenewal(sessionId, relativePath) {
-    return archiveAccess.withReadableSessionPathsForRenewal(sessionId, (sessionPaths) => readArtifactText(sessionPaths, relativePath));
+    return archiveAccess.withReadableSessionPathsForRenewal(
+      sessionId,
+      (sessionPaths) => readArtifactText(sessionPaths, relativePath),
+      ARTIFACTS
+    );
   }
 
   async function writeJsonArtifactForRenewal(sessionId, relativePath, value) {
@@ -486,11 +498,15 @@ function createSessionRecords({
   }
 
   async function readAgentRun(sessionId, runId) {
-    return archiveAccess.withReadableSessionPaths(sessionId, (sessionPaths) => recordFiles.readAgentRunFromPath(sessionPaths, runId));
+    return archiveAccess.withReadableSessionPaths(
+      sessionId,
+      (sessionPaths) => recordFiles.readAgentRunFromPath(sessionPaths, runId),
+      AGENT_RUNS
+    );
   }
 
   async function readAgentRuns(sessionId) {
-    return archiveAccess.withReadableSessionPaths(sessionId, recordFiles.readAgentRunsFromPaths);
+    return archiveAccess.withReadableSessionPaths(sessionId, recordFiles.readAgentRunsFromPaths, AGENT_RUNS);
   }
 
   /**
@@ -498,7 +514,7 @@ function createSessionRecords({
    * its runs again only after one of them changed.
    */
   async function readAgentRunActivity(sessionId) {
-    return archiveAccess.withReadableSessionPaths(sessionId, recordFiles.readAgentRunActivityFromPaths);
+    return archiveAccess.withReadableSessionPaths(sessionId, recordFiles.readAgentRunActivityFromPaths, AGENT_RUNS);
   }
 
   async function writeAgentRunEvent(sessionId, runId, options = {}) {
@@ -530,12 +546,13 @@ function createSessionRecords({
   async function readBackgroundTask(sessionId, taskId) {
     return archiveAccess.withReadableSessionPaths(
       sessionId,
-      (sessionPaths) => recordFiles.readBackgroundTaskFromPath(sessionPaths, taskId)
+      (sessionPaths) => recordFiles.readBackgroundTaskFromPath(sessionPaths, taskId),
+      BACKGROUND_TASKS
     );
   }
 
   async function readBackgroundTasks(sessionId) {
-    return archiveAccess.withReadableSessionPaths(sessionId, recordFiles.readBackgroundTasksFromPaths);
+    return archiveAccess.withReadableSessionPaths(sessionId, recordFiles.readBackgroundTasksFromPaths, BACKGROUND_TASKS);
   }
 
   async function writeBackgroundTaskEvent(sessionId, taskId, options = {}) {
@@ -610,7 +627,7 @@ function createSessionRecords({
   }
 
   async function readManifest(sessionId) {
-    return archiveAccess.withReadableSessionPaths(sessionId, recordFiles.readManifestFromPaths);
+    return archiveAccess.withReadableSessionPaths(sessionId, recordFiles.readManifestFromPaths, RECORDS_ONLY);
   }
 
   async function readSession(sessionId) {
@@ -618,7 +635,7 @@ function createSessionRecords({
   }
 
   async function readSessionForRenewal(sessionId) {
-    return archiveAccess.withReadableSessionPathsForRenewal(sessionId, recordFiles.readSessionFromPaths);
+    return archiveAccess.withReadableSessionPathsForRenewal(sessionId, recordFiles.readSessionFromPaths, SESSION_RECORDS);
   }
 
   /**
@@ -632,7 +649,7 @@ function createSessionRecords({
         recordFiles.readStatusFromPaths(sessionPaths)
       ]);
       return { manifest, revision: revisionNumber(manifest.revision), sessionId: sessionPaths.sessionId, status };
-    }));
+    }, RECORDS_ONLY));
   }
 
   /**
@@ -640,7 +657,7 @@ function createSessionRecords({
    * background tasks, wherever renewal may have left it.
    */
   async function readSessionSummaryForRenewalList(sessionId) {
-    return archiveAccess.withReadableSessionPathsForRenewal(sessionId, recordFiles.readSessionSummaryFromPaths);
+    return archiveAccess.withReadableSessionPathsForRenewal(sessionId, recordFiles.readSessionSummaryFromPaths, RECORDS_ONLY);
   }
 
   async function readSessionSummary(sessionId) {

@@ -127,6 +127,30 @@ async function repositoryLabels(api, owner, name) {
   };
 }
 
+/**
+ * A label change's one read: the viewer's permission, the issue's id and each named label, looked up by name, so its
+ * cost is the same whatever the repository's label catalog holds. A missing issue or label is null.
+ * @param {Function} api
+ * @param {string} owner
+ * @param {string} name
+ * @param {number} number
+ * @param {string[]} labelNames
+ */
+async function labelChangeTargets(api, owner, name, number, labelNames) {
+  const aliases = labelNames.map((_, index) => `label${index}`);
+  const result = await api("graphql", {
+    query: `query($owner:String!, $name:String!, $number:Int!${aliases.map((alias) => `, $${alias}:String!`).join("")}) {
+      repository(owner:$owner, name:$name) {
+        viewerPermission issue(number:$number) { id }
+        ${aliases.map((alias) => `${alias}: label(name:$${alias}) { id name }`).join(" ")}
+      }
+    }`,
+    variables: { owner, name, number, ...Object.fromEntries(aliases.map((alias, index) => [alias, labelNames[index]])) }
+  }, "POST", { allowNotFound: true });
+  const repository = result.data?.repository;
+  return repository ? { ...repository, labels: aliases.map((alias) => repository[alias] || null) } : null;
+}
+
 export async function githubIssues(project, input = {}, options = {}) {
   const fullName = requireGithubRepository(project, "Issues");
   const operation = input.operation || "list";
@@ -215,8 +239,31 @@ export async function githubIssues(project, input = {}, options = {}) {
   if (operation === "mentions") {
     return issueCataloguePage(await issueMentionUsers(api, owner, name, input.number == null ? null : number), "users", input);
   }
-  let labelIds;
-  if (["labels", "create-label", "set-labels"].includes(operation) || (operation === "create" && selectedLabels.length)) {
+  if (operation === "set-labels") {
+    const wanted = [...new Set(selectedLabels)];
+    const targets = await labelChangeTargets(api, owner, name, number, wanted);
+    if (!targets) throw vibe64Error("This issue is unavailable or you no longer have access.", "vibe64_issue_not_found");
+    if (!LABEL_EDIT_PERMISSIONS.includes(targets.viewerPermission)) {
+      throw vibe64Error("Your GitHub account cannot set labels for this issue.", "vibe64_issue_labels_denied");
+    }
+    // GitHub finds a label by name in any case; the change sets only the exact names the person chose.
+    if (targets.labels.some((label, index) => label?.name !== wanted[index] || !label.id)) {
+      throw vibe64Error("A selected label is no longer available. Reload the labels and try again.", "vibe64_issue_label_unavailable");
+    }
+    if (!targets.issue?.id) throw vibe64Error("This issue is unavailable or you no longer have access.", "vibe64_issue_not_found");
+    if (labelMode === "replace") {
+      await api(`repos/${fullName}/issues/${number}/labels`, { labels: selectedLabels }, "PUT");
+    } else if (targets.labels.length) {
+      const mutation = labelMode === "add" ? "addLabelsToLabelable" : "removeLabelsFromLabelable";
+      const inputType = labelMode === "add" ? "AddLabelsToLabelableInput" : "RemoveLabelsFromLabelableInput";
+      await api("graphql", {
+        query: `mutation($input:${inputType}!) { ${mutation}(input:$input) { clientMutationId } }`,
+        variables: { input: { labelableId: targets.issue.id, labelIds: targets.labels.map((label) => label.id) } }
+      });
+    }
+    return { ok: true, issue: { number } };
+  }
+  if (["labels", "create-label"].includes(operation) || (operation === "create" && selectedLabels.length)) {
     const catalog = await repositoryLabels(api, owner, name);
     if (operation === "labels") return issueCataloguePage({ ok: true, ...catalog }, "labels", input);
     if (operation === "create-label") {
@@ -233,15 +280,13 @@ export async function githubIssues(project, input = {}, options = {}) {
       }
       return { ok: true, label: { id: created.node_id, name: created.name, color: created.color, description: created.description || "" } };
     }
-    const allowed = operation === "create" ? catalog.canCreateWithLabels : catalog.canEditLabels;
-    if (!allowed) {
+    if (!catalog.canCreateWithLabels) {
       throw vibe64Error("Your GitHub account cannot set labels for this issue.", "vibe64_issue_labels_denied");
     }
     const names = new Set(catalog.labels.map((label) => label.name));
     if (selectedLabels.some((label) => !names.has(label))) {
       throw vibe64Error("A selected label is no longer available. Reload the labels and try again.", "vibe64_issue_label_unavailable");
     }
-    labelIds = catalog.labels.filter((label) => selectedLabels.includes(label.name)).map((label) => label.id);
   }
   if (operation === "create") {
     const created = await write(`repos/${fullName}/issues`, {
@@ -372,19 +417,6 @@ export async function githubIssues(project, input = {}, options = {}) {
   if (operation === "read") {
     const canEditLabels = LABEL_EDIT_PERMISSIONS.includes(result.data.repository.viewerPermission);
     return { ok: true, repository: fullName, issue: { ...issue, canEditLabels } };
-  }
-  if (operation === "set-labels") {
-    if (labelMode === "replace") {
-      await api(`repos/${fullName}/issues/${number}/labels`, { labels: selectedLabels }, "PUT");
-    } else if (labelIds.length) {
-      const mutation = labelMode === "add" ? "addLabelsToLabelable" : "removeLabelsFromLabelable";
-      const inputType = labelMode === "add" ? "AddLabelsToLabelableInput" : "RemoveLabelsFromLabelableInput";
-      await api("graphql", {
-        query: `mutation($input:${inputType}!) { ${mutation}(input:$input) { clientMutationId } }`,
-        variables: { input: { labelableId: issue.id, labelIds } }
-      });
-    }
-    return { ok: true, issue: { number } };
   }
   if (operation === "edit") {
     if (!issue.viewerCanUpdate) {

@@ -3,6 +3,7 @@ import {
   chmod,
   mkdir,
   open,
+  readdir,
   readFile,
   rename
 } from "node:fs/promises";
@@ -271,6 +272,25 @@ function normalizeDownload(download) {
   };
 }
 
+// A run's folder in the store: staged (`.run-<id>.tmp`) while its files are copied, then published (`run-<id>`).
+const RUN_FOLDER_PATTERN = /^(?:\.run-(.+)\.tmp|run-(.+))$/u;
+
+/**
+ * Removes each run folder of `root` its index doesn't name: a staging folder or a published run a stopped process or a
+ * failed removal left behind, which no read reaches and retention, counting only the index's runs, never dropped
+ * (26 Dec 2026, data pass: each one, up to a run's 512 MiB, stayed until the session closed). Runs in the root's
+ * snapshot queue, so no capture is staging there meanwhile; whatever can't be removed now goes at the next capture.
+ */
+async function removeUnindexedRuns(root, index) {
+  const indexed = new Set(index.runs.map((run) => String(run?.id || "")));
+  const left = (await readdir(root)).filter((name) => {
+    const [, staged, published] = RUN_FOLDER_PATTERN.exec(name) || [];
+    const id = staged ?? published ?? "";
+    return RESULT_ID_PATTERN.test(id) && (staged !== undefined || !indexed.has(id));
+  });
+  await Promise.all(left.map((name) => removeTree(path.join(root, name)).catch(() => null)));
+}
+
 async function snapshotDeclaredOutputResults({
   downloads = [],
   outputTargetId = "",
@@ -307,6 +327,7 @@ async function snapshotDeclaredOutputResults({
         run: publicOutputRun(existing)
       };
     }
+    await removeUnindexedRuns(root, index);
     const runId = crypto.randomUUID();
     const stagedDirectory = path.join(root, `.run-${runId}.tmp`);
     const runDirectory = path.join(root, `run-${runId}`);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -163,6 +163,20 @@ test("the pages command refuses what a page cannot be, with a usable message", a
   const unavailable = await pagesCommand("list");
   assert.equal(unavailable.code, 1);
   assert.match(unavailable.stderr, /Vibe64 pages are unavailable here/u);
+});
+
+// A folder's file is refused by its size before it is read: a 3 GiB file (sparse, so the test writes nothing) beside the
+// page would otherwise be read whole into the wrapper, which cannot hold it, before the 20 MiB limit is told.
+test("the pages command refuses a folder holding a file over 20 MiB by its size, never reading it", async (t) => {
+  const { pagesCommand, work } = await commandFixture(t);
+  const folder = path.join(work, "film");
+  await mkdir(folder, { recursive: true });
+  await writeFile(path.join(folder, "index.html"), "<video src=\"film.mp4\"></video>");
+  await writeFile(path.join(folder, "film.mp4"), "");
+  await truncate(path.join(folder, "film.mp4"), 3 * 1024 * 1024 * 1024);
+  const result = await pagesCommand("publish", "film");
+  assert.equal(result.code, 2, result.stderr);
+  assert.match(result.stderr, /A page holds at most 20 MiB/u);
 });
 
 test("the pages command replaces only a page's data, and sets, shows and stops its refresh", async (t) => {

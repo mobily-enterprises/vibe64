@@ -7,12 +7,16 @@ import {
 import { actsAsWorkspaceOwner } from "@local/vibe64-core/server/actionContext";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
+import { mapAtMost } from "@local/vibe64-core/server/mapAtMost";
 import { assertProjectDirectoryUsable } from "@local/vibe64-core/server/studioProjectContext";
 import { saveProjectPromptHints } from "@local/vibe64-core/server/projectPromptHints";
 import {
   readPreviewApplicationIdentities
 } from "./previewApplicationIdentities.js";
 import { runProjectSourceExclusive } from "./projectSourceMutationLock.js";
+
+// The most GitHub checks of connected repositories one save runs at once (the list holds at most 64).
+const CONNECTED_REPOSITORY_CHECKS_AT_ONCE = 8;
 
 /** @typedef {import("./types.js").ProjectSelection} ProjectSelection */
 /** @typedef {import("./types.js").ProjectSessionWork} ProjectSessionWork */
@@ -89,6 +93,32 @@ function createProjectSettings({
     }
   }
 
+  /**
+   * Configuration declares intent; actual write access comes from the actor's account. Every entry is checked on
+   * GitHub, a few at once, so the time is about one request for a short list rather than one per entry; a refusal
+   * names the first refused entry in list order.
+   * @param {Array<{ repository: string }>} repositories
+   * @param {object} input
+   */
+  async function assertConnectedRepositoriesWritable(repositories, input) {
+    const names = repositories.map((entry) => githubRepositoryFullName(entry.repository));
+    const outcomes = await mapAtMost(names, CONNECTED_REPOSITORY_CHECKS_AT_ONCE, (name) => inspectConnectedRepository(name, input));
+    for (const [index, { status, reason, value: repository }] of outcomes.entries()) {
+      if (status === "rejected") throw reason;
+      if (!repository.permissions?.push || repository.archived || repository.disabled) {
+        throw vibe64Error(
+          `Write access to ${names[index]} is required to connect it. Check your GitHub account and repository permissions.`,
+          "vibe64_connections_access_required",
+          {
+            params: {
+              repository: names[index]
+            }
+          }
+        );
+      }
+    }
+  }
+
   async function saveConnectedProjectsState(input = {}) {
     if (!canEditProjectSettings(input)) {
       throw vibe64Error("Only the project owner can change connected repositories.", "vibe64_owner_required", {
@@ -103,26 +133,11 @@ function createProjectSettings({
         throw vibe64Error("Create or select a session before configuring connected repositories.", "vibe64_connections_source_required");
       }
       await assertProjectDirectoryUsable(source.sourceRoot);
+      const normalized = normalizeConnectedProjects({ repositories: input.repositories });
+      // Before the project source lock, which Save and every other source operation of the project wait for: the
+      // checks ask GitHub, and the revision check of the write below still refuses a list changed meanwhile.
+      await assertConnectedRepositoriesWritable(normalized.repositories, input);
       return runProjectSourceExclusive(selection.selectedProjectRuntimeRoot(), async () => {
-        const normalized = normalizeConnectedProjects({ repositories: input.repositories });
-        // Configuration declares intent; actual write access comes from the actor's account.
-        if (normalized.repositories.length) {
-          for (const entry of normalized.repositories) {
-            const fullName = githubRepositoryFullName(entry.repository);
-            const repository = await inspectConnectedRepository(fullName, input);
-            if (!repository.permissions?.push || repository.archived || repository.disabled) {
-              throw vibe64Error(
-                `Write access to ${fullName} is required to connect it. Check your GitHub account and repository permissions.`,
-                "vibe64_connections_access_required",
-                {
-                  params: {
-                    repository: fullName
-                  }
-                }
-              );
-            }
-          }
-        }
         await saveConnectedProjects(source.sourceRoot, normalized, input.revision);
         return { ok: true, connectedProjects: await connectedProjectsState(sourceInput) };
       }, { operation: "save-connected-projects" });

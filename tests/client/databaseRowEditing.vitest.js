@@ -47,7 +47,13 @@ describe("lookup suggestions", () => {
       referencedTable: "public.customers", sourceColumns: ["customer_id"]
     };
     const queryResult = ref({
-      cellMeta: [[{ editable: true }], [{ editable: true }]],
+      edits: {
+        columns: [{ column: "customer_id", source: 0 }], rows: [[0], [0]],
+        sources: [{
+          deletable: true, keys: [{ columns: [{ column: "customer_id", index: 0 }], name: "orders_customer_key", primary: false }],
+          noKeyReason: "", table: { name: "orders", schema: "public" }
+        }]
+      },
       columns: [{ index: 0, label: "customer_id", lookup, origin: { column: "customer_id" } }],
       rows: [[1], [2]]
     });

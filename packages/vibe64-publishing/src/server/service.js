@@ -9,9 +9,11 @@ import path from "node:path";
 import {
   CAPACITOR_SHELL_TEMPLATE,
   buildPackage,
-  gatherAndroidFacts,
+  gatherAndroidSourceFacts,
+  gatherAndroidToolchainFacts,
   generateSideloadKey,
   npmTokenUserconfig,
+  pruneResultStore,
   publishTarget,
   pypiSettingsForAddress,
   vibe64Destination,
@@ -157,10 +159,12 @@ function createPublishingPackaging() {
   return Object.freeze({
     androidTemplate: CAPACITOR_SHELL_TEMPLATE,
     buildPackage,
-    gatherAndroidFacts,
+    gatherAndroidSourceFacts,
+    gatherAndroidToolchainFacts,
     gatherCredentialFacts,
     generateSideloadKey,
     npmTokenUserconfig,
+    pruneResultStore,
     publishTarget,
     vibe64Destination,
     withStageCredentials
@@ -495,7 +499,9 @@ function createPublishingService({
   }
 
   function listHistory(input) {
-    return publishingResult(async () => ({ releases: await projectRuntime().orchestrator.listHistory({ limit: input.limit || 30 }) }));
+    return publishingResult(async () => ({
+      releases: await projectRuntime().orchestrator.listHistory({ limit: input.limit || 30, kind: input.kind || "" })
+    }));
   }
 
   function readRelease(input) {

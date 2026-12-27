@@ -33,6 +33,7 @@ const apiHeaders = (token, accept = "application/vnd.github+json") => ({
   "x-github-api-version": "2022-11-28"
 });
 const list = (repository, page) => `GET /repos/${repository}/releases?per_page=100&page=${page}`;
+const byTag = (repository, tag = "v0.1.0") => `GET /repos/${repository}/releases/tags/${tag}`;
 const latest = (repository) => `GET /repos/${repository}/releases/latest`;
 // Everything recorded so far, emptying the record for the next step.
 const take = (record) => record.splice(0);
@@ -113,7 +114,7 @@ test("a release is created on the pushed tag with every file, read back through 
   assert.deepEqual([dry.tag, dry.tagPushed, dry.releaseExists, dry.alreadyPublished], ["v0.1.0", true, false, false]);
   assert.deepEqual(dry.files.map(({ name, alreadyAttached }) => [name, alreadyAttached]), NAMES.map((name) => [name, false]));
   const checks = take(standIn.requests);
-  assert.deepEqual(shapes(checks).sort(), [`GET /repos/${REPOSITORY}`, `GET /repos/${REPOSITORY}/git/ref/tags/v0.1.0`, list(REPOSITORY, 1)]);
+  assert.deepEqual(shapes(checks).sort(), [`GET /repos/${REPOSITORY}`, `GET /repos/${REPOSITORY}/git/ref/tags/v0.1.0`, byTag(REPOSITORY), list(REPOSITORY, 1)].sort());
   for (const request of checks) assert.deepEqual(request.headers, apiHeaders(standIn.token), request.path);
   assert.deepEqual(standIn.ghCalls, []);
 
@@ -139,14 +140,17 @@ test("a release is created on the pushed tag with every file, read back through 
   ]);
   assert.equal(create.notes, "- First release.\n");
   await assertGhRun(create, standIn);
-  // Read back before (nothing yet), the upload's own lookup, and read back after with the latest release.
+  // Read back before (no release by the tag, no draft of it), the upload's own lookup, and read back after: the
+  // release by its tag, with the latest release.
   const publishing = take(standIn.requests);
-  assert.deepEqual(shapes(publishing), [list(REPOSITORY, 1), list(REPOSITORY, 1), list(REPOSITORY, 1), latest(REPOSITORY)]);
+  assert.deepEqual(shapes(publishing), [
+    byTag(REPOSITORY), list(REPOSITORY, 1), byTag(REPOSITORY), list(REPOSITORY, 1), byTag(REPOSITORY), latest(REPOSITORY)
+  ]);
   for (const request of publishing) assert.deepEqual(request.headers, apiHeaders(standIn.token), request.path);
 
   const again = await publish(target(), artifacts);
   assert.deepEqual([again.status, again.alreadyPublished, again.proof], ["proven", true, published.proof]);
-  assert.deepEqual(shapes(take(standIn.requests)), [list(REPOSITORY, 1), latest(REPOSITORY)]);
+  assert.deepEqual(shapes(take(standIn.requests)), [byTag(REPOSITORY), latest(REPOSITORY)]);
   assert.deepEqual(standIn.ghCalls, []);
   assert.deepEqual(standIn.tags(REPOSITORY), ["v0.1.0"]);
   await assertOnlyStandIn(standIn);
@@ -167,7 +171,7 @@ test("a release page the API names as other than an http or https address is not
   }
 });
 
-test("an interrupted release is resumed: found on a later page, its older asset hashed from its bytes, only the missing file attached", async (t) => {
+test("an interrupted release is resumed: found by its tag behind newer ones, its older asset hashed from its bytes, only the missing file attached", async (t) => {
   const { standIn, target, publish } = await setup(t);
   standIn.repository(REPOSITORY, { tags: ["v0.1.0"] });
   const artifacts = await builtArtifacts(t);
@@ -194,11 +198,7 @@ test("an interrupted release is resumed: found on a later page, its older asset 
   const sdist = interrupted.assets.find(({ name }) => name === SDIST);
   const download = [`GET /repos/${REPOSITORY}/releases/assets/${sdist.id}`, `GET /_storage/${sdist.id}`];
   const sent = take(standIn.requests);
-  assert.deepEqual(shapes(sent), [
-    list(REPOSITORY, 1), list(REPOSITORY, 2), ...download,
-    list(REPOSITORY, 1), list(REPOSITORY, 2),
-    list(REPOSITORY, 1), list(REPOSITORY, 2), ...download, latest(REPOSITORY)
-  ]);
+  assert.deepEqual(shapes(sent), [byTag(REPOSITORY), ...download, byTag(REPOSITORY), byTag(REPOSITORY), ...download, latest(REPOSITORY)]);
   for (const request of sent) {
     const asset = request.path.includes("/assets/") || request.path.startsWith("/_storage/");
     assert.deepEqual(request.headers, apiHeaders(standIn.token, asset ? "application/octet-stream" : undefined), request.path);
@@ -207,12 +207,38 @@ test("an interrupted release is resumed: found on a later page, its older asset 
   await assertOnlyStandIn(standIn);
 });
 
+// A long-lived repository publishes far more than a thousand releases (one per nightly tag). The list of releases
+// stopped after ten pages and answered "no release": a published release behind them was read back as unpublished
+// and created again, which GitHub refuses. It is found by its tag, with as many requests behind a thousand newer
+// releases as behind one.
+test("a published release behind more than a thousand newer ones is found by its tag, with as many requests as behind one", async (t) => {
+  const { standIn, target, publish } = await setup(t);
+  const artifacts = await builtArtifacts(t);
+  const requests = {};
+  for (const newer of [1, 1001]) {
+    const repository = `ada/history-${newer}`;
+    standIn.repository(repository, { tags: ["v0.1.0"] });
+    const release = standIn.addRelease(repository, { tag: "v0.1.0", latest: true, files: NAMES.map((name) => ({ name, content: FILES[name] })) });
+    for (let night = 1; night <= newer; night += 1) standIn.addRelease(repository, { tag: `nightly-${night}`, prerelease: true });
+    take(standIn.requests);
+    const published = await publish(target({ repository }), artifacts);
+    assert.deepEqual([published.status, published.alreadyPublished, published.proof.release], ["proven", true, release.id], `${newer} newer`);
+    requests[newer] = take(standIn.requests).length;
+  }
+  assert.deepEqual(standIn.ghCalls, [], "nothing is created again");
+  assert.equal(requests[1001], requests[1], "the requests do not grow with the newer releases");
+  await assertOnlyStandIn(standIn);
+});
+
 test("the channel picks gh's flags, and the read-back reports it", async (t) => {
   const { standIn, target, publish } = await setup(t);
   const artifacts = await builtArtifacts(t);
   for (const [channel, flags, reads] of [
-    ["draft", ["--draft"], (repository) => [list(repository, 1), list(repository, 1), list(repository, 1)]],
-    ["prerelease", ["--prerelease", "--latest=false"], (repository) => [list(repository, 1), list(repository, 1), list(repository, 1), latest(repository)]]
+    // A draft has no release by its tag, so every lookup reads the newest releases for it.
+    ["draft", ["--draft"], (repository) => [byTag(repository), list(repository, 1), byTag(repository), list(repository, 1), byTag(repository), list(repository, 1)]],
+    ["prerelease", ["--prerelease", "--latest=false"], (repository) => [
+      byTag(repository), list(repository, 1), byTag(repository), list(repository, 1), byTag(repository), latest(repository)
+    ]]
   ]) {
     const repository = `ada/${channel}s`;
     standIn.repository(repository, { tags: ["v0.1.0"] });

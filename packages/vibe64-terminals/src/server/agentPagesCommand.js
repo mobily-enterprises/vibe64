@@ -228,6 +228,9 @@ async function readPageSource(source) {
       }
       if (!entry.isFile()) continue;
       if (files.length >= MAX_FILES) fail("A page holds at most " + MAX_FILES + " files.", 2);
+      // By its size first, so a file too large for a page is never read; the read's own length still counts, for a
+      // file that grew meanwhile.
+      if (total + (await fs.stat(path.join(folder, entry.name))).size > MAX_BYTES) fail("A page holds at most 20 MiB.", 2);
       const content = await fs.readFile(path.join(folder, entry.name));
       total += content.length;
       if (total > MAX_BYTES) fail("A page holds at most 20 MiB.", 2);

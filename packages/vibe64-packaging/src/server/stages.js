@@ -1,5 +1,6 @@
 // The three publish stages. Stage 1 builds third-party code with no credentials
-// and snapshots unsigned artifacts with checksums into an immutable result store.
+// and snapshots unsigned artifacts with checksums into an immutable result store,
+// which keeps each package's newest builds (pruneResultStore).
 // Stage 2 hands the exact bytes and caller-supplied credentials (private temporary
 // files or stdin, always removed) to a destination. Stage 3 reads the published
 // version back; a target succeeds only then.
@@ -7,11 +8,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import {
   chmod,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
   readdir,
   rename,
+  rmdir,
   stat,
   writeFile
 } from "node:fs/promises";
@@ -40,6 +43,13 @@ const BUILD_ENVIRONMENT_PASSTHROUGH = Object.freeze(["PATH", "LANG", "LANGUAGE",
 const CREDENTIAL_NAME = /(?:TOKEN|SECRET|PASSWORD|PASSPHRASE|PRIVATE_KEY|API_KEY|CREDENTIAL|_AUTH)/iu;
 const ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const PLAN_HASH = /^sha256:([0-9a-f]{64})$/u;
+const PLAN_FOLDER = /^[0-9a-f]{64}$/u;
+// A folder a build or a signing writes before it is renamed into place: `<name>.partial-<uuid>`.
+const PARTIAL = /\.partial-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+// How many builds of each package the result store keeps (the person's answer, 27 Dec 2026): the newest three, besides
+// those a caller still needs; a `*.partial-*` folder older than a day is a run that stopped before it finished.
+const KEPT_BUILDS_PER_PACKAGE = 3;
+const PARTIAL_KEPT_MS = 24 * 60 * 60 * 1000;
 
 function absolute(value, label) {
   if (typeof value !== "string" || !path.isAbsolute(value)) {
@@ -336,6 +346,66 @@ async function runBuildStage({
   }
 }
 
+/** The folders in `folder` (never a link to one), or none when it is gone. */
+async function foldersIn(folder) {
+  const entries = await readdir(folder, { withFileTypes: true }).catch((error) => {
+    if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return [];
+    throw error;
+  });
+  return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+}
+
+/** Removes the `*.partial-*` folders in `folder` last changed before `cutoff`: each a run that stopped part way. */
+async function sweepPartials(folder, names, cutoff, removed) {
+  for (const name of names.filter((candidate) => PARTIAL.test(candidate))) {
+    const info = await lstat(path.join(folder, name)).catch(() => null);
+    if (!info?.isDirectory() || info.mtimeMs >= cutoff) continue;
+    await removeTree(path.join(folder, name));
+    removed.push(path.join(folder, name));
+  }
+}
+
+/**
+ * Keeps each package's newest KEPT_BUILDS_PER_PACKAGE builds in the result store (`<store>/<plan>/<package>`, newest by
+ * when its manifest was written), and every build of a plan `keep` names (a release that has not finished, the run just
+ * done, whose reused build may be older), removing the rest with their signed APKs, and the `*.partial-*` folders a run
+ * left more than a day ago. A caller runs it after a run ends, when no build of its writes; its cost follows the
+ * builds the store holds, which this keeps to a few per package. Answers the folders it removed.
+ * @param {{ resultStore: string, keep?: string[], now?: () => number }} input
+ */
+async function pruneResultStore({ resultStore, keep = [], now = Date.now }) {
+  const root = absolute(resultStore, "Result store");
+  const kept = new Set(keep.map((planHash) => PLAN_HASH.exec(planHash || "")?.[1]).filter(Boolean));
+  const cutoff = now() - PARTIAL_KEPT_MS;
+  const removed = [];
+  const builds = new Map();
+  for (const plan of (await foldersIn(root)).filter((name) => PLAN_FOLDER.test(name))) {
+    const planFolder = path.join(root, plan);
+    const names = await foldersIn(planFolder);
+    await sweepPartials(planFolder, names, cutoff, removed);
+    for (const packageId of names.filter((name) => ID.test(name))) {
+      const folder = path.join(planFolder, packageId);
+      const manifest = await lstat(path.join(folder, "manifest.json")).catch(() => null);
+      if (!manifest?.isFile()) continue;
+      const signed = path.join(folder, "signed");
+      await sweepPartials(signed, await foldersIn(signed), cutoff, removed);
+      builds.set(packageId, [...(builds.get(packageId) || []), { plan, folder, at: manifest.mtimeMs }]);
+    }
+  }
+  for (const list of builds.values()) {
+    list.sort((left, right) => right.at - left.at || right.plan.localeCompare(left.plan));
+    for (const build of list.slice(KEPT_BUILDS_PER_PACKAGE).filter(({ plan }) => !kept.has(plan))) {
+      await removeTree(build.folder);
+      removed.push(build.folder);
+      // The plan's folder goes with its last build; one still holding another package's stays.
+      await rmdir(path.dirname(build.folder)).catch((error) => {
+        if (!["ENOTEMPTY", "EEXIST", "ENOENT"].includes(error?.code)) throw error;
+      });
+    }
+  }
+  return { removed };
+}
+
 /**
  * Credentials exist only for the duration of one Stage 2 operation: files are 0600
  * in a private 0700 directory, stdin values are buffers, and both are removed or
@@ -493,7 +563,7 @@ async function publishTarget({
   };
 }
 
-const __testables = Object.freeze({ BUILD_ENVIRONMENT_PASSTHROUGH });
+const __testables = Object.freeze({ BUILD_ENVIRONMENT_PASSTHROUGH, KEPT_BUILDS_PER_PACKAGE, PARTIAL_KEPT_MS });
 
 export {
   VIBE64_PUBLISH_ARTIFACTS_CONTRACT,
@@ -502,6 +572,7 @@ export {
   buildStageEnvironment,
   fileSha256Hex,
   passthroughEnvironment,
+  pruneResultStore,
   publishTarget,
   readArtifacts,
   readBackTarget,

@@ -10,6 +10,7 @@ import { recordChildProcessStarts } from "./childProcessStarts.js";
 import { eventually } from "./eventually.js";
 
 import {
+  createCodexConversationStorage,
   withCodexState
 } from "../../packages/vibe64-terminals/src/server/codexConversationStorage.js";
 
@@ -341,4 +342,34 @@ test("Main Codex renders its Genesis guidance again only when the session's sour
   await eventually(() => renders() === 3, "a temporary conversation's turn end renders it too");
   assert.match(await admission(), /Project opening state: new\./u);
   assert.equal(renders(), 3);
+});
+
+// Each store read of a session's metadata checks again that the session is readable (an archived one is extracted for
+// it): a Codex state read takes its values in one such read, however many names it reads.
+test("a Codex state read takes the session's metadata values in one store read, however many names it reads", async () => {
+  const reads = { single: 0, many: 0, names: 0 };
+  const store = {
+    learningScope: null,
+    async readSessionSourceDescriptor(sessionId) {
+      return { sessionId, metadata: { source_path: "/source/project" } };
+    },
+    async readMetadataValue(sessionId, name) {
+      reads.single += 1;
+      return name === "codex_conversation_id" ? "thread-1" : "";
+    },
+    async readMetadataValues(sessionId, names) {
+      reads.many += 1;
+      reads.names = names.length;
+      return Object.fromEntries(names.map((name) => [name, name === "codex_conversation_id" ? "thread-1" : ""]));
+    }
+  };
+  const storage = createCodexConversationStorage({
+    project: { createSessionStore: async () => store },
+    runOwner: { readAgentRunForSession: async () => null }
+  });
+  const session = await storage.readSession("session-1");
+  assert.equal(session.metadata.codex_conversation_id, "thread-1");
+  assert.equal(session.metadata.source_path, "/source/project", "the descriptor's own metadata stays");
+  assert.ok(reads.names > 10, "the read covers every Codex state name");
+  assert.deepEqual({ single: reads.single, many: reads.many }, { single: 0, many: 1 });
 });

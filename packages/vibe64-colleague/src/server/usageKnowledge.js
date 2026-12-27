@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { open, readdir } from "node:fs/promises";
+import { lstat, open, readdir } from "node:fs/promises";
 import path from "node:path";
 import { resolveStudioAppRoot } from "@local/vibe64-core/server/studioRoots";
 
@@ -17,6 +17,10 @@ const maxGuideBytes = maxGuideCharacters * 4;
 
 function createColleagueUsageKnowledge({ directory = path.join(resolveStudioAppRoot({ env: process.env }), "docs/colleague-usage") } = {}) {
   const warned = new Set();
+  // Each listed guide's title, summary and search text, by topic, with the file identity they were read from: a listing
+  // reads only the guides that changed since (a stat each), where every listing, each page and search, read all of them
+  // whole (108 guides, 1.4 MB, in December 2026).
+  const listed = new Map();
 
   /**
    * measured receives the guide's size as it is read, for the topic list's warning.
@@ -72,9 +76,17 @@ function createColleagueUsageKnowledge({ directory = path.join(resolveStudioAppR
       const measured = {};
       let topic, searchable = topicId;
       try {
-        const guide = await readGuide(topicId, measured);
-        topic = { topicId, title: guide.title, summary: guide.summary };
-        searchable = `${topicId} ${guide.text}`.toLowerCase();
+        const info = await lstat(path.join(directory, entry.name), { bigint: true });
+        const identity = info.isFile() ? `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}` : "";
+        let known = identity && listed.get(topicId);
+        if (known?.identity !== identity) {
+          listed.delete(topicId);
+          const guide = await readGuide(topicId, measured);
+          const topic = { topicId, title: guide.title, summary: guide.summary };
+          known = { identity, topic, searchable: `${topicId} ${guide.text}`.toLowerCase() };
+          if (identity) listed.set(topicId, known);
+        }
+        ({ topic, searchable } = known);
       } catch (error) {
         // A refused guide is listed as unavailable; it never hides the other topics.
         topic = { topicId, error: error.code ? "This usage guide could not be read in this application release." : error.message };
@@ -89,6 +101,8 @@ function createColleagueUsageKnowledge({ directory = path.join(resolveStudioAppR
       if (terms.some(term => !searchable.includes(term))) continue;
       topics.push(topic);
     }
+    const present = new Set(entries.map(entry => entry.name.slice(0, -3)));
+    for (const topicId of listed.keys()) if (!present.has(topicId)) listed.delete(topicId);
     const page = topics.slice(offset, offset + limit);
     const hasMore = offset + page.length < topics.length;
     return { ok: true, topics: page, total: topics.length, hasMore, ...(hasMore ? { nextOffset: offset + page.length } : {}) };

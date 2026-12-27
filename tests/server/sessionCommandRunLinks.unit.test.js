@@ -80,3 +80,20 @@ test("a command that replaces its shell with exec still answers its exit status"
     assert.equal(await readBoundedFile(commandRun.outputPath), "before\nafter\n");
   });
 });
+
+// A command's output past the limit keeps its end, where a run's failures and last error are, and says what it left
+// out: the answer is never the output's start passed off as all of it.
+test("a command's output over the limit keeps its start and its end, and says how much it left out", async () => {
+  await withCommandRun(
+    () => "echo FIRST LINE; i=0; while [ $i -lt 400 ]; do echo filler line $i of a long run; i=$((i+1)); done; echo LAST: 3 tests failed",
+    async (commandRun) => {
+      const output = await readBoundedFile(commandRun.outputPath, 1024);
+      assert.match(output, /^FIRST LINE\n/u);
+      assert.match(output, /LAST: 3 tests failed\n$/u);
+      const omitted = /\[(\d+) bytes of output left out here\]/u.exec(output);
+      assert.ok(omitted, output);
+      assert.ok(Number(omitted[1]) > 0);
+      assert.ok(Buffer.byteLength(output) < 1024 + 200, `answered ${Buffer.byteLength(output)} bytes`);
+    }
+  );
+});

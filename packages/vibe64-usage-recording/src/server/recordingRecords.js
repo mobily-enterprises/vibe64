@@ -3,7 +3,7 @@ import path from "node:path";
 import { serializeByKey } from "@local/vibe64-core/server/atomicFile";
 import { vibe64SessionViewersRoom } from "@local/vibe64-core/server/sessionRealtimeEvents";
 
-import { recordingRequestRows, writeJsonFile } from "./traceStore.js";
+import { recordingRequestRows, writeJsonFile, writeJsonText } from "./traceStore.js";
 import { USAGE_RECORDING_CHANGED_EVENT, USAGE_RECORDING_LIMITS, USAGE_RECORDING_SCHEMA } from "../shared/contract.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEvents} RuntimeEvents */
@@ -138,6 +138,18 @@ function createRecordingRecords({
   }
 
   /**
+   * Dismisses a live recording in the same queue as its state changes, so neither write puts back what the other
+   * changed: a dismiss while the recording saves that it stopped keeps both.
+   */
+  async function dismiss(entry, dismissedAt) {
+    await serializeByKey(stateChanges, entry.directory, async () => {
+      const at = entry.record.dismissedAt || dismissedAt;
+      await writeRecord(entry, { ...entry.record, dismissedAt: at });
+      entry.record.dismissedAt = at;
+    });
+  }
+
+  /**
    * An ending recording's state change. One whose record cannot be saved
    * still changes in memory, so the recording goes on to its end; a record
    * that still says it runs once it has ended ends as an error when next read.
@@ -177,15 +189,18 @@ function createRecordingRecords({
 
   async function writeIndex(entry) {
     const requests = await recordingRequestRows(entry.directory, entry.reader, { runLabel: entry.record.target.label });
-    const index = { schema: USAGE_RECORDING_SCHEMA, counts: entry.record.counts, requests };
-    if (Buffer.byteLength(JSON.stringify(index)) <= USAGE_RECORDING_LIMITS.indexBytes) {
-      await writeJsonFile(path.join(entry.directory, "index.json"), index);
+    // Written compact, the text its limit measures, and kept only when that text and its newline fit the limit its
+    // reads take; otherwise the results are read from the logs and the trace.
+    const text = JSON.stringify({ schema: USAGE_RECORDING_SCHEMA, counts: entry.record.counts, requests });
+    if (Buffer.byteLength(text) < USAGE_RECORDING_LIMITS.indexBytes) {
+      await writeJsonText(path.join(entry.directory, "index.json"), text);
     }
   }
 
   return Object.freeze({
     changeEndingState,
     changeState,
+    dismiss,
     publish,
     refreshFromReader,
     unreadyTracers,

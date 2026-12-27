@@ -437,6 +437,37 @@ test("history tool projections preserve original provenance without leaking iden
   assert.equal((await c.tool("learning.read")).result.history.length, 0);
 });
 
+// learning.read returns the newest 20 ended attempts in history, oldest first, and counts the older ones in
+// historyOlder: the history grows by one entry per ended lesson, and a read past 128 KiB is refused, never trimmed.
+test("learning.read returns the newest 20 ended attempts and counts the older ones", async t => {
+  const f = await fixture(t);
+  const c = f.register(f.exercises);
+  const endMany = async count => {
+    const ids = [];
+    let revision = (await f.learners.readState({ actor: f.auth.user })).revision;
+    for (let index = 0; index < count; index += 1) {
+      const reserved = await f.learners.reserveAttempt({ actor: f.auth.user, requestId: `start-${ids.length + index}`, expectedRevision: revision, pin: f.pin });
+      const ended = await f.learners.endAttempt({ actor: f.auth.user, attemptId: reserved.attempt.attemptId, requestId: `end-${ids.length + index}`,
+        expectedRevision: reserved.revision, reason: "deleted" });
+      revision = ended.revision;
+      ids.push(reserved.attempt.attemptId);
+    }
+    return ids;
+  };
+  const few = await endMany(3);
+  const read = await c.execute("learning.read");
+  assert.deepEqual([read.history.map(value => value.attemptId), read.historyOlder], [few, 0]);
+  const more = [...few, ...await endMany(25)];
+  // The store keeps the newest ended attempts its count and byte bounds allow: the read shows the newest 20 of those.
+  const retained = (await f.learners.readState({ actor: f.auth.user })).progress.attempts.filter(value => value.ended)
+    .map(value => value.attemptId);
+  assert.ok(retained.length > 20, `${retained.length} ended attempts retained`);
+  assert.deepEqual(retained, more.slice(-retained.length));
+  const reread = await c.execute("learning.read");
+  assert.deepEqual([reread.history.map(value => value.attemptId), reread.historyOlder], [more.slice(-20), retained.length - 20]);
+  assert.deepEqual((await c.tool("learning.read")).result.historyOlder, retained.length - 20);
+});
+
 // These appended cases compose the real original installed/learning/preparation
 // owners. They do not launch a native teacher, provision an exercise or prove UI.
 test("standalone Training Feature uses actual OS-owner authority only for trusted learning transports", async t => {

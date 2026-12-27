@@ -435,3 +435,17 @@ test("bundler: once no Bundler connection remains, no setting is removed through
   ]);
   assert.equal(await readFile(path.join(outside, "config"), "utf8").catch(error => error.code), config);
 });
+
+test("bundler: a gem two connections hold is refused by name, and nothing is derived for either", async t => {
+  const fixture = await bundlerFixture(t);
+  const fork = path.join(path.dirname(fixture.library), "fork");
+  await mkdir(fork, { recursive: true });
+  await writeFile(path.join(fork, "acme_library.gemspec"), "Gem::Specification.new { |spec| spec.name = 'acme_library' }\n");
+  fixture.repositories.push({ name: "Fork", repository: "https://github.com/example/fork", relationship: "dependency", type: "bundler", sourceRoot: fork });
+  const calls = [];
+  const applied = await step(fixture, "apply", fakeToolchain(calls));
+  assert.deepEqual([applied.ok, applied.code, applied.error],
+    [false, "vibe64_connected_bundler_duplicate", "Connected Fork: it and Library both hold the gem acme_library; connect it once."]);
+  assert.deepEqual(calls, [], "nothing runs for a refused pair");
+  assert.equal(await readFile(path.join(fixture.app, "Gemfile.connected"), "utf8").catch(error => error.code), "ENOENT");
+});

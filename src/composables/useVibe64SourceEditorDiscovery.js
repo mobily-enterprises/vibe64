@@ -69,7 +69,9 @@ function useVibe64SourceEditorDiscovery({
   const searchIndexLabel = computed(() => {
     const index = searchIndex.value;
     if (index?.state === "error") return index.error || "The search index could not be updated. Use Refresh to retry.";
-    if (!searchIndexPending.value) return "";
+    // Files over the index's 8 MiB cap are left out of search, and the person is told so.
+    const skipped = index?.skipped ? ` ${index.skipped === 1 ? "1 file over 8 MiB is" : `${index.skipped} files over 8 MiB are`} not searched.` : "";
+    if (!searchIndexPending.value) return skipped.trim();
     const action = index.state === "refreshing" ? "Refreshing file index" : "Indexing files";
     return index.total ? `${action}: ${index.scanned} of ${index.total} files…` : `${action}…`;
   });

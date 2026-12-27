@@ -10,6 +10,7 @@ import { archiveDiskState, recordKeepingObstacle } from "./sessionArchiveDisk.js
 import { trustedAssistantUser } from "./trustedAssistantUser.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { refuseDuringPlannedRestart } from "@local/vibe64-core/server/plannedRestart";
+import { removeSourceEditorIndex } from "@local/vibe64-source-editor/server/searchIndex";
 
 /** @typedef {import("./types.js").WorkspaceSetupRunner} WorkspaceSetupRunner */
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
@@ -306,7 +307,13 @@ function createSessionArchive({
             await advanceArchivePhase("source");
           }
           stage("source");
-          return await runtime.archiveSession(sessionId);
+          const archived = await runtime.archiveSession(sessionId);
+          // The source editor's indexes of the source are a cache of files now gone: they go with it. One that can't be
+          // removed never stops the archive.
+          await removeSourceEditorIndex({ runtime, sourceRoot: sessionSourcePath(currentSession) }).catch((error) => {
+            logger.warn({ error: String(error?.message || error), sessionId }, "The session's file index could not be removed.");
+          });
+          return archived;
         } catch (error) {
           operation.status = "failed";
           operation.code = normalizeText(error?.code);

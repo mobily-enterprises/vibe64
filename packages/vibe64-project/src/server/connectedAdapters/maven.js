@@ -179,6 +179,7 @@ const NO_PROJECT = "The session source has no pom.xml, so no Maven build uses it
 
 async function requireProjects({ connections, sessionSourceRoot }) {
   const consumer = await realpath(sessionSourceRoot);
+  const holders = new Map();
   for (const entry of connections) {
     const source = await connectedCopyRoot(entry, "maven");
     if (!(await isMavenProject(entry.sourceRoot))) {
@@ -192,6 +193,18 @@ async function requireProjects({ connections, sessionSourceRoot }) {
         `Connected ${entry.name}: ${entry.sourceRoot} overlaps the session source, so Maven would read one project's .mvn for the other.`,
         "vibe64_connected_maven_overlap"
       );
+    }
+    // Both checkouts would install the artifact at one place in the connected repository, the second over the first.
+    const checkout = file => readFileBeneath(entry.sourceRoot, file, { ...TREE_FILES, encoding: "utf8" }).catch(() => null);
+    for (const artifact of await connectedArtifacts(checkout)) {
+      const twin = holders.get(artifact.package);
+      if (twin && twin !== entry) {
+        throw vibe64Error(
+          `Connected ${entry.name} and ${twin.name} both build the Maven artifact ${artifact.package}; connect it once.`,
+          "vibe64_connected_maven_duplicate"
+        );
+      }
+      holders.set(artifact.package, entry);
     }
   }
 }

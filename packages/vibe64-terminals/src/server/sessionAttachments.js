@@ -68,6 +68,8 @@ function renewalIds(attachmentIds) {
  */
 const SAVED_ATTACHMENT_FILES = Object.freeze({ links: "none", area: "the session's sent attachments" });
 const SAVED_ATTACHMENT_RECORD_MAX_BYTES = 64 * 1024;
+// An archived session's attachment read extracts its artifacts (where attachments are) and its own records only.
+const SAVED_ATTACHMENT_READ = Object.freeze({ parts: ["artifacts"] });
 
 function savedAttachmentFile(paths, id, name) {
   attachmentDirectory(paths, id);
@@ -255,7 +257,11 @@ function createSessionAttachments({ project, env, logger = null }) {
 
   async function deleteAttachment(context, input) {
     const { executionRoot, runtime, sessionId } = await attachmentContext(context);
-    const saved = await runtime.store.withReadableSessionPaths(sessionId, (paths) => readSavedAttachment(paths, input.attachmentId));
+    const saved = await runtime.store.withReadableSessionPaths(
+      sessionId,
+      (paths) => readSavedAttachment(paths, input.attachmentId),
+      SAVED_ATTACHMENT_READ
+    );
     if (saved) {
       return {
         ok: false,
@@ -357,7 +363,7 @@ function createSessionAttachments({ project, env, logger = null }) {
         }
         throw error;
       }
-    });
+    }, SAVED_ATTACHMENT_READ);
   }
 
   return Object.freeze({

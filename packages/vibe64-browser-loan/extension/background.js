@@ -67,7 +67,8 @@ const PAIRING_ERRORS = Object.freeze({
 // creates, where the page's own scripts cannot redefine what it reads. FOCUSED_FIELD_PROBE reads the focused element,
 // following focus into open shadow roots and same-origin frames; a focused frame it cannot read into (a cross-origin
 // payment field) is { unreadableFrame: true }. PAGE_FIELDS_PROBE lists every field on the page, and NODE_FIELD_PROBE,
-// called on one DOM node, lists that node and every field inside it.
+// called on one DOM node, lists that node and every field inside it. Each lists at most 500, and returns null for more:
+// fields it did not list are not known to be harmless, so the command asks.
 const FIELD_INFO = "(e) => e ? { type: String(e.type || \"\"), autocomplete: String(e.getAttribute?.(\"autocomplete\") || \"\"), "
   + "name: String(e.getAttribute?.(\"name\") || \"\"), id: String(e.id || \"\") } : null";
 export const FOCUSED_FIELD_PROBE = `(() => { const info = ${FIELD_INFO}; let e = document.activeElement; for (;;) { `
@@ -76,13 +77,13 @@ export const FOCUSED_FIELD_PROBE = `(() => { const info = ${FIELD_INFO}; let e =
   + `if (tag === "IFRAME" || tag === "FRAME") { let inner = null; try { inner = e.contentDocument; } catch {} `
   + `if (!inner) return { unreadableFrame: true }; e = inner.activeElement; continue; } `
   + `break; } return info(e); })()`;
-export const PAGE_FIELDS_PROBE = `(() => { const info = ${FIELD_INFO}; const found = []; `
-  + `const visit = (root) => { for (const e of root.querySelectorAll("input, textarea, select")) { if (found.length >= 500) return; found.push(info(e)); } `
+export const PAGE_FIELDS_PROBE = `(() => { const info = ${FIELD_INFO}; const found = []; let more = false; `
+  + `const visit = (root) => { if (more) return; for (const e of root.querySelectorAll("input, textarea, select")) { if (found.length >= 500) { more = true; return; } found.push(info(e)); } `
   + `for (const e of root.querySelectorAll("*")) if (e.shadowRoot) visit(e.shadowRoot); `
   + `for (const frame of root.querySelectorAll("iframe, frame")) { let inner = null; try { inner = frame.contentDocument; } catch {} if (inner) visit(inner); } }; `
-  + `visit(document); return found; })()`;
+  + `visit(document); return more ? null : found; })()`;
 export const NODE_FIELD_PROBE = `function () { const info = ${FIELD_INFO}; const found = [info(this)]; `
-  + `for (const e of this.querySelectorAll?.("input, textarea, select") ?? []) { if (found.length >= 500) break; found.push(info(e)); } `
+  + `for (const e of this.querySelectorAll?.("input, textarea, select") ?? []) { if (found.length >= 500) return null; found.push(info(e)); } `
   + `return found; }`;
 
 // Any script can write a field's value, by ways no reading of its text can list (setRangeText, a computed property

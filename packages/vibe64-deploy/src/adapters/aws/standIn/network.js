@@ -219,16 +219,49 @@ function createStandInNetwork(world) {
       one.versions.push(data);
       return { launchTemplateVersion: { launchTemplateId: one.id, launchTemplateName: one.name, versionNumber: one.versions.length, launchTemplateData: dataView(data) } };
     },
+    // The versions asked for, or, none named, every version it still holds, MaxResults (at most 200) a page. A deleted
+    // version is gone: its number is not given again.
     DescribeLaunchTemplateVersions: (params) => {
       const one = templates.get(params.LaunchTemplateId);
       if (!one) throw fault(400, "InvalidLaunchTemplateId.NotFound", `The specified launch template, with template ID ${params.LaunchTemplateId}, does not exist.`);
+      const view = (version) => ({
+        launchTemplateId: one.id, launchTemplateName: one.name, versionNumber: version, defaultVersion: version === 1, launchTemplateData: dataView(one.versions[version - 1])
+      });
+      const asked = listOf(params.LaunchTemplateVersion);
+      if (asked.length === 0) {
+        const held = one.versions.flatMap((data, index) => (data ? [index + 1] : []));
+        const from = Number(params.NextToken ?? 0);
+        const size = Math.min(Number(params.MaxResults ?? 200), 200);
+        return {
+          launchTemplateVersionSet: { item: held.slice(from, from + size).map(view) },
+          ...(from + size < held.length ? { nextToken: String(from + size) } : {})
+        };
+      }
       return {
-        launchTemplateVersionSet: { item: listOf(params.LaunchTemplateVersion).map((version) => {
-          const data = one.versions[Number(version) - 1];
-          if (!data) throw fault(400, "InvalidLaunchTemplateId.VersionNotFound", `Could not find launch template version ${version}`);
-          return { launchTemplateId: one.id, launchTemplateName: one.name, versionNumber: Number(version), launchTemplateData: dataView(data) };
+        launchTemplateVersionSet: { item: asked.map((version) => {
+          if (!one.versions[Number(version) - 1]) throw fault(400, "InvalidLaunchTemplateId.VersionNotFound", `Could not find launch template version ${version}`);
+          return view(Number(version));
         }) }
       };
+    },
+    // At most 200 versions a call; the default version is never deleted, and says so in the unsuccessful set.
+    DeleteLaunchTemplateVersions: (params) => {
+      const one = templates.get(params.LaunchTemplateId);
+      if (!one) throw fault(400, "InvalidLaunchTemplateId.NotFound", `The specified launch template, with template ID ${params.LaunchTemplateId}, does not exist.`);
+      const asked = listOf(params.LaunchTemplateVersion).map(Number);
+      if (asked.length > 200) throw fault(400, "InvalidParameterValue", "You can specify at most 200 launch template versions.");
+      const done = [];
+      const refused = [];
+      for (const version of asked) {
+        const entry = { launchTemplateId: one.id, launchTemplateName: one.name, versionNumber: version };
+        if (version === 1) refused.push({ ...entry, responseError: { code: "launchTemplateVersionIsDefaultVersion", message: "Cannot delete the default version." } });
+        else if (!one.versions[version - 1]) refused.push({ ...entry, responseError: { code: "launchTemplateVersionDoesNotExist", message: "The version does not exist." } });
+        else {
+          one.versions[version - 1] = null;
+          done.push(entry);
+        }
+      }
+      return { successfullyDeletedLaunchTemplateVersionSet: { item: done }, unsuccessfullyDeletedLaunchTemplateVersionSet: { item: refused } };
     }
   };
 

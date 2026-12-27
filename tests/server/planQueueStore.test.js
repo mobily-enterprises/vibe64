@@ -283,6 +283,28 @@ test("a queue holds at most 100 plans: the 101st is refused and nothing is writt
   assert.equal((await readdir(f.queueFolder)).length, 100);
 });
 
+// Several sessions, or Colleague and the person, may queue into one session at the same moment: each add reads the
+// queue, then writes after its last place, so only the session's plan lock keeps the cap and the places right.
+test("plans queued at once each get their own place, and at 98 plans only two of them are added", async (t) => {
+  const f = await fixture(t);
+  const AT_ONCE = 8;
+  const added = await Promise.all(Array.from({ length: AT_ONCE }, (_, index) =>
+    queueAdd(f.context, { text: planText(`At once ${index}`), queuedBy: ADA })));
+  assert.deepEqual(added.map((result) => result.ordinal).sort((a, b) => a - b), Array.from({ length: AT_ONCE }, (_, index) => index + 1));
+  assert.deepEqual(added.map((result) => result.entry.position).sort((a, b) => a - b), Array.from({ length: AT_ONCE }, (_, index) => index));
+  assert.equal((await queueList(f.context)).entries.length, AT_ONCE);
+
+  const full = await fixture(t);
+  await storeRecords(full, Array.from({ length: 98 }, (_, place) => storedRecord(place, `Plan ${place}`)));
+  const outcomes = await Promise.allSettled(Array.from({ length: AT_ONCE }, (_, index) =>
+    queueAdd(full.context, { text: planText(`Late ${index}`), queuedBy: ADA })));
+  const kept = outcomes.filter((outcome) => outcome.status === "fulfilled").map((outcome) => outcome.value);
+  const refused = outcomes.filter((outcome) => outcome.status === "rejected").map((outcome) => outcome.reason.code);
+  assert.deepEqual(kept.map((result) => result.entry.position).sort((a, b) => a - b), [98, 99]);
+  assert.deepEqual(refused, Array.from({ length: AT_ONCE - 2 }, () => "vibe64_work_plan_queue_full"));
+  assert.equal((await readdir(full.queueFolder)).length, 100);
+});
+
 test("a queue folder that is a link is named, never read through, and refuses a plan queued into it", async (t) => {
   const f = await fixture(t);
   const elsewhere = path.join(f.root, "elsewhere");

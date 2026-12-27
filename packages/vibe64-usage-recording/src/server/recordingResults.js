@@ -1,8 +1,6 @@
-import path from "node:path";
-
 import { recordingError } from "./recordingError.js";
-import { pageOf, readInteractions, readJsonFile, recordingRequestRows, unionFunctions } from "./traceStore.js";
-import { USAGE_INTERACTION_ID_PATTERN, USAGE_RECORDING_LIMITS, usageScopeKind } from "../shared/contract.js";
+import { pageOf, readInteractions, recordingRequestRows, unionFunctions } from "./traceStore.js";
+import { USAGE_INTERACTION_ID_PATTERN, usageScopeKind } from "../shared/contract.js";
 
 /** @typedef {ReturnType<typeof import("./traceStore.js").createTraceReader>} TraceReader */
 /** @typedef {{ directory: string, entry: object | null, record: object }} FoundRecording */
@@ -15,16 +13,18 @@ const publicInteraction = ({ id, label, kind, componentFile }) => ({ id, label, 
  * or one interaction's requests ran. Each read takes the recording the service
  * found for the session.
  * @param {object} dependencies
+ * @param {(directory: string) => Promise<{ requests: object[] } | null>} dependencies.indexFor a stopped recording's
+ *   index, or null when it has none its reads accept
  * @param {(directory: string) => Promise<TraceReader>} dependencies.readerFor
  */
-function createRecordingResults({ readerFor }) {
+function createRecordingResults({ indexFor, readerFor }) {
   /**
    * Every row of a recording: its index once it stopped, else read from its logs and trace.
    * @param {FoundRecording} recording
    */
   async function recordingRows({ directory, entry, record }) {
-    const index = entry ? null : await readJsonFile(path.join(directory, "index.json"), USAGE_RECORDING_LIMITS.indexBytes);
-    return Array.isArray(index?.requests)
+    const index = entry ? null : await indexFor(directory);
+    return index
       ? index.requests
       : recordingRequestRows(directory, await readerFor(directory), { runLabel: record.target.label });
   }

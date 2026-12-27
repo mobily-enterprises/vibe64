@@ -74,7 +74,8 @@
       </table>
       <p v-if="!queryResult.rows?.length" class="database-workspace__empty-copy">The query returned no rows.</p>
       <div v-else-if="filteredResultRows.length === 0" class="database-workspace__empty-copy">
-        <p>No result rows match this search.</p>
+        <p v-if="resultLimited">None of the {{ countText(queryResult.rows.length, "row") }} loaded match this search. The query has more rows: add a WHERE condition to it to search them all.</p>
+        <p v-else>No result rows match this search.</p>
         <v-btn size="small" type="button" variant="text" @click="search = ''">Clear search</v-btn>
       </div>
     </div>
@@ -110,7 +111,7 @@
 import { computed } from "vue";
 
 import { countText, displayValue } from "../databaseText.js";
-import { cellMetadata, rowDeleteIdentity } from "../queryResultCells.js";
+import { cellMetadata, resultEditSummary, rowDeleteIdentity } from "../queryResultCells.js";
 
 const props = defineProps({
   queryResult: { type: Object, default: null },
@@ -127,6 +128,10 @@ const filteredResultRows = computed(() => {
     !text || row.some((value) => displayValue(value).toLowerCase().includes(text))
   ));
 });
+// The server returns at most its row limit of a larger result, and the search finds only in the rows loaded.
+const resultLimited = computed(() => Boolean(props.queryResult?.truncated || (
+  props.queryResult?.fullRowCount == null && props.queryResult?.rowCountMoreThan != null
+)));
 const resultTitle = computed(() => {
   if (!props.queryResult) return "Results";
   if (props.queryResult.kind === "command") return "Statement complete";
@@ -138,11 +143,10 @@ const resultTitle = computed(() => {
 const resultEditHint = computed(() => {
   if (props.queryResult?.kind !== "result-set") return "";
   if (!props.queryResult.rows?.length) return "No rows to edit";
-  const metadata = props.queryResult.cellMeta || [];
-  if (metadata.some((row) => row.some((cell) => cell?.editable))) {
+  const { editable, reason } = resultEditSummary(props.queryResult);
+  if (editable) {
     return "Pencil-marked cells are editable—click one to change its source value";
   }
-  const reason = metadata.flat().find((cell) => cell?.reason)?.reason;
   return reason ? `Read-only result: ${reason}` : "Read-only result";
 });
 const resultSubtitle = computed(() => {

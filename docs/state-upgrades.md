@@ -608,6 +608,26 @@ Focused evidence remains in the original routing configuration, routing state,
 role-name, Helper and state-upgrade test files, including native pending/completed
 receipts, Custom choices and corruption carrying a current version tag.
 
+Cost: its check and its apply each run the three earlier owners' read-only
+validation (routing V2's, the role names' and Helper's, each with `apply:
+false`), and each of those reads what its own cost names: the routing file
+(routing V2's and Helper's also the connections file, routing V2's the helper
+preference files and Helper's each project's Helper ownership records); per open
+or closing session, its manifest, metadata and each temporary chat's record (the
+role names' and Helper's also each turn's metadata file, Helper's also its
+background task and assistant artifact records); per pending renewal, its
+record; and every archived session's and prepared renewal's archive, validated,
+extracted to the temporary folder and those records read. It backs nothing up
+and writes nothing but its ledger entry. An apply therefore extracts every
+archive six times, three times in its check and three in its apply, and its time
+grows with the archives' bytes and the turns kept, each tar run bounded by its
+size (`archiveProgress.js`, above) rather than by the start limit. It was
+published before the size rule and, like every published script, is never
+changed, so it has no test at size. A new installation records it in its
+baseline and a workspace recorded past it never runs it again; one that still
+has it pending with GBs of archives shows its time with `--check` before the
+start.
+
 ## Senior, Junior and Intern role names
 
 `20260926-assistant-role-names` changes routing configuration and request snapshots
@@ -680,6 +700,24 @@ existing failed/unsent state with a `mixed_deslop_request` reason and fixed
 explanation. These are new request outcomes, not historical transformations;
 no old requests are reclassified or backfilled.
 
+Cost of `20260929-plan-history`: per open or closing session, its manifest,
+metadata and each temporary chat's record, and for Main chat and each temporary
+chat its old `work-plan/plan.md` and its `plans/current.md` where they exist,
+read once; per pending renewal, its record; and every archived session's and
+prepared renewal's archive is validated, extracted to the temporary folder and
+those records read, then repacked only when one of them changes (a check repacks
+a changed archive too, in its staging folder). It reads no transcript or native
+history. Each file it changes is hashed, copied before and after into its
+backups, and each copy read back. It names no inputs, so an apply prepares
+twice. Its time therefore grows with the archives' bytes, about twice what
+extracting every archive once takes, each tar run bounded by its size
+(`archiveProgress.js`, above) rather than by the start limit, and never with the
+chats' transcripts. It was published before the size rule and, like every
+published script, is never changed, so it has no test at size. A new
+installation records it in its baseline and a workspace recorded past it never
+runs it again; one that still has it pending with GBs of archives shows its time
+with `--check` before the start.
+
 ## Helper assignment and execution profile
 
 `20260927-assistant-helper` advances routing configuration and request snapshots
@@ -705,6 +743,22 @@ Earlier upgrades retain frozen validation, so upgrading from older releases
 continues through the ordered ledger. Runtime readers accept only current names.
 
 Focused evidence: `assistantHelperUpgrade.unit.test.js` and `stateUpgrades.unit.test.js`.
+
+Cost: the routing and connections files, read once; per project, each record in
+its `codex-economy-thread-ownership` folder; and through the session store, as
+`20260929-plan-history`'s cost (above) says but without the plans, each turn's
+metadata file of Main chat and every temporary chat and every JSON record below
+the session's background tasks and `artifacts/assistant` folders, each read
+once, in open and closing sessions and in every archived session's and prepared
+renewal's archive, which is extracted and repacked only when one of those
+records changes. It names no inputs, so an apply prepares twice. Its time
+therefore grows with the turns and helper records kept and with the archives'
+bytes, about twice what extracting every archive once takes, and never with what
+a turn's messages hold. It was published before the size rule and, like every
+published script, is never changed, so it has no test at size. A new
+installation records it in its baseline and a workspace recorded past it never
+runs it again; one that still has it pending with GBs of archives shows its time
+with `--check` before the start.
 
 ## Custom chat selection
 
@@ -781,6 +835,10 @@ its baseline and a workspace recorded past it never runs it again; one that
 still has it pending shows its time with `--check` before the start.
 
 ## Colleague retained conversations
+
+Since `20261227-colleague-archived-chats` (below) each kept chat is a file of its
+own and the record keeps its index entry; this section describes the record as
+it was.
 
 `20261006-colleague-conversation-history` adds schema version 3 to the existing
 private user record. It preserves the active public scope and its exact original
@@ -1153,6 +1211,18 @@ of an existing installation. Before activation, run the candidate's read-only
 check, stop all writers, apply and verify the upgrade, and confirm the installed
 Plan/Progress and native review lifecycle.
 
+Cost of `20261008-plan-progress`: as `20260929-plan-history`'s (above), except
+that for Main chat and each temporary chat it lists the `plans` folder and its
+`plan`, `progress` and `archive` folders and reads every document there once. It
+names no inputs, so an apply prepares twice. Its time therefore grows with the
+plan documents kept and the archives' bytes, about twice what extracting every
+archive once takes, and never with transcripts or native histories. It was
+published before the size rule and, like every published script, is never
+changed, so it has no test at size. A new installation records it in its
+baseline and a workspace recorded past it never runs it again; one that still
+has it pending with GBs of archives shows its time with `--check` before the
+start.
+
 
 ## Independent provider credentials
 
@@ -1386,6 +1456,19 @@ Unreadable or unsupported records block publication with an actionable error.
 Resolve the cause and retry the same backup; changed original or prepared bytes
 are refused. No opening, read handler or startup performs this conversion.
 
+Cost: as `20260929-plan-history`'s (above), without the plans: per open or
+closing session, its manifest, metadata and each temporary chat's record; per
+pending renewal, its record; and every archived session's and prepared renewal's
+archive extracted, and repacked only when one of those records changes. It names
+no inputs, so an apply prepares twice. Its time therefore grows with the
+archives' bytes, about twice what extracting every archive once takes, each tar
+run bounded by its size (`archiveProgress.js`, above) rather than by the start
+limit, and never with chat history. It was published before the size rule and,
+like every published script, is never changed, so it has no test at size. A new
+installation records it in its baseline and a workspace recorded past it never
+runs it again; one that still has it pending with GBs of archives shows its time
+with `--check` before the start.
+
 
 ## Completed retired Colleague operation receipts
 
@@ -1581,6 +1664,22 @@ historical session setup; old records lack evidence and run the full recipe once
 Preflight reports that rule; apply records the boundary in the existing ledger,
 and retry is a no-op. No application files change, so this boundary needs no backup.
 
+Cost: as `20261010-assistant-workflow`'s (above), and for every session it also
+finds its routing request's path and reads its agent runs through the session
+store, which for an archived session extracts its archive again for each, so a
+preparation extracts every archive three times. Only a Main request whose
+delivery is uncertain and whose last Claude run failed with the original
+pre-write guard is a candidate, and only a candidate's native Claude history is
+read. It names no inputs, so an apply prepares twice. A rerun after an
+interrupted apply also reads each session's backed-up request. Its time
+therefore grows with the archives' bytes, about six times what extracting every
+archive once takes, and with the candidates' native histories, never with any
+other chat's. It was published before the size rule and, like every published
+script, is never changed, so it has no test at size. A new installation records
+it in its baseline and a workspace recorded past it never runs it again; one
+that still has it pending with GBs of archives shows its time with `--check`
+before the start.
+
 ## Goal continuation intent
 
 `20261016-goal-continuation-intent` records the new-write boundary for Main
@@ -1612,6 +1711,23 @@ The existing publisher keeps immutable before/after files and archive replacemen
 under `upgrades/backups/20261016-claude-command-messages/`, verifies every destination
 and resumes prepared bytes after interruption. Restore only through an assessed,
 consistent backup recovery; never delete the ledger to rerun an applied entry.
+
+Cost: per open or closing session, its manifest, metadata, each temporary chat's
+`conversation.json` and each chat's saved transcript, read whole and parsed
+once; and every archived session's and prepared renewal's archive is validated,
+extracted to the temporary folder and the same files read, then repacked only
+when a transcript in it changes. It reads no pending renewal. For a chat with a
+candidate message (an assistant or commentary message whose ID is `claude_…_0`)
+it reads the native Claude history of each Claude binding the chat names, once
+per chat; a chat without one reads no native history. It names no inputs, so an
+apply prepares twice. Its time therefore grows with the chats' transcripts, the
+candidate chats' native histories and the archives' bytes, about twice what
+extracting every archive once takes, and never with the native histories of
+chats that hold no Claude command message. It was published before the size rule
+and, like every published script, is never changed, so it has no test at size. A
+new installation records it in its baseline and a workspace recorded past it
+never runs it again; one that still has it pending with GBs of archives shows
+its time with `--check` before the start.
 
 
 ## Retained Claude Pause
@@ -2231,6 +2347,20 @@ starts in, and needed no upgrade: since this one every saved chat holds its own
 four choices and its mode, so existing chats keep theirs, and this script keeps
 the defaults it was published with.
 
+Cost: as `20261010-assistant-workflow`'s (above): per open or closing session,
+its manifest, metadata and each temporary chat's record; per pending renewal,
+its record; and every archived session's and prepared renewal's archive
+extracted, and repacked only when one of those records changes (a check repacks
+a changed archive too). It reads no transcript, plan or native history. It names
+no inputs, so an apply prepares twice. Its time therefore grows with the
+archives' bytes, about twice what extracting every archive once takes, each tar
+run bounded by its size (`archiveProgress.js`, above) rather than by the start
+limit, and never with chat history. It was published before the size rule and,
+like every published script, is never changed, so it has no test at size. A new
+installation records it in its baseline and a workspace recorded past it never
+runs it again; one that still has it pending with GBs of archives shows its time
+with `--check` before the start.
+
 ## Archived closing chats (`20261110-archived-closing-chats`)
 
 No Close reaches a chat in an archive. Before Archive session and renewal
@@ -2305,6 +2435,22 @@ OS user that owns the session state and Claude's storage (`CLAUDE_CONFIG_DIR` or
 an archive's native-history retirement as finished must retire it again for the
 bindings this adds. Focused evidence: `archivedClosingChatsUpgrade.unit.test.js`
 and `stateUpgrades.unit.test.js`.
+
+Cost: the `20261104` manifest, read once, and each before copy of an archive it
+names, hashed whole against that manifest and extracted to read its records;
+then through the session store's inventory every published and prepared renewal
+archive, validated, extracted to the temporary folder and its records read, and
+repacked only when it holds a closing record or a binding `20261104` left. Only
+the apply reads Claude's native history, the files of each closing record's
+Claude conversation, each copied to its backup before deletion. It names no
+inputs, so an apply prepares twice. Its time therefore grows with the bytes of
+every archive and of the `20261104` before copies, about twice what extracting
+them all once takes, each tar run bounded by its size (`archiveProgress.js`,
+above) rather than by the start limit. It was published before the size rule
+and, like every published script, is never changed, so it has no test at size. A
+new installation records it in its baseline and a workspace recorded past it
+never runs it again; one that still has it pending with GBs of archives shows
+its time with `--check` before the start.
 
 ## Workspace prepared tree (`20261112-workspace-prepared-tree`)
 
@@ -2386,6 +2532,16 @@ start from) is new and optional: without it, passes start from the merge base
 of the session's HEAD with the canonical commit it last saw, so no upgrade
 writes one. Focused evidence: `afterPlanPassesUpgrade.unit.test.js` and
 `stateUpgrades.unit.test.js`.
+
+Cost: as `20261107-chat-finishing-steps`'s (above); its saved routing requests
+are among the metadata it reads there. It names no inputs, so an apply prepares
+twice. Its time therefore grows with the archives' bytes, about twice what
+extracting every archive once takes, and never with chat history. It was
+published before the size rule and, like every published script, is never
+changed, so it has no test at size. A new installation records it in its
+baseline and a workspace recorded past it never runs it again; one that still
+has it pending with GBs of archives shows its time with `--check` before the
+start.
 
 ## Staging Env scope (`20261114-staging-env-scope`)
 
@@ -2512,6 +2668,23 @@ state and checkouts, with Vibe64 and every session process stopped. Focused
 evidence: `sessionTempFolderUpgrade.unit.test.js` and
 `stateUpgrades.unit.test.js`.
 
+A practice (learning) session's clone stops it, at check and apply alike: it
+reads that session's metadata through a store admitted to no lesson, which
+refuses it (`vibe64_learning_session_scope_mismatch`). Skipping practice
+sessions would change this released upgrade, which is never changed, and no
+later upgrade runs before it, so it stays as it is (the owner's data pass
+question, 27 Dec 2026). It matters only to a workspace upgrading from before
+20261124 that still holds practice sessions in `sessions/active`: finish them
+on the release it runs before upgrading.
+
+Its cost: for each session clone it reads the session's whole metadata, every
+value file, to learn where the checkout is, and it does so at check and again at
+apply. That is about 40 small files per session, so 1,000 sessions read about
+40,000 files twice, and its bytes grow with values it never uses (40 sessions
+holding twenty 8 KiB values each read about 6.6 MB more). The old folders it
+removes are never read. It was published before the size rule and, like every
+published script, is never changed, so it has no test at size.
+
 ## Appended chat transcripts (`20261124-chat-transcript-log`)
 
 A chat's transcript was one record, `conversation-log/transcript.json`, which
@@ -2612,6 +2785,22 @@ busy test host. Focused evidence:
 The format this upgrade writes (version 2, the whole chat in one snapshot) is
 the previous release's: `20261129-chat-history-segments` converts it next, and
 this release refuses it until then.
+
+Cost: per open, closing and archived session (each archive, a prepared renewal's
+included, extracted to the temporary folder and repacked only when one of its
+chats changes), each chat's log folder listed; a chat not yet converted has its
+`transcript.json` read whole, parsed twice and converted, its new file read back
+and compared; a converted chat has only the short note left in its old file
+read. It names its inputs, the projects' sessions folders, so an apply publishes
+what its check prepared when one `lstat` of each entry below them shows nothing
+changed since. Its time therefore grows with the chats it converts and with the
+archives' bytes, about what extracting every archive once takes, each tar run
+bounded by its size (`archiveProgress.js`, above) rather than by the start
+limit. It was published before the size rule and, like every published script,
+is never changed, so it has no test at size. A new installation records it in
+its baseline and a workspace recorded past it never runs it again; one that
+still has it pending with GBs of archives shows its time with `--check` before
+the start.
 
 ## Agent run history (`20261125-agent-run-history`)
 
@@ -2795,6 +2984,20 @@ The format this upgrade writes (version 3, with no revisions) is release 12's:
 `20261130-chat-history-revisions` converts it next. The release after release 12
 still reads it; see there.
 
+Cost: as `20261124-chat-transcript-log`'s (above): every archive extracted, and
+each chat's log folder listed; a chat not yet converted has its whole
+`transcript.jsonl` read, parsed and split into its history, each new file
+checked as it is made; a converted chat has its current file read, which then
+holds only its current turns. It names its inputs, so an apply reuses its
+check's preparation when nothing changed. Its time therefore grows with the
+chats it converts and with the archives' bytes, about what extracting every
+archive once takes, each tar run bounded by its size (`archiveProgress.js`,
+above) rather than by the start limit. It was published before the size rule
+and, like every published script, is never changed, so it has no test at size. A
+new installation records it in its baseline and a workspace recorded past it
+never runs it again; one that still has it pending with GBs of archives shows
+its time with `--check` before the start.
+
 ## Chat history revisions (`20261130-chat-history-revisions`)
 
 JSKIT's conversation storage gives a chat a revision: one more with each write
@@ -2938,6 +3141,20 @@ It keeps `previousTranscriptLogContents`, `previousIndexContents` and
 version 3, which this upgrade converts. A version 3 chat restored after that
 release (from a session backup) then needs this upgrade's conversion first,
 as a project restored from its deletion bundle does (the precondition above).
+
+Cost: as `20261129-chat-history-segments`'s (above): every archive extracted,
+and each chat's current file read; a chat whose current file is version 4 is
+left there, and one at version 3 has each history segment read once to find its
+revisions, its new index and current file read back and compared. It names its
+inputs, so an apply reuses its check's preparation when nothing changed. Its
+time therefore grows with the converted chats' history and with the archives'
+bytes, about what extracting every archive once takes, each tar run bounded by
+its size (`archiveProgress.js`, above) rather than by the start limit. It was
+published before the size rule and, like every published script, is never
+changed, so it has no test at size. A new installation records it in its
+baseline and a workspace recorded past it never runs it again; one that still
+has it pending with GBs of archives shows its time with `--check` before the
+start.
 
 ## Stores that may hold secrets, in the private state (`20261201-private-secret-stores`)
 
@@ -4223,6 +4440,72 @@ transcripts and a 4 GiB archive read under 1 MiB more than a small workspace.
 Run it as the OS user that owns the state, with Vibe64 and every session
 process stopped. Focused evidence: `passRunsUpgrade.unit.test.js` and
 `stateUpgrades.unit.test.js`.
+
+## Kept Colleague chats in files of their own (`20261227-colleague-archived-chats`)
+
+Start fresh keeps the chat it rotates out as read-only history. Until this
+release a Colleague record (`editor-private/colleague/<owner>/conversation.json`,
+and a Learn thread's `learn/<thread>.json`) kept every such chat whole in its
+`previousConversations`, so every save (after each JSKIT transaction and each
+service change) rewrote all of them: about 46 MB per save for a person who kept
+100 chats of 200 turns. Since this release each kept chat is a file of its own
+beside the record, in the folder named after it (Core's `archivedChatsFolder`:
+`conversation-previous/<scopeId>.json`, `learn/<thread>-previous/<scopeId>.json`),
+written once, at Start fresh, before the record names it, with every kept chat's
+message IDs in `message-ids.json` there, which a send reads once per thread to
+refuse a kept chat's message. The record keeps only each kept chat's index entry
+(Colleague's `archivedChatIndex`: `scopeId`, `runtimeId`, `assistantSelection`
+when it had one, `archivedAt`, `freshOperation` and `unconfirmedCount`), which
+the list of kept chats, a repeated Start fresh and the thread's runtime owners
+read; a kept chat's page reads its one file. A save writes the record and
+nothing else, so it no longer grows with the chats kept. Training moves a Learn
+thread's folder with its file when it closes a lesson (into the archive's
+private `conversation-previous/`, or away on delete). Colleague refuses a
+record still keeping a chat whole, asking for the state upgrade.
+
+This upgrade, Colleague's `moveColleagueArchivedChats` (supplied by the
+candidate CLI), moves the chats records still keep whole. For each record
+keeping one, it writes each kept chat's file with exactly the text the record
+held for it, `message-ids.json`, and then the record, every other field as it
+was and in its order, with an index entry per kept chat. A record it changes is
+checked whole first (the format the released Colleague upgrades read) and must
+give a record Colleague reads; a kept chat it cannot read, or a kept chat's file
+already holding something else, stops the upgrade before anything changes,
+naming the file. A record keeping no chat whole is read and left as it is; one
+that is not a plain file or not JSON is left too, with a warning (Colleague
+refuses it until it is restored). Archived lessons' records, which nothing
+reads, stay as they are. Every changed file goes through the verified backup
+publisher (`publishStateUpgradeFiles`): the record as it was is backed up, each
+file is copied and verified before the first change and published in order,
+the record last, so an apply stopped part way resumes from its manifest and
+nothing is ever deleted. The upgrade names its input (Colleague's private
+folder), so an apply publishes what its check prepared when nothing there has
+changed. A moved record keeps no chat whole, so a rerun finds nothing to do.
+The check reads and changes nothing else.
+
+Cost: one listing of Colleague's private folder and each person's `learn/`;
+per record one read (and a `JSON.parse`) to decide; per record it moves, about
+four more reads of the record (the publisher's digests and its backup copy)
+and three writes of each new file and the new record (staged, its verified
+copy, published), about seven times the record's size read and four times
+written. It never reads the engines' files, sessions, archives or archived
+lessons. Measured (`colleagueArchivedChatsUpgrade.unit.test.js`): with 4 GiB of
+session archives, 2 GiB of engine files, a 1 GiB archived lesson record and
+2,000 session transcripts more, a check and apply read under 1 MiB more than a
+small workspace, in the same memory. The largest workspace's estimate: a person
+who kept 100 chats of 200 turns has a 45 MB record; `vibe64Colleague.unit.test.js`
+writes one, moves it and sends a message in under 3.5 s on a 2-CPU test
+machine, so even ten such people take well under a minute, far inside the
+host's five-minute start limit.
+
+Run it as the OS user that owns the state, with Vibe64 and every session process
+stopped. Focused evidence: `colleagueArchivedChatsUpgrade.unit.test.js`,
+`vibe64Colleague.unit.test.js` (a save's bytes at 2 and 100 kept chats, and
+Start fresh's files), `vibe64TrainingLearningSpace.unit.test.js` and
+`stateUpgrades.unit.test.js`.
+
+Putting the release before back after this upgrade: it does not start (the
+ledger is newer, or records this upgrade begun).
 
 ## Auto plan handoff (no upgrade; no longer written or read since 22 Dec 2026)
 

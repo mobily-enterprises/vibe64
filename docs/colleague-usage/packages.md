@@ -305,6 +305,9 @@ Package registries Vibe64 releases to:
   again to share it. **Download APK** saves it here instead; History offers
   both for earlier releases, and says beside the button, without leaving the
   page, when the file is gone (**The signed APK is gone. Release again.**).
+  After each release or dry run, Vibe64 keeps the builds of each package's
+  three newest plans and of any release that has not finished, and removes the
+  older ones with their signed APKs, so an older release's APK is gone.
 - Phones that installed this APK must uninstall it before installing the same
   app from Google Play later (a different signing line). Since 30 September
   2026, phones in Brazil, Indonesia, Singapore and Thailand install apps only

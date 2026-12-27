@@ -111,3 +111,26 @@ test("off a managed host a remote listing is read every time", async () => {
     assert.deepEqual({ gitVar: runGit.runs, resolved, runs: list.runs }, { gitVar: 0, resolved: 0, runs: 3 });
   });
 });
+
+// The shell names the HOME its Git reads, and the AI writes the shell: each new HOME is one more `git var` answer
+// remembered, so the answers are kept for the newest environments only, as the listings are, never one per HOME ever.
+test("the config files Git names are remembered for a bounded number of environments, the newest kept", async () => {
+  await withTemporaryRoot(async (root) => {
+    const { env, request } = await remotesFixture(root);
+    let gitVars = 0;
+    const runGit = async () => {
+      gitVars += 1;
+      return { ok: true, stdout: `${path.join(root, "no-such-config")}\n` };
+    };
+    const homes = 600;
+    const keyFor = (index) => remotesKey(request, { ...env, HOME: path.join(root, `home-${index}`) }, runGit);
+    for (let index = 0; index < homes; index += 1) assert.notEqual(await keyFor(index), "");
+    assert.equal(gitVars, 2 * homes, "each new HOME asks Git once for its system and global config files");
+    gitVars = 0;
+    await keyFor(homes - 1);
+    const newest = gitVars;
+    gitVars = 0;
+    await keyFor(0);
+    assert.deepEqual({ newest, oldest: gitVars }, { newest: 0, oldest: 2 }, "the oldest HOME's answer was let go");
+  });
+});

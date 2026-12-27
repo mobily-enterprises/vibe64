@@ -64,6 +64,7 @@ trap cleanup_updates_file EXIT
 cat >"$updates_file"
 
 mutation_count=0
+created_count=0
 while read -r old_object new_object ref_name; do
   case "$ref_name" in
     refs/vibe64/*)
@@ -76,6 +77,9 @@ while read -r old_object new_object ref_name; do
         printf '[vibe64] Canonical repository refs cannot be deleted.\n' >&2
         exit 1
       fi
+      if [ "$old_object" = "$zero_object" ]; then
+        created_count=$((created_count + 1))
+      fi
       ;;
     *)
       printf '[vibe64] Canonical repository pushes may update branches or tags only.\n' >&2
@@ -83,8 +87,9 @@ while read -r old_object new_object ref_name; do
       ;;
   esac
 done <"$updates_file"
-if [ "$mutation_count" -ne 1 ]; then
-  printf '[vibe64] Canonical repository pushes must update exactly one ref per transaction.\n' >&2
+# One ref per transaction, or only new refs (a repository's first copy), which have nothing to back up.
+if [ "$mutation_count" -eq 0 ] || { [ "$mutation_count" -ne 1 ] && [ "$created_count" -ne "$mutation_count" ]; }; then
+  printf '[vibe64] Canonical repository pushes must update exactly one ref per transaction, or only create refs.\n' >&2
   exit 1
 fi
 
@@ -193,6 +198,91 @@ function canonicalRepositoryBackupPath(repositoryPath = "") {
   return repositoryPath
     ? path.join(path.dirname(repositoryPath), CANONICAL_REPOSITORY_BACKUP_NAME)
     : "";
+}
+
+// Every update of a canonical ref backs its old value up in backups.git, as
+// refs/vibe64/backups/<the ref without refs/>/<time>-<object>-<pid>[-<n>] (the pre-receive hook and the install script).
+const CANONICAL_BACKUP_REFS = "refs/vibe64/backups/";
+const CANONICAL_BACKUP_NAME = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-[0-9a-f]{40,64}-/u;
+const CANONICAL_BACKUP_KEEP_NEWEST = 50;
+const CANONICAL_BACKUP_KEEP_MS = 90 * 24 * 60 * 60_000;
+
+function canonicalBackupFailure(result, step) {
+  const detail = String(result?.stderr || result?.output || result?.error || "").trim();
+  const message = `The canonical repository's backups could not be pruned: ${step} failed${detail ? `: ${detail}` : "."}`;
+  return Object.assign(new Error(message), { code: "vibe64_canonical_backups_prune_failed" });
+}
+
+/**
+ * Removes the canonical repository's backups that nothing needs (data pass, 27 Dec 2026: every update added one, and
+ * none was ever removed). A branch's backup whose commit the branch still contains goes at any age: a fast-forward's
+ * old tip, the usual case, is recovered from the branch itself. Of the rest, each ref keeps its newest
+ * CANONICAL_BACKUP_KEEP_NEWEST whatever their age, and every one younger than 90 days. A ref named otherwise than
+ * Vibe64 names a backup is left. One listing, one walk of each branch that has backups (`name-rev`: a commit it cannot
+ * name stays) and one deletion, however many there are; their objects go with Git's own prune after its grace.
+ * Answers how many were removed and kept.
+ * @param {object} input
+ * @param {string} input.backupPath backups.git
+ * @param {string} input.canonicalPath the canonical repository
+ * @param {(args: string[], options: { cwd: string, input?: string }) => Promise<{ ok?: boolean, stdout?: string }>}
+ *   input.runBackupGit Git in backups.git
+ * @param {(args: string[], options: { cwd: string, input?: string }) => Promise<{ ok?: boolean, stdout?: string }>}
+ *   input.runCanonicalGit Git in the canonical repository
+ * @param {number} [input.now]
+ */
+async function pruneCanonicalBackups({ backupPath, canonicalPath, runBackupGit, runCanonicalGit, now = Date.now() }) {
+  const listArgs = ["for-each-ref", "--format=%(refname) %(objectname)", CANONICAL_BACKUP_REFS];
+  const listed = await runBackupGit(listArgs, { cwd: backupPath });
+  if (listed?.ok !== true) throw canonicalBackupFailure(listed, "listing them");
+  const byRef = new Map();
+  for (const line of String(listed.stdout || "").split("\n")) {
+    const [refName, object] = line.trim().split(" ");
+    const at = refName ? refName.lastIndexOf("/") : -1;
+    const name = refName ? refName.slice(at + 1) : "";
+    const stamp = CANONICAL_BACKUP_NAME.exec(name);
+    if (!stamp || !object || at <= CANONICAL_BACKUP_REFS.length) continue;
+    const [, year, month, day, hour, minute, second] = stamp;
+    const subject = refName.slice(CANONICAL_BACKUP_REFS.length, at);
+    if (!byRef.has(subject)) byRef.set(subject, []);
+    byRef.get(subject).push({ name, object, refName, time: Date.parse(`${year}-${month}-${day}T${hour}:${minute}:${second}Z`) });
+  }
+  const removed = [];
+  let kept = 0;
+  for (const [subject, backups] of byRef) {
+    const contained = new Set();
+    if (subject.startsWith("heads/")) {
+      const objects = [...new Set(backups.map(backup => backup.object))];
+      const walkArgs = ["name-rev", "--annotate-stdin", `--refs=refs/${subject}`];
+      const walked = await runCanonicalGit(walkArgs, { cwd: canonicalPath, input: `${objects.join("\n")}\n` });
+      // A walk that fails names no commit: every backup then stays by age alone.
+      if (walked?.ok === true) {
+        for (const named of String(walked.stdout || "").split("\n")) {
+          const [object, ...rest] = named.trim().split(" ");
+          if (object && rest.length) contained.add(object);
+        }
+      }
+    }
+    // Newest first: a backup's name begins with its time.
+    backups.sort((left, right) => (left.name < right.name ? 1 : left.name > right.name ? -1 : 0));
+    let place = 0;
+    for (const backup of backups) {
+      const old = place >= CANONICAL_BACKUP_KEEP_NEWEST && now - backup.time >= CANONICAL_BACKUP_KEEP_MS;
+      if (contained.has(backup.object) || old) {
+        removed.push(backup);
+        continue;
+      }
+      place += 1;
+      kept += 1;
+    }
+  }
+  if (removed.length) {
+    const deleted = await runBackupGit(["update-ref", "--stdin"], {
+      cwd: backupPath,
+      input: `${removed.map(backup => `delete ${backup.refName} ${backup.object}`).join("\n")}\n`
+    });
+    if (deleted?.ok !== true) throw canonicalBackupFailure(deleted, "deleting them");
+  }
+  return { kept, removed: removed.length };
 }
 
 function canonicalRepositoryPathGuardScript() {
@@ -478,6 +568,7 @@ export {
   canonicalRepositoryInitializeScript,
   canonicalRepositoryInstallRefScript,
   githubMirrorRefreshInvocation,
+  pruneCanonicalBackups,
   syncGithubMirror,
   __testables
 };

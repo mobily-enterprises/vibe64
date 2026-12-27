@@ -210,11 +210,16 @@ function createAgeStore({
     return Boolean(current()?.entries.has(id));
   }
 
+  /**
+   * Stores one entry. `replace: false` keeps an entry already stored under `id` and refuses, decided inside the one
+   * writer's turn, so of two requests that both found the name free only the first stores its value.
+   */
   function put(id, options = {}) {
-    const { value, kind, label, meta = {} } = options;
+    const { value, kind, label, meta = {}, replace = true } = options;
     return exclusive(async () => {
       if (!ENTRY_ID.test(id || "")) throw publishError("vibe64_publishing_key_name_invalid", "That key name is not valid.");
       const state = requireUnlocked();
+      if (!replace && state.entries.has(id)) throw publishError("vibe64_publishing_key_exists", `Your publishing keys already hold ${id}.`);
       const bytes = Buffer.isBuffer(value) ? Buffer.from(value) : Buffer.from(String(value ?? ""), "utf8");
       if (!bytes.length) throw publishError("vibe64_publishing_key_value_empty", "There is nothing to store.");
       const previous = state.entries.get(id);

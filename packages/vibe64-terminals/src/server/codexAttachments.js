@@ -171,6 +171,15 @@ async function readAttachmentOwners(filesRoot) {
 // older than any upload that may be making its folder.
 const ATTACHMENT_OWNER_STALE_MS = 60_000;
 
+// The uploads this process is writing, by attachment id: each holds, until it ends, the most bytes it may write
+// (`bytes`) below its files root, and what it has written (`written()`). One session's uploads run one at a time (its
+// write lock), but uploads in different sessions stream at once, so each count takes in the room the others may still
+// fill, not only what they wrote so far. The editor is the one process that stores attachments.
+// readable-check: allow no-process-state - per-process: the uploads this process is streaming, gone when each ends
+const uploadsInFlight = new Map();
+// Room checks run one at a time, each registering its upload before the next counts.
+let roomCheckTail = Promise.resolve();
+
 /**
  * The unsent uploads below the files root: how many, and the bytes their files hold, in one session, for one person
  * (by the owners index) and in all. The index is read before the folders, so an entry whose attachment the walk does
@@ -192,6 +201,11 @@ async function attachmentStorageUse(filesRoot, sessionFolder, owner = "") {
       const sessionDirectory = path.join(filesRoot, projectEntry.name, sessionEntry.name);
       for (const attachmentEntry of await readDirectoryEntries(sessionDirectory)) {
         if (!attachmentEntry.isDirectory() || !ATTACHMENT_ID_PATTERN.test(attachmentEntry.name)) continue;
+        if (uploadsInFlight.get(attachmentEntry.name.toLowerCase())?.filesRoot === filesRoot) {
+          // Counted below by the room it holds.
+          found.add(attachmentEntry.name.toLowerCase());
+          continue;
+        }
         let bytes = 0;
         const attachmentDirectory = path.join(sessionDirectory, attachmentEntry.name);
         for (const fileEntry of await readDirectoryEntries(attachmentDirectory)) {
@@ -212,6 +226,21 @@ async function attachmentStorageUse(filesRoot, sessionFolder, owner = "") {
         }
       }
     }
+  }
+  use.unwrittenBytes = 0;
+  for (const upload of uploadsInFlight.values()) {
+    if (upload.filesRoot !== filesRoot) continue;
+    use.totalCount += 1;
+    use.totalBytes += upload.bytes;
+    if (upload.sessionFolder === sessionFolder) {
+      use.sessionCount += 1;
+      use.sessionBytes += upload.bytes;
+    }
+    if (owner && upload.owner === owner) {
+      use.personCount += 1;
+      use.personBytes += upload.bytes;
+    }
+    use.unwrittenBytes += Math.max(0, upload.bytes - upload.written());
   }
   const staleBefore = Date.now() - ATTACHMENT_OWNER_STALE_MS;
   for (const [id, entry] of owners) {
@@ -317,7 +346,7 @@ async function attachmentStorageRoom({ filesRoot, sessionFolder, owner, limits, 
       statusCode: 413
     },
     {
-      bytes: free - limits.freeBytesFloor,
+      bytes: free - use.unwrittenBytes - limits.freeBytesFloor,
       code: "vibe64_agent_attachment_disk_full",
       error: "The workspace's disk is too full to store attachments. Free some space, then attach this file again.",
       statusCode: 507
@@ -515,13 +544,29 @@ async function withUploadedAgentAttachment(executionRoot, sessionId, attachmentI
 
 /**
  * Stores one uploaded attachment for a session. Under the session's lock, after its admission, the upload must fit the
- * storage limits (attachmentStorageRoom), or it is refused before anything is written. `person` is who uploads it (the
+ * storage limits (attachmentStorageRoom), counting an upload still streaming in another session by the most it may
+ * write, or it is refused before anything is written. `person` is who uploads it (the
  * upload action's signed-in person), whose attachments the owners index counts for the person's limit; "" for none.
  * @param {{ beforeCreate?: () => Promise<void> | void, env: RuntimeEnv, freeBytes?: (directory: string) => Promise<number>,
  *   input?: object, limits?: Partial<typeof CODEX_ATTACHMENT_LIMITS>, lockWaitMs?: number, maxBytes?: number,
  *   person?: string, sessionId?: string, executionRoot?: string }} options
  */
-async function storeCodexAttachment({
+async function storeCodexAttachment(options) {
+  const attachmentId = crypto.randomUUID();
+  try {
+    return await storeCodexAttachmentAs(attachmentId, options);
+  } finally {
+    // Whatever ended the upload, the room it held is free for the next count.
+    uploadsInFlight.delete(attachmentId);
+  }
+}
+
+/**
+ * storeCodexAttachment's work for the upload `attachmentId` names.
+ * @param {string} attachmentId
+ * @param {Parameters<typeof storeCodexAttachment>[0]} options
+ */
+async function storeCodexAttachmentAs(attachmentId, {
   beforeCreate = doNothing,
   env,
   freeBytes = attachmentFreeBytes,
@@ -543,7 +588,6 @@ async function storeCodexAttachment({
     };
   }
 
-  const attachmentId = crypto.randomUUID();
   const hostDirectory = attachmentHostDirectory(executionRoot, sessionId, attachmentId, { env });
   const hostPath = path.join(hostDirectory, fileName);
   // The session can change its upload folder: the new folder is made, written and removed through folders held open,
@@ -572,14 +616,29 @@ async function storeCodexAttachment({
   let attachmentLock = null;
   try {
     await beforeCreate();
-    const room = await attachmentStorageRoom({
-      filesRoot,
-      sessionFolder: attachmentSessionKey(executionRoot, sessionId).split(path.sep).join("/"),
-      owner,
-      limits: { ...CODEX_ATTACHMENT_LIMITS, ...limits },
-      maxBytes,
-      freeBytes
+    const storageSessionFolder = attachmentSessionKey(executionRoot, sessionId).split(path.sep).join("/");
+    const roomCheck = roomCheckTail.then(async () => {
+      const found = await attachmentStorageRoom({
+        filesRoot,
+        sessionFolder: storageSessionFolder,
+        owner,
+        limits: { ...CODEX_ATTACHMENT_LIMITS, ...limits },
+        maxBytes,
+        freeBytes
+      });
+      if (found.ok !== false) {
+        uploadsInFlight.set(attachmentId, {
+          bytes: found.limit ? found.limit.maxBytes : maxBytes,
+          filesRoot,
+          owner,
+          sessionFolder: storageSessionFolder,
+          written: () => counter?.size || 0
+        });
+      }
+      return found;
     });
+    roomCheckTail = roomCheck.catch(doNothing);
+    const room = await roomCheck;
     // Refused before anything is written; the session's lock is released below.
     if (room.ok === false) return room;
     counter = attachmentByteCounter(maxBytes, room.limit);

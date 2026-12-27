@@ -66,7 +66,7 @@ async function gitProgram(env) {
 }
 
 // `git var`'s answers by the program (its real path and identity) and the environment they were asked with: a gateway
-// run each, made once.
+// run each, made once. The shell names that HOME, and the AI writes the shell, so only the newest MAX_ENTRIES are kept.
 // readable-check: allow no-process-state - per-process: config file paths a given Git binary reports, fixed for that binary and environment
 const configFileAnswers = new Map();
 
@@ -78,7 +78,12 @@ const configFileAnswers = new Map();
 async function configFiles(program, env, runGit) {
   const varEnv = Object.fromEntries(["HOME", "XDG_CONFIG_HOME", "PATH"].filter((name) => env[name]).map((name) => [name, env[name]]));
   const memo = `${program.input}\n${JSON.stringify(varEnv)}`;
-  if (configFileAnswers.has(memo)) return configFileAnswers.get(memo);
+  if (configFileAnswers.has(memo)) {
+    const answer = configFileAnswers.get(memo);
+    configFileAnswers.delete(memo);
+    configFileAnswers.set(memo, answer);
+    return answer;
+  }
   const files = [];
   for (const name of ["GIT_CONFIG_SYSTEM", "GIT_CONFIG_GLOBAL"]) {
     const answer = await runGit(["var", name]).catch(() => null);
@@ -88,6 +93,7 @@ async function configFiles(program, env, runGit) {
   }
   if (!files.length || !files.every((file) => path.isAbsolute(file))) throw new Uncacheable();
   configFileAnswers.set(memo, files);
+  if (configFileAnswers.size > MAX_ENTRIES) configFileAnswers.delete(configFileAnswers.keys().next().value);
   return files;
 }
 

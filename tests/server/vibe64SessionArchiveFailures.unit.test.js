@@ -78,6 +78,55 @@ test("one archived session that cannot be published hides neither the others nor
   });
 });
 
+// 27 Dec 2026: History packed a session it could not publish again on every open, blocking its list each time. A list
+// shows it as unavailable for 15 minutes after a failure; startup and the host's maintenance retry whenever they run.
+test("History retries an archive it could not publish 15 minutes after the failure, not on every open; recovery retries at once", async () => {
+  await withTemporaryRoot(async (root) => {
+    let now = Date.parse("2026-12-27T10:00:00.000Z");
+    const store = createVibe64SessionStore({ projectContextRoot: root, projectRuntimeRoot: path.join(root, "state"), clock: () => now });
+    await archivedUnpublished(store, "a-broken");
+    let packs = 0;
+    const release = installVibe64ManagedExecutionProvider({
+      async runCommand(request, context) {
+        if (request.command === "tar" && request.args[0] === "-czf" && request.args.at(-1) === "a-broken") {
+          packs += 1;
+          const output = "tar: a-broken/unreadable/file.txt: Cannot open: Permission denied";
+          return { ok: false, exitCode: 2, output, stderr: output, stdout: "" };
+        }
+        return context.runLocal();
+      },
+      async stopExecution() { return { ok: true, scopeEmpty: true }; }
+    });
+    try {
+      const opens = async (count) => {
+        const before = packs;
+        let history;
+        for (let index = 0; index < count; index += 1) {
+          history = await store.listSessionSummaries({ statusGroup: "archived", includeUnavailable: true });
+          assert.deepEqual(history.map(({ sessionId, unavailable }) => [sessionId, unavailable?.code]),
+            [["a-broken", "vibe64_session_archive_write_failed"]]);
+        }
+        assert.match(history[0].unavailable.message, /History tries again shortly\./u);
+        return packs - before;
+      };
+      assert.deepEqual([await opens(1), await opens(5)], [1, 0]);
+      now += 14 * 60 * 1000;
+      assert.equal(await opens(3), 0);
+      now += 2 * 60 * 1000;
+      assert.equal(await opens(3), 1);
+      // Startup and maintenance recovery retry at once.
+      assert.equal((await store.recoverSessionArchives()).failures[0].sessionId, "a-broken");
+      assert.equal(packs, 3);
+    } finally {
+      release();
+    }
+    // Once it can be published, the next retry lists it as History's own.
+    now += 16 * 60 * 1000;
+    assert.deepEqual((await store.listSessionSummaries({ statusGroup: "archived", includeUnavailable: true }))
+      .map(({ sessionId, unavailable }) => [sessionId, unavailable?.code]), [["a-broken", undefined]]);
+  });
+});
+
 // One archived session's record that cannot be read (damaged, or of another format) leaves every other archive listed
 // and is itself listed as unavailable, rather than History refusing the whole list.
 test("an unreadable archive record leaves the other archives listed and is itself listed as unavailable", async () => {

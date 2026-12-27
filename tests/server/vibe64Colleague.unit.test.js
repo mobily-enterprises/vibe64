@@ -16,6 +16,7 @@ import { createSchema } from "@jskit-ai/kernel/shared/validators";
 import { PROJECT_OPERATION, registerVibe64ActionContext, createVibe64ActionPolicy, WORKSPACE_OPERATION, WORKSPACE_OWNER_OPERATION } from "@local/vibe64-core/server/actionContext";
 import { __testables, LEARNING_MODE_PROJECT_CODE, assertLearningModeAllowsProject, registerLearningModeReader } from "@local/vibe64-core/server/learningMode";
 import { createColleagueService } from "../../packages/vibe64-colleague/src/server/service.js";
+import { moveColleagueArchivedChats } from "../../packages/vibe64-colleague/src/server/archivedChatsUpgrade.js";
 import { nameColleague } from "../../packages/vibe64-colleague/src/server/colleagueName.js";
 import { createColleagueActions } from "../../packages/vibe64-colleague/src/server/colleagueActions.js";
 import { createColleagueUsageKnowledge } from "../../packages/vibe64-colleague/src/server/usageKnowledge.js";
@@ -796,8 +797,8 @@ test("Colleague keeps the API engine's compaction summary across turns and a res
   await freshAction(resumed, { operationId: "summary-rotation", expectedConversationId: conversationId });
   const rotated = JSON.parse(await readFile(file, "utf8"));
   assert.equal(rotated.conversationSummary, undefined, "A fresh conversation starts without a summary");
-  assert.deepEqual(rotated.previousConversations.at(-1).conversationSummary, saved.conversationSummary,
-    "The archived conversation keeps its summary");
+  const kept = JSON.parse(await readFile(path.join(path.dirname(file), "conversation-previous", `${conversationId}.json`), "utf8"));
+  assert.deepEqual(kept.conversationSummary, saved.conversationSummary, "The archived conversation keeps its summary");
 });
 
 test("a failed Colleague record write cannot admit an in-memory-only message", async t => {
@@ -3297,12 +3298,14 @@ test("Start fresh retains exact canonical history and unknown client input with 
   assert.equal(fresh.fresh.duplicate, false);
   assert.equal(f.observations.starts.length, 1, "Rotation does not send or replay anything");
   const saved = JSON.parse(await readFile(file, "utf8"));
+  const keptFile = path.join(path.dirname(file), "conversation-previous", `${original.conversationId}.json`);
+  const kept = JSON.parse(await readFile(keptFile, "utf8"));
   assert.equal(saved.schemaVersion, 3);
   assert.notEqual(saved.runtimeId, before.runtimeId);
-  assert.deepEqual(saved.previousConversations[0].conversationLog, before.conversationLog);
-  assert.deepEqual(saved.previousConversations[0].conversationMetadata, before.conversationMetadata);
+  assert.deepEqual(kept.conversationLog, before.conversationLog);
+  assert.deepEqual(kept.conversationMetadata, before.conversationMetadata);
   assert.deepEqual(saved.assistantSelection, before.assistantSelection);
-  assert.deepEqual(saved.previousConversations[0].unconfirmedMessages, [{ ...input.unconfirmedMessages[0], source: "client-reported", status: "unconfirmed" }]);
+  assert.deepEqual(kept.unconfirmedMessages, [{ ...input.unconfirmedMessages[0], source: "client-reported", status: "unconfirmed" }]);
   const page = await historyPageAction(f, { conversationId: original.conversationId, limit: 1 });
   assert.equal(page.readOnly, true);
   assert.equal(page.id, original.conversationId);
@@ -3310,7 +3313,7 @@ test("Start fresh retains exact canonical history and unknown client input with 
   assert.equal(page.conversationLog[0].assistant.text, "Original answer");
   assert.equal(page.configuration, undefined);
   assert.equal(page.conversationLog[0].metadata.runtime.configuration, undefined);
-  assert.deepEqual(page.unconfirmedMessages, saved.previousConversations[0].unconfirmedMessages);
+  assert.deepEqual(page.unconfirmedMessages, kept.unconfirmedMessages);
   assert.equal(f.observations.creates, 1, "Archive reads do not acquire a native host");
   await assert.rejects(f.send("Keep the exact unknown words.", "unknown-request"), { code: "ACTION_VALIDATION_FAILED" });
   await assert.rejects(f.send("Original request", "original-request"), { code: "ACTION_VALIDATION_FAILED" });
@@ -3322,6 +3325,7 @@ test("Start fresh retains exact canonical history and unknown client input with 
   assert.equal(f.observations.starts[1].body.messages.some(message => message.content === "Original answer"), false);
   assert.equal(f.observations.starts[1].data.focus.projectSlug, "gamma");
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")).previousConversations[0], saved.previousConversations[0], "Later writes cannot clobber archived receipts or history");
+  assert.deepEqual(JSON.parse(await readFile(keptFile, "utf8")), kept, "Later writes cannot clobber archived receipts or history");
   const duplicate = await freshAction(f, input);
   assert.equal(duplicate.fresh.duplicate, true);
   assert.equal(duplicate.fresh.conversationId, fresh.conversationId);
@@ -3337,6 +3341,102 @@ test("Start fresh retains exact canonical history and unknown client input with 
   assert.deepEqual(retained.unconfirmedMessages, page.unconfirmedMessages);
   assert.equal(restarted.observations.creates, 0);
   assert.equal((await freshAction(restarted, input)).fresh.duplicate, true);
+});
+
+// Start fresh writes the chat it keeps once, to its own file beside the record (conversation-previous/<scopeId>.json), and
+// the record keeps only what the list of kept chats reads; the kept chat reads back the same, after a restart too.
+test("Start fresh writes the kept chat once to its own file, and the record keeps only its index entry", async t => {
+  const f = await fixture(t, [reply("Original answer")]);
+  await f.send("Original request", "original-request");
+  const original = await f.service.wait(f.context);
+  const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
+  const before = JSON.parse(await readFile(file, "utf8"));
+  const unconfirmed = { messageId: "unknown-request", text: "Keep these words.", clientId: "browser-1" };
+  const fresh = await freshAction(f, { operationId: "fresh-1", expectedConversationId: original.conversationId, unconfirmedMessages: [unconfirmed] });
+  const saved = JSON.parse(await readFile(file, "utf8"));
+  const kept = JSON.parse(await readFile(path.join(path.dirname(file), "conversation-previous", `${original.conversationId}.json`), "utf8"));
+  assert.deepEqual(kept, {
+    scopeId: original.conversationId, runtimeId: before.runtimeId, assistantSelection: before.assistantSelection, status: "ready", error: "",
+    conversationLog: before.conversationLog, conversationMetadata: before.conversationMetadata, archivedAt: kept.archivedAt,
+    unconfirmedMessages: [{ ...unconfirmed, source: "client-reported", status: "unconfirmed" }],
+    freshOperation: { operationId: "fresh-1", conversationId: fresh.conversationId }
+  });
+  assert.deepEqual(saved.previousConversations, [{ scopeId: original.conversationId, runtimeId: before.runtimeId,
+    assistantSelection: before.assistantSelection, archivedAt: kept.archivedAt, freshOperation: kept.freshOperation, unconfirmedCount: 1 }],
+  "the record keeps the kept chat's index entry, not its history");
+  assert.deepEqual((await historyAction(f)).conversations, [{ conversationId: original.conversationId, archivedAt: kept.archivedAt,
+    assistantSelection: before.assistantSelection, unconfirmedCount: 1 }]);
+  const page = await historyPageAction(f, { conversationId: original.conversationId });
+  assert.deepEqual(page.conversationLog.map(turn => [turn.user.text, turn.assistant.text]), [["Original request", "Original answer"]]);
+  assert.deepEqual(page.unconfirmedMessages, kept.unconfirmedMessages);
+  await f.service.close();
+
+  const restarted = await fixture(t, [], { systemRoot: f.root });
+  const reread = await historyPageAction(restarted, { conversationId: original.conversationId });
+  assert.deepEqual([reread.conversationLog, reread.unconfirmedMessages], [page.conversationLog, page.unconfirmedMessages],
+    "it reads back the same after a restart");
+  for (const [text, messageId] of [["Original request", "original-request"], ["Keep these words.", "unknown-request"]]) {
+    await assert.rejects(restarted.send(text, messageId), { code: "ACTION_VALIDATION_FAILED" }, "a kept chat's message is never sent again");
+  }
+  assert.equal((await freshAction(restarted, { operationId: "fresh-1", expectedConversationId: original.conversationId,
+    unconfirmedMessages: [unconfirmed] })).fresh.duplicate, true, "the recovery ID still names its kept chat");
+});
+
+// Chats kept as releases before 27 Dec 2026 kept them, whole inside the person's one record, which that release's
+// state upgrade (20261227-colleague-archived-chats) moves to their own files.
+const keptAt = "2026-12-01T09:00:00.000Z";
+const keptScope = index => `colleague_kept${String(index).padStart(4, "0")}`;
+function keepingRecord(count, turns = 200) {
+  const previousConversations = Array.from({ length: count }, (_, index) => ({
+    scopeId: keptScope(index), runtimeId: `NDI:${keptScope(index)}`, assistantSelection: selection, status: "ready", error: "",
+    conversationLog: Array.from({ length: turns }, (_, turn) => {
+      const turnId = String(turn + 1).padStart(6, "0");
+      return { turnId, messages: [
+        { messageId: `kept-${index}-${turn}`, role: "user", text: `Question ${turn}: ${"q".repeat(300)}`, at: keptAt },
+        { messageId: `${turnId}:reply`, role: "assistant", text: `Answer ${turn}: ${"a".repeat(1800)}`, at: keptAt }] };
+    }),
+    archivedAt: keptAt, unconfirmedMessages: [],
+    freshOperation: { operationId: `fresh-${index}`, conversationId: index + 1 < count ? keptScope(index + 1) : "colleague_current" }
+  }));
+  return { schemaVersion: 3, runtimeId: "NDI:colleague_current", previousConversations, scopeId: "colleague_current",
+    assistantSelection: selection, status: "ready", error: "", conversationLog: [] };
+}
+
+// A save rewrites the person's record; what it writes must not grow with the chats they kept: at 100 kept chats of 200
+// turns each (about 44 MB) it wrote all of them on every save.
+// 3.2 s measured on a 2-CPU test machine (27 Dec 2026, check 6a83ae9e): writing and moving the two records (the larger
+// about 45 MB) and both runs of sends. The suite's 300 s per test would hide a regression of the cost this test proves.
+test("a Colleague save writes no more for a person who kept 100 chats than for one who kept 2", { timeout: 15_000 }, async t => {
+  async function sendSaves(kept) {
+    const root = await mkdtemp(path.join(os.tmpdir(), "colleague-kept-"));
+    t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
+    const file = path.join(root, "editor-private", "colleague", "NDI", "conversation.json");
+    const record = keepingRecord(kept);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify(record));
+    await moveColleagueArchivedChats({ systemRoot: root, apply: true, backupRoot: path.join(root, "upgrade-backups"), report() {} });
+    const f = await fixture(t, [reply("Saved.")], { systemRoot: root });
+    await f.service.read({}, f.context);
+    const published = [];
+    const rename = fs.rename;
+    const spy = t.mock.method(fs, "rename", async (from, to, ...rest) => {
+      published.push({ to, bytes: (await fs.lstat(from)).size });
+      return rename.call(fs, from, to, ...rest);
+    });
+    try {
+      await f.send("One more question", "measured-request");
+      assert.equal((await f.service.wait(f.context)).status, "ready");
+    } finally { spy.mock.restore(); }
+    await f.service.close();
+    assert.ok(published.length > 0);
+    assert.deepEqual([...new Set(published.map(entry => entry.to))], [file], "a save writes the record and nothing else");
+    return { perSave: published.reduce((sum, entry) => sum + entry.bytes, 0) / published.length,
+      keptChat: Buffer.byteLength(JSON.stringify(record.previousConversations[0])) };
+  }
+  const few = await sendSaves(2);
+  const many = await sendSaves(100);
+  assert.ok(many.perSave - few.perSave < few.keptChat,
+    `98 more kept chats added ${Math.round(many.perSave - few.perSave)} bytes to each save, more than one kept chat holds (${few.keptChat})`);
 });
 
 test("every stale Colleague facade operation is fenced while the new conversation stays unchanged", async t => {

@@ -120,8 +120,9 @@ set the mode only. In the browser an open Colleague stays open across the
 switch and its voice controls rebind to the new thread's conversation
 (`Vibe64Colleague.vue`); a minimised one opens on the current thread. Closing an attempt ends it first, so Colleague no longer
 resolves its thread, then calls core `releaseLearnThread` (Colleague stops the
-thread) and moves the file into the attempt's archive bundle or
-removes it; Training never imports Colleague. See
+thread) and moves the file, with the folder of the chats it was started fresh
+from (`archivedChatsFolder`), into the attempt's archive bundle or removes
+them; Training never imports Colleague. See
 `genesis/program/colleague/product-conversation.md`.
 
 Sources: `packages/vibe64-core/src/server/learnThreads.js`,

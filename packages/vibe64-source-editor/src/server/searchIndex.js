@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { runVibe64Command } from "@local/vibe64-execution/server";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 import { commandFailureMessage } from "@local/vibe64-core/server/commandFailureDetail";
 
 const require = createRequire(import.meta.url);
@@ -11,6 +12,16 @@ const MAX_AGE_MS = 30_000;
 function sourceEditorIndexDirectory(context) {
   const identity = createHash("sha256").update(context.sourceRoot).digest("hex");
   return path.join(context.runtime.stateRoot, "source-editor", "indexes", identity);
+}
+
+/**
+ * Removes a source's indexes (its search index and its file names), a cache of files that are gone once its session is
+ * archived; nothing else removed them (data pass answers, 27 Dec 2026).
+ * @param {{ runtime: { stateRoot: string }, sourceRoot: string }} context
+ */
+async function removeSourceEditorIndex(context) {
+  if (!context.sourceRoot || !context.runtime?.stateRoot) return;
+  await removeTree(sourceEditorIndexDirectory(context));
 }
 
 function createSourceEditorSearchIndex() {
@@ -114,6 +125,8 @@ function createSourceEditorSearchIndex() {
       index: {
         state,
         scanned: status?.scanned || 0,
+        // Files over the index's size cap, which search does not read.
+        skipped: status?.skipped || 0,
         total: status?.total || 0,
         error: entry.error
       }
@@ -149,4 +162,4 @@ function createSourceEditorSearchIndex() {
   });
 }
 
-export { createSourceEditorSearchIndex, sourceEditorIndexDirectory };
+export { createSourceEditorSearchIndex, removeSourceEditorIndex, sourceEditorIndexDirectory };

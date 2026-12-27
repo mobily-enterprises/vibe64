@@ -221,6 +221,32 @@ test("delete removes the project and the conversation with no archive", async t 
     TypeError, "only finished and archived keep a bundle");
 });
 
+// A Learn thread keeps each chat it started fresh from in a file of its own, in the folder beside the thread's file named
+// after it (learn/<attemptId>-previous/), which goes wherever the thread's file goes: into the archive's private place
+// beside its conversation.json, or away with it on delete.
+test("a lesson's teacher thread takes its kept chats with it, into the archive or away on delete", async t => {
+  const f = await fixture(t);
+  const keep = async lesson => {
+    const kept = lesson.thread.replace(/\.json$/u, "-previous");
+    await mkdir(kept, { recursive: true });
+    await writeFile(path.join(kept, "colleague_kept.json"), JSON.stringify({ scopeId: "colleague_kept" }));
+    return kept;
+  };
+  const archived = await f.start(ALICE);
+  const archivedKept = await keep(archived);
+  await f.space.closeAttempt({ actor: ALICE, attemptId: archived.attemptId, archive: true, reason: "archived" });
+  const moved = path.join(path.dirname(f.transcript(ALICE, archived.attemptId)), "conversation-previous");
+  assert.deepEqual(JSON.parse(await readFile(path.join(moved, "colleague_kept.json"), "utf8")), { scopeId: "colleague_kept" });
+  await assert.rejects(stat(archivedKept), { code: "ENOENT" }, "the kept chats left Colleague's store with the thread");
+  await f.space.deleteArchive({ actor: ALICE, attemptId: archived.attemptId });
+  await assert.rejects(stat(moved), { code: "ENOENT" }, "deleting the archive takes them too");
+
+  const deleted = await f.start(ALICE);
+  const deletedKept = await keep(deleted);
+  await f.space.closeAttempt({ actor: ALICE, attemptId: deleted.attemptId, archive: false, reason: "deleted" });
+  await assert.rejects(stat(deletedKept), { code: "ENOENT" }, "a deleted lesson's kept chats go with its thread");
+});
+
 test(`a learner keeps at most ${MAX_ARCHIVES} archives; the refusal changes nothing`, async t => {
   const f = await fixture(t);
   const learnerArchives = path.join(f.systemRoot, "training/practice-archives", key(ALICE));

@@ -415,6 +415,23 @@ test("the node probe reads the node and every field inside it", () => {
   assert.deepEqual(read(field({ type: "text", name: "q" })), [{ type: "text", autocomplete: "", name: "q", id: "" }]);
 });
 
+test("a page or node with more fields than the probes list counts as sensitive, wherever its password field is", () => {
+  // probeTarget's own rule: a listed page or node is harmless only when it is a list with no sensitive field.
+  const asks = (value) => !Array.isArray(value) || value.some(isSensitiveField);
+  const field = (attributes) => ({ type: attributes.type || "", id: "", getAttribute: (name) => attributes[name] ?? null });
+  const grid = (count) => [...Array.from({ length: count }, (_, index) => field({ type: "text", name: `cell${index}` })),
+    field({ type: "password", name: "pw" })];
+  const page = (fields) => ({ querySelectorAll: (selector) => (selector === "input, textarea, select" ? fields : []) });
+  const readPage = (document) => new Function("document", `return ${background.PAGE_FIELDS_PROBE};`)(document);
+  const readNode = (fields) => new Function(`return (${background.NODE_FIELD_PROBE});`)()
+    .call({ ...field({ name: "grid" }), querySelectorAll: () => fields });
+  for (const cells of [10, 2000]) {
+    assert.equal(asks(readPage(page(grid(cells)))), true, `page, password after ${cells} fields`);
+    assert.equal(asks(readNode(grid(cells))), true, `node, password after ${cells} fields`);
+  }
+  assert.equal(asks(readPage(page(grid(10).slice(0, -1)))), false);
+});
+
 test("a script that writes through the value setter's descriptor asks on a page with a sensitive field", async () => {
   const context = await on(`${SHOP}/pay`);
   context.page.fields = [{ type: "text", autocomplete: "cc-number", name: "", id: "" }];

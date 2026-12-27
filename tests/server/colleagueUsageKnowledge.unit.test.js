@@ -12,6 +12,7 @@ import {
   createColleagueUsageKnowledge, maxGuideBytes, maxGuideCharacters
 } from "../../packages/vibe64-colleague/src/server/usageKnowledge.js";
 import { NO_HOST_PANES } from "../../packages/vibe64-colleague/src/shared/navigationPanes.js";
+import { IO_COUNTED, bytesRead } from "./processIo.js";
 
 async function fixture(t) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "colleague-guides-"));
@@ -35,6 +36,31 @@ test("usage discovery is bounded, searchable, deterministic and omits guide bodi
     Array.from({ length: 23 }, (_, i) => `topic-${String(i).padStart(2, "0")}`));
   assert.equal((await usage.topics({ query: "PREVIEW Retry" })).total, 23);
   assert.equal((await usage.topics({ query: "not-present" })).total, 0);
+});
+
+// bytesRead counts what read calls read, which a guide's contents cost and a stat does not.
+test("listing the topics again reads no guide that has not changed, at a few guides or a hundred large ones", IO_COUNTED, async t => {
+  const guideText = (i, filler) => `# Task ${i}\n\nShort introduction.\n\n${"Detail line for the guide body.\n".repeat(filler)}`;
+  async function repeatListingBytes(count) {
+    const { directory, usage } = await fixture(t);
+    for (let i = 0; i < count; i++) await writeFile(path.join(directory, `topic-${String(i).padStart(3, "0")}.md`), guideText(i, 400));
+    await usage.topics();
+    const before = bytesRead();
+    const again = await usage.topics({ query: "detail" });
+    const read = bytesRead() - before;
+    assert.equal(again.total, count);
+    return { directory, read, usage };
+  }
+  const few = await repeatListingBytes(5);
+  const many = await repeatListingBytes(100);
+  const oneGuide = Buffer.byteLength(guideText(0, 400));
+  t.diagnostic(`repeat listing read ${few.read} bytes at 5 guides, ${many.read} at 100 (one guide is ${oneGuide} bytes)`);
+  assert.ok(many.read - few.read < oneGuide,
+    `a repeat listing read ${many.read} bytes at 100 guides and ${few.read} at 5: it grows with the guides' contents`);
+  // A changed guide is read again.
+  await writeFile(path.join(many.directory, "topic-007.md"), "# Changed task\n\nNew introduction.\n");
+  const changed = (await many.usage.topics({ query: "changed" })).topics;
+  assert.deepEqual(changed.map(topic => [topic.topicId, topic.title, topic.summary]), [["topic-007", "Changed task", "New introduction."]]);
 });
 
 test("guide lookup reads a complete Unicode document and refreshes documentation edits", async t => {

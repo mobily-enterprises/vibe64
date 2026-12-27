@@ -79,6 +79,8 @@ registers current focus only, without replaying stale focus or resuming watches.
 - `packages/vibe64-core/src/server/learningMode.js`
 - `packages/vibe64-core/src/server/learnThreads.js`
 - `packages/vibe64-colleague/src/server/conversationRecord.js`
+- `packages/vibe64-colleague/src/server/archivedChatsUpgrade.js`
+- `packages/vibe64-core/src/server/stateUpgrades/20261227-colleague-archived-chats.js`
 - `packages/vibe64-colleague/src/server/parseConversationState.js`
 - `packages/vibe64-colleague/src/shared/learningFocus.js`
 - `packages/vibe64-colleague/src/shared/navigationPanes.js`
@@ -419,12 +421,20 @@ currentTurnId. No old account digest is fabricated; normal fresh account checks 
 The private `conversation.json` remains the authoritative product record. JSKIT's
 record transactions commit its canonical transcript and runtime metadata through
 the existing atomic writer, together with watches and assignments. There is no
-reconstructed in-memory transcript. Turn metadata survives restart. That one
-record holds the thread's retained previous conversations too, and nothing
-limits how many it keeps: each save (after each JSKIT transaction and each
-service change) serializes and atomically rewrites all of it, so a save costs
-the thread's whole retained history, not what it changed (a save whose text is
-unchanged is skipped). The earlier schema-version-2 upgrade retains the old transcript and retires the previous native binding through the
+reconstructed in-memory transcript. Turn metadata survives restart. Each save
+(after each JSKIT transaction and each service change) serializes and
+atomically rewrites the record (a save whose text is unchanged is skipped), so
+the record holds only the current chat and, for each retained previous
+conversation, its index entry (`archivedChatIndex`: scope and runtime IDs, model
+choice, archive time, the Start fresh that kept it and its unconfirmed count).
+Each retained conversation is its own file beside the record (Core's
+`archivedChatsFolder`: `conversation-previous/<scopeId>.json`, a Learn thread's
+`learn/<thread>-previous/`), written once at Start fresh and never changed, with
+every retained conversation's message IDs in `message-ids.json` there. Nothing
+limits how many a thread keeps, and a save's cost no longer grows with them.
+Records an earlier release kept with each retained conversation whole are moved
+by the stopped-service `20261227-colleague-archived-chats` upgrade; opening one
+before it refuses, asking for the upgrade. The earlier schema-version-2 upgrade retains the old transcript and retires the previous native binding through the
 numbered stopped-service upgrade `20261002-colleague-conversation`; opening a
 legacy record refuses to mutate it or run inference.
 Opening a genuinely missing record creates only a new in-memory chat until a
@@ -434,8 +444,9 @@ bytes untouched and drops only the failed in-memory load promise. After the owne
 repairs or restores the file, the next read retries it without a service restart.
 
 Explicit **Start fresh** recovery retains the previous chat as read-only history
-and installs a genuinely new public and backend identity in the same private
-record. It preserves the person's model preference, watches, assignments and
+(its own file, written before the record names it, so a stopped rotation leaves
+only a file its retry writes again) and installs a genuinely new public and
+backend identity in the same private record. It preserves the person's model preference, watches, assignments and
 captured project destinations, and never resends an old message. The original
 admission and atomic writer own rotation; the original common runtime retires only
 the settled chat. Active turns, summaries and stop operations must finish first;
@@ -449,7 +460,9 @@ cannot silently enter the new chat. Product invalidation refreshes other tabs'
 active identity while retiring their old transcript subscriptions.
 Previous-conversation queries use the original paged transcript and product
 visibility rules without opening a model, supplying a composer or granting tool
-execution. Bounded client-reported unconfirmed submissions remain labelled as
+execution; the list reads the record's index, and a page reads its one
+conversation's file. A send refuses a retained conversation's message ID from
+`message-ids.json`, read once per thread. Bounded client-reported unconfirmed submissions remain labelled as
 unconfirmed annotations, never canonical receipts or executable requests. An
 existing canonical receipt is displayed once. Assignment authorization resolves
 its exact original message IDs across retained chats without replaying work.

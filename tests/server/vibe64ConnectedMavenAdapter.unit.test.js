@@ -569,3 +569,16 @@ test("maven: a connected pom.xml that is a link out of the checkout is never rea
   const locked = await mavenAdapter.locked(context(null)).catch(error => error);
   assert.doesNotMatch(`${locked?.message ?? ""} ${JSON.stringify(locked)}`, /SECRET/u);
 });
+
+test("maven: an artifact two connected checkouts build is refused by name before either installs", async t => {
+  const { root, repositories, calls, step } = await fixture(t);
+  const fork = path.join(root, "session", "connected", "fork");
+  await mkdir(path.join(fork, path.dirname(LIBRARY_JAVA)), { recursive: true });
+  await writeFile(path.join(fork, "pom.xml"), libraryPom("1.1.0"));
+  await writeFile(path.join(fork, LIBRARY_JAVA), "class Library { String marker() { return \"fork\"; } }\n");
+  repositories.push({ name: "Fork", repository: "https://github.com/example/fork", relationship: "dependency", type: "maven", sourceRoot: fork });
+  const applied = await step("apply");
+  assert.deepEqual([applied.ok, applied.code, applied.error],
+    [false, "vibe64_connected_maven_duplicate", "Connected Fork and Library both build the Maven artifact com.example:library; connect it once."]);
+  assert.equal(installs(calls).length, 0, "neither checkout is installed over the other");
+});

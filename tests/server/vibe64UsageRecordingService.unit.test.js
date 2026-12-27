@@ -453,6 +453,107 @@ test("stop during starting succeeds, and a session that ends stops its recording
   assert.equal(ended.stopReason, "session-ended");
 });
 
+test("a dismiss while a recording saves that it stopped keeps both the stop and the dismissal", async (t) => {
+  const { call, service, starts } = await recorder(t);
+  const recordingId = (await call("start", { targetId: "preview" })).recording.id;
+  await waitFor(async () => starts.length, (count) => count === 1, "the Preview restart");
+  const directory = launchOf({ web: true }).environment.VIBE64_USAGE_RECORDING_DIR;
+  // The record that says the recording stopped waits, written but not yet in place, until a dismiss has been asked.
+  const reached = Promise.withResolvers();
+  const held = Promise.withResolvers();
+  let holding = true;
+  const realRename = fs.rename;
+  fs.rename = async (from, to, ...rest) => {
+    if (holding && String(to).endsWith("recording.json") && JSON.parse(await readFile(from, "utf8")).state === "stopped") {
+      holding = false;
+      reached.resolve();
+      await held.promise;
+    }
+    return realRename(from, to, ...rest);
+  };
+  syncBuiltinESMExports();
+  t.after(() => { held.resolve(); fs.rename = realRename; syncBuiltinESMExports(); });
+
+  await call("stop", { recordingId });
+  await reached.promise;
+  const dismissing = call("dismiss", { recordingId });
+  // One turn of the event loop: the dismiss has read the recording it changes.
+  await new Promise((resolve) => setImmediate(resolve));
+  held.resolve();
+  await dismissing;
+  await service.close();
+  const stored = await readJson(path.join(directory, "recording.json"));
+  assert.deepEqual([stored.state, stored.stopReason, typeof stored.dismissedAt], ["stopped", "person", "string"]);
+});
+
+// A recording an earlier run of the service saved, stopped, with its trace and, when given, its index.
+async function savedRecording(sessionRoot, id, { index = null } = {}) {
+  const directory = path.join(sessionRoot, "usage-recordings", id);
+  await mkdir(directory, { recursive: true });
+  const startedAt = new Date(Date.now() - 60_000).toISOString();
+  await writeFile(path.join(directory, "recording.json"), JSON.stringify({
+    schema: "vibe64.usage-recording.v1", id, sessionId: SESSION_ID, state: "stopped",
+    target: { id: "preview", kind: "web", label: "Preview" }, runtimes: ["nodejs"], tracers: [], startedAt,
+    stoppedAt: startedAt, stopReason: "person", counts: { requests: 1, functions: 1 }, truncated: false, dismissedAt: null, sourceIdentity: null
+  }));
+  const trace = tracer(directory);
+  await trace.ready();
+  await trace.hit("r_000001");
+  await trace.idle();
+  if (index) await writeFile(path.join(directory, "index.json"), JSON.stringify(index));
+  return directory;
+}
+
+// Counts the opens of each saved recording's file of this name, by recording. A recording's files are opened through
+// its folder held open (/proc/self/fd/<n>/<name> on Linux), so the recording is the folder that path leads to.
+function countOpens(t, name) {
+  const opened = new Map();
+  const realOpen = fs.open;
+  fs.open = async (target, ...options) => {
+    if (path.basename(String(target)) === name) {
+      const id = path.basename(await realpath(path.dirname(String(target))));
+      opened.set(id, (opened.get(id) || 0) + 1);
+    }
+    return realOpen(target, ...options);
+  };
+  syncBuiltinESMExports();
+  t.after(() => { fs.open = realOpen; syncBuiltinESMExports(); });
+  return (id) => opened.get(id) || 0;
+}
+
+test("reads of a stopped recording at once share one reading of its trace, for 1 read as for 3", async (t) => {
+  const { call, sessionRoot } = await recorder(t);
+  const opens = countOpens(t, "hits-nodejs-4242.ndjson");
+  const readsFor = async (id, reads) => {
+    await savedRecording(sessionRoot, id);
+    const answers = await Promise.all(Array.from({ length: reads }, () => call("readRequestFunctions", { recordingId: id, requestId: "r_000001" })));
+    assert.deepEqual(answers.map((answer) => answer.functions.map((fn) => fn.name)), Array.from({ length: reads }, () => ["listSessions"]));
+    return opens(id);
+  };
+  assert.equal(await readsFor("rec_threethreethreethree", 3), await readsFor("rec_oneoneoneoneoneoneon", 1));
+});
+
+test("a stopped recording's pages of requests read its index once, for 1 page as for 5", async (t) => {
+  const { call, sessionRoot } = await recorder(t);
+  const opens = countOpens(t, "index.json");
+  const requests = Array.from({ length: 50 }, (_, index) => ({
+    id: `r_${String(index + 1).padStart(6, "0")}`, method: "GET", path: `/api/items/${index}`, status: 200,
+    startedAt: new Date(Date.parse("2026-10-30T10:00:00.000Z") + index * 1000).toISOString(), durationMs: 1, interaction: null,
+    functionCount: 1, fileCount: 1
+  }));
+  const index = { schema: "vibe64.usage-recording.v1", counts: { requests: 50, functions: 1 }, requests };
+  const opensFor = async (id, pages) => {
+    await savedRecording(sessionRoot, id, { index });
+    const read = [];
+    for (let page = 0; page < pages; page += 1) {
+      read.push(...(await call("readRequests", { recordingId: id, cursor: String(page * 10), limit: 10 })).requests.map((row) => row.id));
+    }
+    assert.deepEqual(read, requests.slice(0, pages * 10).map((row) => row.id), "the pages come from the index, in order");
+    return opens(id);
+  };
+  assert.equal(await opensFor("rec_fivefivefivefivefive", 5), await opensFor("rec_oneoneoneoneoneoneon", 1));
+});
+
 test("deleting a recording that still records stops it, and removes its folder only once its last writes are done", async (t) => {
   const { call, current, published, warnings } = await recorder(t);
   const { recording } = await call("start", { targetId: "preview" });

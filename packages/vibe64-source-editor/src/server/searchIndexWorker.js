@@ -9,6 +9,9 @@ import { sourceEditorPathExcluded } from "./filePolicy.js";
 // stay off the HTTP event loop. WAL lets queries read while a refresh commits.
 const CHUNK_LENGTH = 64 * 1024;
 const QUERY_LENGTH = 240;
+// A file larger than this is not searched (data pass answers, 27 Dec 2026: the index had no cap, and a generated dump
+// or bundle was indexed whole); the index's status counts them as `skipped`.
+const SEARCH_FILE_MAX_BYTES = 8 * 1024 * 1024;
 
 function openIndex(directory, readOnly = false) {
   const db = new DatabaseSync(path.join(directory, "content.sqlite"), { readOnly, timeout: 1000 });
@@ -106,7 +109,9 @@ async function refresh({ sourceRoot, directory, policy }) {
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
-  const status = { state: "building", searchable: true, scanned: 0, total: 0, changed: 0, updatedAt: previousStatus?.updatedAt || 0 };
+  const status = {
+    state: "building", searchable: true, scanned: 0, total: 0, changed: 0, skipped: 0, updatedAt: previousStatus?.updatedAt || 0
+  };
   let lastProgress = 0;
   const progress = async (force = false) => {
     if (force || Date.now() - lastProgress > 500) {
@@ -135,6 +140,17 @@ async function refresh({ sourceRoot, directory, policy }) {
       let handle;
       try {
         const absolute = path.join(sourceRoot, relative);
+        // An unchanged file is the indexed one, whatever path reaches it: its
+        // stamp holds its device and inode, so one lstat skips it unread.
+        const current = await lstat(absolute, { bigint: true });
+        if (previous && current.isFile() && fileStamp(current) === previous.stamp) {
+          if (current.size > SEARCH_FILE_MAX_BYTES) {
+            status.skipped += 1;
+            // An index built before the cap holds such a file's whole text: it goes, so the file is not searched.
+            removeChunks.run(previous.id);
+          }
+          continue;
+        }
         // Walk every ancestor again: a directory may have become a symlink
         // since discovery. Never index a symlink's target outside the session.
         let ancestor = sourceRoot;
@@ -150,7 +166,9 @@ async function refresh({ sourceRoot, directory, policy }) {
         db.exec("BEGIN IMMEDIATE");
         const { id } = putFile.get(relative, stamp);
         removeChunks.run(id);
-        if (!await indexText(handle, putChunk, id)) removeChunks.run(id);
+        // A file too large to search is recorded with its stamp and no text, so the next refresh passes it unread.
+        if (stats.size > SEARCH_FILE_MAX_BYTES) status.skipped += 1;
+        else if (!await indexText(handle, putChunk, id)) removeChunks.run(id);
         // Files being actively rewritten are retried on the next refresh.
         if (fileStamp(await handle.stat({ bigint: true })) !== stamp) {
           db.exec("ROLLBACK");

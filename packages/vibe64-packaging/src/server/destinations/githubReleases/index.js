@@ -83,9 +83,23 @@ function apiHeaders(token) {
 }
 
 /**
- * Drafts have no public tag yet, so the release is found in the list by tag name.
+ * A published release is read by its tag, one request however many releases came after it. A draft has no public tag
+ * yet, so only when none is published are the newest releases listed for the tag: a draft is a release this
+ * destination made and has not finished, and the list's newest thousand hold it.
  */
 async function findRelease({ api, repository, tag, token, addressPolicy }) {
+  const published = await httpJson(new URL(`repos/${repository}/releases/tags/${encodeURIComponent(tag)}`, api).href, {
+    accept: "application/vnd.github+json",
+    headers: apiHeaders(token),
+    addressPolicy
+  });
+  if (published.ok && published.json?.tag_name === tag) return published.json;
+  if (published.status !== 404) {
+    throw publishError(
+      "VIBE64_PUBLISH_GITHUB_RELEASES_FAILED",
+      registryStatusMessage("GitHub", published.status, `listing releases of ${repository}`)
+    );
+  }
   for (let page = 1; page <= 10; page += 1) {
     const response = await httpJson(new URL(`repos/${repository}/releases?per_page=100&page=${page}`, api).href, {
       accept: "application/vnd.github+json",

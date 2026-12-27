@@ -41,6 +41,7 @@ const {
   outputResultsRoot,
   retainedOutputRuns
 } = __testables;
+const OUTPUT_RESULTS_INDEX_NAME = "index.json";
 
 async function outputResultFixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-output-results-"));
@@ -330,6 +331,41 @@ test("a session keeps only its newest output runs and removes the dropped run fi
     .filter((name) => name.startsWith("run-"));
   assert.equal(runDirectories.length, OUTPUT_RESULTS_RETAINED_RUNS);
   assert.equal(runDirectories.includes(`run-${runIds[0]}`), false);
+});
+
+// A run a crash or failed removal left outside the index (its staging folder, a published run the index never named, a
+// dropped run whose removal failed) was kept until the session closed, past the retention bounds: the next capture
+// removes it, and leaves every run the index names and every other file as it is.
+test("a capture removes the run folders its index doesn't name, and nothing else", async (t) => {
+  const fixture = await outputResultFixture(t);
+  await writeFile(path.join(fixture.sourceRoot, "dist", "hello"), "build\n");
+  const first = await snapshotDeclaredOutputResults({
+    downloads: [download()],
+    outputTargetId: "build",
+    session: fixture.session,
+    terminalSessionId: "terminal-first"
+  });
+  const root = outputResultsRoot(fixture.session);
+  const orphans = [`.run-${randomUUID()}.tmp`, `run-${randomUUID()}`];
+  for (const orphan of orphans) {
+    await mkdir(path.join(root, orphan));
+    await writeFile(path.join(root, orphan, `${randomUUID()}.blob`), "left behind\n");
+  }
+  await writeFile(path.join(root, "notes.txt"), "not a run\n");
+  await mkdir(path.join(root, "run-not-an-id"));
+
+  const second = await snapshotDeclaredOutputResults({
+    downloads: [download()],
+    outputTargetId: "build",
+    session: fixture.session,
+    terminalSessionId: "terminal-second"
+  });
+
+  const left = (await readdir(root)).sort();
+  assert.deepEqual(left, [
+    OUTPUT_RESULTS_INDEX_NAME, "notes.txt", `run-${first.run.id}`, `run-${second.run.id}`, "run-not-an-id"
+  ].sort());
+  assert.deepEqual((await listOutputResults(fixture.session)).map((run) => run.id), [second.run.id, first.run.id]);
 });
 
 test("output run retention stays within its byte budget but always keeps the newest run", () => {

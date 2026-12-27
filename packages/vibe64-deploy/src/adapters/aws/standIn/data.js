@@ -540,7 +540,7 @@ function createStandInData(world) {
       return { status: 200, body: xml("ListAllMyBucketsResult", { Owner: { ID: world.account }, Buckets: { Bucket: found.map((one) => ({ Name: one.name, CreationDate: one.created, BucketRegion: one.region })) }, Prefix: prefix }) };
     }
     const bucket = buckets.get(name);
-    const sub = ["tagging", "publicAccessBlock", "list-type"].find((one) => query.has(one)) ?? null;
+    const sub = ["tagging", "publicAccessBlock", "lifecycle", "list-type"].find((one) => query.has(one)) ?? null;
     if (method === "PUT" && !key && !sub) {
       if (othersBuckets.has(name)) throw s3Error(409, "BucketAlreadyExists", "The requested bucket name is not available.");
       // In us-east-1 S3 answers a bucket the account owns made again with 200 OK, as a new one (its ACLs reset);
@@ -554,11 +554,12 @@ function createStandInData(world) {
       return { status: 200, body: "", headers: { location: `/${name}` } };
     }
     if (!bucket) throw s3Error(404, "NoSuchBucket", "The specified bucket does not exist");
-    if (sub === "tagging" || sub === "publicAccessBlock") {
+    if (sub === "tagging" || sub === "publicAccessBlock" || (sub === "lifecycle" && method === "PUT")) {
       if (method === "PUT") {
         if (headers.get("content-md5") !== md5(body)) throw s3Error(400, "InvalidDigest", "The Content-MD5 you specified was invalid.");
         const text = body.toString("utf8");
         if (sub === "tagging") bucket.tags = Object.fromEntries([...text.matchAll(/<Tag><Key>([^<]*)<\/Key><Value>([^<]*)<\/Value><\/Tag>/gu)].map(([, tag, value]) => [tag, value]));
+        else if (sub === "lifecycle") bucket.lifecycle = text;
         else bucket.blocked = ["BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets"].every((flag) => text.includes(`<${flag}>true</${flag}>`));
         return { status: sub === "tagging" ? 204 : 200, body: "" };
       }
@@ -567,10 +568,19 @@ function createStandInData(world) {
         return { status: 200, body: xml("Tagging", { TagSet: { Tag: Object.entries(bucket.tags).map(([Key, Value]) => ({ Key, Value })) } }) };
       }
     }
+    // A bucket's lifecycle configuration is read back as it was written.
+    if (sub === "lifecycle" && method === "GET") {
+      if (!bucket.lifecycle) throw s3Error(404, "NoSuchLifecycleConfiguration", "The lifecycle configuration does not exist");
+      return { status: 200, body: bucket.lifecycle };
+    }
+    // ListObjectsV2: at most max-keys (1000) a page, in key order, the next page from its continuation token.
     if (sub === "list-type" && method === "GET") {
       const all = [...bucket.objects.keys()].filter((one) => one.startsWith(query.get("prefix") ?? "")).sort();
-      const shown = all.slice(0, Number(query.get("max-keys") ?? 1000));
-      return { status: 200, body: xml("ListBucketResult", { Name: name, KeyCount: shown.length, IsTruncated: shown.length < all.length, Contents: shown.map((Key) => ({ Key, Size: bucket.objects.get(Key).body.length })) }) };
+      const from = query.has("continuation-token") ? Number(Buffer.from(query.get("continuation-token"), "base64").toString("utf8")) : 0;
+      const shown = all.slice(from, from + Math.min(Number(query.get("max-keys") ?? 1000), 1000));
+      const next = from + shown.length < all.length ? { NextContinuationToken: Buffer.from(String(from + shown.length)).toString("base64") } : {};
+      const Contents = shown.map((Key) => ({ Key, Size: bucket.objects.get(Key).body.length }));
+      return { status: 200, body: xml("ListBucketResult", { Name: name, KeyCount: shown.length, IsTruncated: "NextContinuationToken" in next, Contents, ...next }) };
     }
     if (method === "DELETE" && !key) {
       if (bucket.objects.size > 0) throw s3Error(409, "BucketNotEmpty", "The bucket you tried to delete is not empty");

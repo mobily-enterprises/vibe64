@@ -83,7 +83,7 @@ function createTrainingActions({ operations }) {
         assistant: {
           alwaysAvailable: true,
           output: resultOutput,
-          description: "Read this signed-in learner's saved lessons and verified progress: the active attempt, ended attempts in history, every retained attempt in attempts (with practiceSlug when it has a practice project) and per-lesson completion in lessonProgress. This is read-only: no reservation, practice project or repair is performed. A saved preparation phase is an earlier checkpoint, not proof that setup is still running or that Preview is ready; use lesson.resume with the same attemptId to recheck an exercise lesson's setup. Read lesson.read for the active lesson's steps and step results before teaching it.",
+          description: "Read this signed-in learner's saved lessons and verified progress: the active attempt, the newest 20 ended attempts in history (historyOlder counts the older ones), every retained attempt in attempts (with practiceSlug when it has a practice project) and per-lesson completion in lessonProgress. This is read-only: no reservation, practice project or repair is performed. A saved preparation phase is an earlier checkpoint, not proof that setup is still running or that Preview is ready; use lesson.resume with the same attemptId to recheck an exercise lesson's setup. Read lesson.read for the active lesson's steps and step results before teaching it.",
           transformResult(result) {
             // Own identity binds the browser's lesson requests (L), never the model's tool result.
             const visible = { ...result };

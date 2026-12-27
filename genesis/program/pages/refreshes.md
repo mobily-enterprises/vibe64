@@ -44,7 +44,10 @@ schedule, from the project as last saved. Nothing runs between refreshes.
   after 5 minutes. The saved commit is the tip of the project's default branch
   in its own folder, Vibe64's repository for it, or the GitHub copy that Save
   updates, by repository mode; a project with none fails the run. The new data
-  must be JSON of at most 5 MiB. The clone is removed when the run ends.
+  must be JSON of at most 5 MiB. The clone is removed when the run ends. Two
+  command refreshes run at once on a server; pages falling due together (one
+  daily time, a start's catch-up) wait their turn, recorded as running, and
+  cancelling one that waits takes it out of the queue.
 - A prompt refresh (`--prompt`, at most 4000 characters) starts a `page-refresh`
   AI task in the session the refresh was set from, given the prompt, the saved
   commit and the current `data.json`, and told to write the new data with

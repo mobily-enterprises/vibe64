@@ -28,6 +28,9 @@ import {
 const SOURCE_EDITOR_EXPLANATION_CLEANUP_FILE = "source-editor-explanation-cleanup.json";
 
 const SOURCE_EDITOR_EXPLANATION_CLEANUP_MAX_AGE_MS = 30 * 60 * 1000;
+// A record that changed only its time is written again once it is this old, so cleanup, which reads its age, never
+// mistakes a streaming explanation for an abandoned one, and a stream's progress events do not rewrite the ledger each.
+const SOURCE_EDITOR_EXPLANATION_CLEANUP_REFRESH_MS = 60 * 1000;
 
 // readable-check: allow no-process-state - per-process: orders this process's rewrites of each explanation cleanup ledger, one after another
 const sourceEditorExplanationCleanupQueues = new Map();
@@ -253,6 +256,8 @@ function mutateSourceEditorExplanationCleanupRecords(context = {}, transform = (
       const owned = (record) => sourceEditorExplanationOwnedBy(context, sourceEditorCleanupRecordOwner(record));
       const records = allRecords.filter(owned);
       const nextRecords = await transform(records);
+      // The transform's own records back, unchanged: nothing to write.
+      if (nextRecords === records) return records;
       const written = await writeSourceEditorExplanationCleanupRecords(context, [
         ...(Array.isArray(nextRecords) ? nextRecords : records),
         ...allRecords.filter((record) => !owned(record))
@@ -288,10 +293,26 @@ async function upsertSourceEditorExplanationCleanupRecord(context = {}, explanat
     });
     if (helper.executionId) await keepHelperExecution(kept, helper.scope.id, helper.executionId);
   }
-  await mutateSourceEditorExplanationCleanupRecords(context, (records) => [
-    ...records.filter((record) => record.id !== cleanupRecord.id),
-    { ...records.find((record) => record.id === cleanupRecord.id), ...cleanupRecord }
-  ]);
+  await mutateSourceEditorExplanationCleanupRecords(context, (records) => {
+    const existing = records.find((record) => record.id === cleanupRecord.id);
+    const next = { ...existing, ...cleanupRecord };
+    if (existing && sourceEditorCleanupRecordOnlyRetimed(existing, next)) return records;
+    return [...records.filter((record) => record.id !== cleanupRecord.id), next];
+  });
+}
+
+/**
+ * True when `next` differs from the stored `existing` record only by a newer time that cleanup's age does not need
+ * yet: every streamed progress event writes its explanation again, changing nothing in the ledger but its time.
+ */
+function sourceEditorCleanupRecordOnlyRetimed(existing, next) {
+  const { updatedAt: existingAt, ...existingRest } = existing;
+  const { updatedAt: nextAt, ...nextRest } = next;
+  if (JSON.stringify(existingRest) !== JSON.stringify(nextRest)) return false;
+  const existingMs = Date.parse(existingAt);
+  const nextMs = Date.parse(nextAt);
+  return Number.isFinite(existingMs) && Number.isFinite(nextMs) &&
+    nextMs - existingMs < SOURCE_EDITOR_EXPLANATION_CLEANUP_REFRESH_MS;
 }
 
 async function removeSourceEditorExplanationCleanupRecord(context = {}, explanationId = "") {
@@ -590,6 +611,7 @@ export {
   shouldCleanupSourceEditorExplanationRecord,
   sourceEditorCleanupActiveIds,
   sourceEditorExplanationMemoryKey,
+  sourceEditorExplanationOwnedBy,
   sourceEditorHelperRoot,
   upsertSourceEditorExplanationCleanupRecord,
   writeSourceEditorExplanation

@@ -391,6 +391,79 @@ test("exact archived artifact expiry keeps permanent text and leaves the origina
   });
 });
 
+/** Runs `work` with every tar command recorded: its first argument, and the files an extraction made. */
+async function withTarCommands(work) {
+  const commands = [];
+  const release = installVibe64ManagedExecutionProvider({
+    async runCommand(request, context) {
+      const result = await context.runLocal();
+      if (request.command === "tar") {
+        const extracted = request.args[0] === "-xzf"
+          ? (await readdir(request.args[request.args.indexOf("-C") + 1], { recursive: true, withFileTypes: true }))
+            .filter((entry) => entry.isFile()).length
+          : null;
+        commands.push(extracted === null ? [request.args[0]] : [request.args[0], extracted]);
+      }
+      return result;
+    },
+    async stopExecution() { return { ok: true, scopeEmpty: true }; }
+  });
+  try {
+    await work();
+  } finally {
+    release();
+  }
+  return commands;
+}
+
+// 27 Dec 2026: a read of one metadata value, one chat page or one agent run of an archived session extracted the whole
+// archive, its artifacts and attachments included. A read extracts the session's own records and the folders it reads.
+test("a read of an archived session extracts only its records and the folders it reads, at 2 artifacts as at 200", async () => {
+  await withTemporaryRoot(async (root) => {
+    const extractions = [];
+    for (const artifacts of [2, 200]) {
+      const projectRoot = path.join(root, `project-${artifacts}`);
+      await mkdir(projectRoot);
+      const store = await storedFixture(projectRoot, { publish: false });
+      for (let index = 0; index < artifacts; index += 1) {
+        await store.writeArtifact("session-a", `outputs/${index}.txt`, "kept output");
+      }
+      await store.writeStatus("session-a", "archived");
+      await store.publishSessionArchive("session-a");
+      extractions.push([
+        await withTarCommands(async () => assert.equal(await store.readMetadataValue("session-a", "private_storage_binding"), "preserve-me")),
+        await withTarCommands(async () => assert.equal((await store.readConversationLog("session-a"))[0].user.text, "Keep this history")),
+        await withTarCommands(async () => assert.equal((await store.readSession("session-a")).metadata.codex_conversation_id, "native-thread-a"))
+      ]);
+      // A read of an artifact extracts the artifacts it reads.
+      assert.equal(await store.readArtifact("session-a", `outputs/${artifacts - 1}.txt`), "kept output");
+    }
+    assert.deepEqual(extractions[1], extractions[0]);
+  });
+});
+
+test("expiry that the archive's listing shows has nothing to remove reads only the listing", async () => {
+  await withTemporaryRoot(async (root) => {
+    const store = await storedFixture(root, { publish: false });
+    const id = "12345678-1234-4234-8234-123456789abc";
+    // An attachment whose payload has already expired keeps its description.
+    await store.writeArtifact("session-a", `attachments/${id}/attachment.json`, JSON.stringify({ attachmentId: id, fileName: "a.png" }));
+    await store.writeStatus("session-a", "archived");
+    await store.publishSessionArchive("session-a");
+    const nothingToExpire = () => assert.fail("nothing to expire");
+    const commands = await withTarCommands(async () => {
+      assert.deepEqual(await store.pruneArchivedSessionAttachments("session-a", { beforePrune: nothingToExpire }),
+        { ok: true, attachmentIds: [] });
+      assert.deepEqual(await store.pruneArchivedSessionArtifacts("session-a", { relativePaths: ["gone.txt"], beforePrune: nothingToExpire }),
+        { ok: true, paths: [] });
+    });
+    assert.deepEqual(commands, [["-tzf"], ["-tzf"]]);
+    // One with something to remove is extracted and replaced, as before.
+    assert.deepEqual(await store.pruneArchivedSessionArtifacts("session-a", { relativePaths: ["recovery.txt"], beforePrune: async () => ({ ok: true }) }),
+      { ok: true, paths: ["recovery.txt"] });
+  });
+});
+
 test("a failed archive operation releases its lock and temporary extraction for retry", async () => {
   await withTemporaryRoot(async (root) => {
     const store = await storedFixture(root);

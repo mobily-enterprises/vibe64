@@ -5,7 +5,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
-import { mkdir, mkdtemp, open, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import fsPromises, { mkdir, mkdtemp, open, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -179,6 +180,47 @@ test("HEAD read from the Git folder's files is Git's own, loose, packed or detac
   } finally {
     recorder.stop();
   }
+});
+
+// Data pass, 26 Dec 2026: a HEAD whose branch is packed (after `git pack-refs` or gc, an idle branch's usual state) read
+// the whole packed-refs on every poll, thousands of refs in a source with many turn checkpoints. It is read again only
+// once the file changed.
+test("a packed branch ref is read from packed-refs once while the file is as it was, however many polls ask", async (t) => {
+  const { commit, source } = await session(t, 1);
+  const git = async (...args) => (await execFileAsync("git", args, { cwd: source, env: GIT_ENV })).stdout.trim();
+  // Many refs beside the branch, as a session's turn checkpoints leave them.
+  const head = await git("rev-parse", "HEAD");
+  const checkpoints = path.join(source, ".git", "refs", "vibe64", "checkpoints", "s");
+  await mkdir(checkpoints, { recursive: true });
+  for (let index = 0; index < 2000; index += 1) await writeFile(path.join(checkpoints, String(index)), `${head}\n`);
+  await git("pack-refs", "--all");
+  const packedRefs = path.join(source, ".git", "packed-refs");
+  const opensOfPackedRefs = async (polls) => {
+    const original = fsPromises.open;
+    let opens = 0;
+    fsPromises.open = function countedOpen(file, ...rest) {
+      if (path.resolve(String(file)) === packedRefs) opens += 1;
+      return original.call(this, file, ...rest);
+    };
+    syncBuiltinESMExports();
+    try {
+      for (let poll = 0; poll < polls; poll += 1) assert.equal(await sourceHeadCommit(source), head);
+    } finally {
+      fsPromises.open = original;
+      syncBuiltinESMExports();
+    }
+    return opens;
+  };
+  const first = await opensOfPackedRefs(1);
+  const twenty = await opensOfPackedRefs(20);
+  t.diagnostic(`packed-refs opened by the first poll: ${first}; by the next 20 polls: ${twenty}`);
+  assert.equal(first, 1, "the first poll reads packed-refs");
+  assert.equal(twenty, 0, "20 more polls at an unchanged packed-refs read it no more than one does");
+
+  // A commit, packed again, shows on the next poll.
+  const moved = await commit(["k.js"]);
+  await git("pack-refs", "--all");
+  assert.equal(await sourceHeadCommit(source), moved);
 });
 
 // 26 Dec 2026: every Passes poll asked Genesis's pass status, a process that hashes the whole source, uncached. It is

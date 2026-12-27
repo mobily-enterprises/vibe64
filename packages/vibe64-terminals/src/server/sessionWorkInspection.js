@@ -9,10 +9,12 @@ import {
   DEFAULT_CHANGE_FILE_LIMIT,
   MAX_CHANGE_FILE_LIMIT,
   boundedDiff,
-  changedFileRecords,
+  changedFileNames,
   exactFileDiffPathspecs,
+  pageLineStatArgs,
   pageRecords,
-  safeChangePath
+  safeChangePath,
+  withLineStats
 } from "./gitRecords.js";
 import {
   commandProject,
@@ -29,29 +31,24 @@ import {
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 
 async function sessionChangeFiles(runCommand, context, canonicalCommit, worktreeTree, options = {}) {
-  const [statusResult, statResult] = await Promise.all([
-    git(runCommand, context, [
-      "diff-tree",
-      "--no-commit-id",
-      "-r",
-      "-M",
-      "--name-status",
-      "-z",
-      canonicalCommit,
-      worktreeTree
-    ], options),
-    git(runCommand, context, [
-      "diff-tree",
-      "--no-commit-id",
-      "-r",
-      "-M",
-      "--numstat",
-      "-z",
-      canonicalCommit,
-      worktreeTree
-    ], options)
-  ]);
-  return changedFileRecords(statusResult.stdout || statusResult.output, statResult.stdout || statResult.output);
+  const statusResult = await git(runCommand, context, [
+    "diff-tree",
+    "--no-commit-id",
+    "-r",
+    "-M",
+    "--name-status",
+    "-z",
+    canonicalCommit,
+    worktreeTree
+  ], options);
+  return changedFileNames(statusResult.stdout || statusResult.output);
+}
+
+/** `files` (a page of sessionChangeFiles) with their line counts, counted for those files alone. */
+async function sessionChangeLineStats(runCommand, context, canonicalCommit, worktreeTree, files, options = {}) {
+  if (!files.length) return files;
+  const statResult = await git(runCommand, context, pageLineStatArgs([canonicalCommit, worktreeTree], files), options);
+  return withLineStats(files, statResult.stdout || statResult.output);
 }
 
 async function sessionChangeDiff(runCommand, context, work, requestedPath, options = {}) {
@@ -118,11 +115,15 @@ async function inspectSessionChangesDirect({
       project
     }).then((items) => items.filter((item) => changedPathSet.has(item.path)))
     : [];
-  const { items: pageFiles, ...page } = pageRecords(files, {
+  const { items: pageNames, ...page } = pageRecords(files, {
     defaultLimit: DEFAULT_CHANGE_FILE_LIMIT,
     limit,
     maxLimit: MAX_CHANGE_FILE_LIMIT,
     offset
+  });
+  const pageFiles = await sessionChangeLineStats(runCommand, context, work.changeBaseCommit, work.worktreeTree, pageNames, {
+    commandOptions,
+    project
   });
   const initialDiff = includeInitialDiff && page.offset === 0 && pageFiles.length > 0
     ? await sessionChangeDiff(runCommand, context, work, pageFiles[0].path, {

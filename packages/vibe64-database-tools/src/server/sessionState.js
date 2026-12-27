@@ -4,7 +4,7 @@ import {
 } from "node:crypto";
 
 import { isPlainObject, vibe64Error } from "@local/vibe64-core/server/core";
-import { ERD_LAYOUT_MAX_BYTES } from "../shared/erdModel.js";
+import { DIAGRAM_TABLE_LIMIT, ERD_LAYOUT_MAX_BYTES } from "../shared/erdModel.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
 
@@ -20,7 +20,6 @@ const SNIPPET_LIMIT = 100;
 const HISTORY_SQL_BYTES = 1024 * 1024;
 const SNIPPET_SQL_BYTES = 512 * 1024;
 const SNIPPETS_SQL_BYTES = 4 * 1024 * 1024;
-const LAYOUT_NODE_LIMIT = 2_000;
 // The layout holds a person's table positions, so a damaged one is refused, never reset, with how to start over.
 const ERD_LAYOUT_LABEL = "The database ERD layout";
 const ERD_LAYOUT_REMEDY = `Delete the session's ${ERD_LAYOUT_ARTIFACT_PATH} to start the layout over.`;
@@ -212,7 +211,7 @@ function finiteCoordinate(value) {
 function normalizedDiagram(value = null) {
   const record = isPlainObject(value) ? value : {};
   const nodes = Array.isArray(record.nodes) ? record.nodes : [];
-  if (nodes.length > LAYOUT_NODE_LIMIT) {
+  if (nodes.length > DIAGRAM_TABLE_LIMIT) {
     throw vibe64Error("The ERD layout contains too many nodes.", "vibe64_database_erd_layout_too_many_nodes");
   }
   return {
@@ -264,8 +263,11 @@ function normalizedRoutes(value = []) {
 }
 
 function normalizedLayout(value = null) {
+  // The camera is each viewer's own: the shared layout keeps none, and each saved view keeps its own.
+  const diagram = normalizedDiagram(value);
+  delete diagram.viewport;
   return {
-    ...normalizedDiagram(value),
+    ...diagram,
     views: (Array.isArray(value?.views) ? value.views : []).slice(0, 20).map((view) => ({
       ...normalizedDiagram(view),
       id: toText(view?.id).slice(0, 80),

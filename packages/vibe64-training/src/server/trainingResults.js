@@ -44,6 +44,22 @@ function attemptProjection(value) {
   };
 }
 
+/** How many ended attempts a read returns; the older ones are counted (historyProjection). */
+const HISTORY_SHOWN = 20;
+
+/**
+ * A learner's ended attempts as a read returns them: the newest HISTORY_SHOWN, oldest first, in `history`, and how
+ * many older ones there are in `historyOlder`. Each ended lesson adds one, and a result past its bound is refused.
+ * @param {object[]} attempts the saved attempts, oldest first
+ */
+function historyProjection(attempts) {
+  const ended = attempts.filter(value => value.ended);
+  return {
+    history: ended.slice(-HISTORY_SHOWN).map(attemptProjection),
+    historyOlder: Math.max(0, ended.length - HISTORY_SHOWN)
+  };
+}
+
 /**
  * The bounded projection of a lesson completion, or null.
  */
@@ -223,10 +239,12 @@ function signedInLearner(context) {
 }
 
 export {
+  HISTORY_SHOWN,
   attemptProjection,
   attemptSummary,
   boundedResult,
   completionProjection,
+  historyProjection,
   pick,
   practiceSlug,
   preparedAttemptId,

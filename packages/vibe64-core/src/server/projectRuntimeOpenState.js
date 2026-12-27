@@ -3,12 +3,15 @@ import path from "node:path";
 
 import { writeJsonFileAtomic } from "./atomicFile.js";
 import { isMissingPathError, isPlainObject } from "./core.js";
+import { createKeyedQueue } from "./keyedOperations.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 
 const PROJECT_RUNTIME_STATE_DIR = "runtime";
 const PROJECT_RUNTIME_OPEN_STATE_FILE = "open.json";
 // Why the project was last closed, kept until it is opened again.
 const PROJECT_RUNTIME_CLOSED_STATE_FILE = "closed.json";
+// One editor process writes a project runtime's open state: its opens, touches and closes run one at a time per runtime.
+const openStateWrites = createKeyedQueue();
 
 /**
  * Where a project runtime keeps the small record `fileName` of its state (its `runtime/` folder), "" without a root.
@@ -89,35 +92,45 @@ async function writeProjectRuntimeOpenState({
   if (!filePath) {
     throw new Error("writeProjectRuntimeOpenState requires projectRuntimeRoot.");
   }
-  const now = new Date().toISOString();
-  const state = {
-    open: true,
-    openedAt: now,
-    projectSlug: toText(projectSlug),
-    reason: toText(reason) || "project-open",
-    updatedAt: now
-  };
-  // Readers never see a partial file, which they would read as a closed project.
-  await writeJsonFileAtomic(filePath, state);
-  // Opening forgets why the project was last closed.
-  await rm(projectRuntimeClosedStatePath(projectRuntimeRoot), { force: true });
-  return publicProjectRuntimeOpenState(state);
+  return openStateWrites.run(filePath, async () => {
+    const now = new Date().toISOString();
+    const state = {
+      open: true,
+      openedAt: now,
+      projectSlug: toText(projectSlug),
+      reason: toText(reason) || "project-open",
+      updatedAt: now
+    };
+    // Readers never see a partial file, which they would read as a closed project.
+    await writeJsonFileAtomic(filePath, state);
+    // Opening forgets why the project was last closed.
+    await rm(projectRuntimeClosedStatePath(projectRuntimeRoot), { force: true });
+    return publicProjectRuntimeOpenState(state);
+  });
 }
 
 /**
  * Records activity in an open project runtime: only its updatedAt changes.
- * A closed runtime stays closed.
+ * A closed runtime stays closed: the touch reads and writes in the runtime's
+ * write queue, so a Close (which runs outside the project's open queue when
+ * someone asks for it) never has its removed marker written back.
  */
 async function touchProjectRuntimeOpenState({
   projectRuntimeRoot = ""
 } = {}) {
-  const current = await readProjectRuntimeOpenState({ projectRuntimeRoot });
-  if (current.open !== true) {
-    return publicProjectRuntimeOpenState(current);
+  const filePath = projectRuntimeOpenStatePath(projectRuntimeRoot);
+  if (!filePath) {
+    return publicProjectRuntimeOpenState(closedProjectRuntimeOpenState(""));
   }
-  const state = { ...current, updatedAt: new Date().toISOString() };
-  await writeJsonFileAtomic(projectRuntimeOpenStatePath(projectRuntimeRoot), state);
-  return state;
+  return openStateWrites.run(filePath, async () => {
+    const current = await readProjectRuntimeOpenState({ projectRuntimeRoot });
+    if (current.open !== true) {
+      return publicProjectRuntimeOpenState(current);
+    }
+    const state = { ...current, updatedAt: new Date().toISOString() };
+    await writeJsonFileAtomic(filePath, state);
+    return state;
+  });
 }
 
 /**
@@ -133,13 +146,15 @@ async function clearProjectRuntimeOpenState({
   if (!filePath) {
     return publicProjectRuntimeOpenState(closedProjectRuntimeOpenState(""));
   }
-  // The reason is recorded before the open marker goes, so no read in between sees the project closed without one;
-  // readers ignore it while the marker remains.
-  const state = await recordProjectRuntimeClose(projectRuntimeRoot, { keepRecordedReason, reason });
-  await rm(filePath, {
-    force: true
+  return openStateWrites.run(filePath, async () => {
+    // The reason is recorded before the open marker goes, so no read in between sees the project closed without one;
+    // readers ignore it while the marker remains.
+    const state = await recordProjectRuntimeClose(projectRuntimeRoot, { keepRecordedReason, reason });
+    await rm(filePath, {
+      force: true
+    });
+    return publicProjectRuntimeOpenState(state);
   });
-  return publicProjectRuntimeOpenState(state);
 }
 
 async function recordProjectRuntimeClose(projectRuntimeRoot, { keepRecordedReason, reason }) {

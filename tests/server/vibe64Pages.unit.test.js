@@ -256,6 +256,70 @@ test("stars made at once are all kept, and a star past the limit is refused with
   });
 });
 
+// A member's AI update and a scheduled or pressed refresh can reach one page at the same moment: each reads the page's
+// version and writes the next, so only the page's own one-at-a-time keeps every version distinct and the right ones kept.
+test("updates and data refreshes of one page made at once each take their own version, and the kept ones are on disk", async () => {
+  await withPages(async ({ pages, inProject, projectRuntimeRoot }) => {
+    const { page } = await inProject(() => pages.publishPage({ title: "Race", files: files("<p>v1</p>", { "data.json": "{\"n\":1}" }), by: alice, sessionId: "s" }));
+    const writes = Array.from({ length: 12 }, (_, index) => index % 2
+      ? inProject(() => pages.updatePageData({ pageId: page.id, data: Buffer.from(`{"n":${index + 2}}`).toString("base64"), by: alice, sessionId: "s" }))
+      : inProject(() => pages.updatePage({ pageId: page.id, files: files(`<p>v${index + 2}</p>`), by: alice, sessionId: "s" })));
+    const versions = (await Promise.all(writes)).map((result) => result.page.version);
+    assert.deepEqual([...versions].sort((a, b) => a - b), Array.from({ length: 12 }, (_, index) => index + 2), "each write took its own version");
+    const current = (await inProject(() => pages.readPage({ pageId: page.id }))).page;
+    assert.equal(current.version, 13);
+    const record = JSON.parse(await readFile(path.join(projectRuntimeRoot, "pages", page.id, "page.json"), "utf8"));
+    assert.deepEqual([record.versions.filter((version) => !version.dataOnly).length, record.versions.filter((version) => version.dataOnly).length],
+      [7, 5], "the page's seven layout versions and its last five refreshes");
+    assert.equal(record.versions.at(-1).number, 13);
+    assert.deepEqual((await readdir(path.join(projectRuntimeRoot, "pages", page.id, "versions"))).map(Number).sort((a, b) => a - b),
+      record.versions.map((version) => version.number));
+  });
+});
+
+// Data pass answers, 27 Dec 2026 (c113-F3): a refresh's data-only versions took the places of the ten kept layout versions
+// (a refresh every 15 minutes left none of the AI's within 2.5 hours), and each refresh wrote every file of the page again.
+test("a page keeps its last ten layout versions and, apart from them, its last five refreshes, each writing only data.json", async () => {
+  await withPages(async ({ pages, inProject, projectRuntimeRoot }) => {
+    const pageFiles = (count, run) => files(`<p>Layout ${run}</p>`, {
+      "data.json": "{}",
+      ...Object.fromEntries(Array.from({ length: count }, (_, index) => [`parts/part-${index}.js`, `// part ${index} of run ${run}\n`]))
+    });
+    const atSize = async ({ layouts, refreshes, extra }) => {
+      const { page } = await inProject(() => pages.publishPage({ title: `Board ${extra}`, files: pageFiles(extra, 1), by: alice, sessionId: "s" }));
+      for (let run = 2; run <= layouts; run += 1) {
+        await inProject(() => pages.updatePage({ pageId: page.id, files: pageFiles(extra, run), by: alice, sessionId: "s" }));
+      }
+      for (let run = 1; run <= refreshes; run += 1) {
+        await inProject(() => pages.updatePageData({ pageId: page.id, data: Buffer.from(`{"run":${run}}`).toString("base64"), by: alice, sessionId: "s" }));
+      }
+      const folder = path.join(projectRuntimeRoot, "pages", page.id);
+      const record = JSON.parse(await readFile(path.join(folder, "page.json"), "utf8"));
+      const inodes = async (number) => Object.fromEntries(await Promise.all(["index.html", "data.json", ...Array.from({ length: extra },
+        (_, index) => `parts/part-${index}.js`)].map(async (file) => [file, (await stat(path.join(folder, "versions", String(number), file))).ino])));
+      const [before, after] = [await inodes(record.version - 1), await inodes(record.version)];
+      return {
+        folders: (await readdir(path.join(folder, "versions"))).map(Number).sort((a, b) => a - b),
+        kept: record.versions.map((version) => [version.number, Boolean(version.dataOnly)]),
+        latestData: await readFile(path.join(folder, "versions", String(record.version), "data.json"), "utf8"),
+        rewritten: Object.keys(after).filter((file) => after[file] !== before[file])
+      };
+    };
+
+    const few = await atSize({ layouts: 3, refreshes: 4, extra: 3 });
+    assert.deepEqual(few.kept, [[1, false], [2, false], [3, false], [4, true], [5, true], [6, true], [7, true]], "a few: every one");
+    assert.deepEqual(few.folders, [1, 2, 3, 4, 5, 6, 7]);
+    assert.deepEqual([few.rewritten, few.latestData], [["data.json"], "{\"run\":4}"], "a refresh writes its data.json alone");
+
+    const many = await atSize({ layouts: 12, refreshes: 30, extra: 200 });
+    const layoutKept = Array.from({ length: 10 }, (_, index) => [index + 3, false]);
+    const refreshesKept = Array.from({ length: 5 }, (_, index) => [index + 38, true]);
+    assert.deepEqual(many.kept, [...layoutKept, ...refreshesKept], "many: the last ten layout versions and the last five refreshes");
+    assert.deepEqual(many.folders, many.kept.map(([number]) => number), "each kept version's folder, and no other");
+    assert.deepEqual(many.rewritten, few.rewritten, "a refresh of a page of 202 files writes what one of 5 does");
+  });
+});
+
 test("page links are the app path of the page, found in chat text on this origin only", () => {
   const origin = "http://127.0.0.1:4173";
   const link = pageAppPath("demo", "status-0a1b2c");
@@ -649,5 +713,21 @@ test("a page needs a title: a blank one is refused, and nothing is published", a
     }
     const list = await readdir(path.join(projectRuntimeRoot, "pages")).catch((error) => (error.code === "ENOENT" ? [] : Promise.reject(error)));
     assert.deepEqual(list, [], "no page folder was made");
+  });
+});
+
+test("a version folder left by a write that never finished its record does not stop the page's next versions", async () => {
+  await withPages(async ({ pages, inProject, projectRuntimeRoot }) => {
+    const { page } = await inProject(() => pages.publishPage({ title: "Board", files: files("<p>1</p>"), by: alice, sessionId: "s" }));
+    // Version 2's files were renamed into place, then the editor stopped (or the disk filled) before page.json named
+    // them: the record still says version 1.
+    const stale = path.join(projectRuntimeRoot, "pages", page.id, "versions", "2");
+    await mkdir(stale, { recursive: true });
+    await writeFile(path.join(stale, "index.html"), "<p>never recorded</p>");
+    const updated = (await inProject(() => pages.updatePage({ pageId: page.id, files: files("<p>2</p>"), by: alice, sessionId: "s" }))).page;
+    assert.equal(updated.version, 2);
+    assert.equal(await readFile(path.join(stale, "index.html"), "utf8"), "<p>2</p>", "version 2 holds the files its record names");
+    const refreshed = (await inProject(() => pages.updatePageData({ pageId: page.id, data: Buffer.from("{\"n\":3}").toString("base64"), by: alice, sessionId: "s" }))).page;
+    assert.equal(refreshed.version, 3, "and the versions after it follow");
   });
 });

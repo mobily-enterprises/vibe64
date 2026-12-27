@@ -176,8 +176,9 @@ async function turnSourceStart(session) {
  * The files an implementation turn changed itself, since its start (turnSourceStart): each file changed now whose
  * content differs from what it held as the turn started (its recorded content, or its content at the HEAD of then).
  * A Save that committed files the turn found, and HEAD moved by Save or Update, change no file's content, so they are
- * never the turn's; a file that is no longer changed is not either. `more`: a repository could not be read, or a file
- * the start did not record (past its limit) changed. Null when there is nothing to compare.
+ * never the turn's; a file that is no longer changed is not either. `more`: a repository could not be read, a file
+ * the start did not record (past its limit) changed, or more files are changed now than a list keeps. Null when there
+ * is nothing to compare.
  * @param {Awaited<ReturnType<typeof turnSourceStart>>} start
  * @param {{ metadata?: Record<string, string> }} session
  * @returns {Promise<{ files: string[], more: boolean } | null>}
@@ -193,7 +194,10 @@ async function turnChangedFiles(start, session) {
       more = true;
       continue;
     }
-    const paths = parseStatus(result.stdout).paths.slice(0, RECORDED_FILES);
+    const all = parseStatus(result.stdout).paths;
+    // Past RECORDED_FILES the list is cut, so it may leave out files the turn changed.
+    if (all.length > RECORDED_FILES) more = true;
+    const paths = all.slice(0, RECORDED_FILES);
     const unrecorded = paths.filter((file) => !(file in earlier.files));
     const [now, committed] = await Promise.all([workingContents(root, paths), committedContents(root, earlier.head, unrecorded)]);
     for (const file of paths) {

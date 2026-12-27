@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { chmod, mkdtemp, mkdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { sourceEditorFilePolicy } from "../../packages/vibe64-source-editor/src/server/filePolicy.js";
 import { createSourceEditorSearchIndex, sourceEditorIndexDirectory } from "../../packages/vibe64-source-editor/src/server/searchIndex.js";
 
@@ -68,6 +70,45 @@ test("content index persists across services and incrementally refreshes ignored
   second.invalidate(f.context.sourceRoot);
   await ready(second, f.context, "needle");
   assert.equal(JSON.parse(await readFile(statusPath, "utf8")).changed, 0, "unchanged files are not reindexed");
+});
+
+// Data pass answers, 27 Dec 2026 (c125-F5): the index read every file whole, however large (a generated dump or bundle).
+// A file over 8 MiB is not searched, and the index's status says how many were left out, on every refresh.
+test("content index leaves out files over 8 MiB and its status counts them, on later refreshes too", async (t) => {
+  const f = await fixture(t);
+  await f.put("small.txt", "a needle here\n");
+  await f.put("dump.sql", `${"x".repeat(80)}\n`.repeat(110_000) + "a needle in the dump\n");
+  await f.put("near.txt", `${"y".repeat(80)}\n`.repeat(90_000) + "a needle just under the cap\n");
+  const index = f.index();
+  const first = await ready(index, f.context, "needle");
+  assert.deepEqual(first.results.map((r) => r.path), ["near.txt", "small.txt"], "the file over 8 MiB is not searched");
+  assert.equal(first.index.skipped, 1, "the status says one file was left out");
+  index.invalidate(f.context.sourceRoot);
+  const again = await ready(index, f.context, "needle");
+  assert.deepEqual([again.results.length, again.index.skipped], [2, 1], "an unchanged large file stays left out, and counted");
+});
+
+// An index built before the cap holds the whole text of a file over 8 MiB, under the file's current stamp. The next
+// refresh drops that text, so the file is not searched, as its status says, and its text no longer fills the index.
+test("an index built before the 8 MiB cap drops the text it kept of an unchanged file over the cap", async (t) => {
+  const f = await fixture(t);
+  await f.put("small.txt", "a needle here\n");
+  await f.put("dump.sql", `${"x".repeat(80)}\n`.repeat(110_000) + "a needle in the dump\n");
+  const index = f.index();
+  await ready(index, f.context, "needle");
+  const database = new DatabaseSync(path.join(sourceEditorIndexDirectory(f.context), "content.sqlite"));
+  try {
+    // What the worker wrote before the cap: the file's text, under the stamp it has now.
+    const { id } = database.prepare("SELECT id FROM files WHERE path = 'dump.sql'").get();
+    database.prepare("INSERT INTO chunks(file_id, line, column, text) VALUES (?, 110001, 1, 'a needle in the dump')").run(id);
+    index.invalidate(f.context.sourceRoot);
+    const result = await ready(index, f.context, "needle");
+    assert.deepEqual(result.results.map((r) => r.path), ["small.txt"], "the file over 8 MiB is not searched");
+    assert.equal(result.index.skipped, 1);
+    assert.equal(database.prepare("SELECT count(*) AS chunks FROM chunks WHERE file_id = ?").get(id).chunks, 0);
+  } finally {
+    database.close();
+  }
 });
 
 test("content matching preserves literals, smart case, short queries, Unicode positions, long lines and limits", async (t) => {
@@ -211,4 +252,56 @@ test("invalidations of sources never searched again stop counting once the index
   assert.equal(typeof small, "number");
   assert.equal(large, small, `tracked sources after 10 idle invalidations: ${small}; after 1000: ${large}`);
   assert.ok(small <= 8, `tracked sources: ${small}`);
+});
+
+// A refresh runs on any search once the index is 30 s old and after each root tree load, changed or not, and a session
+// source with its packages holds tens of thousands of files. Counted in the worker itself: the source paths it opens
+// and lstat()s on a refresh that finds nothing changed.
+test("a refresh of unchanged files opens none of them and checks each with one lstat", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "vibe64-search-refresh-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const counter = path.join(root, "count-source-calls.mjs");
+  await writeFile(counter, `
+    import fsPromises from "node:fs/promises";
+    import { writeFileSync } from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const counts = { open: 0, lstat: 0 };
+    for (const name of Object.keys(counts)) {
+      const original = fsPromises[name];
+      fsPromises[name] = function (target, ...rest) {
+        if (String(target).startsWith(process.env.COUNT_UNDER + "/")) counts[name] += 1;
+        return original.call(this, target, ...rest);
+      };
+    }
+    syncBuiltinESMExports();
+    process.on("exit", () => writeFileSync(process.env.COUNT_FILE, JSON.stringify(counts)));
+  `);
+  const worker = fileURLToPath(new URL("../../packages/vibe64-source-editor/src/server/searchIndexWorker.js", import.meta.url));
+  async function unchangedRefreshCalls(files) {
+    const sourceRoot = path.join(root, `source-${files}`);
+    for (let file = 0; file < files; file += 1) {
+      await mkdir(path.join(sourceRoot, "a/b/c/d"), { recursive: true });
+      await writeFile(path.join(sourceRoot, "a/b/c/d", `file-${file}.txt`), `needle ${file}\n`);
+    }
+    const countFile = path.join(root, `counts-${files}.json`);
+    const refresh = () => new Promise((resolve, reject) => {
+      const child = execFile(process.execPath, ["--import", pathToFileURL(counter).href, worker], {
+        env: { ...process.env, COUNT_UNDER: sourceRoot, COUNT_FILE: countFile }
+      }, (error, stdout, stderr) => (error ? reject(new Error(stderr || error.message)) : resolve(JSON.parse(stdout))));
+      child.stdin.end(JSON.stringify({
+        operation: "refresh",
+        directory: path.join(root, `index-${files}`),
+        policy: sourceEditorFilePolicy(),
+        sourceRoot
+      }));
+    });
+    assert.equal((await refresh()).changed, files);
+    assert.equal((await refresh()).changed, 0);
+    return JSON.parse(await readFile(countFile, "utf8"));
+  }
+  const few = await unchangedRefreshCalls(5);
+  const many = await unchangedRefreshCalls(80);
+  const counts = `5 files: ${JSON.stringify(few)}; 80 files: ${JSON.stringify(many)}`;
+  assert.equal(many.open, few.open, `opens of unchanged files: ${counts}`);
+  assert.equal(many.lstat - few.lstat, 80 - 5, `lstat calls per unchanged file four folders deep: ${counts}`);
 });

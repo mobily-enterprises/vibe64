@@ -481,3 +481,49 @@ test("its cost follows the open ledgers, never the sessions' plans, transcripts 
   assert.ok(largeRun.read - smallRun.read < 1024 * 1024, `9 GiB more stored read ${largeRun.read - smallRun.read} bytes more`);
   assert.ok(largeRun.ms < 10_000, `the large apply took ${Math.round(largeRun.ms)} ms`);
 });
+
+// 20261226-pass-runs is released, so it is never changed (docs/state-upgrades.md), yet what it writes goes through live
+// helpers: moveRequest's planEnd, lineOf's escaping, planTitle, PLAN_LIMIT and the pass state's schema. These are the
+// bytes it wrote as released, for a ledger that uses each, written out here with none of those helpers; a change to one
+// that alters them fails here, and its old form is then frozen into the upgrade (27 Dec 2026 data pass).
+test("what it writes stays byte for byte as released, whatever the live helpers it calls become", async (t) => {
+  const { systemRoot, session } = await workspace(t);
+  const s = await session("pinned", { "a.js": "a();\n", "b.js": "b();\n" });
+  const head = s.git("rev-parse", "HEAD");
+  // A path and a person's reason with a backslash and a tab, escaped as the ledger keeps them.
+  const LEDGER = "a.js\tunread\t\nb.js\tunread\t\ndocs\\\\x\\t.md\tleft-out\tC:\\\\out\\tdir (the person, on the pass's page)\n";
+  await putLedger(s.stateDir,
+    { pass: "review", request: "Review the whole app.", run: "first", base: head, since: null, start: "2026-12-23T08:00:00Z" },
+    LEDGER, [["a.js", "2026-12-23T08:10:00.000Z", "main", "t1"], ["b.js", "2026-12-23T08:11:00.000Z", "helper:a1", "t2"]],
+    { "plan.json": { title: "Review: the whole app" } });
+  await putPlan(s.plansRoot, "Status: active\n# Review: the whole app\n\n- [ ] Fix: a() runs twice\n", "# Progress\n\n");
+  await putMainRequest(s, planRequest({ task: "review", status: "working", planReview: true, planVerification: { status: "running" } }));
+
+  await run(systemRoot, true);
+  const runFolder = path.join(s.stateDir, "review", "run");
+  const written = async (name) => readFile(path.join(runFolder, name), "utf8");
+  assert.equal(await written("ledger.tsv"), LEDGER);
+  assert.equal(await written("ticks.tsv"), `a.js\t2026-12-23T08:10:00.000Z\thost:vibe64\t${blobOf(s, "a.js")}\n` +
+    `b.js\t2026-12-23T08:11:00.000Z\thost:vibe64\t${blobOf(s, "b.js")}\n`);
+  assert.equal(await written("steps.jsonl"),
+    '{"step":"started","at":"2026-12-23T08:00:00Z","by":"host:vibe64","evidence":{"migrated":"20261226-pass-runs","files":3}}\n' +
+    '{"step":"read","at":"2026-12-23T08:11:00.000Z","by":"host:vibe64","evidence":{"migrated":"20261226-pass-runs","files":3,"ticked":2,"leftOut":1}}\n');
+  const runId = "review-20261223T080000Z";
+  assert.equal(await written("run.json"), JSON.stringify({ schema: "genesis.pass.v1", runId, pass: "review", title: "Review",
+    scope: { kind: "whole" }, startCommit: head, startedAt: "2026-12-23T08:00:00Z", request: "Review the whole app.", queueId: null }) + "\n");
+  assert.equal(await readFile(path.join(s.trusted, REQUEST_KEY), "utf8"), JSON.stringify({
+    schemaVersion: 8, messageId: "m-1", input: { message: "Security pass the whole app." }, mode: "senior", resolvedMode: "senior",
+    status: "complete", delivery: "accepted", reason: "review", workflow: true, stage: "implementation", planInvolved: false,
+    reviewsPlan: false, workPlan: null, task: "review",
+    passRun: { pass: "review", title: "Review", runId, startCommit: head, queueId: null, master: false }
+  }) + "\n", "the open request ends as planEnd moved it when released: its status only");
+  assert.equal(await exists(path.join(s.plansRoot, "current.json")), false, "the plan titled as plan.json names it is archived");
+
+  // A bound plan over 256 KiB is refused, as released.
+  const big = await workspace(t);
+  const b = await big.session("big", { "a.js": "a();\n" });
+  await putLedger(b.stateDir, { pass: "review", request: "Review the whole app.", run: "first", base: b.git("rev-parse", "HEAD"), since: null,
+    start: "2026-12-23T08:00:00Z" }, [["a.js", "unread", ""]], []);
+  await putPlan(b.plansRoot, "Status: active\n# Review\n" + "x".repeat(256 * 1024), "# Progress\n");
+  await assert.rejects(run(big.systemRoot, false), /is not a regular file under 262144 bytes/u);
+});

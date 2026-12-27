@@ -562,6 +562,40 @@ test("unsent uploads are capped per session, in all sessions and by the disk's f
   }
 });
 
+// One session's uploads run one at a time (its write lock), but uploads in two sessions run at once: one that starts
+// while another streams counts the most that one may still write, so together they never pass what all sessions may
+// hold.
+test("an upload in another session counts the room an upload still streaming may take", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "vibe64-attachment-concurrent-limits-test-"));
+  const env = attachmentRootEnv(root);
+  const limits = { sessionCount: 50, sessionBytes: 100, personCount: 50, personBytes: 100, totalCount: 50, totalBytes: 10 };
+  const store = (sessionId, stream) => storeCodexAttachment({
+    env,
+    executionRoot: "/source/project",
+    freeBytes: async () => Number.MAX_SAFE_INTEGER,
+    input: { fileName: "upload.bin", stream },
+    limits,
+    sessionId
+  });
+  try {
+    const streaming = new PassThrough();
+    const started = once(streaming, "resume");
+    const first = store("streaming-session", streaming);
+    streaming.write(Buffer.from("12"));
+    await started;
+    const second = await store("other-session", Readable.from([Buffer.from("12345")]));
+    streaming.end(Buffer.from("34567890"));
+    const firstResult = await first;
+    assert.equal(firstResult.ok, true, "the upload that started first takes the room it was given");
+    assert.equal(second.code, "vibe64_agent_attachment_storage_full", "the other session's upload finds no room left");
+    const stored = await Promise.all((await attachmentDataPaths(root)).map(async (file) => (await stat(file)).size));
+    assert.ok(stored.reduce((sum, size) => sum + size, 0) <= limits.totalBytes, `stored ${stored.join("+")} bytes`);
+  } finally {
+    for (const sessionId of ["streaming-session", "other-session"]) await cleanupCodexAttachments("/source/project", sessionId, "", { env });
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 // One person's uploads, across every session they upload in, stop at the person's limit, so no one person takes all
 // the room the workspace's limit leaves everyone. Who uploads is the upload action's signed-in person, kept in an
 // index of the editor's own beside the files, never in the attachment's folder, which still holds exactly its file.

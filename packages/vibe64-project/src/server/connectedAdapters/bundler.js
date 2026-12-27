@@ -129,6 +129,7 @@ async function bundlerPlan({ connections, sessionSourceRoot }) {
   }
   const lockText = await readDerivedFile(sessionSourceRoot, "Gemfile.lock");
   const gemfile = lockText === null ? await readDerivedFile(sessionSourceRoot, GEMFILE) : null;
+  const holders = new Map();
   for (const connection of connections) {
     const root = await realRoot(connection);
     const gemspecs = (await readdir(root)).filter(entry => entry.endsWith(".gemspec"));
@@ -140,6 +141,11 @@ async function bundlerPlan({ connections, sessionSourceRoot }) {
       );
     }
     const name = gemspecs[0].slice(0, -".gemspec".length);
+    // The derived Gemfile maps each gem to one path: a second connection of the gem would silently replace the first.
+    if (holders.has(name)) {
+      throw connectionError(connection, `it and ${holders.get(name).name} both hold the gem ${name}; connect it once.`, "vibe64_connected_bundler_duplicate");
+    }
+    holders.set(name, connection);
     const why = unusedGemReason({ lockText, gemfile }, name);
     if (why) {
       unused.set(connection.repository, why);

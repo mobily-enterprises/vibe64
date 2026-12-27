@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, truncate, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -10,6 +10,7 @@ import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionSt
 import upgrade from "../../packages/vibe64-core/src/server/stateUpgrades/20261104-temporary-repair-chats-removed.js";
 import { removeTemporaryRepairChats } from "../../packages/vibe64-terminals/src/server/temporaryRepairChatsUpgrade.js";
 import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
+import { IO_COUNTED, bytesRead, rssGrowthDuring } from "./processIo.js";
 
 // This upgrade runs on state from before 20261203-trusted-records, which kept a session's trusted records in
 // its own folder: the upgrade command runs it so (inTrustedRecordsFormerPlace), and so does this file.
@@ -341,4 +342,61 @@ test("the numbered upgrade requires its Terminals owner and passes the runner's 
   await upgrade.run({ systemRoot: "/state", apply: true, removeTemporaryRepairChats: async (context) => calls.push(context) });
   assert.deepEqual(calls, [{ systemRoot: "/state", apply: true }]);
   assert.equal(upgrade.id, "20261104-temporary-repair-chats-removed");
+});
+
+// An upgrade's cost follows what it changes, never what is stored (docs/state-upgrades.md, the size rule): it decides on
+// each live and closing session's metadata, chats and attachment records, and opens only prepared renewal archives, so
+// what a large workspace adds is sessions holding only the person's own chats, and never what sits beside them: GBs of
+// ordinary session archives (never opened), session files and backups, and thousands of other files.
+test("the repair chat removal reads, holds and takes the same with GBs of ordinary archives and thousands of files beside as without", IO_COUNTED, async (t) => {
+  const MiB = 1024 * 1024;
+  const GiB = 1024 * MiB;
+  const sparse = async (filePath, size) => {
+    await mkdir(path.dirname(filePath), { recursive: true });
+    await writeFile(filePath, "");
+    await truncate(filePath, size);
+  };
+  const runs = {};
+  for (const [name, large] of [["small", false], ["large", true]]) {
+    const f = await fixture(t);
+    const scale = large ? { kept: 30, archives: 4, beside: 3000 } : { kept: 0, archives: 1, beside: 3 };
+    for (let index = 0; index < scale.kept; index += 1) {
+      const sessionId = `kept-${index}`;
+      await f.store.createSession({ sessionId, runtimeKind: "genesis", metadata: { source_kind: "session_clone",
+        source_path_authority: "managed_session_source", source_path: path.join(f.root, "managed/sessions/active", sessionId, "source") } });
+      await f.store.writeSessionConversation(sessionId, "mine", { ...EMPTY_REPAIR_FIELDS, title: "Temporary 1", draft: "Which index?" });
+      await sparse(path.join(f.store.paths(sessionId).artifactsRoot, "big.bin"), 64 * MiB);
+    }
+    // Ordinary archives are never opened: what they hold is never read, so each may be anything.
+    for (let index = 0; index < scale.archives; index += 1) {
+      await sparse(path.join(f.store.paths().archivedSessionsRoot, `old-${index}.tar.gz`), large ? GiB : MiB);
+      await writeFile(path.join(f.store.paths().archivedSessionsRoot, `old-${index}.json`), "{}");
+    }
+    for (let index = 0; index < scale.beside; index += 1) {
+      await mkdir(path.join(f.systemRoot, "projects/example/beside"), { recursive: true });
+      await writeFile(path.join(f.systemRoot, "projects/example/beside", `f${index}.json`), "{\"stays\":true}");
+    }
+    const before = bytesRead();
+    const started = performance.now();
+    let checked = 0;
+    let checkMs = 0;
+    const { rssGrowth } = await rssGrowthDuring(async () => {
+      await f.run(false);
+      checked = bytesRead();
+      checkMs = performance.now() - started;
+      await f.run(true);
+    });
+    runs[name] = { checkRead: checked - before, applyRead: bytesRead() - checked, checkMs: Math.round(checkMs),
+      applyMs: Math.round(performance.now() - started - checkMs), rssGrowth };
+    assert.equal(await exists(path.join(f.closingRoot, "conversations/repair")), false, "the closing session's repair chat went");
+  }
+  const summary = JSON.stringify(runs);
+  for (const phase of ["checkRead", "applyRead"]) {
+    assert.ok(runs.large[phase] - runs.small[phase] < 2 * MiB, `${phase} grows: ${summary}`);
+  }
+  assert.ok(runs.large.rssGrowth - runs.small.rssGrowth < 96 * MiB, `memory grows: ${summary}`);
+  // The proof of "does not grow" is the bytes and memory above; the time is only relative, so a loaded machine slows
+  // both runs alike, with a floor for its 30 more sessions' records.
+  assert.ok(runs.large.applyMs < runs.small.applyMs * 4 + 2_000, `large apply time: ${summary}`);
+  t.diagnostic(summary);
 });

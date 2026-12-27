@@ -387,3 +387,29 @@ test("its cost follows the current plans, never the sessions' other files or arc
   assert.ok(largeRun.read - smallRun.read < 1024 * 1024, `14 GiB more stored read ${largeRun.read - smallRun.read} bytes more`);
   assert.ok(largeRun.ms < 10_000, `the large apply took ${Math.round(largeRun.ms)} ms`);
 });
+
+// 20261224-pass-ledgers is released, so it is never changed (docs/state-upgrades.md), yet what it writes goes through
+// live helpers: ledgerRangesText and PLAN_LIMIT. These are the bytes it wrote as released, written out here with neither;
+// a change to one that alters them fails here, and its old form is then frozen into the upgrade (27 Dec 2026 data pass).
+test("what it writes stays byte for byte as released, whatever the live helpers it calls become", async (t) => {
+  const { systemRoot, session } = await workspace(t);
+  const since = await session("since", SOURCE);
+  const request = `Test pass: the changes since commit ${since.head.slice(0, 12)}, judged against the whole app.`;
+  await putPlan(since.plansRoot, DEEP_PLAN.replace("Deep run: Data pass the whole app.", `Deep run: ${request}`), PROGRESS);
+  await put(path.join(since.plansRoot, "deep-run.json"), JSON.stringify({ schemaVersion: 2, startedAt: "2026-12-23T10:00:00.000Z",
+    startCommit: since.head, inventory: ["src/server/api.js:3-4", "src/client/app.js:1-1", "src/server/api.js:1-1"] }));
+  await upgradePassLedgerMove({ systemRoot, backupRoot: backups(systemRoot), report: () => {}, apply: true });
+  const ledger = path.join(since.plansRoot, "passes", "test-pass");
+  assert.equal(await readFile(path.join(ledger, "ledger.tsv"), "utf8"), "src/client/app.js\tunread\t1-1\nsrc/server/api.js\tunread\t3-4,1-1\n",
+    "each file's ranges in the inventory's order, as released");
+  assert.equal(await readFile(path.join(ledger, "ticks.tsv"), "utf8"), "");
+  assert.equal(await readFile(path.join(ledger, "pass.json"), "utf8"), JSON.stringify({ schemaVersion: 1, pass: "test-pass", request,
+    run: "since", base: since.head, since: since.head.slice(0, 12), start: "2026-12-23T10:00:00.000Z" }) + "\n");
+
+  // A plan over 256 KiB is refused, as released.
+  const big = await workspace(t);
+  const huge = await big.session("huge", SOURCE);
+  await putPlan(huge.plansRoot, DEEP_PLAN + "x".repeat(256 * 1024), PROGRESS);
+  await assert.rejects(upgradePassLedgerMove({ systemRoot: big.systemRoot, backupRoot: backups(big.systemRoot), report: () => {}, apply: false }),
+    /is unreadable \(over 262144 bytes\)/u);
+});

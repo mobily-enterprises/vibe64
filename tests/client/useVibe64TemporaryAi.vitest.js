@@ -5,6 +5,7 @@ import { routeLocationKey } from "vue-router";
 import { provideConversationFixture } from "./helpers/conversationRuntimeFixture.js";
 import { createTemporaryConversationFixture, temporaryRequestBody } from "./helpers/temporaryConversationFixture.js";
 import { useVibe64TemporaryAi } from "../../src/composables/useVibe64TemporaryAi.js";
+import { temporaryAiHasNewReply } from "../../src/lib/vibe64TemporaryAiTasks.js";
 
 const mocks = vi.hoisted(() => ({
   socket: null,
@@ -962,5 +963,27 @@ describe("useVibe64TemporaryAi", () => {
     expect(inspections).toHaveLength(1);
     expect(inspections[0][0]).toContain(`/deliveries/${turnRequests[0][1].body.messageId}/inspect`);
     expect(inspections[0][1]).not.toHaveProperty("body");
+  });
+});
+
+describe("temporaryAiHasNewReply", () => {
+  // Runs on every streamed change of an open chat: each earlier message is looked at a fixed number of times, however
+  // long the chat, never once for every reply.
+  function readsPerMessage(count) {
+    let reads = 0;
+    const previous = Array.from({ length: count }, (_, index) => Object.defineProperty({ text: `reply ${index}` }, "id", {
+      enumerable: true,
+      get: () => { reads += 1; return `message-${index}`; }
+    }));
+    const messages = Array.from({ length: count }, (_, index) => ({ id: `message-${index}`, role: "assistant", text: `reply ${index}` }));
+    expect(temporaryAiHasNewReply(messages, previous)).toBe(false);
+    expect(temporaryAiHasNewReply([...messages, { id: "message-new", role: "assistant", text: "new" }], previous)).toBe(true);
+    expect(temporaryAiHasNewReply([{ ...messages[0], text: "reply 0, edited" }], previous), "a changed text is new").toBe(true);
+    expect(temporaryAiHasNewReply([{ id: "message-user", role: "user", text: "hi" }], previous), "only replies count").toBe(false);
+    return reads / count;
+  }
+
+  it("reads each earlier message a fixed number of times, at 10 messages as at 1,000", () => {
+    expect(readsPerMessage(1000)).toBe(readsPerMessage(10));
   });
 });

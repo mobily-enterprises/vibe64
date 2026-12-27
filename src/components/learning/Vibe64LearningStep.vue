@@ -61,8 +61,8 @@ const player = ref(null);
 const playing = ref(false);
 let usedIds = 0;
 const visuals = new Map();
-// Separate sources: a realtime lesson reread (for example after the reader saves
-// its scroll during Play) keeps the IDs and must not remount a playing diagram.
+// Separate sources: a realtime lesson reread (for example after another tab
+// records a step result during Play) keeps the IDs and must not remount a playing diagram.
 watch([() => props.learning.state.attemptId, () => step.value?.visual?.id], async ([attemptId, visualId]) => {
   visualResource.value = null;
   visualError.value = "";

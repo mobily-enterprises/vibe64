@@ -112,28 +112,26 @@ function createCodexConversationStorage({ project, runOwner }) {
   async function readCodexStateSession(sessionId = "") {
     const normalizedSessionId = normalizeText(sessionId);
     const store = await project.createSessionStore({ sessionId: normalizedSessionId });
+    // The values in one store read, under one readability check, not one check per name.
     const [
       sourceDescriptor,
       run,
-      metadataEntries
+      metadataValues
     ] = await Promise.all([
       store.learningScope ? store.readSessionNativeDescriptor(normalizedSessionId)
         : store.readSessionSourceDescriptor(normalizedSessionId),
       readCodexAppServerAgentRunForSession(store, normalizedSessionId),
-      Promise.all([
+      store.readMetadataValues(normalizedSessionId, [
         ...CODEX_STATE_METADATA_NAMES,
         ...(store.learningScope ? ["agent_transport_id", "codex_conversation_tool_schema_identity"] : [])
-      ].map(async (name) => [
-        name,
-        await store.readMetadataValue(normalizedSessionId, name)
-      ]))
+      ])
     ]);
     return {
       ...sourceDescriptor,
       agentRuns: run ? [run] : [],
       metadata: {
         ...(sourceDescriptor?.metadata || {}),
-        ...Object.fromEntries(metadataEntries)
+        ...metadataValues
       }
     };
   }

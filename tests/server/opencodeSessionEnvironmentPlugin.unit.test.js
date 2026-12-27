@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import http from "node:http";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import fsPromises, { mkdtemp, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -471,4 +472,61 @@ test("a shell started in another session's directory gets neither session's envi
   ]) {
     assert.deepEqual(await shellEnv(input), {}, `${input.sessionID} in ${input.cwd} gets no environment`);
   }
+});
+
+// 26 Dec 2026, data pass: every hook (each tool call's before and after, each inference's chat.params, each shell's
+// environment) read and parsed the registry of every conversation on the shared OpenCode server to answer for one, so
+// each agent step paid for every session's environment two or three times. A hook now parses the registry only when
+// its file is another than the one parsed last: as often for 30 tool calls as for 3, and a replaced registry at once.
+test("OpenCode's hooks parse the session registry once per version of its file, however many tool calls ask", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-opencode-registry-reads-"));
+  const registryPath = path.join(root, "sessions.json");
+  const previous = process.env.VIBE64_OPENCODE_SESSION_ENV_REGISTRY;
+  let registryReads = 0;
+  const realReadFile = fsPromises.readFile;
+  const mocked = t.mock.method(fsPromises, "readFile", function (file, ...rest) {
+    if (String(file) === registryPath) registryReads += 1;
+    return realReadFile.call(this, file, ...rest);
+  });
+  syncBuiltinESMExports();
+  t.after(async () => {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+    if (previous === undefined) delete process.env.VIBE64_OPENCODE_SESSION_ENV_REGISTRY;
+    else process.env.VIBE64_OPENCODE_SESSION_ENV_REGISTRY = previous;
+    await rm(root, { recursive: true, force: true });
+  });
+  // The registry as Vibe64 writes it (JSKIT's writeBindings): a whole new file renamed into place.
+  const registered = (sessions) => ({ sessions: sessions.map((id) => ({ upstreamSessionId: id, workdir: path.join(root, id), env: {} })) });
+  const replaceRegistry = async (sessions, settled = true) => {
+    const temporary = `${registryPath}.tmp`;
+    await writeFile(temporary, JSON.stringify(registered(sessions)));
+    // Written long enough ago that no later write can share its time.
+    if (settled) await utimes(temporary, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+    await rename(temporary, registryPath);
+  };
+  const sessions = Array.from({ length: 200 }, (_, index) => `session-${index}`);
+  await replaceRegistry(sessions);
+  process.env.VIBE64_OPENCODE_SESSION_ENV_REGISTRY = registryPath;
+  const plugin = await Vibe64SessionEnvironment({ client: { session: { async get({ path: { id } }) { return { data: { id } }; } } } });
+  const toolCalls = async (count, sessionID = "session-7") => {
+    registryReads = 0;
+    for (let index = 0; index < count; index += 1) {
+      await plugin["tool.execute.before"]({ sessionID, tool: "read" }, { args: { filePath: "a.js" } });
+      await plugin["chat.params"]({ sessionID, model: { providerID: undefined } }, {});
+    }
+    return registryReads;
+  };
+  const few = await toolCalls(3);
+  const many = await toolCalls(30);
+  t.diagnostic(`registry reads: ${few} for 3 tool calls, ${many} for 30`);
+  assert.ok(few <= 1, `3 tool calls parse the registry at most once: ${few}`);
+  assert.equal(many, 0, "30 more tool calls on the same registry parse it no more");
+
+  // A registry replaced, even within its file system's time resolution, is read at the next hook, every time.
+  await replaceRegistry([...sessions, "session-new"], false);
+  await toolCalls(1, "session-new");
+  await replaceRegistry([...sessions, "session-newer"], false);
+  await toolCalls(1, "session-newer");
+  await assert.rejects(toolCalls(1, "session-new"), /could not verify this conversation's tool access/u);
 });

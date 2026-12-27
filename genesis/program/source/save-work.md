@@ -1612,7 +1612,12 @@ Push of that upstream stay with the original folder.
   `GIT_MAINTENANCE_OFF_CONFIG_ARGS`, the one place that names the setting).
   When no process holds the repository, the upkeep also removes what a killed
   repack left (`objects/pack/tmp_*`, `.tmp-*-pack*`, `objects/bitmap-ref-tips_*`
-  an hour old) and prunes unreachable objects older than two weeks.
+  an hour old) and prunes unreachable objects older than two weeks. Before
+  its upkeep of `backups.git`, `pruneCanonicalBackups` (`repositoryStorage.js`)
+  removes the backup refs nothing needs: a branch's backup whose commit the
+  branch still contains (a fast-forward's old tip) at any age, and of the rest
+  those past each ref's newest 50 that are older than 90 days, in one listing,
+  one `name-rev` per branch and one `update-ref --stdin`.
   `upkeepIdleSessionRepositories` runs it for a session at a host's request
   when no agent run, Save or Update is going, with the plain local runner: its
   Git reaches no remote, so it needs no person's GitHub sign-in, and a session

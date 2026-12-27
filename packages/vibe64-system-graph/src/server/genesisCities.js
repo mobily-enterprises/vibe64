@@ -18,10 +18,20 @@ import { isBeneathRefusal, openFileBeneath, readFileBeneath, statBeneath } from 
 
 import { createSnapshotCache } from "@local/vibe64-core/server/snapshotCache";
 
-// Status and the selected view share immutable, validated snapshots. Keep only
-// two files, and only while they are read; large indexes must not accumulate
-// across projects or sessions, nor stay loaded when nobody looks at them.
-const cityReads = createSnapshotCache({ capacity: 2 });
+// How many sessions the usage service keeps a parsed call web for
+// (usageService.js), and this module keeps both Cities of. It lives here, the
+// module the usage modules import and that imports none of them: usageWeb.js
+// reaches this module through usageIndex.js, so a constant this module imported
+// from usageWeb.js was still unset when usageWeb.js was loaded first.
+const CALL_WEB_CACHE_SESSIONS = 2;
+
+// Status and the selected view share immutable, validated snapshots. Keep both
+// Cities of as many sessions as the usage service keeps call webs for, and only
+// while they are read: a session's status reads both of its Cities, so fewer
+// would make two sessions open at once read, parse and validate each other's
+// Cities on every request. Large indexes must not accumulate across more
+// projects or sessions, nor stay loaded when nobody looks at them.
+const cityReads = createSnapshotCache({ capacity: CALL_WEB_CACHE_SESSIONS * 2 });
 
 const CITY_DEFINITIONS = Object.freeze({
   machine: Object.freeze({
@@ -235,6 +245,7 @@ async function readGenesisCallWeb(projectRoot, architecture, options = {}) {
 }
 
 export {
+  CALL_WEB_CACHE_SESSIONS,
   CALL_WEB_PATH,
   readGenesisCallWeb,
   readGenesisCity,

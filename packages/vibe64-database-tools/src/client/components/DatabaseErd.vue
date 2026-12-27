@@ -66,10 +66,11 @@
         </v-menu>
       </header>
     </Teleport>
-    <div v-if="focusTable || activeGroup" class="database-erd__filters">
+    <div v-if="focusTable || activeGroup || shownNotice" class="database-erd__filters">
       <v-chip v-if="activeGroup" size="small" closable @click:close="changeGroupFilter('')">{{ groupItems.find(item => item.value === activeGroup)?.title }}</v-chip>
       <v-chip v-if="focusTable" size="small" closable @click:close="setFocus('')">Focus: {{ tableName(focusTable) }}</v-chip>
-      <span>{{ visibleCount }} / {{ nodes.length }} tables</span>
+      <span v-if="focusTable || activeGroup">{{ visibleCount }} / {{ nodes.length }} tables</span>
+      <span v-if="shownNotice" role="status">{{ shownNotice }}</span>
     </div>
     <div class="database-erd__canvas">
       <div v-if="!diagramReady && !layoutError" class="database-erd__loading" role="status" aria-live="polite">
@@ -102,8 +103,6 @@
         @edge-mouse-enter="onEdgeHover"
         @edge-mouse-leave="onEdgeLeave"
         @pane-click="clearSelection"
-        @move-start="clearViewportSave"
-        @move-end="onViewportMove"
       >
         <!-- Only what cards and connections draw: Vue Flow's other element props cost every one of hundreds of them
              a props pass on each render, and would re-render every card on each move. -->
@@ -163,11 +162,11 @@
         <v-card-text class="d-flex flex-column ga-4">
           <!-- readable-check: allow selection-field - data: the table groups of the layout prop the diagram is drawn from -->
           <v-select v-if="groups.length" :model-value="editingGroup" :items="[{ title: 'New group', value: '' }, ...groups.map(group => ({ title: group.name, value: group.id }))]" label="Group to edit" :menu-props="{ attach: erdRoot }" @update:model-value="editGroup" />
-          <v-text-field v-model="groupName" label="Group name" maxlength="80" />
+          <v-text-field v-model="groupName" :error-messages="groupNameTaken ? `Another group is called “${groupNameTaken}”. Choose another name.` : []" label="Group name" maxlength="80" />
           <!-- readable-check: allow selection-field - data: the tables of the schema prop that draws the diagram, by qualified name -->
           <v-autocomplete v-model="groupTables" :items="tableItems" label="Tables in group" multiple chips closable-chips :menu-props="{ attach: erdRoot, location: 'top' }" />
         </v-card-text>
-        <v-card-actions><v-btn v-if="editingGroup" @click="removeGroup">Remove group</v-btn><v-spacer /><v-btn @click="groupDialog = false">Cancel</v-btn><v-btn :disabled="!groupName.trim() || !groupTables.length" @click="saveGroup">Save group</v-btn></v-card-actions>
+        <v-card-actions><v-btn v-if="editingGroup" @click="removeGroup">Remove group</v-btn><v-spacer /><v-btn @click="groupDialog = false">Cancel</v-btn><v-btn :disabled="!groupName.trim() || !groupTables.length || Boolean(groupNameTaken)" @click="saveGroup">Save group</v-btn></v-card-actions>
       </v-card>
     </v-dialog>
   </section>
@@ -183,7 +182,7 @@ import DatabaseErdNode from "./DatabaseErdNode.vue";
 import { hasElementFunction } from "../browser.js";
 import { countText } from "../databaseText.js";
 import { useDatabaseErd } from "../composables/useDatabaseErd.js";
-import { erdCardinality, erdLayoutGroups, erdSearch } from "../../shared/erdModel.js";
+import { erdCardinality, erdLayoutGroups, erdSearch, tablesShownNotice } from "../../shared/erdModel.js";
 
 const props = defineProps({
   focusRequest: { type: Object, default: null },
@@ -217,7 +216,6 @@ const {
   changeColumnMode,
   changeGroupFilter,
   clearSelection,
-  clearViewportSave,
   columnMode,
   deleteGroup,
   diagramReady,
@@ -238,7 +236,6 @@ const {
   onNodeDrag,
   onNodeDragStart,
   onNodeDragStop,
-  onViewportMove,
   openFocusRequest,
   rebuild,
   receiveLayout,
@@ -273,6 +270,7 @@ const outgoingCount = computed(() => relationships.value.filter((relationship) =
 const connectedTables = computed(() => new Set(relationships.value.flatMap((relationship) => [relationship.sourceTable, relationship.referencedTable])));
 const disconnectedCount = computed(() => tables.value.filter((table) => !connectedTables.value.has(table.qualifiedName)).length);
 const visibleCount = computed(() => nodes.value.filter((node) => !node.hidden).length);
+const shownNotice = computed(() => tablesShownNotice(props.schema.tables?.length || 0));
 const automaticGroups = computed(() => erdLayoutGroups(nodes.value, relationships.value).filter((group) => group.id.startsWith("erd-auto:")));
 const groupItems = computed(() => [
   { title: "All tables", value: "" },
@@ -290,6 +288,12 @@ const viewDialogHint = computed(() => {
 
 watch([() => props.focusRequest, () => nodes.value.length, layoutPending], ([request, count, pending]) => openFocusRequest(request, count, pending), { flush: "post" });
 
+// The name of another group that the edited group's new name takes; a new group with a taken name replaces that group.
+const groupNameTaken = computed(() => {
+  if (!editingGroup.value) return "";
+  const name = groupName.value.trim().toLowerCase();
+  return groups.value.find((group) => group.id !== editingGroup.value && group.name.toLowerCase() === name)?.name || "";
+});
 function editGroup(id = "") {
   optionsOpen.value = false;
   const group = groups.value.find((item) => item.id === id);

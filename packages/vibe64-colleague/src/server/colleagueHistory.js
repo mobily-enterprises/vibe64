@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { validateColleagueConversationRecord } from "./conversationRecord.js";
+import { archivedChatIndex, hasUserReceipt, validateArchivedChat, validateColleagueRecord } from "./conversationRecord.js";
 import { failure, requireResult } from "./colleagueFailure.js";
 import { answerPendingNavigation, colleagueBrowserState, projectNoReply } from "./colleaguePresentation.js";
 
@@ -10,14 +10,10 @@ import { answerPendingNavigation, colleagueBrowserState, projectNoReply } from "
 /** @typedef {import("./types.js").ColleagueWorker} ColleagueWorker */
 /** @typedef {ReturnType<typeof import("./colleagueWatches.js").createColleagueWatches>} ColleagueWatches */
 
-function hasUserReceipt(chat, messageId) {
-  return chat.conversationLog.some(turn => turn.messages.some(message =>
-    message.role === "user" && message.messageId === messageId && message.receipt !== false));
-}
-
 /**
  * A thread's retained conversations: starting fresh keeps the current one as
- * read-only history, which the person can list and page through.
+ * read-only history, which the person can list and page through. Each is
+ * written once, to its own file, and the record keeps its index entry.
  * @param {object} dependencies
  * @param {ColleagueServiceState} dependencies.serviceState
  * @param {ColleagueRecords} dependencies.records
@@ -42,7 +38,8 @@ function createColleagueHistory({
     const rotating = state.admission.then(() => watches.changeWatches(state, async () => {
       const previous = state.record.previousConversations.find(old => old.freshOperation.operationId === input.operationId);
       if (previous) {
-        if (previous.scopeId !== input.expectedConversationId || !isDeepStrictEqual(previous.unconfirmedMessages, reported)) {
+        if (previous.scopeId !== input.expectedConversationId ||
+            !isDeepStrictEqual((await records.readArchivedChat(state, previous)).unconfirmedMessages, reported)) {
           throw failure(
             "This recovery ID belongs to another request. Use the original request or a new recovery ID.",
             "vibe64_colleague_recovery_id_reused"
@@ -92,10 +89,11 @@ function createColleagueHistory({
         conversationMetadata: {},
         conversationSummary: undefined,
         retiredConversation: undefined,
-        previousConversations: [...state.record.previousConversations, old]
+        previousConversations: [...state.record.previousConversations, archivedChatIndex(old)]
       };
       try {
-        validateColleagueConversationRecord({ ...state.record, ...patch }, state.key);
+        validateColleagueRecord({ ...state.record, ...patch }, state.key);
+        validateArchivedChat(old, { ...state.record, ...patch }, state.key);
       } catch (error) {
         throw failure(`Cannot start fresh: ${error.message}`, "ACTION_VALIDATION_FAILED", 400, {
           messageCode: "vibe64_colleague_fresh_start_invalid",
@@ -123,7 +121,10 @@ function createColleagueHistory({
         if (state.record.conversationMetadata) old.conversationMetadata = structuredClone(state.record.conversationMetadata);
         if (state.record.conversationSummary) old.conversationSummary = structuredClone(state.record.conversationSummary);
         old.archivedAt = new Date().toISOString();
+        patch.previousConversations = [...state.record.previousConversations, archivedChatIndex(old)];
+        await records.writeArchivedChat(state, old);
         await records.persist(state, patch, old.runtimeId);
+        state.archivedMessageIds = null;
         state.streamingReply = null;
         state.interimReply = null;
         state.projectReply = projectNoReply;
@@ -166,7 +167,7 @@ function createColleagueHistory({
         conversationId: old.scopeId,
         archivedAt: old.archivedAt,
         assistantSelection: old.assistantSelection,
-        unconfirmedCount: old.unconfirmedMessages.filter(message => !hasUserReceipt(old, message.messageId)).length
+        unconfirmedCount: old.unconfirmedCount
       })),
       hasMore: offset + limit < previous.length,
       nextOffset: offset + limit < previous.length ? offset + limit : null
@@ -175,12 +176,13 @@ function createColleagueHistory({
 
   async function readHistoryPage(input, context) {
     const state = await threads.stateFor(context);
-    const old = state.record.previousConversations.find(chat => chat.scopeId === input.conversationId);
-    if (!old) {
+    const entry = state.record.previousConversations.find(chat => chat.scopeId === input.conversationId);
+    if (!entry) {
       throw failure("This previous Colleague conversation is unavailable.", "conversation_forbidden", 403, {
         messageCode: "vibe64_colleague_previous_conversation_unavailable"
       });
     }
+    const old = await records.readArchivedChat(state, entry);
     const options = { ...(input.beforeTurnId ? { beforeTurnId: input.beforeTurnId } : {}), limit: input.limit || 50 };
     const page = await records.transcript.readConversationLogPage(old.runtimeId, { ...options, presentation: true });
     const runtimeState = old.conversationMetadata?.runtime;

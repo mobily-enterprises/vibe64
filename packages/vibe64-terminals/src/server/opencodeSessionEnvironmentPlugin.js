@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { stat } from "node:fs/promises";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -14,8 +15,31 @@ function text(value = "") {
   return String(value ?? "").trim();
 }
 
+// A registry file written this recently may yet be replaced by one its file system can't tell apart by time and size.
+const REGISTRY_SETTLED_MS = 1000;
+// The registry as last parsed, by its path and its file's identity.
+// readable-check: allow no-process-state - per-process: the registry this OpenCode server's plugin parsed last
+let parsedRegistry = null;
+
+/**
+ * Every registered conversation's environment, parsed again only when the registry's file is another than the one parsed
+ * last (26 Dec 2026, data pass: each tool call's before and after, each inference and each shell read and parsed every
+ * session's environment on the shared server to answer for one). Vibe64 replaces the file whole at each change (JSKIT's
+ * writeBindings renames a new one into place), so its device, inode, size and times tell a change; a file modified less
+ * than REGISTRY_SETTLED_MS before it was read is parsed again at each hook until it settles, as Git treats a racily
+ * clean file, since a change within its file system's time resolution may keep all of them.
+ */
 async function sessionEnvironments() {
-  return readOpenCodeEnvironments(text(process.env.VIBE64_OPENCODE_SESSION_ENV_REGISTRY));
+  const registryPath = text(process.env.VIBE64_OPENCODE_SESSION_ENV_REGISTRY);
+  if (!registryPath) return readOpenCodeEnvironments(registryPath);
+  const readAt = Date.now();
+  const file = await stat(registryPath);
+  const identity = [registryPath, file.dev, file.ino, file.size, file.mtimeMs, file.ctimeMs].join("\0");
+  if (parsedRegistry?.identity === identity) return parsedRegistry.environments;
+  const environments = await readOpenCodeEnvironments(registryPath);
+  // A later replacement is written after this read, so its modification time never equals a settled file's.
+  parsedRegistry = readAt - file.mtimeMs > REGISTRY_SETTLED_MS ? { identity, environments } : null;
+  return environments;
 }
 
 /**

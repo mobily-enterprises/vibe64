@@ -17,15 +17,12 @@ import { VIBE64_PREFLIGHT_CHECKS, definePreflightCheck } from "./index.js";
 const REQUIRED_TARGET_SDK = 36;
 
 /**
- * facts.android: { packages: [{ id, targetSdk, icon: [problem], permissions:
- * [problem], plugins: [problem] }], toolchain: { java, androidSdk },
- * developerVerification: "registered" | null }. packageIds names the packages
- * this release builds; only its app packages are read. baseEnvironment gives the
- * Java check its PATH and locale.
- * @param {object} input
- * @param {import("../stages.js").BaseEnvironment} input.baseEnvironment
+ * facts.android.packages, from the saved source alone: [{ id, targetSdk, icon: [problem], permissions: [problem],
+ * plugins: [problem] }], or null when packageIds names no app package. The same source and packageIds give the same
+ * answer, so a caller may keep it for a saved commit.
+ * @param {{ sourceRoot: string, packaging: object, packageIds: string[] }} input
  */
-async function gatherAndroidFacts({ sourceRoot, packaging, packageIds, toolchains = {}, baseEnvironment, developerVerification = null }) {
+async function gatherAndroidSourceFacts({ sourceRoot, packaging, packageIds }) {
   const apps = packaging.packages.filter((entry) => entry.packer === "capacitor" && packageIds.includes(entry.id));
   if (!apps.length) return null;
   const packages = [];
@@ -56,18 +53,35 @@ async function gatherAndroidFacts({ sourceRoot, packaging, packageIds, toolchain
       plugins
     });
   }
+  return packages;
+}
+
+/**
+ * facts.android.toolchain, read from the tools as they are now: { java, javaMessage, androidSdk, androidSdkMessage }.
+ * baseEnvironment gives the Java check its PATH and locale.
+ * @param {{ toolchains?: { javaHome?: string, androidHome?: string }, baseEnvironment: import("../stages.js").BaseEnvironment }} input
+ */
+async function gatherAndroidToolchainFacts({ toolchains = {}, baseEnvironment }) {
   const java = await describeJdk({ javaHome: toolchains.javaHome, baseEnvironment });
   const androidSdk = await describeAndroidSdk({ androidHome: toolchains.androidHome });
   return {
-    packages,
-    toolchain: {
-      java: java.ok ? java.version : null,
-      javaMessage: java.message,
-      androidSdk: androidSdk.ok,
-      androidSdkMessage: androidSdk.message
-    },
-    developerVerification
+    java: java.ok ? java.version : null,
+    javaMessage: java.message,
+    androidSdk: androidSdk.ok,
+    androidSdkMessage: androidSdk.message
   };
+}
+
+/**
+ * facts.android: { packages (gatherAndroidSourceFacts), toolchain (gatherAndroidToolchainFacts),
+ * developerVerification: "registered" | null }, or null when packageIds names no app package.
+ * @param {object} input
+ * @param {import("../stages.js").BaseEnvironment} input.baseEnvironment
+ */
+async function gatherAndroidFacts({ sourceRoot, packaging, packageIds, toolchains = {}, baseEnvironment, developerVerification = null }) {
+  const packages = await gatherAndroidSourceFacts({ sourceRoot, packaging, packageIds });
+  if (!packages) return null;
+  return { packages, toolchain: await gatherAndroidToolchainFacts({ toolchains, baseEnvironment }), developerVerification };
 }
 
 function eachPackage(android, field) {
@@ -160,4 +174,4 @@ const ANDROID_CHECKS = Object.freeze([
 ]);
 const VIBE64_ANDROID_PREFLIGHT_CHECKS = Object.freeze([...VIBE64_PREFLIGHT_CHECKS, ...ANDROID_CHECKS]);
 
-export { ANDROID_CHECKS, VIBE64_ANDROID_PREFLIGHT_CHECKS, gatherAndroidFacts };
+export { ANDROID_CHECKS, VIBE64_ANDROID_PREFLIGHT_CHECKS, gatherAndroidFacts, gatherAndroidSourceFacts, gatherAndroidToolchainFacts };

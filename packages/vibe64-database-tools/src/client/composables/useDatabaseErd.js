@@ -11,7 +11,8 @@ import { pageRandomUUID } from "@local/vibe64-core/shared/pageRandomUUID";
  * mode, focus, group filter, groups and saved views, the selection, an undo history of 30 steps, and the shared
  * layout. Each change is saved through `save-layout`; a newer shared layout replaces the diagram unless it only
  * acknowledges this viewer's save, and one arriving during a drag waits for the drop. A later arrangement, restore
- * or routing supersedes an earlier one still running.
+ * or routing supersedes an earlier one still running. The camera (pan and zoom) is this viewer's own: no shared save
+ * carries it, so panning saves nothing; undo steps and saved views keep theirs.
  * @param {{
  *   props: { layout: Record<string, any>, schema: Record<string, any>, draggable: boolean, centralTable: string },
  *   emit: (event: "save-layout" | "inspect-table", value: any) => void,
@@ -56,7 +57,6 @@ function useDatabaseErd({ props, emit, feedback }) {
   let lastSharedLayout = null;
   let appliedFocusRequest = null;
   let disposed = false;
-  let viewportSaveTimer = null;
 
   function tableName(id) { return tableNames.value.get(id) || id; }
   function snapshot() {
@@ -72,10 +72,9 @@ function useDatabaseErd({ props, emit, feedback }) {
     undoStack.value = [...undoStack.value, snapshot()].slice(-30);
     redoStack.value = [];
   }
-  function clearViewportSave() { clearTimeout(viewportSaveTimer); viewportSaveTimer = null; }
   function persistPositions() {
-    clearViewportSave();
     lastSharedLayout = snapshot();
+    delete lastSharedLayout.viewport;
     emit("save-layout", { ...lastSharedLayout, views: views.value });
   }
   function buildNodes(saved = storedNodes) {
@@ -147,7 +146,8 @@ function useDatabaseErd({ props, emit, feedback }) {
     layoutPending.value = true;
     layoutError.value = "";
     const saved = nodes.value.length ? snapshot().nodes : storedNodes;
-    const initialViewport = !force && (nodes.value.length ? flow?.getViewport() : saved.length ? props.layout.viewport : null);
+    // This viewer's camera, kept; a diagram opened or arranged anew is fitted.
+    const initialViewport = !force && nodes.value.length ? flow?.getViewport() : null;
     try {
       const sourceNodes = buildNodes(saved);
       const savedTables = new Set(saved.map((node) => node.table));
@@ -321,26 +321,21 @@ function useDatabaseErd({ props, emit, feedback }) {
   }
   function fitDiagram() { return updateViewport(); }
   function onFlowInit(instance) { flow = instance; }
-  function onViewportMove() {
-    clearViewportSave();
-    if (layoutPending.value || draggingSnapshot || !nodes.value.length) return;
-    // A wheel gesture ends after a short pause. Save the camera once it settles,
-    // instead of triggering a shared-state reload between successive wheel ticks.
-    viewportSaveTimer = setTimeout(() => {
-      viewportSaveTimer = null;
-      if (!disposed && !layoutPending.value && !draggingSnapshot) persistPositions();
-    }, 600);
-  }
   /**
    * Saves a table group, replacing the one being edited or the one with the same name, shows only it, and arranges
-   * the diagram again.
+   * the diagram again. Two groups never share a name (a group is found by it): renaming a group to another group's
+   * name is refused, saying so, and returns false.
    * @param {string} editingId the group being edited, or "" for a new group
    * @param {string} name
    * @param {string[]} members
    */
   async function storeGroup(editingId, name, members) {
-    checkpoint();
     const existing = groups.value.find((group) => group.name.toLowerCase() === name.toLowerCase());
+    if (editingId && existing && existing.id !== editingId) {
+      feedback.error(new Error(`Another table group is called “${existing.name}”. Choose another name for this one.`), "Group not saved.");
+      return false;
+    }
+    checkpoint();
     const id = editingId || existing?.id || pageRandomUUID();
     groups.value = [...groups.value.filter((group) => group.id !== id), { id, name }];
     const memberTables = new Set(members);
@@ -407,7 +402,6 @@ function useDatabaseErd({ props, emit, feedback }) {
     void rebuild();
   });
   onBeforeUnmount(() => {
-    clearViewportSave();
     disposed = true;
     rebuildId += 1;
     graphRefreshId += 1;
@@ -420,7 +414,6 @@ function useDatabaseErd({ props, emit, feedback }) {
     changeColumnMode,
     changeGroupFilter,
     clearSelection,
-    clearViewportSave,
     columnMode,
     deleteGroup,
     diagramReady,
@@ -441,7 +434,6 @@ function useDatabaseErd({ props, emit, feedback }) {
     onNodeDrag,
     onNodeDragStart,
     onNodeDragStop,
-    onViewportMove,
     openFocusRequest,
     rebuild,
     receiveLayout,

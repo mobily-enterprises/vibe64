@@ -128,6 +128,8 @@ function unreadLines(status) {
 // the files Genesis refuses as off the ledger or left out (its refusal names them).
 const SWEEP_TICK_BATCH = 2000;
 const SWEEP_REFUSALS = Object.freeze(["PASS_NOT_IN_LEDGER", "PASS_LEFT_OUT"]);
+// The sessions' sources whose open run's ticked files the editor keeps for later sweeps, the most recently ticked.
+const TICKED_RUNS = 64;
 
 /**
  * Ticks the open run's files its session's agents received whole since it started: the named ones, or with none every
@@ -135,13 +137,17 @@ const SWEEP_REFUSALS = Object.freeze(["PASS_NOT_IN_LEDGER", "PASS_LEFT_OUT"]);
  * that ticked some, until a round ticks none. Read coverage is asked once per batch of 300 (passLedgerReads.js), and
  * only the files it found read whole go to Genesis, as Vibe64's (`host:vibe64`): nothing the AI names is ticked on its
  * word. A named file is asked about whole.
- * @param {{ passRun: object, context: object, coverage: () => Promise<{ readsOf: Function, filesRead: Function }> }} door
+ * A sweep leaves out the files already seen ticked on the run (`tickedOn`): a tick is never undone (Genesis's passes.md),
+ * so only the reads not yet ticked cost a question.
+ * @param {{ passRun: object, context: object, coverage: () => Promise<{ readsOf: Function, filesRead: Function }>,
+ *   tickedOn?: (run: object) => Set<string> }} door
  * @param {string[]} files
  */
-async function tickReadFiles({ passRun, context, coverage }, files) {
+async function tickReadFiles({ passRun, context, coverage, tickedOn = () => new Set() }, files) {
   const status = await passRun.status(context);
   if (!status?.run) throw noRun();
   const { run } = status;
+  const seenTicked = tickedOn(run);
   let reads = null;
   const unread = status.ledger?.unreadCount ?? null;
   const result = { pass: run.pass, asked: 0, ticked: [], already: [], notRead: [], unreceived: [], unread, unmeasured: new Set() };
@@ -163,6 +169,7 @@ async function tickReadFiles({ passRun, context, coverage }, files) {
     return whole;
   };
   const ticked = (answer) => {
+    for (const file of [...answer.ticked || [], ...answer.already || []]) seenTicked.add(file);
     result.ticked.push(...answer.ticked || []);
     if (Number.isInteger(answer.unread)) result.unread = answer.unread;
     return (answer.ticked || []).length;
@@ -186,11 +193,13 @@ async function tickReadFiles({ passRun, context, coverage }, files) {
    * lists only 50 unread lines and hashes the whole source each time, so paging through it alone took a status per 50
    * files (a project's 5,726-file pass: about 115, past the command's 120 s; 26 Dec 2026). A file off the ledger, left
    * out or waiting is refused by name and dropped; one ticked before is Genesis's `already`, which a sweep never reports,
-   * and only the files it ticks count as asked. A since-run's line read only in its ranges is left to status's pages.
+   * and only the files it ticks count as asked. A since-run's line read only in its ranges is left to status's pages. A
+   * file seen ticked before is never asked about again (26 Dec 2026, data pass: each tick of a 5,726-file pass asked
+   * coverage and Genesis again about every file read since the run started).
    */
   const sweep = async () => {
     reads ||= await coverage();
-    const read = await reads.filesRead({ since: { time: run.startedAt } });
+    const read = (await reads.filesRead({ since: { time: run.startedAt } })).filter((file) => !seenTicked.has(file));
     const whole = await readWhole(read.map((file) => ({ path: file, ranges: null })), { noted: false });
     let count = 0;
     for (let index = 0; index < whole.length; index += SWEEP_TICK_BATCH) {
@@ -882,6 +891,17 @@ function createAgentPassCommand({
   runInSessionProject, coverageFor, ledgerChanged, passRun = createGenesisPassRun(), checkRunner = NO_CHECK_RUNNER,
   checkStack, browserChecksMs, fixChecks = NO_FIX_CHECK_RECORDS
 }) {
+  // The files seen ticked on each source's open run, its newest TICKED_RUNS sources' only: what a later sweep leaves out.
+  const tickedRuns = new Map();
+  const tickedOn = (sourceRoot) => (run) => {
+    const key = JSON.stringify([run.runId || "", run.pass || "", run.startedAt || ""]);
+    let entry = tickedRuns.get(sourceRoot);
+    tickedRuns.delete(sourceRoot);
+    if (entry?.key !== key) entry = { key, files: new Set() };
+    tickedRuns.set(sourceRoot, entry);
+    if (tickedRuns.size > TICKED_RUNS) tickedRuns.delete(tickedRuns.keys().next().value);
+    return entry.files;
+  };
   /** @param {string} sessionId @param {{ args?: string[] }} input */
   return function managePass(sessionId, input = {}) {
     return runInSessionProject(sessionId, async (bound) => {
@@ -897,7 +917,9 @@ function createAgentPassCommand({
         result = await passRun.status(context, query.pass ? { pass: query.pass } : {});
         changed = false;
       } else if (name === "tick") {
-        result = await tickReadFiles({ ...door, coverage: () => coverageFor(bound, sessionId) }, query.files);
+        result = await tickReadFiles({
+          ...door, coverage: () => coverageFor(bound, sessionId), tickedOn: tickedOn(bound.sourceRoot)
+        }, query.files);
         changed = result.ticked.length > 0;
       } else if (name === "add") {
         result = await addSourceFiles(door, query.files);

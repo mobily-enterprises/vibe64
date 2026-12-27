@@ -332,6 +332,8 @@ function createSessionArchiveRecords({ state, storePaths }) {
         "vibe64_session_archive_invalid"
       );
     }
+    // Its listing, which a caller may read to see what the archive holds without extracting it.
+    return result.stdout.split("\n").filter(Boolean);
   }
 
   async function requireSessionArchiveRecord(rootPaths, sessionId) {

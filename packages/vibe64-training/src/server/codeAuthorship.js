@@ -198,7 +198,9 @@ function createTrainingCodeAuthorship({
     if (typeof save !== "function") throw new TypeError("A learner code save requires the original editor save.");
     if (!await learners.activeAttemptForProject({ actor, attemptId })) return save();
     const result = await learners.updateCodeLedger({ actor, attemptId }, async (current, { learnerId, attempt }) => {
-      const tracking = Boolean(current && await openCodeStep(attempt, current.steps[0].stepId));
+      // A ledger exists only once a code step of this attempt's pinned lesson was entered (recordStepBaseline), and a
+      // pinned lesson never changes, so a save reads no lesson: only a prepared attempt's ledger records saves.
+      const tracking = Boolean(current && attempt?.preparation?.phase === "ready");
       const intendedHash = sha256Hex(Buffer.from(String(input?.text ?? ""), "utf8"));
       const entryFor = (filePath, savedHash) => ({
         path: filePath,

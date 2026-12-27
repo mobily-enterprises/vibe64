@@ -48,6 +48,31 @@ import { keptSessionCommits } from "./sessionPassRecords.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 
+// The most of the session's own commit messages Save's message keeps whole. Save's request to its child process
+// carries it, and that request is held to 1 MiB (sessionWorkOperations.js), which about 1,500 long messages fill.
+const OWN_MESSAGES_WHOLE_BYTES = 256 * 1024;
+
+/**
+ * The session's own commit messages as Save's commit message carries them, oldest first: whole while they fit
+ * OWN_MESSAGES_WHOLE_BYTES, otherwise each commit's subject, as many as fit, then how many more commits there are.
+ * @param {string[]} messages each commit's whole message, trimmed, oldest first
+ */
+function sessionOwnMessages(messages) {
+  const whole = messages.join("\n\n");
+  if (Buffer.byteLength(whole) <= OWN_MESSAGES_WHOLE_BYTES) return whole;
+  const subjects = [];
+  let bytes = 0;
+  for (const message of messages) {
+    const subject = message.split("\n", 1)[0];
+    // Room is kept for the last line, which names the commits left out.
+    if (bytes + Buffer.byteLength(subject) + 1 > OWN_MESSAGES_WHOLE_BYTES - 64) break;
+    subjects.push(subject);
+    bytes += Buffer.byteLength(subject) + 1;
+  }
+  const more = messages.length - subjects.length;
+  return [...subjects, ...(more ? [`...and ${more} more commit${more === 1 ? "" : "s"}`] : [])].join("\n");
+}
+
 async function prepareSessionPullRequestBranch({
   project,
   session,
@@ -167,12 +192,13 @@ async function prepareSessionWorkSaveMessageDirect({
       "vibe64_session_save_no_changes"
     );
   }
-  // The messages of the session's own commits since its saved version, oldest first and whole: with no recorded
-  // message, Save's commit carries them (until 16 Dec 2026 it named the work from its files and dropped them all).
+  // The messages of the session's own commits since its saved version, oldest first and whole up to a bound
+  // (sessionOwnMessages): with no recorded message, Save's commit carries them (until 16 Dec 2026 it named the work
+  // from its files and dropped them all).
   const log = await gitOutput(runCommand, context, [
     "log", "--reverse", "--no-merges", "--format=%B%x1e", `${checkpoint.baseCommit}..${checkpoint.sessionHead}`
   ], { commandOptions, project });
-  const ownMessages = log.split("\x1e").map(message => message.trim()).filter(Boolean).join("\n\n");
+  const ownMessages = sessionOwnMessages(log.split("\x1e").map(message => message.trim()).filter(Boolean));
   return {
     changes,
     checkpoint,
@@ -798,5 +824,6 @@ export {
   refreshSessionWorkSaveCacheDirect,
   retireSessionWorkSave,
   saveSessionWork,
-  saveSessionWorkDirect
+  saveSessionWorkDirect,
+  sessionOwnMessages
 };

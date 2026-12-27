@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile, symlink, mkdir } from "node:fs/promises";
+import { access, readFile, writeFile, symlink, mkdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -161,6 +161,54 @@ test("connection mutations require owner and receiving repository write access",
 });
 
 
+
+test("connected repositories are checked on GitHub several at once, before the project source lock, however many there are", async () => {
+  await withTemporaryRoot(async (root) => {
+    const lockFile = path.join(createStudioProjectContext({
+      env: process.env,
+      explicitManagedSourceRoot: path.join(path.dirname(root), "managed-source"),
+      explicitSystemRoot: path.join(path.dirname(root), "system"), explicitTargetRoot: root, home: path.dirname(root)
+    }).projectRuntimeRootForTarget(root), "locks", "source-mutation.lock");
+    const counts = {};
+    let revision = "";
+    for (const size of [2, 24]) {
+      let underLock = 0;
+      let inFlight = 0;
+      let mostAtOnce = 0;
+      const project = service(root, {
+        inspectConnectedRepository: async () => {
+          inFlight += 1;
+          mostAtOnce = Math.max(mostAtOnce, inFlight);
+          if (await access(lockFile).then(() => true, () => false)) underLock += 1;
+          await new Promise((resolve) => setImmediate(resolve));
+          inFlight -= 1;
+          return { permissions: { push: true } };
+        }
+      });
+      const repositories = Array.from({ length: size }, (_, index) => ({
+        ...library, name: `Library ${index}`, repository: `https://github.com/example/library-${index}`
+      }));
+      const saved = await project.saveConnectedProjects({ repositories, revision });
+      assert.equal(saved.ok, true, JSON.stringify(saved));
+      assert.equal(saved.connectedProjects.repositories.length, size);
+      revision = saved.connectedProjects.revision;
+      counts[size] = { underLock, mostAtOnce };
+    }
+    assert.deepEqual(counts, { 2: { underLock: 0, mostAtOnce: 2 }, 24: { underLock: 0, mostAtOnce: 8 } });
+    // The refusal names the first refused entry in list order, whichever answer comes first.
+    const project = service(root, {
+      inspectConnectedRepository: async (name) => {
+        if (name === "example/library-1") await new Promise((resolve) => setImmediate(resolve));
+        return { permissions: { push: !["example/library-1", "example/library-2"].includes(name) } };
+      }
+    });
+    const repositories = [0, 1, 2].map((index) => ({ ...library, name: `Library ${index}`, repository: `https://github.com/example/library-${index}` }));
+    const denied = await project.saveConnectedProjects({ repositories, revision });
+    assert.equal(denied.ok, false);
+    assert.match(JSON.stringify(denied), /example\/library-1/);
+    assert.equal((await readConnectedProjects(root)).repositories.length, 24);
+  });
+});
 
 test("catalogue settings change only the exact session source, preserving the other session's list", async () => {
   await withTemporaryRoot(async (root) => {

@@ -11,7 +11,9 @@ project, through its existing project access composition.
   that session. Archiving or renewing a session leaves its pages alone.
 - Pages live in Vibe64's own project state, `<project state>/pages/<page id>/`, never in the Git
   repository. Otherwise every refresh would mean commits, Saves and rebases.
-- The last 10 versions are kept, so a bad refresh can be rolled back.
+- The last 10 layout versions are kept and, apart from them, the last 5 data-only versions (a refresh's), so a bad
+  refresh can be rolled back and frequent refreshes never push out a layout version. A data-only version links the
+  unchanged files of the version before it and writes only its data.json.
 
 ## 2. Formats: freedom plus two light conventions
 

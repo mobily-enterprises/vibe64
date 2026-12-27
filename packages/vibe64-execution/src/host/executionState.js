@@ -122,6 +122,23 @@ function cgroupIoTotals(filePath = "") {
   return { readBytes, writeBytes };
 }
 
+// What `systemctl show` is asked of each execution's unit.
+const EXECUTION_UNIT_PROPERTIES = "LoadState,ActiveState,SubState,Result,ExecMainCode,ExecMainStatus,ExecMainStartTimestamp," +
+  "ExecMainExitTimestamp,MainPID,ControlGroup,MemoryCurrent,MemoryPeak,MemorySwapCurrent,TasksCurrent,TasksMax,CPUUsageNSec," +
+  "IOReadBytes,IOWriteBytes";
+
+// One unit's `systemctl show` lines as their properties.
+function unitPropertyValues(text = "") {
+  const values = {};
+  for (const line of String(text).split(/\r?\n/u)) {
+    const separator = line.indexOf("=");
+    if (separator > 0) {
+      values[line.slice(0, separator)] = line.slice(separator + 1);
+    }
+  }
+  return values;
+}
+
 function managedExecutionState(unitName = "", executionId = "", owner = {}, {
   query = runRootCommandAllowFailure,
   readResult = readManagedExecutionResult
@@ -131,24 +148,61 @@ function managedExecutionState(unitName = "", executionId = "", owner = {}, {
     unitName,
     "--no-pager",
     "--timestamp=us+utc",
-    "--property=LoadState,ActiveState,SubState,Result,ExecMainCode,ExecMainStatus,ExecMainStartTimestamp,ExecMainExitTimestamp,MainPID,ControlGroup,MemoryCurrent,MemoryPeak,MemorySwapCurrent,TasksCurrent,TasksMax,CPUUsageNSec,IOReadBytes,IOWriteBytes"
+    `--property=${EXECUTION_UNIT_PROPERTIES}`
   ]);
-  let values = {};
-  for (const line of String(stateResult.stdout || "").split(/\r?\n/u)) {
-    const separator = line.indexOf("=");
-    if (separator > 0) {
-      values[line.slice(0, separator)] = line.slice(separator + 1);
-    }
+  const values = unitPropertyValues(stateResult.stdout || "");
+  return executionStateFrom(unitName, values, {
+    answered: !stateResult.error && stateResult.status === 0 && Boolean(values.LoadState),
+    recorded: executionId ? readResult(owner, executionId) : {}
+  });
+}
+
+/**
+ * Each execution's state, as managedExecutionState reads one, from one `systemctl show` of all their units and one
+ * opening of the workspace's receipts: a stop polls its units every 25 ms and a reconcile inspects every ended
+ * execution, so a read of 256 asks systemd once, not 256 times (data pass, 26 Dec 2026). systemctl answers each unit
+ * named, a unit it does not know as not-found, its properties a block of its own after a blank line; a unit missing
+ * from the answer is unanswered, its state unknown, never ended.
+ * @param {{ executionId: string, unitName: string }[]} executions
+ * @param {object} owner
+ */
+function managedExecutionStates(executions = [], owner = {}, {
+  query = runRootCommandAllowFailure,
+  openReceipts = () => openAllExecutionReceipts(owner)
+} = {}) {
+  if (executions.length === 0) return [];
+  const stateResult = query("systemctl", [
+    "show",
+    ...executions.map(({ unitName }) => unitName),
+    "--no-pager",
+    "--timestamp=us+utc",
+    `--property=Id,${EXECUTION_UNIT_PROPERTIES}`
+  ]);
+  const queryAnswered = !stateResult.error && stateResult.status === 0;
+  const unitValues = new Map(String(stateResult.stdout || "").split(/\r?\n\r?\n/u)
+    .map(unitPropertyValues)
+    .map((values) => [values.Id, values]));
+  const receipts = executions.some(({ executionId }) => executionId) ? openReceipts() : null;
+  try {
+    return executions.map(({ executionId, unitName }) => {
+      const values = unitValues.get(unitName) || {};
+      return executionStateFrom(unitName, values, {
+        answered: queryAnswered && Boolean(values.LoadState),
+        recorded: executionId ? receipts.result(executionId) : {}
+      });
+    });
+  } finally {
+    receipts?.close();
   }
-  // A systemctl that could not answer (no binary, no bus, a refused call)
-  // says nothing about the unit: its state and scope are unknown, never ended
-  // or empty. A unit systemd does not know is an answer (exit 0, not-found).
-  const answered = !stateResult.error && stateResult.status === 0 && Boolean(values.LoadState);
+}
+
+// An execution's state from its unit's properties and its runner's receipt. A systemctl that could not answer (no
+// binary, no bus, a refused call) says nothing about the unit: its state and scope are unknown, never ended or empty.
+// A unit systemd does not know is an answer (exit 0, not-found).
+function executionStateFrom(unitName, unitProperties, { answered, recorded }) {
   // systemctl supplies defaults even for a collected transient unit. They
   // describe no execution and must not replace the runner's saved receipt.
-  if (values.LoadState === "not-found") {
-    values = { LoadState: "not-found" };
-  }
+  const values = unitProperties.LoadState === "not-found" ? { LoadState: "not-found" } : unitProperties;
   const controlGroup = String(values.ControlGroup || "").trim();
   const cgroupPath = controlGroup
     ? path.join("/sys/fs/cgroup", controlGroup.replace(/^\/+/, ""))
@@ -157,7 +211,6 @@ function managedExecutionState(unitName = "", executionId = "", owner = {}, {
   // Delegated services can put every process in child groups. Only the
   // hierarchical populated counter proves the whole execution empty.
   const scopeEmpty = !answered ? null : cgroupPath && existsSync(cgroupPath) ? counters.scopeEmpty : true;
-  const recorded = executionId ? readResult(owner, executionId) : {};
   // Prefer the runner's child-exit observation to the later wrapper exit.
   // systemd still supplies evidence if OOM killed the runner before its receipt.
   const runnerExit = Date.parse(recorded.exitObservedAt || "");
@@ -221,16 +274,20 @@ function writeManagedExecutionState(unitName = "", executionId = "", owner = {})
 /**
  * Each named execution's inspection, as `inspect` answers one, in one helper call: a reconcile that finds many
  * executions ended asks once, not one helper process each (16 Dec 2026: 150 ended agent commands took an editor's
- * start 74 s, two root helper calls apiece, its 90 s start check failed a host's release check).
+ * start 74 s, two root helper calls apiece, its 90 s start check failed a host's release check), and reads their
+ * states in one read (managedExecutionStates).
  * @param {{ executionId: string, unitName: string }[]} executions
  * @param {object} owner
+ * @param {Parameters<typeof managedExecutionStates>[2]} [options]
  */
-function managedExecutionInspections(executions = [], owner = {}) {
-  return executions.map(({ executionId, unitName }) => managedExecutionInspection(unitName, executionId, owner));
+function managedExecutionInspections(executions = [], owner = {}, options = {}) {
+  const states = managedExecutionStates(executions, owner, options);
+  return executions.map(({ executionId, unitName }, index) =>
+    managedExecutionInspection(unitName, executionId, owner, states[index]));
 }
 
-function managedExecutionInspection(unitName = "", executionId = "", owner = {}) {
-  const state = managedExecutionState(unitName, executionId, owner);
+function managedExecutionInspection(unitName = "", executionId = "", owner = {},
+  state = managedExecutionState(unitName, executionId, owner)) {
   let oomBoundary = null;
   let taskLimit = state.taskLimit;
   const startedAt = Date.parse(state.startedAt);
@@ -377,7 +434,7 @@ function stopManagedExecution(unitName = "", executionId = "", owner = {}, {
 } = {}) {
   return stopManagedExecutions([{ executionId, unitName }], owner, {
     ...options,
-    readState: () => readState(),
+    readStates: (list) => list.map(() => readState()),
     removeRuntime: () => removeRuntime()
   })[0];
 }
@@ -387,19 +444,26 @@ function stopManagedExecution(unitName = "", executionId = "", owner = {}, {
  * so each unit's ExecStop runs before systemd signals its cgroup, they share the caller's one bound, and those still
  * running at it are force-killed together. A server that stops gives all its running executions one such call, so its
  * stop takes one unit's time however many run, instead of one helper process each (pass, 10 Dec 2026: 130-250 ms
- * apiece before its stop job was even queued, and every editor restart overran its 850 ms).
+ * apiece before its stop job was even queued, and every editor restart overran its 850 ms). Each look at the units is
+ * one read of all those it looks at (managedExecutionStates), never one per unit.
  * @param {{ executionId: string, unitName: string }[]} executions
  * @param {object} owner
  */
 function stopManagedExecutions(executions = [], owner = {}, {
   termTimeoutMs = MANAGED_EXECUTION_STOP_TIMEOUT_MS,
   run = runRootCommandAllowFailure,
-  readState = ({ executionId, unitName }) => managedExecutionState(unitName, executionId, owner),
+  readStates = (list) => managedExecutionStates(list, owner),
   removeRuntime = ({ executionId }) => removeExecutionRuntime(owner, executionId),
   now = Date.now,
   wait = (milliseconds) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
 } = {}) {
-  const units = executions.map((execution) => ({ execution, initial: readState(execution) }));
+  const initial = readStates(executions);
+  const units = executions.map((execution, index) => ({ execution, initial: initial[index] }));
+  // Reads the state of each of `list` in one read.
+  const reread = (list) => {
+    if (list.length === 0) return;
+    readStates(list.map(({ execution }) => execution)).forEach((state, index) => { list[index].state = state; });
+  };
   const unitNames = (list) => list.map(({ execution }) => execution.unitName);
   const running = units.filter(({ initial }) => !initial.scopeEmpty);
   if (running.length) {
@@ -410,11 +474,12 @@ function stopManagedExecutions(executions = [], owner = {}, {
     run("systemctl", ["stop", "--no-block", ...unitNames(running)]);
   }
   const deadline = now() + termTimeoutMs;
-  for (const unit of units) unit.state = unit.initial.scopeEmpty ? unit.initial : readState(unit.execution);
+  for (const unit of units) if (unit.initial.scopeEmpty) unit.state = unit.initial;
+  reread(running);
   let left = units.filter(({ state }) => !state.scopeEmpty);
   while (left.length && now() < deadline) {
     wait(25);
-    for (const unit of left) unit.state = readState(unit.execution);
+    reread(left);
     left = left.filter(({ state }) => !state.scopeEmpty);
   }
   if (left.length) {
@@ -423,7 +488,7 @@ function stopManagedExecutions(executions = [], owner = {}, {
   if (running.length) {
     // Settle the queued stop jobs before reading the units' final state.
     run("systemctl", ["stop", ...unitNames(running)]);
-    for (const unit of running) unit.state = readState(unit.execution);
+    reread(running);
   }
   const ended = units.filter(({ state }) => state.scopeEmpty);
   for (const { execution } of ended) removeRuntime(execution);

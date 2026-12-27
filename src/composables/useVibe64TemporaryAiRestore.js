@@ -100,7 +100,6 @@ function useVibe64TemporaryAiRestore({
           pendingMessageId: "",
           draft: record.draft || "",
           draftSaveState: record.draft ? "saved" : "",
-          messages: record.messages || [],
           unread: false,
           busy: temporaryAiTurnIsActive(record.status),
           nativeWorking: false

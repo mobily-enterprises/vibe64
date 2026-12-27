@@ -319,3 +319,37 @@ test("stored catalogue accepts 16 exact course releases and refuses 17 before en
   await assert.rejects(() => catalogue.disableCourse({ courseId: courses[0].course.courseId, release: courses[0].course.release, expectedRevision: 17 }), invalid);
   assert.deepEqual(await treeState(f.systemRoot), before);
 });
+
+// Custom courses and successive releases pin the same installed topic: one read verifies each distinct pin once,
+// still freshly on every read, so its cost follows the topics, not the course releases sharing them.
+test("a catalogue read verifies each distinct installed topic once, however many releases pin it", async t => {
+  const f = await fixture(t);
+  const catalogue = createInstalledTrainingCatalogue({ systemRoot: f.systemRoot });
+  const input = await catalogueInputs(f);
+  await catalogue.enableCourse({ ...input, expectedRevision: 0 });
+  const filename = path.join(f.systemRoot, "training/catalogue.json");
+  const realReadFile = fs.readFile;
+  let verified = 0;
+  const readMock = t.mock.method(fs, "readFile", async (...args) => {
+    if (String(args[0]).endsWith(`${path.sep}bundle.json`)) verified += 1;
+    return realReadFile(...args);
+  });
+  syncBuiltinESMExports();
+  const verificationsAt = async count => {
+    const courses = Array.from({ length: count }, (_, index) => ({
+      course: { ...input.course, courseId: `shared-topic-${index}` },
+      lock: { ...input.lock, courseId: `shared-topic-${index}` },
+      enabled: true
+    }));
+    await fs.writeFile(filename, JSON.stringify({ schemaVersion: 1, revision: count, courses }));
+    verified = 0;
+    assert.equal((await catalogue.readCatalogue({ includeLessonTitles: true })).courses.length, count);
+    return verified;
+  };
+  try {
+    assert.deepEqual([await verificationsAt(2), await verificationsAt(16)], [1, 1]);
+  } finally {
+    readMock.mock.restore();
+    syncBuiltinESMExports();
+  }
+});

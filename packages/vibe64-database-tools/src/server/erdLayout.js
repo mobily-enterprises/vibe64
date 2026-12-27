@@ -3,10 +3,15 @@ import { vibe64Error } from "@local/vibe64-core/server/core";
 import { buildErdNodes, visibleErdNodes } from "../shared/erdModel.js";
 import { buildErdRelationshipRoutes, erdRouteSnapshot } from "../shared/erdRelationships.js";
 
+// An inspection gives each visible table's bounds and fields and each routed path, about 250 KB at 300 tables: more than
+// that is past what an agent can read, so above it the visible tables are named only, with the metrics and a notice.
+const ERD_INSPECT_VISIBLE_LIMIT = 300;
+
 const ERD_AGENT_INSTRUCTIONS = [
   "This is the main ERD's saved session layout, separate from data-overview.json and the scoped Overview diagrams.",
   "Coordinates and connection points use diagram units before viewport zoom/pan. Rectangles include the displayed fields. Connections identify actual FK columns; points describe every routed segment, including bends.",
-  "Only visible tables have routed connections. Hidden tables remain listed; scope and visible/total relationship counts are explicit. No table records or credentials are included.",
+  "Only visible tables have routed connections. Hidden tables are listed by name only (visible:false); scope and visible/total relationship counts are explicit. No table records or credentials are included.",
+  `Above ${ERD_INSPECT_VISIBLE_LIMIT} visible tables the tables are listed by name only, with no connections, and notice says so: ask the person to focus a table or show one table group in the ERD, then inspect again.`,
   "Use node bounds, pins, connection length, detour and obstruction evidence to plan moves. Keep related tables nearby with clear space for their field connections. A lower total length alone does not prove readability.",
   "Apply one batch with vibe64-helper database erd apply --json < moves.json. Format: {\"revision\":the_inspected_revision,\"moves\":[{\"table\":\"exact.qualifiedName\",\"x\":100,\"y\":200}]}. Both coordinates are required. Moving a pinned table requires explicitly including pinned:false; pinned:true can pin a new position. A field other than these is refused and nothing moves.",
   "The command preserves the other tables, display settings, groups and saved views, reroutes connections using the same engine as the browser, saves through the session layout owner and notifies viewers. A stale revision fails without changes. Read again and reconsider; do not blindly retry.",
@@ -36,12 +41,17 @@ export function inspectErdLayout(schema, layout) {
       obstructed: route.obstructed
     };
   });
+  const detailed = visible.length <= ERD_INSPECT_VISIBLE_LIMIT;
   const inspection = {
     revision: layout.revision,
     instructions: ERD_AGENT_INSTRUCTIONS,
     scope: { focusTable: layout.focusTable, activeGroup: layout.activeGroup },
-    viewport: layout.viewport,
-    nodes: nodes.map((node) => ({
+    ...(detailed ? {} : {
+      notice: `This scope shows ${visible.length} tables, more than the ${ERD_INSPECT_VISIBLE_LIMIT} an inspection details, so ` +
+        "they are listed by name only, with no connections. Ask the person to focus a table or show one table group in the " +
+        "ERD, then inspect again."
+    }),
+    nodes: nodes.map((node) => !detailed || node.hidden ? { table: node.id, visible: !node.hidden } : ({
       table: node.id,
       ...node.position,
       ...node.dimensions,
@@ -53,7 +63,7 @@ export function inspectErdLayout(schema, layout) {
       group: node.data.group,
       fields: node.data.columns.map((column) => column.name)
     })),
-    connections,
+    connections: detailed ? connections : [],
     metrics: {
       totalRelationships: relationships.length,
       visibleRelationships: new Set(connections.map((route) => route.relationshipId)).size,

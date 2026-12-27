@@ -295,6 +295,32 @@ describe("Vibe64StreamTerminal", () => {
     expect(stream.text()).toBe("new run\n");
   });
 
+  it("keeps a bounded tail of a long stream's text, saying earlier output is not kept, whatever the stream printed", async () => {
+    // A live check log streams on for as long as the terminal stays open; the display keeps only its scrollback rows.
+    const line = `${"x".repeat(1023)}\n`;
+    const chunk = line.repeat(64);
+    async function textAfter(megabytes) {
+      terminalMocks.FakeTerminal.instances.length = 0;
+      const { stream } = await mountStreamTerminal();
+      for (let index = 0; index < megabytes * 16; index += 1) stream.append(chunk);
+      stream.append("the last line\n");
+      return stream.text();
+    }
+    const few = await textAfter(3);
+    const many = await textAfter(24);
+    expect(many.length).toBe(few.length);
+    expect(many.length).toBeLessThan(3 * 1024 * 1024);
+    expect(many.startsWith("… earlier output not kept …\n")).toBe(true);
+    expect(many.endsWith(`${line}the last line\n`)).toBe(true);
+
+    terminalMocks.FakeTerminal.instances.length = 0;
+    const { stream } = await mountStreamTerminal();
+    for (let index = 0; index < 48; index += 1) stream.append(chunk);
+    stream.reset();
+    stream.append("new run\n");
+    expect(stream.text()).toBe("new run\n");
+  });
+
   it("never sends input", async () => {
     const { connection, terminal } = await mountStreamTerminal();
 

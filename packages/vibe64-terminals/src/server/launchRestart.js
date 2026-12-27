@@ -20,6 +20,14 @@ const MAX_RESTART_CHANGED_FILES = 20;
 // readable-check: allow no-process-state - per-process: a cache of answers read from the source on disk; a miss reads it again
 const restartStateAnswers = new Map();
 const MAX_RESTART_STATE_ANSWERS = 64;
+// Each file's content hash by its identity (device, inode, size, and change and modification times in nanoseconds),
+// so a repeated status read hashes only the dirty files that changed since, never every dirty one again. A file
+// modified in the last SETTLED_FILE_MS is hashed every time: a second write within one tick of the clock keeps its
+// modification time, while a write to a file modified before then moves it.
+// readable-check: allow no-process-state - per-process: a cache of hashes read from the source on disk; a miss reads it again
+const fileSignatures = new Map();
+const MAX_FILE_SIGNATURES = 4096;
+const SETTLED_FILE_MS = 2_000;
 
 function normalizeLaunchRestartBaseline(input = null) {
   const source = input && typeof input === "object" && !Array.isArray(input) ? input : {};
@@ -119,12 +127,22 @@ async function fileContentSignature(root = "", relativePath = "", {
   // The source is the session's to change: a link is followed only while it stays in it (filesBeneath).
   const below = path.relative(path.resolve(root), absolutePath).split(path.sep).join("/");
   try {
-    const stats = await statBeneath(root, below);
+    const stats = await statBeneath(root, below, { bigint: true });
     if (!stats.isFile()) {
       return stats.isDirectory() ? "directory" : "other";
     }
+    const identity = `${stats.dev}:${stats.ino}:${stats.size}:${stats.ctimeNs}:${stats.mtimeNs}`;
+    const known = fileSignatures.get(absolutePath);
+    if (known?.identity === identity) return known.signature;
     const content = await readFile(root, below);
-    return crypto.createHash("sha256").update(content).digest("hex");
+    const signature = crypto.createHash("sha256").update(content).digest("hex");
+    const settledBefore = BigInt(Date.now() - SETTLED_FILE_MS) * 1_000_000n;
+    fileSignatures.delete(absolutePath);
+    if (stats.mtimeNs < settledBefore) {
+      fileSignatures.set(absolutePath, { identity, signature });
+      if (fileSignatures.size > MAX_FILE_SIGNATURES) fileSignatures.delete(fileSignatures.keys().next().value);
+    }
+    return signature;
   } catch (error) {
     if (isBeneathRefusal(error)) return "outside";
     return error?.code === "ENOENT" ? "missing" : "unreadable";

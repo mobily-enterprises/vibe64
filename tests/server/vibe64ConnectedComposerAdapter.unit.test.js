@@ -450,3 +450,17 @@ test("composer: a derived lock that is not JSON is refused by name in the proof"
   await writeFile(path.join(fixture.app, "composer.connected.lock"), "{ not json");
   assert.equal((await status(fixture)).reason, "composer.connected.lock is not valid JSON. Restore it, or prepare the workspace again.");
 });
+
+test("composer: a package two connections hold is refused by name, and nothing is derived for either", async t => {
+  const fixture = await composerFixture(t);
+  const fork = path.join(path.dirname(fixture.library), "fork");
+  await mkdir(fork, { recursive: true });
+  await writeFile(path.join(fork, "composer.json"), `${JSON.stringify({ name: "acme/library", version: "1.0.0", type: "library" })}\n`);
+  fixture.repositories.push({ name: "Fork", repository: "https://github.com/example/fork", relationship: "dependency", type: "composer", sourceRoot: fork });
+  const calls = [];
+  const applied = await step(fixture, "apply", fakeToolchain(fixture.app, calls));
+  assert.deepEqual([applied.ok, applied.code, applied.error],
+    [false, "vibe64_connected_composer_duplicate", "Connected Fork: it and Library both hold the Composer package acme/library; connect it once."]);
+  assert.deepEqual(calls, [], "nothing runs for a refused pair");
+  assert.equal(await readFile(path.join(fixture.app, "composer.connected.json"), "utf8").catch(error => error.code), "ENOENT");
+});

@@ -36,6 +36,9 @@ const SCRATCH_DIR = ".refresh-runs";
 // Refresh now, like a schedule (pageRefreshSchedule.js), starts a page's refresh at most every 15 minutes: any member
 // may press it, and it runs as the person who pressed it, on their AI account and with their access.
 const REFRESH_NOW_MIN_MS = 15 * 60_000;
+// Command refreshes checking out the project and running their script at once; the rest wait their turn, so pages
+// falling due together (one daily time, a restart's catch-up) never start a checkout and a script each.
+const COMMAND_RUNS_AT_ONCE = 2;
 const INTERPRETERS = Object.freeze({ ".mjs": "node", ".js": "node", ".cjs": "node", ".py": "python3", ".sh": "bash" });
 
 // What a host that decides nothing allows: the person who set or pressed a refresh may always run it, an AI
@@ -114,6 +117,9 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
   let closed = false;
   // The start's pickup of every project's refreshes, which close() waits for.
   let resuming = Promise.resolve(null);
+  // How many command refreshes hold a turn (COMMAND_RUNS_AT_ONCE), and the starts of those waiting for one, in order.
+  let commandRuns = 0;
+  const commandTurns = [];
   const iso = (ms) => new Date(ms).toISOString();
 
   function warn(event, error, fields = {}) {
@@ -193,7 +199,47 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
     return record;
   }
 
-  async function runCommandRefresh({ slug, pagesRoot, folder, page, record, by, signal }) {
+  /**
+   * Waits for a command refresh's turn; a run cancelled while it waits leaves the queue at once.
+   * @param {AbortSignal} signal
+   */
+  function commandTurn(signal) {
+    signal.throwIfAborted();
+    if (commandRuns < COMMAND_RUNS_AT_ONCE) {
+      commandRuns += 1;
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const turn = () => {
+        signal.removeEventListener("abort", leave);
+        resolve();
+      };
+      const leave = () => {
+        commandTurns.splice(commandTurns.indexOf(turn), 1);
+        reject(signal.reason);
+      };
+      signal.addEventListener("abort", leave, { once: true });
+      commandTurns.push(turn);
+    });
+  }
+
+  /** Hands a finished command refresh's turn to the next waiting one. */
+  function endCommandTurn() {
+    const next = commandTurns.shift();
+    if (next) next();
+    else commandRuns -= 1;
+  }
+
+  async function runCommandRefresh(run) {
+    await commandTurn(run.signal);
+    try {
+      return await runCommandRefreshNow(run);
+    } finally {
+      endCommandTurn();
+    }
+  }
+
+  async function runCommandRefreshNow({ slug, pagesRoot, folder, page, record, by, signal }) {
     const saved = await readSavedSource(project);
     const script = await records.readScript(folder, record.script);
     return withSavedCheckout(saved, path.join(pagesRoot, SCRATCH_DIR), async (temporary) => {

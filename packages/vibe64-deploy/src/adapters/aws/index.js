@@ -25,7 +25,9 @@ import { domainRecords, ensureDomain } from "./domain.js";
 import { readOffer } from "./offer.js";
 import { createResource, deleteResource, resizeResource, resourcesNow } from "./resources.js";
 import { secretsOf } from "./secrets.js";
-import { changeService, createService, deleteService, linkResource, narrowSecretReads, putSettings, readRefresh, releaseService, servicesNow, unlinkResource } from "./services.js";
+import {
+  changeService, createService, deleteService, linkResource, narrowSecretReads, pruneSuperseded, putSettings, readRefresh, releaseService, servicesNow, unlinkResource
+} from "./services.js";
 
 // Settings: a service's travel in its spec in the releases bucket (services.js keepSpec), which its machines' user data
 // only names, so EC2's 16 KB doesn't bound them; a Fargate service's plain ones are also in its task definition's
@@ -94,7 +96,7 @@ function createAwsAdapter({ client, deployment = null, nixpkgs, now = () => Date
     changeService: (id, change) => changeService(ctx, id, change),
     deleteService: (id) => deleteService(ctx, id),
     /** Production's secrets of the deployment (`{ deploymentId, app }`), one Secrets Manager secret each (secrets.js). */
-    secretsOf: (where) => secretsOf(ctx, where, () => narrowSecretReads(ctx)),
+    secretsOf: (where) => secretsOf(ctx, where, () => narrowSecretReads(ctx), () => pruneSuperseded(ctx)),
     lease: null
   });
 }

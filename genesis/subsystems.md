@@ -505,7 +505,11 @@ home; the build cache, which only Stage 1 builds use inside units, stays in the
 cache folder (`~/.cache/vibe64/publishing/build-cache`). Preflight's toolchain check, version suggestions and each
 target's latest outcome look through the whole release history, not only its
 newest records, so dry runs never push the last successful release out of
-view; the history store reads each record file once per process. It reads the
+view; the history store reads each record file once per process. Every real
+release's record is kept for good, as the proof of what was published; a dry
+run's record older than 90 days is removed when the next record is written,
+opening only the records that aged past the limit since the last prune. No kept
+record names a dry run. It reads the
 project's saved Git commit and Packaging
 section, and session source through the source editor for prepared version
 changes.

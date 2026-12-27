@@ -30,6 +30,11 @@ Messages for approval are text only: the member composer has no attachment
 button. A request that carries attachments is refused with "Messages for
 approval are text only. Remove the attachments and send again."
 
+A message for approval, and each edit of it (the sender's, or the owner's
+**Edit then send**), is at most 1 MB, the longest Main chat takes. A longer one
+is refused with "This message is longer than Main chat takes (1 MB). Shorten it,
+or split it into several messages, and send it again."
+
 You can have up to 5 messages waiting in one session. A sixth is refused with
 "You have 5 messages waiting. Wait for {owner} to review them, or withdraw one."
 
@@ -160,3 +165,4 @@ with or without an active goal. In the member's own lesson they can change it.
 | {sender} changed this message. Review it again. | The text changed since you looked. |
 | This message was already sent. / declined. / withdrawn. | It has been decided. |
 | This message is being sent. | Delivery is in progress; wait for it. |
+| This message is longer than Main chat takes (1 MB). Shorten it, or split it into several messages, and send it again. | The message or its edit is over 1 MB. |

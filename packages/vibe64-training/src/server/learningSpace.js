@@ -1,7 +1,7 @@
 import { lstat, mkdir, readdir, readFile, rename } from "node:fs/promises";
 import path from "node:path";
 import { practiceSlug } from "@local/vibe64-core/server/learningSpace";
-import { learnThreadFile } from "@local/vibe64-core/server/learnThreads";
+import { archivedChatsFolder, learnThreadFile } from "@local/vibe64-core/server/learnThreads";
 import { privateStatePath } from "@local/vibe64-core/server/privateStores";
 import { writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
@@ -37,6 +37,7 @@ const UUID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a
  * in the editor's private state at the same path (privateStores.js):
  *   <sys>/editor-private/training/practice-archives/<learnerKey>/<attemptId>/
  *     conversation.json   the teacher thread, moved out of Colleague's store
+ *     conversation-previous/  the chats it was started fresh from, with it
  * Admission and paths are core's (runWithPracticeProjectScope); the project
  * archive lifecycle is the shared archive service, the host's
  * (trainingHost.projectArchive) or a standalone one. A host may keep a
@@ -212,18 +213,25 @@ function createTrainingLearningSpace({
   /**
    * Step 3, once the attempt has ended, so Colleague no longer resolves its
    * thread: Colleague releases the thread's live runtime, then its file moves
-   * by rename to the bundle's private part (archive) or goes (delete). Both
-   * are in the editor's private state, so it never passes where a session
-   * reads. A thread already moved is done.
+   * by rename to the bundle's private part (archive) or goes (delete), and
+   * so does the folder of the chats it was started fresh from (Colleague's
+   * archivedChatsFolder), first, so a close stopped between the two finishes
+   * both. Both are in the editor's private state, so it never passes where a
+   * session reads. A thread already moved is done.
    */
   async function closeThread(actor, attemptId, archive) {
     const learnerKey = learnerIdentity(actor).key;
     const file = learnThreadFile({ systemRoot, learnerKey, attemptId });
+    const kept = archivedChatsFolder(file);
     await learnThreads.releaseLearnThread({ learnerKey, attemptId });
-    if (!archive) return removePath(file, { force: true });
+    if (!archive) {
+      await removePath(kept, { recursive: true, force: true });
+      return removePath(file, { force: true });
+    }
     if (!await lstat(file).then(() => true, missingAsFalse)) return;
     const destination = path.join(privateBundleRoot(actor, attemptId), "conversation.json");
     await mkdir(path.dirname(destination), { recursive: true, mode: PRIVATE.directoryMode });
+    if (await lstat(kept).then(() => true, missingAsFalse)) await rename(kept, archivedChatsFolder(destination));
     await rename(file, destination);
   }
 

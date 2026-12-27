@@ -13,6 +13,7 @@ import { useVibe64ProjectSlug } from "@/composables/useVibe64ProjectScope.js";
 import { vibe64TemporaryConversationPath } from "@/lib/vibe64SessionRequestConfig.js";
 import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 import {
+  temporaryAiHasNewReply,
   temporaryAiId,
   temporaryAiMessages,
   temporaryAiRequest,
@@ -122,13 +123,12 @@ function useVibe64TemporaryAi({
       ([snapshot, turns, error, sending], [, previousTurns = []] = []) => {
         const task = tasks.value.find(task => task.id === taskId && task.binding === binding);
         if (!task || disposed) return;
-        // Restore's saved messages are its original unread baseline; any new
-        // native reply in the first canonical read is still a new reply.
-        const previous = observedSnapshot ? temporaryAiMessages(previousTurns) : value.messages || [];
-        if (snapshot) observedSnapshot = true;
         const messages = temporaryAiMessages(turns);
-        const newReply = messages.some(message => message.role === "assistant" && normalizeText(message.text) &&
-          !previous.some(old => old.id === message.id && old.text === message.text));
+        // A restored chat's first canonical read is its unread baseline (the saved list carries no messages): only a
+        // reply after it is new. A chat opened here starts empty, so every reply in it is new.
+        const previous = observedSnapshot ? temporaryAiMessages(previousTurns) : value.conversationId ? messages : [];
+        if (snapshot) observedSnapshot = true;
+        const newReply = temporaryAiHasNewReply(messages, previous);
         const observed = snapshot?.presentation;
         // Original reads cannot finish a stopped request or undo its cleared
         // error. A subsequent Send (or routing admission) marks the task busy.

@@ -112,11 +112,10 @@ clearing selection restores all tables. This applies to the full and scoped ERD.
 Highlighting updates the existing graph objects in place, without reparsing every
 node and edge on pointer movement. Immutable schema metadata stays outside deep
 Vue reactivity; replacing the schema snapshot still rebuilds the diagram.
-Zooming and panning save the camera after 600 ms of inactivity, rather than
-writing and reloading shared state between wheel ticks. Table moves and explicit
-layout changes save immediately and include the current camera. Closing the
-diagram cancels a pending camera-only save, so it cannot write into a different
-session.
+The camera (zoom and pan) is each viewer's own: zooming and panning save
+nothing, and no shared save carries it, so a pan never makes other viewers
+reload. Table moves and explicit layout changes save immediately; undo steps
+and saved views keep their own camera.
 Focus hides
 everything except that table and its immediate neighbours. Open data retains
 the database workspace's table-selection operation.
@@ -164,8 +163,8 @@ session artifact, separate from database tables and the schema snapshot. A
 successful save sends a project/session-scoped refresh hint. Other active
 viewers reload protected state and apply the layout without saving it back;
 hidden workspaces catch up on activation. A remote move leaves the viewer's
-current camera and selection alone. Reload restores the shared saved zoom and
-exact positions, even if cards overlap; automatic placement only moves new
+current camera and selection alone. Reload restores the exact positions, even
+if cards overlap, and fits the diagram; automatic placement only moves new
 tables unless Reset positions was requested. Writes are serialized and assigned
 increasing revisions; older refreshes cannot replace newer acknowledged layouts,
 and acknowledging a viewer's own save never undoes a change that viewer made since.
@@ -320,7 +319,12 @@ the schema after database changes; an already-running conversation receives new
 stable guidance at its normal context-refresh boundary.
 
 The definition accepts version 1, up to 2000 actors and 2000 assigned/reviewed tables,
-with a 256 KiB file limit. It rejects duplicate membership, absent main tables,
+with a 256 KiB file limit. The ERD places, and the overview's coverage counts,
+at most the schema's first 2,000 tables (`DIAGRAM_TABLE_LIMIT`, what a saved
+layout and a definition hold), and both say "Showing 2,000 of N tables." when
+there are more: coverage's `total` counts the covered tables and `tableCount`
+every table, so a new-tables-only review finishes. A table past them that an
+actor names is not reported missing. It rejects duplicate membership, absent main tables,
 unknown properties and invalid text. Files must be regular source files, not
 symlinks. Invalid files keep table access available rather than failing the whole
 Database pane.
@@ -356,9 +360,13 @@ The table list scrolls only its own container when selection, visibility or
 filter results change. Open data selects Tables and clears the old sidebar search.
 
 `vibe64-helper database erd --json` inspects the bound session’s main ERD. It returns
-positioned/visible table rectangles, field names, pins, scope, camera, actual FK
+positioned/visible table rectangles, field names, pins, scope, actual FK
 endpoints, routed polyline points, lengths, bends, detour ratios and obstruction
-counts. It explicitly distinguishes visible from total relationships. Open the
+counts. It explicitly distinguishes visible from total relationships. Hidden
+tables are named only (`visible:false`). Above 300 visible tables (about 250 KB
+of an agent's context) every table is named only, no paths are listed, the
+metrics stay, and a `notice` asks the agent to have the person focus a table or
+show one table group first. Open the
 ERD once to create its initial saved positions. It uses the same shared node
 geometry, visibility and routing functions as the browser. Saved connection paths
 retain readable manual arrangements and survive reload; changed endpoints or
@@ -373,7 +381,7 @@ before anything moves (`refuseUnreadFields`).
 It validates all table identities, coordinates and pins before saving. Explicit
 `pinned:false` is required to move a pinned table. The existing serialized layout
 writer checks the inspected revision atomically; a conflict leaves the saved
-layout untouched. Other nodes, groups, named views and the camera are retained.
+layout untouched. Other nodes, groups and named views are retained.
 The result includes recalculated paths/metrics and `previousMoves` for reversal
 against the new revision. Open diagrams receive the ordinary shared refresh event;
 a remote arrangement also creates a local Undo checkpoint. The agent must inspect

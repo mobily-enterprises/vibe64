@@ -26,9 +26,27 @@ function sourceEditorSourceContractPathExcluded(value = "") {
   return label === VIBE64_SOURCE_CONTRACT_DIR || label.startsWith(VIBE64_SOURCE_CONTRACT_PREFIX);
 }
 
+// readable-check: allow no-process-state - per-process: each exclude pattern's compiled expression, a pure function of the pattern's text
+const wildcardPatterns = new Map();
+const WILDCARD_PATTERNS_KEPT = 256;
+
+/**
+ * The expression of one exclude pattern, compiled once: the tree, finder, search worker and transfers check every
+ * path they meet against the same few patterns.
+ */
 function wildcardPattern(pattern = "") {
-  let source = "^";
   const text = String(pattern || "");
+  let expression = wildcardPatterns.get(text);
+  if (!expression) {
+    if (wildcardPatterns.size >= WILDCARD_PATTERNS_KEPT) wildcardPatterns.clear();
+    expression = compileWildcardPattern(text);
+    wildcardPatterns.set(text, expression);
+  }
+  return expression;
+}
+
+function compileWildcardPattern(text) {
+  let source = "^";
   for (let index = 0; index < text.length; index += 1) {
     const character = text[index];
     if (character === "*") {

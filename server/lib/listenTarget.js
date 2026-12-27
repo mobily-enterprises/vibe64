@@ -1,4 +1,5 @@
 import { chmod, lstat, mkdir, rm } from "node:fs/promises";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { portNumbers } from "get-port";
@@ -104,12 +105,40 @@ async function preparePrivateSocketDirectory(directory) {
   }
 }
 
+/**
+ * Whether a server still answers on the socket: only a refused connection shows it stale.
+ * @param {string} socketPath
+ */
+function socketAnswers(socketPath) {
+  return new Promise((resolve, reject) => {
+    const probe = net.connect(socketPath);
+    probe.once("connect", () => {
+      probe.destroy();
+      resolve(true);
+    });
+    probe.once("error", (error) => {
+      probe.destroy();
+      if (error?.code === "ECONNREFUSED") resolve(false);
+      else reject(error);
+    });
+  });
+}
+
 async function removeStaleSocket(socketPath = "") {
   try {
     const info = await lstat(socketPath);
     if (!info.isSocket()) {
       const error = new Error(`Refusing to remove non-socket listen path: ${socketPath}`);
       error.code = "vibe64_listen_path_not_socket";
+      throw error;
+    }
+    // Another server still listening keeps its socket: taking it over leaves that one unreachable, and its close
+    // would later remove this server's socket.
+    if (await socketAnswers(socketPath)) {
+      const error = new Error(
+        `Another Vibe64 server is already listening on ${socketPath}. Stop it first, or start this one on another socket or port.`
+      );
+      error.code = "vibe64_listen_socket_in_use";
       throw error;
     }
     await rm(socketPath, {

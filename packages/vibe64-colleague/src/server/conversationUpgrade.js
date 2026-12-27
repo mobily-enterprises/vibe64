@@ -12,6 +12,7 @@ export { upgradeColleagueCodexCompletedPolicy, upgradeColleagueNativeInstruction
 export { repairColleagueRetiredOperation } from "./retiredOperationUpgrade.js";
 export { retireColleagueLearningWatches } from "./learningWatchUpgrade.js";
 export { retireColleagueFreeModel } from "./freeModelUpgrade.js";
+export { moveColleagueArchivedChats } from "./archivedChatsUpgrade.js";
 export { renameColleagueWatchSource } from "./watchSourceRename.js";
 
 /** Offline conversion only. Native histories remain untouched and no work resumes. */

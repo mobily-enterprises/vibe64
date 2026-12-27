@@ -210,6 +210,15 @@ describe("useVibe64SourceEditor", () => {
     expect(editor.searchIndexLabel.value).toBe("");
   });
 
+  // Data pass answers, 27 Dec 2026 (c125-F5): files over the index's cap are not searched, and the person is told.
+  it("says how many files over 8 MiB the search leaves out", async () => {
+    const editor = await createLoadedEditor({ currentText: ref(""), openFile: false });
+    mocks.requestResults.push({ results: [], index: { state: "ready", skipped: 2 } });
+    editor.updateSearchQuery("needle");
+    await vi.advanceTimersByTimeAsync(260);
+    expect(editor.searchIndexLabel.value).toBe("2 files over 8 MiB are not searched.");
+  });
+
   it("stops indexing polls when hidden or unmounted and ignores results for an older query", async () => {
     const active = ref(true);
     const editor = await createLoadedEditor({ active, currentText: ref(""), openFile: false });

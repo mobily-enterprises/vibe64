@@ -109,8 +109,14 @@ function assertVersion(manifest, version) {
   }
 }
 
+// npm's abbreviated metadata, as npm install asks for it: each version's dist (integrity, tarball) and the dist-tags,
+// without every version's whole package.json, readme and times, which run a long-lived package's packument to tens
+// of MB. A registry without it answers the full packument, which holds the same fields.
+const ABBREVIATED_PACKUMENT = "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*";
+
 async function readPackument({ registry, name, token = "", addressPolicy }) {
   const response = await httpJson(packumentUrl(registry, name), {
+    accept: ABBREVIATED_PACKUMENT,
     headers: token ? { authorization: `Bearer ${token}` } : {},
     addressPolicy
   });

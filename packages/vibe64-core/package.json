@@ -73,6 +73,7 @@
     "./server/envUserValues": "./src/server/envUserValues.js",
     "./shared": "./src/shared/index.js",
     "./server/sha256Hex": "./src/server/sha256Hex.js",
+    "./server/mapAtMost": "./src/server/mapAtMost.js",
     "./shared/acceptEvery": "./src/shared/acceptEvery.js",
     "./shared/doNothing": "./src/shared/doNothing.js",
     "./shared/crashText": "./src/shared/crashText.js",

@@ -97,14 +97,38 @@ function parseGitNumstatZ(value = "") {
 }
 
 /**
- * Merges `diff-tree -M --name-status -z` and `--numstat -z` output of the same
- * comparison into path-sorted file records with line stats.
+ * `diff-tree -M --name-status -z` output as path-sorted file records, without line stats: cheap for every changed
+ * file, so a list pages these and counts lines for the page alone (pageLineStatArgs, withLineStats).
  */
-function changedFileRecords(statusOutput = "", numstatOutput = "") {
-  const stats = parseGitNumstatZ(numstatOutput);
+function changedFileNames(statusOutput = "") {
   return [...parseGitNameStatusZ(statusOutput).values()]
-    .map((file) => ({ ...file, ...(stats.get(file.path) || { added: 0, deleted: 0 }) }))
     .sort((left, right) => left.path.localeCompare(right.path));
+}
+
+/**
+ * The Git arguments of the `--numstat` of a comparison that counts lines for exactly `files`, a page of its listing.
+ * It names each file's path and the path it was renamed from, so Git pairs each rename as it did for the whole list.
+ * They go after `--`, read literally (`--literal-pathspecs` before the command), so no name is read as a pattern. Line
+ * counts read both versions of each file they cover, which for a version or session that changed thousands of files
+ * would be every one of them.
+ * @param {string[]} comparisonArgs the comparison's commits or trees, as its `--name-status` listing named them
+ * @param {{ path: string, previousPath?: string }[]} files
+ */
+function pageLineStatArgs(comparisonArgs, files) {
+  return [
+    "--literal-pathspecs", "diff-tree", "--no-commit-id", "-r", "-M", "--numstat", "-z", ...comparisonArgs, "--",
+    ...new Set(files.flatMap((file) => (file.previousPath ? [file.path, file.previousPath] : [file.path])))
+  ];
+}
+
+/**
+ * `files` with the line stats `diff-tree -M --numstat -z` output of the same comparison gives them.
+ * @param {{ path: string }[]} files
+ * @param {string} numstatOutput
+ */
+function withLineStats(files, numstatOutput = "") {
+  const stats = parseGitNumstatZ(numstatOutput);
+  return files.map((file) => ({ ...file, ...(stats.get(file.path) || { added: 0, deleted: 0 }) }));
 }
 
 function pageRecords(items, { offset = 0, limit, defaultLimit, maxLimit }) {
@@ -159,10 +183,12 @@ export {
   MAX_CHANGE_FILE_LIMIT,
   boundedDiff,
   boundedInteger,
-  changedFileRecords,
+  changedFileNames,
   exactFileDiffPathspecs,
+  pageLineStatArgs,
   pageRecords,
   parseGitHistoryRecords,
   parseGitNameStatusZ,
-  safeChangePath
+  safeChangePath,
+  withLineStats
 };

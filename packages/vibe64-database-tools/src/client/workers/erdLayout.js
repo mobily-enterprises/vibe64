@@ -123,20 +123,16 @@ export function fallbackErdLayout(nodes = [], edges = []) {
     degree.set(edge.target, degree.get(edge.target) + 1);
   }
 
+  // Each table's level is the longest chain of references above it: a table is walked only after every table above
+  // it, so the walk's order changes no level, and each row is sorted below. The queue is never sorted.
   const levels = new Map(nodes.map((node) => [node.id, 0]));
-  const queue = nodes
-    .filter((node) => incoming.get(node.id) === 0)
-    .map((node) => node.id)
-    .sort((left, right) => left.localeCompare(right));
-  while (queue.length > 0) {
-    const source = queue.shift();
+  const queue = nodes.filter((node) => incoming.get(node.id) === 0).map((node) => node.id);
+  for (let next = 0; next < queue.length; next += 1) {
+    const source = queue[next];
     for (const target of outgoing.get(source)) {
       levels.set(target, Math.max(levels.get(target), levels.get(source) + 1));
       incoming.set(target, incoming.get(target) - 1);
-      if (incoming.get(target) === 0) {
-        queue.push(target);
-        queue.sort((left, right) => left.localeCompare(right));
-      }
+      if (incoming.get(target) === 0) queue.push(target);
     }
   }
 

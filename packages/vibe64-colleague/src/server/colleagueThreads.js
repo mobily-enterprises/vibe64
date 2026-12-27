@@ -6,7 +6,7 @@ import { readLearningModeFor } from "@local/vibe64-core/server/learningMode";
 import { learnThreadFile, learnThreadLearnerKey, learnThreadRuntimeRoot } from "@local/vibe64-core/server/learnThreads";
 import { privateStatePath } from "@local/vibe64-core/server/privateStores";
 import { createColleagueNavigationCoordination } from "./navigationCoordination.js";
-import { validateColleagueConversationRecord } from "./conversationRecord.js";
+import { keepsArchivedChatsWhole, validateColleagueRecord } from "./conversationRecord.js";
 import { failure, requireResult } from "./colleagueFailure.js";
 import { projectNoReply, releaseObserver } from "./colleaguePresentation.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
@@ -193,7 +193,9 @@ function createColleagueThreads({
       else if (error instanceof SyntaxError) throw invalidHistory();
       else throw error;
     }
-    if (saved && saved.schemaVersion !== 3) {
+    // Before 27 Dec 2026 a record kept each chat it was started fresh from whole; 20261227-colleague-archived-chats
+    // moves them to their own files.
+    if (saved && (saved.schemaVersion !== 3 || keepsArchivedChatsWhole(saved))) {
       throw failure(
         "Run the candidate Vibe64 state upgrade with services stopped before opening this Colleague history; no state was changed.",
         "vibe64_colleague_history_upgrade_required"
@@ -210,7 +212,7 @@ function createColleagueThreads({
       conversationLog: []
     };
     try {
-      validateColleagueConversationRecord(record, key);
+      validateColleagueRecord(record, key);
     } catch {
       throw invalidHistory();
     }
@@ -231,6 +233,8 @@ function createColleagueThreads({
       saving: Promise.resolve(),
       // The text the last save wrote to file, so a save that would write the same text again is left out.
       savedText: null,
+      // The message IDs of the chats it was started fresh from, read once when a send first needs them.
+      archivedMessageIds: null,
       admission: Promise.resolve(),
       running: null,
       streamEpoch: randomUUID(),

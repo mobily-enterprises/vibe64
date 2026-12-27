@@ -51,10 +51,17 @@ project can open, outside the repository.
   digits.
 - Storage: `<project state>/pages/<page id>/page.json` (contract
   `vibe64.page.v1`: title, maker, session, created and updated times and makers,
-  archived state, the current version and the kept versions, each with its title) and
-  `versions/<n>/`. The last ten versions are kept. A version is written beside the
+  archived state, the current version and the kept versions, each with its title,
+  a data-only one marked `dataOnly`) and `versions/<n>/`. The last ten layout
+  versions are kept and, apart from them, the last five data-only ones (a
+  refresh's, or the agent command's new data.json; `PAGE_LIMITS`), so frequent
+  refreshes never push out a layout version. A data-only version hard-links the
+  unchanged files of the version before it (a copy where the filesystem refuses a
+  link) and writes only its data.json; no version's file is changed once
+  written. A version is written beside the
   others and renamed into place before `page.json` is replaced, so a reader sees
-  one whole version. The maker is the person behind the session's latest
+  one whole version; a numbered folder left by a write that stopped before
+  `page.json` named it is replaced by the next version. The maker is the person behind the session's latest
   message, else whoever runs Vibe64 here.
 - The engine-neutral session guidance names the command for every engine, tells
   the AI to read `vibe64-helper pages guide` in full before writing a page and

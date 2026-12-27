@@ -145,6 +145,68 @@ test("terminal configuration changes invalidate review; offline failures do not 
   assert.equal((await f.call()).branch, "");
 });
 
+test("a fetch asks the remote outside the project source lock, so a slow remote never holds Save behind it", async (t) => {
+  const f = await fixture(t);
+  let held = false;
+  const underLock = [];
+  const asked = [];
+  const call = (input) => localRepositoryRemote(f.project, input, {
+    ...f.options,
+    runCommand: (request) => {
+      if (["ls-remote", "fetch"].includes(request.args[0])) (held ? underLock : asked).push(request.args[0]);
+      return runCommand(request);
+    },
+    runExclusive: async (_root, operation) => {
+      held = true;
+      try { return await operation(); } finally { held = false; }
+    }
+  });
+  await git(f.source, "remote", "add", "fork", f.remote);
+  await f.commit(f.peer, "incoming.txt", "remote\n"); await git(f.peer, "push");
+  const fetched = await call({ action: "fetch" });
+  assert.equal(fetched.incoming, 1);
+  assert.equal(fetched.error, "");
+  // A push destination of its own is a second remote to ask.
+  const configured = await call({ action: "configure", review: fetched.review,
+    settings: { remote: "company", branch: "trunk", pushRemote: "fork", pushBranch: "feature/demo" } });
+  const both = await call({ action: "fetch" });
+  assert.equal(both.incoming, 1);
+  assert.equal(both.push.branch, "feature/demo");
+  assert.equal(configured.push.remote, "fork");
+  assert.deepEqual(underLock, [], "no remote is asked while the project source lock is held");
+  assert.deepEqual(asked, ["ls-remote", "fetch", "ls-remote", "fetch", "ls-remote"]);
+});
+
+// 27 Dec 2026: a fetch outside the lock that finished after a Push stored the remote as it was before the Push, so
+// the page showed the pushed commit as still outgoing until the next refresh.
+test("a fetch that finishes after a Push never replaces the Push's newer observation", async (t) => {
+  const f = await fixture(t);
+  await f.commit(f.source, "local.txt", "local\n");
+  const state = await f.call({ action: "fetch" });
+  assert.equal(state.outgoing, 1);
+  let reached;
+  const atGate = new Promise((resolve) => { reached = resolve; });
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const slow = localRepositoryRemote(f.project, { action: "fetch" }, {
+    ...f.options,
+    runCommand: async (request) => {
+      const result = await runCommand(request);
+      if (request.args[0] === "rev-parse" && String(request.args[2]).startsWith("refs/vibe64/remotes/")) {
+        reached();
+        await gate;
+      }
+      return result;
+    }
+  });
+  await atGate;
+  const pushed = await f.call({ action: "push", review: state.review });
+  assert.equal(pushed.outgoing, 0);
+  release();
+  await slow;
+  assert.equal((await f.call({ action: "fetch", background: true })).outgoing, 0);
+});
+
 test("catalogue GitHub and managed repositories never invoke standalone Git controls", async () => {
   for (const mode of ["github", "managed_git"]) {
     const project = { repositoryMode: mode, sourceRoot: "/must-not-run" };

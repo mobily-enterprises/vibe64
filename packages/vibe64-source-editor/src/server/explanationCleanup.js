@@ -17,6 +17,7 @@ import {
   shouldCleanupSourceEditorExplanationRecord,
   sourceEditorCleanupActiveIds,
   sourceEditorExplanationMemoryKey,
+  sourceEditorExplanationOwnedBy,
   sourceEditorHelperRoot,
   writeSourceEditorExplanation
 } from "./explanationRecords.js";
@@ -135,6 +136,7 @@ async function stopSourceEditorExplanation(context = {}, explanationId = "", {
 async function cleanupSourceEditorExplanations(context = {}, input = {}, {
   all = false,
   explanationChats,
+  explanationOwners = new Map(),
   explanationTurns,
   terminals
 } = {}) {
@@ -192,6 +194,16 @@ async function cleanupSourceEditorExplanations(context = {}, input = {}, {
   });
 
   for (const helper of cleanedHelpers) await removeSourceEditorHelper(context, helper);
+  forgetSourceEditorExplanationsInMemory(context, {
+    activeIds,
+    all,
+    explanationChats,
+    explanationOwners,
+    keptIds: new Set(remaining.map((record) => record.id)),
+    nowMs,
+    originId,
+    runningKeys: new Set([...explanationTurns].filter(([, task]) => !tasks.includes(task)).map(([key]) => key))
+  });
   return {
     activeIds: [...activeIds],
     cleaned,
@@ -199,6 +211,38 @@ async function cleanupSourceEditorExplanations(context = {}, input = {}, {
     failures,
     remainingCount: remaining.length
   };
+}
+
+/**
+ * Forgets the caller's explanations of this session kept only in memory (answered from the cache, or whose helper is
+ * already gone, so no ledger record names them) by the rule the ledger's records follow: its page asks, it is 30
+ * minutes old and not active, or the session closes. One still running, or still named by a kept record, stays.
+ */
+function forgetSourceEditorExplanationsInMemory(context, {
+  activeIds,
+  all,
+  explanationChats,
+  explanationOwners,
+  keptIds,
+  nowMs,
+  originId,
+  runningKeys
+}) {
+  const sessionPrefix = `${currentProjectScopeKey()}\0${toText(context.sessionId)}:`;
+  for (const [key, record] of [...explanationChats]) {
+    if (!key.startsWith(sessionPrefix) || runningKeys.has(key)) continue;
+    const id = key.slice(sessionPrefix.length);
+    if (keptIds.has(id)) continue;
+    if (explanationOwners.has(key) && !sourceEditorExplanationOwnedBy(context, explanationOwners.get(key))) continue;
+    if (all || shouldCleanupSourceEditorExplanationRecord({
+      createdAt: record.createdAt,
+      id,
+      originId: record.ownerOriginId,
+      updatedAt: record.updatedAt
+    }, { activeIds, nowMs, originId })) {
+      explanationChats.delete(key);
+    }
+  }
 }
 
 /**

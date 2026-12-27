@@ -89,12 +89,12 @@ function createCredentialBroker({
     if (!/^[\x21-\x7e]{8,4096}$/u.test(value)) throw publishingError("Paste the whole token: it is one word of at least 8 characters.", "vibe64_publishing_account_token_invalid");
     const id = replaced ? replaced.id : slug(`${kind}-${label || address || kind}`) || kind;
     if (!ACCOUNT_ID.test(id)) throw publishingError("Give the account a short name.", "vibe64_publishing_account_name_invalid");
-    if (!replaced && existing.some((account) => account.id === id)) {
-      throw publishingError(
-        "You already have an account of this kind with this name. Give the new one another name, or use Replace token on that one.",
-        "vibe64_publishing_account_exists"
-      );
-    }
+    const taken = () => publishingError(
+      "You already have an account of this kind with this name. Give the new one another name, or use Replace token on that one.",
+      "vibe64_publishing_account_exists"
+    );
+    if (!replaced && existing.some((account) => account.id === id)) throw taken();
+    // A second Add account under the same name that started before this one stored its token is refused by the keys.
     const entry = await keys.put(accountEntryId(id), {
       value,
       kind: "account",
@@ -103,7 +103,10 @@ function createCredentialBroker({
         accountKind: kind,
         address: String(address || "").trim().slice(0, 300),
         source: source === "github-cli" ? "github-cli" : "token"
-      }
+      },
+      replace: Boolean(replaced)
+    }).catch((error) => {
+      throw error?.code === "vibe64_publishing_key_exists" ? taken() : error;
     });
     value = "";
     return { id, kind, label: entry.label, address: entry.address || "", source: entry.source, createdAt: entry.createdAt };
@@ -194,7 +197,8 @@ function createCredentialBroker({
     javaHome
   }) {
     const entryId = sideloadKeyEntryId(target);
-    if (keys.has(entryId)) throw publishingError(`${target.package} already has an install key.`, "vibe64_publishing_key_exists");
+    const exists = () => publishingError(`${target.package} already has an install key.`, "vibe64_publishing_key_exists");
+    if (keys.has(entryId)) throw exists();
     return packaging.generateSideloadKey({
       javaHome,
       commonName: appName || target.package,
@@ -202,11 +206,15 @@ function createCredentialBroker({
       sink: async ({ keystore, password, certificateSha256 }) => {
         const value = Buffer.from(JSON.stringify({ keystore: keystore.toString("base64"), password: password.toString("utf8") }), "utf8");
         try {
+          // Never over a key a request that started at the same time stored first: that key may already sign the app.
           await keys.put(entryId, {
             value,
             kind: "android-sideload-key",
             label: `Install key for ${appName || target.package}`,
-            meta: { certificateSha256, package: target.package }
+            meta: { certificateSha256, package: target.package },
+            replace: false
+          }).catch((error) => {
+            throw error?.code === "vibe64_publishing_key_exists" ? exists() : error;
           });
         } finally {
           value.fill(0);

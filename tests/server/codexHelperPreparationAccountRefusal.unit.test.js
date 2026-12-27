@@ -53,3 +53,27 @@ test("a helper account failure that does not say it is permanent stays retryable
     return true;
   });
 });
+
+// A whole-project restoration prepares each persisted helper record: the records of one session read that session once
+// in the restoration, however many records it holds, not once per record.
+test("a helper restoration reads each session once, however many helper records it holds", async () => {
+  async function sessionReads(recordsPerSession) {
+    let reads = 0;
+    const counted = {
+      stateRoot: "/project/runtime",
+      getSessionWithoutSource: async (sessionId) => {
+        reads += 1;
+        return { sessionId, metadata: {} };
+      }
+    };
+    const { context } = await helperPreparation({ ok: true }).restoration({ runtime: counted });
+    for (const sessionId of ["session-1", "session-2"]) {
+      for (let index = 0; index < recordsPerSession; index += 1) {
+        const record = { sessionId, threadId: `thread-${index}`, projectRuntimeRoot: "/project/runtime", projectContextRoot: "", workdir: "" };
+        assert.equal((await context.prepareRecord(record, null)).ledger, null);
+      }
+    }
+    return reads;
+  }
+  assert.deepEqual({ few: await sessionReads(2), many: await sessionReads(40) }, { few: 2, many: 2 });
+});

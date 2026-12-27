@@ -578,39 +578,25 @@ async function treeWithDerivedArtifactsFromCommit(runCommand, context, {
   };
   try {
     await git(runCommand, context, ["read-tree", tree], options);
-    for (const filePath of paths) {
-      const result = await git(runCommand, context, [
-        "ls-tree",
-        "-z",
-        sourceCommit,
-        "--",
-        filePath
-      ], {
-        commandOptions,
-        project
-      });
-      const match = /^(\d+)\s+\S+\s+([a-f0-9]{40}|[a-f0-9]{64})\t([^\0]+)\0$/u.exec(String(result.stdout || ""));
-      if (match && match[3] === filePath) {
-        await git(runCommand, context, [
-          "update-index",
-          "--add",
-          "--cacheinfo",
-          match[1],
-          match[2],
-          filePath
-        ], options);
-      } else {
-        await git(runCommand, context, [
-          "update-index",
-          "--force-remove",
-          "--",
-          filePath
-        ], {
-          ...options,
-          required: false
-        });
-      }
+    // Every path's entry in the source commit in one listing, and every entry laid on the index (or a path the
+    // commit lacks removed from it, as mode 0 does) in one update, whatever the number of paths.
+    const listed = await git(runCommand, context, ["ls-tree", "-z", sourceCommit, "--", ...paths], {
+      commandOptions,
+      project
+    });
+    const entries = new Map();
+    for (const record of String(listed.stdout || "").split("\0")) {
+      const match = /^(\d+)\s+\S+\s+([a-f0-9]{40}|[a-f0-9]{64})\t([^\0]+)$/u.exec(record);
+      if (match) entries.set(match[3], { mode: match[1], object: match[2] });
     }
+    const absent = "0".repeat(tree.length);
+    await git(runCommand, context, ["update-index", "-z", "--index-info"], {
+      ...options,
+      input: paths.map((filePath) => {
+        const entry = entries.get(filePath);
+        return entry ? `${entry.mode} ${entry.object}\t${filePath}\0` : `0 ${absent}\t${filePath}\0`;
+      }).join("")
+    });
     return await gitOutput(runCommand, context, ["write-tree"], options);
   } finally {
     await removeTree(temporaryRoot);

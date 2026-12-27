@@ -35,6 +35,13 @@ const STREAM_TERMINAL_CONNECTION = Object.freeze({
   }
 });
 
+/**
+ * The most text the terminal keeps for a copy: the display keeps only its scrollback rows, so a stream that runs on
+ * for as long as it is open keeps its latest output, and the copy says that earlier output is not kept.
+ */
+const KEPT_TEXT_CHARACTERS = 2 * 1024 * 1024;
+const EARLIER_OUTPUT_NOT_KEPT = "… earlier output not kept …\n";
+
 /** xterm moves to the next line only on CR LF, so a lone LF gains its CR. */
 function terminalLineEndings(chunk, afterCarriageReturn) {
   const converted = chunk.replace(/(?<!\r)\n/gu, "\r\n");
@@ -57,6 +64,8 @@ const emit = defineEmits(["follow-change"]);
 const terminalHost = ref(null);
 const terminalError = ref("");
 const appendedChunks = [];
+let keptCharacters = 0;
+let earlierOutputDropped = false;
 let lastChunkEndedWithCarriageReturn = false;
 
 const display = useVibe64TerminalDisplay({
@@ -75,19 +84,26 @@ function append(text) {
     return;
   }
   appendedChunks.push(chunk);
+  keptCharacters += chunk.length;
+  while (keptCharacters > KEPT_TEXT_CHARACTERS && appendedChunks.length > 1) {
+    keptCharacters -= appendedChunks.shift().length;
+    earlierOutputDropped = true;
+  }
   display.appendTerminalOutput(terminalLineEndings(chunk, lastChunkEndedWithCarriageReturn));
   lastChunkEndedWithCarriageReturn = chunk.endsWith("\r");
 }
 
 function reset() {
   appendedChunks.length = 0;
+  keptCharacters = 0;
+  earlierOutputDropped = false;
   lastChunkEndedWithCarriageReturn = false;
   display.resetTerminalDisplay();
 }
 
 /** What the terminal shows, as text: its colour and cursor codes are for the display, never for a copy. */
 function text() {
-  return stripAnsi(appendedChunks.join(""));
+  return (earlierOutputDropped ? EARLIER_OUTPUT_NOT_KEPT : "") + stripAnsi(appendedChunks.join(""));
 }
 
 function followLatest() {

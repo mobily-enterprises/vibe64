@@ -247,10 +247,23 @@ test("a subject is refused for its exact problem, named, and quoted words inside
   }
 });
 
+// The session store's metadata, and its session lock: one mutateSession at a time per session, as the real store's.
 function metadataStore() {
   const values = new Map();
+  let held = Promise.resolve();
   return {
     values,
+    async mutateSession(_sessionId, operation) {
+      const previous = held;
+      let release;
+      held = new Promise((resolve) => { release = resolve; });
+      await previous;
+      try {
+        return await operation();
+      } finally {
+        release();
+      }
+    },
     async deleteMetadataValue(_sessionId, name) { values.delete(name); },
     async readMetadataValue(_sessionId, name) { return values.get(name) || ""; },
     async writeMetadataValue(_sessionId, name, value) { values.set(name, value); }
@@ -297,6 +310,38 @@ test("a refusal written while a Save runs outlives it even in the same words as 
   assert.equal((await next.spend({ ok: true })).recordedMessageRefused, "its subject is generic", "the later refusal stays");
   assert.equal((await (await sessionSaveMessage(store, "s1", "", [OWN_REPOSITORY_TREE])).spend({ ok: true })).recordedMessageRefused,
     undefined, "once said, it is spent");
+});
+
+// A Save's spend read the record, saw the message it used, and deleted it; a message the AI recorded between that read
+// and the delete was deleted with it, and the next Save named its commit itself. Record and spend each hold the
+// session's lock now, so the newer message waits for the spend and outlives it.
+test("a message the AI records while a Save spends the one it read is kept for the next Save", async () => {
+  const store = metadataStore();
+  await recordSessionSaveMessage(store, "s1", "Describe the first half of the work", async () => ({ [OWN_REPOSITORY_TREE]: "tree-1" }));
+  const story = await sessionSaveMessage(store, "s1", "", [OWN_REPOSITORY_TREE]);
+  await story.compare(OWN_REPOSITORY_TREE, () => "tree-1");
+  assert.equal(story.message, "Describe the first half of the work");
+
+  let recording = null;
+  const deleteValue = store.deleteMetadataValue;
+  store.deleteMetadataValue = async (sessionId, name) => {
+    if (name === SESSION_SAVE_MESSAGE_METADATA && !recording) {
+      // The spend has read the record it is about to delete: the AI records its next message now.
+      recording = recordSessionSaveMessage(store, "s1", "Describe the second half of the work",
+        async () => ({ [OWN_REPOSITORY_TREE]: "tree-2" }));
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    return deleteValue(sessionId, name);
+  };
+  await story.spend({ ok: true });
+  assert.ok(recording, "the AI recorded while the spend ran");
+  await recording;
+  assert.equal(JSON.parse(store.values.get(SESSION_SAVE_MESSAGE_METADATA) || "{}").message, "Describe the second half of the work",
+    "the spend deleted only the message it used");
+
+  const next = await sessionSaveMessage(store, "s1", "", [OWN_REPOSITORY_TREE]);
+  await next.compare(OWN_REPOSITORY_TREE, () => "tree-2");
+  assert.equal(next.message, "Describe the second half of the work", "the newer message is the next Save's");
 });
 
 // An earlier release reads the stored refusal whole as its fault: written as JSON in the release that first read JSON, a

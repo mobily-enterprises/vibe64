@@ -114,6 +114,7 @@ export {
   canonicalRepositoryInitializeScript,
   canonicalRepositoryInstallRefScript,
   githubMirrorRefreshInvocation,
+  pruneCanonicalBackups,
   syncGithubMirror
 } from "./repositoryStorage.js";
 export {

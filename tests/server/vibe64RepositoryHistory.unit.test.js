@@ -592,6 +592,42 @@ test("version diffs preserve exact deleted, renamed and gitlink entries", async 
   }
 });
 
+test("a version's file page counts lines only for the files it shows, however many files the version changed", async (t) => {
+  // Line counts read both versions of each file: a version that changed thousands of files would read them all for
+  // every page of a few hundred.
+  async function filesLineCounted(size) {
+    const root = await mkdtemp(path.join(os.tmpdir(), `vibe64-history-page-${size}-`));
+    t.after(() => rm(root, { force: true, recursive: true }));
+    await git(root, ["init", "--initial-branch=main"]);
+    await writeFile(path.join(root, "moved.txt"), "moved content that stays the same\n".repeat(4), "utf8");
+    await git(root, ["add", "-A"]);
+    await git(root, ["commit", "-m", "base"]);
+    await git(root, ["mv", "moved.txt", "a-moved.txt"]);
+    for (let index = 0; index < size; index += 1) {
+      await writeFile(path.join(root, `file-${String(index).padStart(3, "0")}.txt`), `line ${index}\nsecond\n`, "utf8");
+    }
+    await git(root, ["add", "-A"]);
+    await git(root, ["commit", "-m", "many files"]);
+    const commit = await git(root, ["rev-parse", "HEAD"]);
+    let counted = 0;
+    const runCommand = async (request) => {
+      const result = commandResult(await commandRunner(request));
+      if (request.args.includes("--numstat")) counted += String(result.stdout || "").split("\0").filter((field) => field.includes("\t")).length;
+      return result;
+    };
+    const page = await repositoryVersionFiles({ commit, historySnapshotCommit: commit, limit: 2, project: localProject(root), runCommand });
+    assert.equal(page.totalCount, size + 1);
+    assert.deepEqual(page.files, [
+      { added: 0, deleted: 0, path: "a-moved.txt", previousPath: "moved.txt", status: "R" },
+      { added: 2, deleted: 0, path: "file-000.txt", status: "A" }
+    ], "a renamed file keeps its rename and its line counts");
+    const next = await repositoryVersionFiles({ commit, historySnapshotCommit: commit, limit: 2, offset: 2, project: localProject(root), runCommand });
+    assert.deepEqual(next.files.map((file) => [file.path, file.added]), [["file-001.txt", 2], ["file-002.txt", 2]]);
+    return counted;
+  }
+  assert.deepEqual({ few: await filesLineCounted(4), many: await filesLineCounted(60) }, { few: 4, many: 4 });
+});
+
 test("each history page starts from the version after the last one shown, never walking the pages before it", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-history-pages-"));
   t.after(() => rm(root, { force: true, recursive: true }));

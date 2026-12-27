@@ -1,10 +1,11 @@
 // A stand-in GitHub for the GitHub Releases destination's tests, on a loopback port of the test's own. It answers
-// the Releases API the destination reads (a repository, its releases a page at a time, the latest release, a tag's
-// ref, an asset's bytes through GitHub's redirect to storage) and runs the gh command the destination starts, as
-// fixtures/githubStandInGh.mjs, which hands it gh's command line, folder, environment and named files. Every API
-// request and every gh command line is recorded as the destination sent it. A request or a gh run without the
-// stand-in's own fake token is answered as GitHub answers a bad sign-in. gh accepts only the subcommands and flags
-// modelled here, so a new flag from the destination fails until the stand-in learns what GitHub does with it.
+// the Releases API the destination reads (a repository, its releases a page at a time, a published release by its
+// tag, the latest release, a tag's ref, an asset's bytes through GitHub's redirect to storage) and runs the gh
+// command the destination starts, as fixtures/githubStandInGh.mjs, which hands it gh's command line, folder,
+// environment and named files. Every API request and every gh command line is recorded as the destination sent it.
+// A request or a gh run without the stand-in's own fake token is answered as GitHub answers a bad sign-in. gh
+// accepts only the subcommands and flags modelled here, so a new flag from the destination fails until the stand-in
+// learns what GitHub does with it.
 //
 // Nothing reaches GitHub: while a stand-in runs, the test process's fetch reaches only the stand-in, and the PATH
 // it gives the destination puts first a `gh` that refuses to run, so a target that leaves out the stand-in's
@@ -162,6 +163,12 @@ async function startGithubStandIn(t, root) {
       const page = Math.max(Number(url.searchParams.get("page")) || 1, 1);
       const newestFirst = [...owner.releases].sort((left, right) => right.id - left.id);
       return answerJson(response, 200, newestFirst.slice((page - 1) * perPage, page * perPage).map(releaseJson));
+    }
+    // GitHub answers a tag's release only once it is published: a draft has no public tag yet.
+    const byTag = /^\/releases\/tags\/(.+)$/u.exec(rest);
+    if (byTag) {
+      const published = owner.releases.find((release) => release.tag === decodeURIComponent(byTag[1]) && !release.draft);
+      return published ? answerJson(response, 200, releaseJson(published)) : answerJson(response, 404, { message: "Not Found", status: "404" });
     }
     if (rest === "/releases/latest") {
       const latest = owner.releases.find((release) => release.id === owner.latest);
