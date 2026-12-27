@@ -237,7 +237,28 @@ commits (made after the pass started) in HEAD's history. When Vibe64 can't
 read the session's source to tell which of the tests the commit or its parent
 holds, or to revert the fix's changes (its Git timed out or was refused), the
 check is refused with "Vibe64 couldn't read <what>: <why>"; nothing ran, and
-running the same fix check again checks it. A finding that needs no change is dismissed with its reason. The AI's
+running the same fix check again checks it. A finding that needs no change is dismissed with its reason.
+
+A finding names its kind of fix with `--kind` on `vibe64-helper pass fix add`:
+**behaviour** (the default: the code was wrong, and its test fails without
+the fix), **coverage** (the code was right but no test covered it: the AI
+also gives `--break <patch>`, a file of the source holding `git diff` output,
+named from the source's root, that breaks the code the new tests protect
+without touching a test) or **harness** (the tests themselves were wrong or
+slow: the same tests must run, with nothing more skipped). Vibe64 reads the
+break from the source itself and refuses one outside the source, reached
+through a link out of it, or missing; a coverage fix without a break, or a
+break with another kind, is refused before anything is recorded, and
+Genesis's own refusals of a break (one that touches a test, or changes
+nothing) reach the AI as they are. `vibe64-helper pass status` shows a
+coverage or harness finding's kind beside its state. For now Vibe64 proves
+only behaviour fixes: a fix check of a coverage or harness finding is refused
+before anything runs ("Finding 4 is a coverage fix: Vibe64 can't prove
+coverage fixes yet"), so the AI either keeps it open until Vibe64 can prove
+it or dismisses it with its reason. A finding recorded before kinds
+existed is a behaviour fix.
+
+The AI's
 part is done when `vibe64-helper pass status` shows nothing unread, no file
 waiting for you, and every finding proven or dismissed; Vibe64 does steps 4 to
 6.

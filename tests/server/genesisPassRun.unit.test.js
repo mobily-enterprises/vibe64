@@ -138,6 +138,31 @@ test("a pass is named as Genesis names one and a finding by its number, so no op
   assert.deepEqual(runs.map(({ args }) => args.slice(1, 4)), [["status", "ui-masterclass-pass", "--state-dir"], ["fix", "dismiss", "3"]]);
 });
 
+// The pass contract's addendum 1 (Genesis 1.11.2): fix add takes a kind, and a coverage fix its break, a patch Genesis
+// keeps with the run. A fix of no kind named goes as before, which Genesis reads as behaviour.
+test("fix add sends a fix's kind, and a coverage fix's break, as Genesis's own options, and refuses a break of any other kind", async () => {
+  const { passRun, runs } = recorded();
+  const tail = stateArgs(passRun.stateDir(context));
+  const fix = { summary: "Totals are checked", tests: ["tests/total.test.js"] };
+  await passRun.fixAdd(context, fix);
+  await passRun.fixAdd(context, { ...fix, kind: "behaviour" });
+  await passRun.fixAdd(context, { ...fix, kind: "harness" });
+  await passRun.fixAdd(context, { ...fix, kind: "coverage", breakPatch: "/editor/tmp/break.patch" });
+  assert.deepEqual(runs.map((run) => run.args), [
+    ["pass", "fix", "add", "--test=tests/total.test.js", ...tail, "--", "Totals are checked"],
+    ["pass", "fix", "add", "--test=tests/total.test.js", "--kind=behaviour", ...tail, "--", "Totals are checked"],
+    ["pass", "fix", "add", "--test=tests/total.test.js", "--kind=harness", ...tail, "--", "Totals are checked"],
+    ["pass", "fix", "add", "--test=tests/total.test.js", "--kind=coverage", "--break=/editor/tmp/break.patch", ...tail, "--", "Totals are checked"]
+  ]);
+  for (const input of [
+    { kind: "coverage" }, { kind: "harness", breakPatch: "/editor/tmp/break.patch" }, { breakPatch: "/editor/tmp/break.patch" },
+    { kind: "coverage", breakPatch: "break.patch" }, { kind: "--project-root=/" }, { kind: "Behaviour" }
+  ]) {
+    await assert.rejects(passRun.fixAdd(context, { ...fix, ...input }), { statusCode: 400, code: "vibe64_genesis_pass_input_invalid" }, JSON.stringify(input));
+  }
+  assert.equal(runs.length, 4, "Genesis never ran for a refused kind or break");
+});
+
 test("the answer is Genesis's JSON, unchanged", async () => {
   const answer = { run: { pass: "data-pass", schema: "genesis.pass.v1" }, step: { n: 2, of: 6, name: "read" } };
   const { passRun } = recorded([{ exitCode: 0, stdout: `${JSON.stringify(answer)}\n`, stderr: "" }]);

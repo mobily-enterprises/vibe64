@@ -25,6 +25,9 @@ const BY = Object.freeze([BY_VIBE64, "person"]);
 const STEPS = Object.freeze(["fixed", "reviewed", "verified"]);
 const QUEUE_SCOPES = Object.freeze(["whole", "since-last"]);
 const VERIFY = Object.freeze(["each", "end"]);
+// A finding's kinds of fix (the pass contract's addendum 1, Genesis 1.11.2): a coverage fix names its break, a patch.
+const FIX_KINDS = Object.freeze(["behaviour", "coverage", "harness"]);
+const DEFAULT_FIX_KIND = "behaviour";
 const REFUSED_EXIT = 2;
 // A pass's id as Genesis names its passes (security-pass, deslop): a pass goes to Genesis as an operand before `--`, so
 // one that could start with a dash (`--project-root=/`) would be read as an option (security pass, 26 Dec 2026).
@@ -109,6 +112,22 @@ function scopeFlags(scope) {
 const textOption = (name, value) => `--${name}=${String(value ?? "")}`;
 const requestFlags = (request) => request ? [textOption("request", request)] : [];
 
+/**
+ * A fix's kind and break as Genesis's `fix add` takes them: none for a fix of no kind named (Genesis reads it as
+ * behaviour), `--kind=<kind>`, and for a coverage fix `--break=<patch>`, an absolute path Vibe64 gives, never one
+ * read against wherever the editor runs.
+ */
+function fixKindFlags(kind, breakPatch) {
+  if (kind === undefined || kind === "") {
+    if (breakPatch) throw inputError("A break goes only with a coverage fix.");
+    return [];
+  }
+  if (!FIX_KINDS.includes(kind)) throw inputError(`A fix is ${FIX_KINDS.join(", ").replace(/, (?=[^,]*$)/u, " or ")}, not ${JSON.stringify(kind)}.`);
+  if ((kind === "coverage") !== Boolean(breakPatch)) throw inputError("A coverage fix, and only a coverage fix, names its break.");
+  if (breakPatch && !path.isAbsolute(String(breakPatch))) throw inputError("A coverage fix's break goes to Genesis as an absolute path.");
+  return [textOption("kind", kind), ...(breakPatch ? [textOption("break", breakPatch)] : [])];
+}
+
 function stepFlags({ step, through, head, tree, exit, ref, checkpoint }) {
   if (!STEPS.includes(step)) throw inputError(`Vibe64 writes the steps ${STEPS.join(", ").replace(/, (?=[^,]*$)/u, " or ")}.`);
   if (step === "reviewed") {
@@ -174,9 +193,10 @@ function createGenesisPassRun({ runGenesis = runGenesisInEditor } = {}) {
     leaveOut: (context, { files, reason, by } = {}) =>
       run(context, ["leave-out", textOption("reason", reason), ...byOf(by)], filesOf(files)),
     // The summary is the command's one operand, after `--` as files are, so one that starts with a dash is the summary.
-    fixAdd: (context, { summary, tests, files = [] } = {}) => run(context, [
+    fixAdd: (context, { summary, tests, files = [], kind, breakPatch } = {}) => run(context, [
       "fix", "add", ...filesOf(tests).map((file) => textOption("test", file)),
-      ...(files.length ? filesOf(files).map((file) => textOption("file", file)) : [])
+      ...(files.length ? filesOf(files).map((file) => textOption("file", file)) : []),
+      ...fixKindFlags(kind, breakPatch)
     ], [String(summary || "")]),
     fixCheck: (context, { n, commit, red, green } = {}) => run(context, [
       "fix", "check", findingOf(n), "--commit", String(commit), "--red-exit", String(red?.exit), "--red-ref", String(red?.ref),
@@ -205,6 +225,8 @@ function createGenesisPassRun({ runGenesis = runGenesisInEditor } = {}) {
 
 export {
   BY_VIBE64,
+  DEFAULT_FIX_KIND,
+  FIX_KINDS,
   GENESIS_PASS_WORDS,
   GenesisPassFailure,
   PASS_STATE_FOLDER,

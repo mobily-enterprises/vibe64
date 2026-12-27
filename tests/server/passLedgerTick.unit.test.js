@@ -316,6 +316,103 @@ test("status, fix add and fix dismiss go to Genesis as the contract has them, an
   await assert.rejects(command("session-1", { args: ["status"], extra: true }), { code: "vibe64_command_input_unread" });
 });
 
+// The pass contract's addendum 1 (Genesis 1.11.2): a finding's fix is behaviour (the default), harness, or coverage
+// with a break, a patch of the source that breaks what the new tests protect.
+test("fix add passes a fix's kind, and a coverage fix's break read from the source as Vibe64's own copy, to Genesis", async (t) => {
+  const f = await fixture(t);
+  await mkdir(path.join(f.sourceRoot, "patches"), { recursive: true });
+  const patch = "diff --git a/src/total.js b/src/total.js\n--- a/src/total.js\n+++ b/src/total.js\n@@ -1 +1 @@\n-a\n+b\n";
+  await writeFile(path.join(f.sourceRoot, "patches", "break.patch"), patch);
+  // A link that stays in the source is followed.
+  await symlink("break.patch", path.join(f.sourceRoot, "patches", "inside.patch"));
+  // What Genesis's fix add reads at the path it is given, while it runs.
+  const given = [];
+  const fixAdd = f.fake.passRun.fixAdd;
+  f.fake.passRun.fixAdd = async (context, input) => {
+    given.push(input.breakPatch ? await readFile(input.breakPatch, "utf8") : null);
+    return fixAdd(context, input);
+  };
+
+  const harness = await f.run(["fix", "add", "The total test waits a second", "--test", "tests/total.test.js", "--kind", "harness"]);
+  const coverage = await f.run(["fix", "add", "Totals are untested", "--test", "tests/total.test.js", "--kind=coverage", "--break", "patches/break.patch"]);
+  await f.run(["fix", "add", "Totals are untested", "--test", "tests/total.test.js", "--break=./patches/inside.patch", "--kind", "coverage"]);
+  await f.run(["fix", "add", "A blank total", "--test", "tests/total.test.js", "--kind", "behaviour"]);
+  const inputs = f.fake.of("fixAdd");
+  const breaks = inputs.map((input) => input.breakPatch).filter(Boolean);
+  assert.deepEqual(inputs.map(({ breakPatch, ...input }) => input), [
+    { summary: "The total test waits a second", tests: ["tests/total.test.js"], files: [], kind: "harness" },
+    { summary: "Totals are untested", tests: ["tests/total.test.js"], files: [], kind: "coverage" },
+    { summary: "Totals are untested", tests: ["tests/total.test.js"], files: [], kind: "coverage" },
+    { summary: "A blank total", tests: ["tests/total.test.js"], files: [], kind: "behaviour" }
+  ]);
+  // Genesis reads the patch from Vibe64's own copy, never from the source the session can change meanwhile, and the
+  // copy is gone once Genesis has answered.
+  assert.deepEqual(given, [null, patch, patch, null]);
+  assert.equal(breaks.length, 2);
+  for (const file of breaks) {
+    assert.ok(path.isAbsolute(file) && !file.startsWith(f.root), file);
+    await assert.rejects(readFile(file), { code: "ENOENT" });
+  }
+  assert.match(harness.text, /^Finding 1 added, a harness fix\. .*fix check refuses it until it can: prove it then, or dismiss it with its reason\.$/u);
+  assert.match(coverage.text, /^Finding 1 added, a coverage fix\./u);
+
+  const outside = path.join(f.root, "outside.patch");
+  await writeFile(outside, patch);
+  await symlink(outside, path.join(f.sourceRoot, "patches", "out.patch"));
+  for (const [args, code] of [
+    [["--kind", "coverage"], "vibe64_pass_command_break_required"],
+    [["--kind", "harness", "--break", "patches/break.patch"], "vibe64_pass_command_break_unread"],
+    [["--break", "patches/break.patch"], "vibe64_pass_command_break_unread"],
+    [["--kind", "regression"], "vibe64_pass_command_kind_invalid"],
+    [["--kind"], "vibe64_pass_command_option_value_missing"],
+    [["--kind", "coverage", "--break", "../outside.patch"], "vibe64_pass_command_path_invalid"],
+    [["--kind", "coverage", "--break", outside], "vibe64_pass_command_path_invalid"],
+    [["--kind", "coverage", "--break", "patches/out.patch"], "vibe64_path_outside_root"],
+    [["--kind", "coverage", "--break", "patches/missing.patch"], "vibe64_pass_fix_break_unreadable"],
+    [["--kind", "coverage", "--break", "patches"], "vibe64_pass_fix_break_unreadable"]
+  ]) {
+    await assert.rejects(f.run(["fix", "add", "Totals are untested", "--test", "tests/total.test.js", ...args]), { code }, args.join(" "));
+  }
+  assert.equal(f.fake.of("fixAdd").length, 4, "Genesis is never asked for a refused kind or break");
+
+  // Genesis's own refusal of the break reaches the AI as it is.
+  f.fake.refuse.fixAdd = refusal("PASS_FIX_BREAK_TOUCHES_TESTS", "The break changes tests/total.test.js, a named test.");
+  await assert.rejects(f.run(["fix", "add", "Totals are untested", "--test", "tests/total.test.js", "--kind", "coverage", "--break", "patches/break.patch"]),
+    { code: "PASS_FIX_BREAK_TOUCHES_TESTS", statusCode: 409, message: "The break changes tests/total.test.js, a named test." });
+});
+
+test("fix check refuses a coverage or harness finding before running anything; one of no kind, or behaviour, checks as before", async (t) => {
+  const run = { ...RUN };
+  const f = await fixture(t, { run, findings: [
+    { n: 1, summary: "Totals are untested", tests: ["tests/form.test.js"], kind: "coverage", state: "open" },
+    { n: 2, summary: "The form test waits a second", tests: ["tests/form.test.js"], kind: "harness", state: "open" },
+    { ...BLANK_NAME, n: 3, kind: "behaviour" }
+  ] });
+  const [parent, fix] = await commits(f, [
+    { message: "Before the fix", files: { "src/form.js": "export const form = { name: 'optional' };\n", "tests/form.test.js": "// a blank name is refused\n" } },
+    { message: "Refuse a blank name", files: { "src/form.js": "export const form = { name: 'required' };\n" } }
+  ]);
+  run.startCommit = parent;
+  const runner = formRunner();
+  const checks = { checkRunner: runner, checkStack: async () => STACK };
+  for (const [n, kind] of [[1, "coverage"], [2, "harness"]]) {
+    await assert.rejects(f.run(["fix", "check", String(n), "--commit", fix], checks), (error) => {
+      assert.equal(error.code, "vibe64_pass_fix_kind_unsupported");
+      assert.equal(error.statusCode, 409);
+      assert.equal(error.message, `Finding ${n} is a ${kind} fix: Vibe64 can't prove ${kind} fixes yet. ` +
+        "Prove it once it can, or dismiss it with its reason (vibe64-helper pass fix dismiss).");
+      return true;
+    });
+  }
+  assert.equal(runner.runs.length, 0, "nothing ran");
+  assert.equal(f.fake.of("fixCheck").length, 0);
+  assert.match((await f.run(["status"])).text, /\nFinding 1 \(open, coverage\): .*\nFinding 2 \(open, harness\): .*\nFinding 3 \(open\): /u);
+  const checked = await f.run(["fix", "check", "3", "--commit", fix], checks);
+  assert.equal(runner.runs.length, 2);
+  assert.equal(f.fake.of("fixCheck")[0].n, 3);
+  assert.match(checked.text, /^Finding 3 at [0-9a-f]{12}: proven\./u);
+});
+
 test("Genesis's refusals reach the AI with their PASS_ code and message", async (t) => {
   const f = await fixture(t, {
     unread: ["src/a.js"],

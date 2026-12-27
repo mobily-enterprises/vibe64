@@ -9,15 +9,17 @@
 // its later steps (start, step, review, verify, finish) are Vibe64's to drive: asked for them, the command refuses,
 // saying so. Genesis's refusals (PASS_*) reach the AI as they are. The command line is parsed on the server, so every
 // refusal of it names what the command takes.
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { agentControlIdentitySource } from "@local/vibe64-execution/server";
+import { isBeneathRefusal, readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { refuseUnreadFields } from "@local/vibe64-core/server/commandInput";
 import { commitNamed, sourceGit } from "./afterPlanBase.js";
 import { AGENT_SESSION_COMMAND_TIMEOUT_MS } from "./agentSessionCommandRun.js";
 import { planError } from "./assistantWorkPlanFiles.js";
 import { usageError } from "./commandUsageError.js";
-import { BY_VIBE64, createGenesisPassRun } from "./genesisPassRun.js";
+import { BY_VIBE64, DEFAULT_FIX_KIND, FIX_KINDS, createGenesisPassRun } from "./genesisPassRun.js";
 import { ledgerLineRanges, passLedgerReads } from "./passLedgerReads.js";
 import { FIX_ON_CURRENT_TREE, provePass } from "./passProof.js";
 import { NO_CHECK_RUNNER, SOURCE_UNREAD, commitHolds } from "./planItemChecks.js";
@@ -49,7 +51,7 @@ const OPTIONS = Object.freeze({
   tick: { values: [], lists: [] },
   add: { values: [], lists: [] },
   "leave-out": { values: ["--reason"], lists: [] },
-  "fix add": { values: [], lists: ["--test", "--file"] },
+  "fix add": { values: ["--kind", "--break"], lists: ["--test", "--file"] },
   "fix check": { values: ["--commit"], lists: [] },
   "fix dismiss": { values: ["--reason"], lists: [] }
 });
@@ -69,7 +71,7 @@ const PASS_USAGE = [
   "  vibe64-helper pass tick [<file>...]",
   "  vibe64-helper pass add <file>...",
   "  vibe64-helper pass leave-out <file>... --reason \"<why>\"",
-  "  vibe64-helper pass fix add \"<summary>\" --test <file>... [--file <file>...]",
+  "  vibe64-helper pass fix add \"<summary>\" --test <file>... [--file <file>...] [--kind behaviour|harness | --kind coverage --break <patch>]",
   "  vibe64-helper pass fix check <n> --commit <sha>",
   "  vibe64-helper pass fix dismiss <n> --reason \"<why>\"",
   "A pass's state is Genesis's, kept by Vibe64 where only this command reaches it; Vibe64 starts each pass's run itself.",
@@ -81,6 +83,11 @@ const PASS_USAGE = [
   "commits only: refused while a tracked file is changed), passing there and failing there with the fix commit's",
   "changes to every other file reverted; when those don't revert cleanly on HEAD, passing at the fix commit and failing",
   "on its parent with the fix's tests, and says so. It gives Genesis both runs; fix dismiss drops a finding, saying why.",
+  "A fix's --kind is behaviour (the default: the code was wrong and its test shows it), coverage (the code was right but",
+  "no test covered it: --break names a patch, git diff output from the source's root, that breaks the code the new tests",
+  "protect and touches no test) or harness (the tests themselves were wrong or slow: same tests, nothing more skipped).",
+  "Vibe64 proves behaviour fixes today; fix check refuses a coverage or harness fix until it can prove them: dismiss",
+  "one with its reason, or keep the finding open.",
   "Vibe64 starts the run and runs its later steps itself (start, step, review, verify, finish): you never run them.",
   "Paths are from the source's root."
 ].join("\n");
@@ -246,6 +253,50 @@ async function addSourceFiles({ passRun, context }, files) {
   return { ...answer, missing };
 }
 
+// A coverage fix's break is a patch of the source: no bigger than this.
+const BREAK_MAX_BYTES = 5 * 1024 * 1024;
+
+/**
+ * A coverage fix's break, read from the session's source as the session's own file (filesBeneath): a path from the
+ * source's root whose links stay in the source; one leading out of it is refused (vibe64_path_outside_root), and one
+ * missing, not a file or too big is refused naming it.
+ * @param {string} sourceRoot
+ * @param {string} file a path from the source's root (ledgerPath)
+ */
+async function readBreakPatch(sourceRoot, file) {
+  try {
+    return await readFileBeneath(sourceRoot, file, { area: "the session's source", maxBytes: BREAK_MAX_BYTES });
+  } catch (error) {
+    if (isBeneathRefusal(error)) throw error;
+    const why = { ENOENT: "there is no such file", EISDIR: "it is not a file", EFBIG: `it is bigger than ${BREAK_MAX_BYTES / 1024 / 1024} MB` }[error?.code];
+    if (!why && !["ENOTDIR", "EACCES"].includes(error?.code)) throw error;
+    throw planError(`Vibe64 can't read the break ${file}: ${why || error.message}. Write the patch (git diff output) to a file of ` +
+      "the source and name it from the source's root.", "vibe64_pass_fix_break_unreadable", { path: file });
+  }
+}
+
+/**
+ * Records a finding as Genesis's `fix add` takes it, its kind given only when named. A coverage fix's break is read from
+ * the source by Vibe64 (readBreakPatch) and handed to Genesis as Vibe64's own copy, in a folder only the editor reaches,
+ * removed once Genesis has kept it: Genesis, running in the editor's process, never opens a path the session can swap
+ * for a link meanwhile.
+ * @param {{ passRun: object, context: object }} door
+ * @param {{ summary: string, tests: string[], files: string[], kind: string, break: string }} query
+ */
+async function addFinding({ passRun, context }, query) {
+  const input = { summary: query.summary, tests: query.tests, files: query.files, ...(query.kind ? { kind: query.kind } : {}) };
+  if (!query.break) return passRun.fixAdd(context, input);
+  const patch = await readBreakPatch(context.sourceRoot, query.break);
+  const folder = await mkdtemp(path.join(os.tmpdir(), "vibe64-pass-break-"));
+  try {
+    const breakPatch = path.join(folder, "break.patch");
+    await writeFile(breakPatch, patch, { mode: 0o600, flag: "wx" });
+    return await passRun.fixAdd(context, { ...input, breakPatch });
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
 const short = (sha) => String(sha || "").slice(0, 12);
 
 /**
@@ -311,6 +362,14 @@ async function checkFix({ passRun, context, session, checks }, { n, commit }) {
   if (!status?.run) throw noRun();
   const finding = (status.findings || []).find((entry) => entry.n === n);
   if (!finding) throw planError(`The ${status.run.pass} pass has no finding ${n}: pass status lists them.`, "vibe64_pass_finding_missing", { n });
+  // A finding recorded before kinds had none: it is a behaviour fix. Vibe64's runs prove only those: a coverage fix (its
+  // break applied) or a harness fix (before and after, the same tests) needs runs it doesn't make yet (the contract's
+  // addendum 1), so nothing runs for one.
+  const kind = String(finding.kind || DEFAULT_FIX_KIND);
+  if (kind !== DEFAULT_FIX_KIND) {
+    throw planError(`Finding ${n} is a ${kind} fix: Vibe64 can't prove ${kind} fixes yet. Prove it once it can, or ` +
+      "dismiss it with its reason (vibe64-helper pass fix dismiss).", "vibe64_pass_fix_kind_unsupported", { n, kind });
+  }
   const tests = ledgerPaths(finding.tests || []);
   if (!tests.length) throw planError(`Finding ${n} names no tests to check.`, "vibe64_pass_finding_tests_missing", { n });
   const { sourceRoot } = context;
@@ -413,7 +472,7 @@ function readPassCommandInput(args) {
   }
   const name = fix ? `fix ${fix}` : operation;
   const takes = OPTIONS[name];
-  const input = { operation, fix, words: [], files: [], tests: [], reason: "", commit: "" };
+  const input = { operation, fix, words: [], files: [], tests: [], reason: "", commit: "", kind: "", break: "" };
   const listOf = { "--test": input.tests, "--file": input.files };
   let list = null;
   for (let index = 0; index < rest.length; index += 1) {
@@ -468,7 +527,17 @@ function checkedInput(name, input) {
   if (name === "fix add") {
     if (words.length !== 1 || !words[0].trim()) refuse("Give the finding's summary, quoted, before --test: pass fix add \"<summary>\" --test <file>.", "vibe64_pass_command_summary_required");
     if (!input.tests.length) refuse("Name the tests that prove the fix with --test <file>...", "vibe64_pass_command_tests_required");
-    return { ...input, summary: words[0].trim(), tests: ledgerPaths(input.tests), files: ledgerPaths(input.files) };
+    if (input.kind && !FIX_KINDS.includes(input.kind)) {
+      refuse(`${input.kind} is not a kind of fix: use --kind behaviour, harness, or coverage with --break <patch>.`, "vibe64_pass_command_kind_invalid");
+    }
+    if (input.kind === "coverage" && !input.break) {
+      refuse("A coverage fix names its break: --break <patch>, a patch (git diff output) that breaks the code its tests protect.", "vibe64_pass_command_break_required");
+    }
+    if (input.break && input.kind !== "coverage") {
+      refuse(`--break goes only with --kind coverage, never with a ${input.kind || DEFAULT_FIX_KIND} fix.`, "vibe64_pass_command_break_unread");
+    }
+    const breakPatch = input.break ? ledgerPath(input.break) : "";
+    return { ...input, summary: words[0].trim(), tests: ledgerPaths(input.tests), files: ledgerPaths(input.files), break: breakPatch };
   }
   const n = Number(words[0]);
   if (words.length !== 1 || !Number.isSafeInteger(n) || n < 1) refuse(`Name the finding by its number: pass ${name} <n>.`, "vibe64_pass_command_finding_required");
@@ -505,7 +574,8 @@ function statusText(answer) {
   }
   for (const finding of findings) {
     const tests = finding.tests?.length ? `; tests: ${finding.tests.join(", ")}` : "";
-    lines.push(`Finding ${finding.n} (${finding.state}): ${finding.summary}${tests}${finding.reason ? `; ${finding.reason}` : ""}`);
+    const kind = finding.kind && finding.kind !== DEFAULT_FIX_KIND ? `, ${finding.kind}` : "";
+    lines.push(`Finding ${finding.n} (${finding.state}${kind}): ${finding.summary}${tests}${finding.reason ? `; ${finding.reason}` : ""}`);
   }
   return lines.join("\n");
 }
@@ -558,7 +628,13 @@ function passCommandText(name, result) {
     if (result.waiting?.length) lines.push(WAITING_NOTE);
     if (!lines.length) lines.push("Nothing left out.");
   }
-  if (name === "fix add") lines.push(`Finding ${result.n} added. Fix it in a commit of its own, then run vibe64-helper pass fix check ${result.n} --commit <sha>.`);
+  if (name === "fix add") {
+    const kind = String(result.kind || DEFAULT_FIX_KIND);
+    lines.push(kind === DEFAULT_FIX_KIND
+      ? `Finding ${result.n} added. Fix it in a commit of its own, then run vibe64-helper pass fix check ${result.n} --commit <sha>.`
+      : `Finding ${result.n} added, a ${kind} fix. Fix it in a commit of its own; Vibe64 can't prove ${kind} fixes yet, so ` +
+        "fix check refuses it until it can: prove it then, or dismiss it with its reason.");
+  }
   if (name === "fix check") {
     const state = `Finding ${result.n} at ${short(result.commit)}: ${result.state || "checked"}.`;
     lines.push(result.mode === FIX_ON_CURRENT_TREE
@@ -697,7 +773,8 @@ function createAgentPassCommand({
       } else if (name === "leave-out") {
         result = await passRun.leaveOut(context, { files: query.files, reason: query.reason.trim(), by: BY_VIBE64 });
       } else if (name === "fix add") {
-        result = await passRun.fixAdd(context, { summary: query.summary, tests: query.tests, files: query.files });
+        // Genesis's answer names the finding's kind; one that doesn't is the kind asked for.
+        result = { kind: query.kind || DEFAULT_FIX_KIND, ...await addFinding(door, query) };
       } else if (name === "fix check") {
         const session = { ...bound.descriptor, ...await bound.store.readSession(sessionId), id: sessionId, sessionId };
         const given = { ...(checkStack ? { stack: checkStack } : {}), ...(browserChecksMs ? { browserChecksMs } : {}) };
