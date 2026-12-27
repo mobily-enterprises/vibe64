@@ -47,6 +47,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   app?.unmount();
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -100,8 +101,12 @@ it("Yu's still face rests in a soft smile, and a thinking face draws another mou
   expect(classOf(still)).toContain("merc-avatar--still");
   const rest = mouthOf(still);
   app.unmount();
+  // The first thinking expression is a random one, and "idea" keeps the soft smile: one draw in six was that one. The
+  // first of them, looking up to the left, draws the thoughtful mouth.
+  vi.spyOn(Math, "random").mockReturnValue(0);
   const thinking = await render(MercBlueMangaIllustratedAvatar, { state: "thinking" });
-  expect(classOf(thinking)).toContain("merc-avatar--thinking");
+  expect(classOf(thinking)).toContain("merc-avatar--thinking-look-up-left");
+  expect(classOf(thinking)).toContain("merc-avatar--mouth-thoughtful");
   expect(mouthOf(thinking)).not.toBe(rest);
 });
 
