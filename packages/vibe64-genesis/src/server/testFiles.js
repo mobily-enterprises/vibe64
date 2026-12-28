@@ -1,15 +1,15 @@
 import {
   backtickedArguments, invalidStackOperation, isExplicitlyEmptyStackSection, processArguments, stackOperationSpecMessage
 } from "./stackOperation.js";
+import { testFilesEntryProblem } from "./testFileRunners.js";
 
 /**
- * `## Test files`: for a check the Stack's `## Verification` declares, the runner's own command that runs only the files
- * it is given (they go after it), where the Verification command can't take files itself: a script that names its own
- * (`node --test tests/*.test.js`), a custom script, or a runner behind make. Without an entry a check's files go after
- * its Verification command. It is the runner's normal command line, as on a laptop or in CI: nothing in it needs Vibe64.
- * How each runner lists the files before they run is Vibe64's own knowledge (testFileRunners.js), or, for a runner of the
- * project's own, the entry's `listed with` options: given them and the files, it prints the files it would run, one per
- * line, then `Total: N file(s)`, running no test, as `jskit test --list` does.
+ * `## Test files`: which runner runs each test file, so nothing guesses (28 Dec 2026, the owner: "The Stack's `## Test
+ * files` maps each file pattern to its runner"). A `Files of` entry gives one Verification part's file patterns (globs
+ * from the project's root, `tests/**\/*.test.js`) and the command that runs such files, given after its words as plain
+ * arguments. A check of named files runs each file with the first entry, in the section's order, one of whose patterns
+ * matches it; a file no pattern matches is refused, naming the patterns (testFileRunners.js's testFileRuns). The command
+ * is the runner's normal command line, as on a laptop or in CI: nothing in it needs Vibe64.
  *
  * A `Shards of` entry splits a Verification part a whole run runs into shards, one check each: the runner's own argument
  * that runs one shard (`--shard={k}/{n}`), and the most shards it may be split into. Genesis owns `## Verification`'s
@@ -17,8 +17,7 @@ import {
  *
  * A `Lint of` entry names the linter command a Verification part runs among its others (a combined part, JSKIT's
  * `jskit verify`: lint, Genesis's check, the suites), so a check of that command, then `--` and files, lints exactly
- * those (testFileRunners.js's namedFilesPlan, given `lint`), while the part's whole run stays a whole run (23 Dec 2026,
- * the operator's choice for the owner: a Stack whose lint runs inside a combined part had no lint part to give files to).
+ * those, given after its words, while the part's whole run stays a whole run.
  */
 
 const VIBE64_TEST_FILES_SECTION = "Test files";
@@ -26,17 +25,20 @@ const VIBE64_TEST_FILES_CONTRACT = "vibe64.test-files.v1";
 const CODE = "VIBE64_TEST_FILES_INVALID";
 const LOCATION = "genesis/stack.md#Test files";
 const TEST_FILES_ENTRY_FORMS = Object.freeze([
-  "- Files of `verification-label`: `command` `argument`...",
-  "- Files of `verification-label`, listed with `--option`...: `command` `argument`...",
+  "- Files of `verification-label` matching `glob`...: `command` `argument`...",
   "- Shards of `verification-label`: sharded `--option={k}/{n}` up to <max>",
   "- Lint of `verification-label`: `command` `argument`..."
 ]);
+// The form before patterns (28 Dec 2026, the owner: switch at once, no old form read), refused with its exact fix.
+const OLD_FILES_ENTRY = /^- Files of `[^`\r\n]+`(?:, listed with (?:`[^`\r\n]+`[ \t]*)+?)?:[ \t]/u;
+const OLD_FILES_FIX = "`Files of` now names its files: replace `, listed with …` with ` matching `<glob>`` (one or more globs, e.g. "
+  + "`tests/**/*.test.js`) before the colon";
 const SHARD_ENTRY = /^- Shards of `([^`\r\n]+)`:[ \t]+sharded[ \t]+`([^`\r\n]+)`[ \t]+up to[ \t]+([1-9]\d*)$/u;
 
 /** A `Shards of` entry's argument and maximum, refused naming its line unless the argument fills `{k}` and `{n}` once each. */
 function shardEntry(source, line) {
   const match = source.match(SHARD_ENTRY);
-  if (!match) invalidStackOperation(CODE, LOCATION, `Use: ${TEST_FILES_ENTRY_FORMS[2]} (line ${line}: ${source})`, line);
+  if (!match) invalidStackOperation(CODE, LOCATION, `Use: ${TEST_FILES_ENTRY_FORMS[1]} (line ${line}: ${source})`, line);
   const [, label, argument, maxText] = match;
   const placeholders = argument.match(/\{[^}]*\}/gu) || [];
   if (placeholders.length !== 2 || !placeholders.includes("{k}") || !placeholders.includes("{n}") || /\s/u.test(argument)
@@ -51,16 +53,24 @@ function shardEntry(source, line) {
   return { label, shard: { argument, max }, line };
 }
 
-/** A `Lint of` entry's label and command, refused naming its line unless it is the form. */
+// The linters a `Lint of` command may run: it lints the files given after it, never runs tests as a lint.
+const LINTERS = new Set(["eslint", "biome", "oxlint", "stylelint", "ruff", "rubocop", "golangci-lint"]);
+const linterOf = (argv) => argv.some((word) => LINTERS.has(word.split("/").at(-1).replace(/\.(?:[cm]?js|cmd|exe)$/u, "")));
+
+/** A `Lint of` entry's label and command, refused naming its line unless it is the form and runs a linter. */
 function lintEntry(source, line) {
   const match = source.match(/^- Lint of `([^`\r\n]+)`:[ \t]+(.+)$/u);
-  if (!match) invalidStackOperation(CODE, LOCATION, `Use: ${TEST_FILES_ENTRY_FORMS[3]} (line ${line}: ${source})`, line);
-  return { label: match[1], argv: processArguments(match[2], CODE, LOCATION, "A Lint of command", line), line };
+  if (!match) invalidStackOperation(CODE, LOCATION, `Use: ${TEST_FILES_ENTRY_FORMS[2]} (line ${line}: ${source})`, line);
+  const argv = processArguments(match[2], CODE, LOCATION, "A Lint of command", line);
+  if (!linterOf(argv)) {
+    invalidStackOperation(CODE, LOCATION, `A Lint of command runs a linter (${[...LINTERS].join(", ")}) (line ${line}: ${source})`, line);
+  }
+  return { label: match[1], argv, line };
 }
 
 /**
  * @param {string[]} lines the section's lines
- * @returns {{ entries: { label: string, argv: string[], listWith?: string[] }[],
+ * @returns {{ entries: { label: string, patterns: string[], argv: string[] }[],
  *   shards: { label: string, shard: { argument: string, max: number }, line: number }[],
  *   lints: { label: string, argv: string[], line: number }[],
  *   labels: { kind: "Files" | "Shards" | "Lint", label: string, line: number }[] }} labels: every entry's, in order
@@ -90,23 +100,19 @@ function parseTestFilesSection(lines) {
       labels.push({ kind: "Shards", label: entry.label, line });
       continue;
     }
-    const match = source.match(/^- Files of `([^`\r\n]+)`(?:, listed with ((?:`[^`\r\n]+`[ \t]*)+?))?:[ \t]+(.+)$/u);
-    const resultsLike = /,? results like (?:`[^`\r\n]+`[ \t]*)+?(?=:[ \t])/u.exec(source)?.[0];
-    if (!match && resultsLike) {
-      const clause = resultsLike.trim().replace(/^,?\s*/u, ", ");
-      invalidStackOperation(CODE, LOCATION, `\`results like\` is no longer part of Files of: remove \`${clause}\` from this line (line ${line}: ${source})`, line);
-    }
+    if (OLD_FILES_ENTRY.test(source)) invalidStackOperation(CODE, LOCATION, `${OLD_FILES_FIX} (line ${line}: ${source})`, line);
+    const match = source.match(/^- Files of `([^`\r\n]+)` matching ((?:`[^`\r\n]+`[ \t]*)+?):[ \t]+(.+)$/u);
     if (!match) invalidStackOperation(CODE, LOCATION, `Use: ${TEST_FILES_ENTRY_FORMS.join(" or ")}`, line);
-    if (entries.some(({ label }) => label === match[1])) invalidStackOperation(CODE, LOCATION, "Duplicate Verification label.", line);
-    const listWith = match[2] ? backtickedArguments(match[2].trim(), CODE, LOCATION, "Listed with", line) : null;
-    if (listWith?.some((value) => !value.startsWith("-"))) {
-      invalidStackOperation(CODE, LOCATION, "Listed with takes the runner's own listing options, each starting with -.", line);
+    const patterns = backtickedArguments(match[2].trim(), CODE, LOCATION, "Matching", line);
+    if (patterns.some((pattern) => pattern.startsWith("/") || pattern.split("/").includes(".."))) {
+      invalidStackOperation(CODE, LOCATION, "A file pattern is a glob from the project's root, never absolute or with `..`.", line);
     }
-    entries.push({
-      label: match[1],
-      argv: processArguments(match[3], CODE, LOCATION, "A Test files command", line),
-      ...(listWith ? { listWith } : {})
-    });
+    if (entries.some(({ label }) => label === match[1])) invalidStackOperation(CODE, LOCATION, "Duplicate Verification label.", line);
+    const entry = { label: match[1], patterns, argv: processArguments(match[3], CODE, LOCATION, "A Test files command", line) };
+    // Its runner must run exactly the files given after it; an npm script's own words are checked where they are read.
+    const problem = testFilesEntryProblem(entry);
+    if (problem) invalidStackOperation(CODE, LOCATION, `${problem} (line ${line}: ${source})`, line);
+    entries.push(entry);
     labels.push({ kind: "Files", label: match[1], line });
   }
   if (!entries.length && !shards.length && !lints.length) invalidStackOperation(CODE, LOCATION, "Declare an entry or exactly `- Nothing.`.");
@@ -115,7 +121,7 @@ function parseTestFilesSection(lines) {
 
 /**
  * @param {string[]} lines the section's lines
- * @returns {{ label: string, argv: string[], listWith?: string[] }[]} its `Files of` entries
+ * @returns {{ label: string, patterns: string[], argv: string[] }[]} its `Files of` entries, in order
  */
 const parseVibe64TestFilesLines = (lines) => parseTestFilesSection(lines).entries;
 

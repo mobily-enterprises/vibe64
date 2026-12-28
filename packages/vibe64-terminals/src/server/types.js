@@ -136,12 +136,11 @@
  */
 /**
  * A composed host's check runner (vibe64.terminals.check-runner, planItemChecks.js): how it runs a check of named files
- * (the runner's listing `listArgv` first, then `runArgv`, in `cwd`, the session's source or a worktree inside it) and
- * the whole Verification. Each answers what ran, or why nothing did.
+ * (in `cwd`, the session's source or a worktree inside it, each file with the runner the Stack's `## Test files` maps it
+ * to) and the whole Verification. Each answers what ran, or why nothing did.
  * @typedef {object} CheckRunner
- * @property {(request: { session: object, label: string, argv: string[], files: string[], runArgv: string[],
- *   listArgv: string[] | null, cwd: string, onStarted?: (runId: string) => void }) =>
- *   Promise<CheckRun>} runNamedFiles
+ * @property {(request: { session: object, label: string, files: string[], cwd: string,
+ *   onStarted?: (runId: string) => void }) => Promise<CheckRun>} runNamedFiles
  * @property {(request: { session: object, signal?: AbortSignal, tree?: string,
  *   onPart?: (part: { label: string, index: number, count: number, checkId?: string }) => void,
  *   answered?: Record<string, CheckRun>, narrowed?: Record<string, { files: string[], line: string }> }) =>
@@ -151,15 +150,8 @@
  *   `firstLines`; a part `answered` names (by label) passed on exactly what it checks and runs nothing, its answer
  *   as given; a part `narrowed` names runs only its failing `files` (its declared command, `--`, the files, as a check of
  *   named files plans them), printing `line` first (checkRunnerRecords.js)
- * @property {() => Promise<boolean>} [runsBrowserChecks] answers true when it runs a Browser suite's test files (on a
- *   test machine) now, through a Verification check that runs the suite or, with runSuiteFiles, the suite's own
- *   command: an item's check that names such files asks it once, and runs them as any file; without
- *   the method, or when it throws or answers after 10 s, they are refused
- * @property {(request: { session: object, suite: string, workdir: string, files: string[], runArgv: string[],
- *   listArgv: string[] | null, cwd: string, connected?: { name: string, path: string }[] }) => Promise<CheckRun>}
- *   [runSuiteFiles] runs a Browser suite's named `files` (from its `workdir`, inside `cwd`) through the suite's own command, as
- *   runNamedFiles runs a Verification check's: its runner's listing must name exactly them, and its whole output is
- *   answered; asked only while runsBrowserChecks answers true
+ * @property {() => Promise<boolean>} [runsBrowserChecks] answers true when it runs browser checks (on a test machine)
+ *   now; without the method, or when it throws or answers late, it runs none
  * @property {() => Promise<{ atOnce: number }>} [helperConcurrency] how many helpers the host's machine runs at once
  *   (a host's, from its task and CPU limits): a request with Work in parallel on asks for up to that many at once;
  *   without the method, or when it throws, answers after 2 s or with no whole number of at least 1, it asks for all at

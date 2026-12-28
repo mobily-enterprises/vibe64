@@ -377,23 +377,22 @@ async function startPassPlan({ logger, startPlan }, sessionId, request) {
  * plan check: Vibe64's run of an item's named tests, whose record alone makes the item Built, tests pass. The check goes
  * on without its caller, which waits for it only until its answer time (planCheckRuns.js).
  * @param {{ planChecks: ReturnType<typeof createPlanCheckRuns>, checkRunner: object, planCheckStack?: Function,
- *   planCheckBrowserChecksMs?: number, publishSessionChanged: PublishSessionChanged }} checks
+ *   publishSessionChanged: PublishSessionChanged }} checks
  * @param {object} context the plan's context
  * @param {object} session the session, as checkPlanItem reads it
  * @param {string} sessionRoot
  * @param {number} item
  */
 async function planItemCheck(checks, context, session, sessionRoot, item) {
-  const { planChecks, checkRunner, planCheckStack, planCheckBrowserChecksMs, publishSessionChanged } = checks;
+  const { planChecks, checkRunner, planCheckStack, publishSessionChanged } = checks;
   const checked = await planChecks.check({
     key: `${sessionRoot}\0${item}`,
     identity: await itemCheckIdentity(context, session, item),
     item,
     runner: checkRunner,
     async start(runner) {
-      // Tests' own Stack and wait; undefined ones take checkPlanItem's.
-      const given = { stack: planCheckStack, browserChecksMs: planCheckBrowserChecksMs };
-      const ended = await checkPlanItem(context, session, item, { runner, ...given });
+      // Tests' own Stack; undefined takes checkPlanItem's.
+      const ended = await checkPlanItem(context, session, item, { runner, stack: planCheckStack });
       await publishSessionChanged(session.sessionId, { reason: "work-plan-changed", payload: { planNotice: "" } });
       return ended;
     }
@@ -439,8 +438,6 @@ async function planItemCheck(checks, context, session, sessionRoot, item) {
  * @param {(sourceRoot: string) => Promise<object>} [dependencies.planCheckStack] the Stack's checks; tests give their own
  * @param {(signal: AbortSignal) => Promise<unknown>} [dependencies.planCheckAnswerBy] when plan check answers that its
  *   item's check goes on (planCheckRuns.js); tests give their own
- * @param {number} [dependencies.planCheckBrowserChecksMs] how long an item's check waits for the runner's
- *   runsBrowserChecks() (planItemChecks.js); tests give a shorter one
  * @param {import("./agentCommandRepeats.js").NoteAgent} dependencies.noteAgent Vibe64's note to the running Main turn
  * @param {ReturnType<typeof createAgentCommandRepeats>} [dependencies.commandRepeats] each Main turn's repeated commands
  * @param {(sessionId: string) => Promise<unknown> | null} dependencies.waitForWorkspaceSetup the session's running
@@ -479,7 +476,6 @@ function createAgentSessionCommandService({
   checkRunner = NO_CHECK_RUNNER,
   planCheckStack,
   planCheckAnswerBy,
-  planCheckBrowserChecksMs,
   noteAgent,
   commandRepeats = createAgentCommandRepeats(),
   now = Date.now,
@@ -740,7 +736,7 @@ function createAgentSessionCommandService({
       if (operation === "check") {
         refuseUnreadFields(fields, { operation: "plan check", fields: ["item"] });
         const session = { ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId };
-        const checks = { planChecks, checkRunner, planCheckStack, planCheckBrowserChecksMs, publishSessionChanged };
+        const checks = { planChecks, checkRunner, planCheckStack, publishSessionChanged };
         return planItemCheck(checks, context, session, store.paths(sessionId).sessionRoot, input.item);
       }
       // Only an explicit start builds a plan: Implement plan, Resume, or plan start, which a turn runs when the person

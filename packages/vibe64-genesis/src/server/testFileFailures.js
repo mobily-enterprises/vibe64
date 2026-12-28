@@ -1,7 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { namedFilesPlan, runnerOf } from "./testFileRunners.js";
+import { handsOnAfterDashes, runnerOf } from "./testFileRunners.js";
 
 /**
  * What a failed check's runner says failed, read from its own end-of-run report, and how that runner takes those
@@ -440,10 +440,10 @@ function failedOnlyRun({ argv, scripts = {}, failing, changed = [], filter = [],
   // A direct go test of every package gives its packages up for the failing ones.
   const own = runner.name === "go test" && command.length === runner.tokens.length
     ? command.filter((word, index) => index <= runner.at + 1 || !GO_EVERY_PACKAGE.test(word)) : command;
-  const bare = namedFilesPlan({ argv: own, files: [], scripts });
-  if (bare.refusal || runnerOf({ argv: own, scripts })?.operands.length) return null;
+  if (runnerOf({ argv: own, scripts })?.operands.length) return null;
   const words = narrow(failing, { changed, tokens: runner.tokens });
-  return words.length > 0 ? { runArgv: [...bare.runArgv, ...filter.map(String), ...words] } : null;
+  const bare = [...own, ...(handsOnAfterDashes(own) ? ["--"] : [])];
+  return words.length > 0 ? { runArgv: [...bare, ...filter.map(String), ...words] } : null;
 }
 
 export { failedOnly, failedOnlyRun };

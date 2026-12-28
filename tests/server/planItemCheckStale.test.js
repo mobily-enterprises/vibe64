@@ -24,7 +24,11 @@ const PLAN = "Status: active\n# Required name\n\nA blank name is refused.\n\n" +
   "- [~] Refuse a blank name\n  Depends on: none\n  Tests: `tests/form.test.js`\n" +
   "- [ ] Show the refusal\n  Depends on: 1\n  Tests: `tests/form.test.js`\n" +
   "- [ ] Tidy the form\n  Depends on: 1\n  Tests: refactor\n\n## Technical details\nCheck in form.js.\n";
-const NODE = { verification: [{ label: "unit", argv: ["node", "--test"] }], testFiles: [], scripts: {} };
+const NODE = {
+  verification: [{ label: "unit", argv: ["node", "--test"] }],
+  testFiles: [{ label: "unit", patterns: ["tests/**/*.test.js"], argv: ["node", "--test"] }],
+  scripts: {}
+};
 // The refusal's way on: the item's check, or, where no automated check can cover it, a Checked line by hand (28 Dec
 // 2026, the owner: an item's check is one run of its named tests, so no fixer's red-then-green run stands in for it).
 const AGAIN = ": run vibe64-helper plan check --item N for each, or, where no automated check can cover it, write its " +
@@ -36,12 +40,12 @@ function fakeRunner() {
   const runs = [];
   return {
     runs,
-    async runNamedFiles({ runArgv, cwd, files }) {
+    async runNamedFiles({ cwd, files }) {
       const form = await readFile(path.join(cwd, "form.js"), "utf8");
       for (const file of files) await readFile(path.join(cwd, file), "utf8");
       runs.push({ files });
       const passes = form.includes("required");
-      return { command: runArgv.join(" "), counts: { pass: passes ? 1 : 0, fail: passes ? 0 : 1 }, exit: passes ? 0 : 1, runId: `run-${runs.length}`,
+      return { command: ["node", "--test", ...files].join(" "), counts: { pass: passes ? 1 : 0, fail: passes ? 0 : 1 }, exit: passes ? 0 : 1, runId: `run-${runs.length}`,
         output: testRunOutput({ files, passes }) };
     },
     async runWhole() {

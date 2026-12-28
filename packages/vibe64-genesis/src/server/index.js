@@ -48,7 +48,7 @@ import { VIBE64_PROJECT_SERVICES_SECTION, parseVibe64ProjectServicesLines, vibe6
 import { VIBE64_BROWSER_SUITES_SECTION, vibe64BrowserSuitesInspection } from "./browserSuites.js";
 import { VIBE64_STAGING_DATA_SECTION, vibe64StagingDataInspection } from "./stagingData.js";
 import { failedOnly, failedOnlyRun } from "./testFileFailures.js";
-import { expandShards, namedFilesPlan, runnerOf, runsWholeSuite } from "./testFileRunners.js";
+import { expandShards, runnerOf, runsWholeSuite, testFileRuns } from "./testFileRunners.js";
 import {
   VIBE64_TEST_FILES_SECTION, parseVibe64TestFilesLines, shardedVerification, verificationLints, vibe64TestFilesInspection
 } from "./testFiles.js";
@@ -1083,7 +1083,7 @@ export {
   expandShards,
   shardedVerification,
   verificationLints,
-  namedFilesPlan,
+  testFileRuns,
   runnerOf,
   failedOnly,
   failedOnlyRun,

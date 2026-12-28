@@ -389,7 +389,7 @@ test("the checks spec says what a check gets and that the declared Verification 
     "`git worktree add .worktrees/<name>` after adding `/.worktrees/` to the source's `.git/info/exclude`",
     "Save records a worktree Git doesn't ignore as an embedded repository", "never from a worktree in `TMPDIR`",
     "so helpers' database tests run side by side",
-    "only once the check's runner has listed exactly them without running a test", "`## Test files` entry",
+    "the first `Files of` entry one of whose patterns matches the file", "`## Test files` entry",
     "never make a test command need Vibe64"
   ]) assert.ok(checks.includes(required), required);
   assert.doesNotMatch(checks, /hosted|O[n]line|\/vibe64\/trees/u, "the public spec describes no hosting service");

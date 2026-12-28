@@ -16,7 +16,11 @@ const PLAN = "Status: active\n# Two forms\n\nBoth forms refuse a blank name.\n\n
   "- [~] The first form refuses a blank name\n  Depends on: none\n  Tests: `tests/first.test.js`\n" +
   "- [~] The second form refuses a blank name\n  Depends on: none\n  Tests: `tests/second.test.js`\n\n" +
   "## Technical details\nCheck in each form.\n";
-const NODE = { verification: [{ label: "unit", argv: ["node", "--test"] }], testFiles: [], scripts: {} };
+const NODE = {
+  verification: [{ label: "unit", argv: ["node", "--test"] }],
+  testFiles: [{ label: "unit", patterns: ["tests/**/*.test.js"], argv: ["node", "--test"] }],
+  scripts: {}
+};
 // How long a run waits for the other item's run to start: a bound only, never reached when the checks run at once.
 const OTHER_RUN_BOUND_MS = 5_000;
 
@@ -46,7 +50,7 @@ function runner() {
       })]);
       clearTimeout(timer);
       running -= 1;
-      return { command: request.runArgv.join(" "), counts: { passed: 1 }, exit: 0, runId: `run-${request.files.join()}`,
+      return { command: ["node", "--test", ...request.files].join(" "), counts: { passed: 1 }, exit: 0, runId: `run-${request.files.join()}`,
         output: testRunOutput({ files: request.files, passes: true }) };
     },
     async runWhole() {

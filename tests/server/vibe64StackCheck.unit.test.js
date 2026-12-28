@@ -108,10 +108,10 @@ test("spec --check refuses a Deployment entry outside the grammar with its line,
 
     // Test files labels are read against the Stack's own Verification entries.
     await writeFile(stackPath, `${stack(valid)}\n## Verification\n\n- Verify \`unit\`: \`npm\` \`test\`\n\n## Test files\n\n`
-      + "- Files of `unit`: `node` `--test`\n- Files of `units`: `node` `--test`\n", "utf8");
+      + "- Files of `unit` matching `*.test.js`: `node` `--test`\n- Files of `units` matching `*.test.js`: `node` `--test`\n", "utf8");
     const labels = await checkVibe64StackSections({ projectRoot });
     assert.deepEqual(labels.problems.map(({ section, line, entry }) => [section, line, entry]),
-      [["Test files", 18, "- Files of `units`: `node` `--test`"]]);
+      [["Test files", 18, "- Files of `units` matching `*.test.js`: `node` `--test`"]]);
 
     await writeFile(stackPath, stack(valid), "utf8");
     const passed = await cli(["--check"], projectRoot);
@@ -222,7 +222,7 @@ test("Resource estimates are read for their own grammar while the Outputs or Wor
 // A `## Test files` label serves a check the Stack's Verification declares; a typo in one used to pass the check, a
 // `Shards of` to fail a whole run later, a `Files of` to be ignored.
 test("every Test files label names a Verification entry, each one refused naming its line", () => {
-  const testFiles = ["- Files of `server`: `node` `--test`", "- Files of `nope`: `pytest`",
+  const testFiles = ["- Files of `server` matching `tests/*.test.js`: `node` `--test`", "- Files of `nope` matching `*.py`: `pytest`",
     "- Shards of `browser`: sharded `--shard={k}/{n}` up to 4", "- Shards of `brwoser`: sharded `--shard={k}/{n}` up to 4"];
   const verification = ["server", "browser"].map((label) => ({ label, argv: ["npm", "run", label] }));
   assert.deepEqual(problemsOf({ "Test files": testFiles.filter((_, index) => index % 2 === 0) }, { verification }), []);

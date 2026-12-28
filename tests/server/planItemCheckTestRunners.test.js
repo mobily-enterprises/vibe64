@@ -10,24 +10,26 @@ import { testRunOutput } from "../fixtures/testRunOutput.js";
 
 // 26 Dec 2026, the operator: from 23 Dec a Verification part that lints (bare `eslint`) took any named files, so in a
 // Stack that lists `lint` before its tests an item's runs linted the item's tests and ran none of them, and passed
-// without a test run. An item's run is a test runner's.
+// without a test run. An item's run is the runner the Stack's `## Test files` maps its files to.
 
 const PLAN = "Status: active\n# Required name\n\nA blank name is refused.\n\n" +
   "- [~] Refuse a blank name\n  Depends on: none\n  Tests: `tests/form.test.js`\n\n## Technical details\nCheck in form.js.\n";
 const LINT_FIRST = {
-  verification: [{ label: "lint", argv: ["eslint"] }, { label: "unit", argv: ["node", "--test"] }], testFiles: [], scripts: {}
+  verification: [{ label: "lint", argv: ["eslint"] }, { label: "unit", argv: ["node", "--test"] }],
+  testFiles: [{ label: "unit", patterns: ["tests/**/*.test.js"], argv: ["node", "--test"] }],
+  scripts: {}
 };
 
-/** A host's runner: a lint passes; a test run passes where form.js refuses a blank name. Each run's label and command kept. */
+/** A host's runner: a lint passes; a test run passes where form.js refuses a blank name. Each run's label and files kept. */
 function runner() {
   const runs = [];
   return {
     runs,
     async runNamedFiles(request) {
-      runs.push({ label: request.label, runArgv: request.runArgv });
+      runs.push({ label: request.label, files: request.files });
       const form = await readFile(path.join(request.cwd, "form.js"), "utf8");
       const passed = request.label === "lint" || form.includes("required");
-      return { command: request.runArgv.join(" "), counts: null, exit: passed ? 0 : 1, runId: `run-${runs.length}`,
+      return { command: `${request.label} ${request.files.join(" ")}`, counts: null, exit: passed ? 0 : 1, runId: `run-${runs.length}`,
         output: testRunOutput({ files: request.label === "lint" ? [] : request.files, passes: passed }) };
     },
     async runWhole() {
@@ -53,31 +55,7 @@ test("an item's check runs its tests with the Verification's test runner, never 
   const { plan } = await planCommands(f, { checkRunner: host, planCheckStack: async () => LINT_FIRST });
 
   const result = await plan({ operation: "check", item: 1 });
-  assert.deepEqual(host.runs, [{ label: "unit", runArgv: ["node", "--test", "tests/form.test.js"] }]);
+  assert.deepEqual(host.runs, [{ label: "unit", files: ["tests/form.test.js"] }]);
   assert.equal(result.check.passed, true, JSON.stringify(result.check));
-  assert.equal(result.check.ranWith, "unit: node --test");
-});
-
-// 26 Dec 2026: a Vitest part owns the files its config includes (JSKIT's `test: { include: ["tests/client/**/*.vitest.js"] }`
-// in vite.config.mjs), read from the config as it writes them, so a check of named files gives them to it, never to Node.
-test("a Vitest part's files are those its config's test.include writes as plain text, from vitest.config before vite.config", async (t) => {
-  const { vitestInclude } = await import("../../packages/vibe64-terminals/src/server/planItemChecks.js");
-  const { mkdtemp, rm } = await import("node:fs/promises");
-  const os = await import("node:os");
-  const root = await mkdtemp(path.join(os.tmpdir(), "vitest-include-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  assert.equal(await vitestInclude(root, ["vitest", "run"]), null, "no config: nothing known");
-  await writeFile(path.join(root, "vite.config.mjs"), "export default defineConfig({\n  plugins: [vue()],\n  test: {\n"
-    + "    include: [\"tests/client/**/*.vitest.js\", './tests/shared/*.vitest.js'],\n    environment: \"jsdom\"\n  },\n"
-    + "  optimizeDeps: { include: [\"vuetify/components/**\"] }\n});\n");
-  assert.deepEqual(await vitestInclude(root, ["vitest", "run"]), ["tests/client/**/*.vitest.js", "tests/shared/*.vitest.js"]);
-  await writeFile(path.join(root, "vitest.config.ts"), "export default { test: { include: INCLUDE } };\n");
-  assert.equal(await vitestInclude(root, ["vitest", "run"]), null, "vitest.config is read first, and an include that isn't plain text places nothing");
-  await mkdir(path.join(root, "config"));
-  await writeFile(path.join(root, "config", "unit.mjs"), "export default { test: { include: ['unit/**/*.test.js'] } };\n");
-  // Its patterns are from the root, the folder it runs in, wherever the config is; a config that moves the root places nothing.
-  assert.deepEqual(await vitestInclude(root, ["vitest", "run", "--config", "config/unit.mjs"]), ["unit/**/*.test.js"]);
-  assert.deepEqual(await vitestInclude(root, ["vitest", "-c", "config/unit.mjs"]), ["unit/**/*.test.js"]);
-  await writeFile(path.join(root, "config", "unit.mjs"), "export default { root: 'app', test: { include: ['unit/**/*.test.js'] } };\n");
-  assert.equal(await vitestInclude(root, ["vitest", "--config=config/unit.mjs"]), null);
+  assert.equal(result.check.label, "unit");
 });

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
@@ -10,18 +9,27 @@ import {
   readItemChecks, readWorkPlan, readWorkPlanPage, writeItemCheck, writePlanState
 } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import {
-  NO_CHECK_RUNNER, assertCheckRunner, namedCheckRecord, playwrightTestDir, recordNamedCheck, wholeCheckRefusal
+  NO_CHECK_RUNNER, assertCheckRunner, namedCheckRecord, recordNamedCheck, wholeCheckRefusal
 } from "../../packages/vibe64-terminals/src/server/planItemChecks.js";
 import { reportOf, testRunOutput } from "../fixtures/testRunOutput.js";
 
 // An item is "Built, tests pass" only from a run Vibe64 recorded: `vibe64-helper plan check --item N` runs the test
-// files the item's Tests line names once, on the session's tree, through the host's check runner, with the runner the
-// Stack declares (namedFilesPlan). The host's runner here is a fake: it reads the form under test in the folder it is
-// given.
+// files the item's Tests line names once, on the session's tree, through the host's check runner, each file with the
+// runner the Stack's `## Test files` maps it to (testFileRuns). The host's runner here is a fake: it reads the form under
+// test in the folder it is given, and runs each label's command (COMMANDS) with the files after it.
 
 const PLAN = (tests) => "Status: active\n# Required name\n\nA blank name is refused.\n\n" +
   `- [~] Refuse a blank name\n  Depends on: none\n  Tests: ${tests}\n- [ ] Show the refusal\n  Depends on: 1\n\n## Technical details\nCheck in form.js.\n`;
-const NODE = { verification: [{ label: "unit", argv: ["node", "--test"] }], testFiles: [], scripts: {} };
+const NODE = {
+  verification: [{ label: "unit", argv: ["node", "--test"] }],
+  testFiles: [{ label: "unit", patterns: ["tests/**/*.test.js"], argv: ["node", "--test"] }],
+  scripts: {}
+};
+// The command each label's Test files entry runs, as the fake host runs it.
+const COMMANDS = {
+  unit: ["node", "--test"], python: ["pytest"], browser: ["npx", "playwright", "test"],
+  application: ["npm", "run", "verify", "--"], e2e: ["npm", "run", "test:e2e", "--"]
+};
 
 /**
  * The host's check runner: a named file passes where form.js refuses a blank name. Like a host's, it routes named files
@@ -31,14 +39,15 @@ function fakeRunner({ always = null } = {}) {
   const runs = [];
   return {
     runs,
-    async runNamedFiles({ runArgv, listArgv, cwd, files }) {
+    async runNamedFiles({ label, cwd, files }) {
+      const runArgv = [...COMMANDS[label], ...files];
       const stack = await readFile(path.join(cwd, "genesis", "stack.md"), "utf8").catch(() => null);
       if (stack !== null && !stack.includes("## Test files")) {
         return { refusal: { reason: "nothing was run: the Stack declares no Test files to route the named files by", fix: "" } };
       }
       const form = await readFile(path.join(cwd, "form.js"), "utf8");
       for (const file of files) await readFile(path.join(cwd, file), "utf8");
-      runs.push({ runArgv, listArgv, cwd, worktree: cwd.includes(`${path.sep}check-copies${path.sep}`) });
+      runs.push({ label, runArgv, cwd, worktree: cwd.includes(`${path.sep}check-copies${path.sep}`) });
       const passes = always ?? form.includes("required");
       return { command: runArgv.join(" "), counts: { pass: passes ? 1 : 0, fail: passes ? 0 : 1 }, exit: passes ? 0 : 1, runId: `run-${runs.length}`,
         output: testRunOutput({ files, passes, runner: reportOf(runArgv) }) };
@@ -49,7 +58,7 @@ function fakeRunner({ always = null } = {}) {
   };
 }
 
-async function world(t, tests, { runner = fakeRunner(), stack = NODE, onBase = [], answerBy, browserChecksMs, published } = {}) {
+async function world(t, tests, { runner = fakeRunner(), stack = NODE, onBase = [], answerBy, published } = {}) {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
   await publishPlanFixture(f.context, PLAN(tests));
   // The item's change and its test, not committed yet.
@@ -63,7 +72,6 @@ async function world(t, tests, { runner = fakeRunner(), stack = NODE, onBase = [
   await f.service.send("session-1", { messageId: "implement-1", message: "Implement the plan.", submissionKind: "send", planRevision: saved.revision }, f.context);
   const { plan } = await planCommands(f, {
     checkRunner: runner, planCheckStack: async (root) => (typeof stack === "function" ? stack(root) : stack), planCheckAnswerBy: answerBy,
-    planCheckBrowserChecksMs: browserChecksMs,
     ...(published ? { publishSessionChanged: async () => published() } : {})
   });
   const check = (item) => plan({ operation: "check", item });
@@ -141,13 +149,12 @@ test("an item whose tests pass is Built, tests pass, however the code before the
   assert.equal((await readWorkPlanPage(f.context)).current.step.tested, 1);
 });
 
-test("files no part would say it lists are refused with the first such part's reason, the one they most likely belong to", async (t) => {
-  const parts = { verification: [{ label: "unit", argv: ["node", "--test"] }, { label: "browser", argv: ["npx", "playwright", "test"] }], testFiles: [], scripts: {} };
+test("a host's refusal of an item's files is the item's reason", async (t) => {
   const base = fakeRunner();
   const runner = { runs: base.runs, runWhole: base.runWhole,
-    runNamedFiles: async (request) => ({ refusal: { reason: `${request.label}'s runner did not list its files`, fix: "" } }) };
-  const { check } = await world(t, "`tests/form.test.js`", { runner, stack: parts });
-  assert.equal((await check(1)).check.reason, "unit's runner did not list its files");
+    runNamedFiles: async (request) => ({ refusal: { reason: `${request.label}: tests/form.test.js does not exist`, fix: "" } }) };
+  const { check } = await world(t, "`tests/form.test.js`", { runner });
+  assert.equal((await check(1)).check.reason, "unit: tests/form.test.js does not exist");
 });
 
 /** fakeRunner, but the runs `which` picks print no test of the item's and exit `exit`, or answer no output. */
@@ -191,80 +198,64 @@ test("a refactor item has no run of its own: Tests: refactor is exempt, and it i
   assert.match(result.message, /No item check covers it, so full-tick it with a line under it saying how you proved it: " {2}Checked: by hand — /u);
 });
 
-test("a pytest item runs through the Stack's own runner, its listing first, never a hard-coded command", async (t) => {
-  const python = { verification: [{ label: "python", argv: ["pytest"] }], testFiles: [], scripts: {} };
-  const { check, runner } = await world(t, "`tests/test_threads.py`", { stack: python });
-  await check(1);
-  assert.deepEqual(runner.runs[0].runArgv, ["pytest", "tests/test_threads.py"]);
-  assert.deepEqual(runner.runs[0].listArgv, ["pytest", "--collect-only", "-q", "tests/test_threads.py"]);
-});
-
-// A Stack of several parts, each listing only its own files (6 Dec 2026): every named file
-// went to every part in turn, each refused it, and the item said the last part's refusal. Each file now goes to the
-// part whose listing names it (the host's refusal says which it does, `listed`), each part runs once with its own
-// files, and only a file no part lists is refused, by name.
-test("an item's files of several parts each run with the part whose listing names them, and a file no part lists is refused", async (t) => {
-  const parts = {
-    verification: [{ label: "unit", argv: ["node", "--test"] }, { label: "browser", argv: ["npx", "playwright", "test"] }],
-    testFiles: [],
+test("a pytest item runs through the Stack's own runner, never a hard-coded command", async (t) => {
+  const python = {
+    verification: [{ label: "python", argv: ["pytest"] }],
+    testFiles: [{ label: "python", patterns: ["tests/test_*.py"], argv: ["pytest"] }],
     scripts: {}
   };
-  const owns = { unit: ["tests/form.test.js"], browser: ["tests/e2e/form.spec.js"] };
-  const base = fakeRunner();
-  const runner = {
-    runs: base.runs,
-    runWhole: base.runWhole,
-    async runNamedFiles(request) {
-      const listed = request.files.filter((file) => owns[request.label].includes(file));
-      if (listed.length < request.files.length) {
-        return { refusal: { reason: `${request.label} lists ${listed.length} files for the ${request.files.length} named`, fix: "", listed } };
-      }
-      return base.runNamedFiles(request);
-    }
-  };
-  const { f, check } = await world(t, "`tests/form.test.js`, `tests/e2e/form.spec.js`", { runner, stack: parts, onBase: ["tests/form.test.js"] });
+  const { check, runner } = await world(t, "`tests/test_threads.py`", { stack: python });
+  await check(1);
+  assert.deepEqual([runner.runs[0].label, runner.runs[0].runArgv], ["python", ["pytest", "tests/test_threads.py"]]);
+});
+
+const PARTS = {
+  verification: [{ label: "unit", argv: ["node", "--test"] }, { label: "browser", argv: ["npx", "playwright", "test"] }],
+  testFiles: [
+    { label: "browser", patterns: ["tests/e2e/**/*.spec.js"], argv: ["npx", "playwright", "test"] },
+    { label: "unit", patterns: ["tests/**/*.test.js"], argv: ["node", "--test"] }
+  ],
+  scripts: {}
+};
+
+// A Stack of several parts (6 Dec 2026): every named file went to every part in turn. Each file now goes to the part
+// whose Test files pattern matches it, each part runs once with its own files, and a file no pattern matches is
+// refused, naming the patterns.
+test("an item's files of several parts each run with the part whose pattern matches them, and a file no pattern matches is refused", async (t) => {
+  const { f, check, runner } = await world(t, "`tests/form.test.js`, `tests/e2e/form.spec.js`", { stack: PARTS, onBase: ["tests/form.test.js"] });
   await mkdir(path.join(f.source.source, "tests", "e2e"), { recursive: true });
   await writeFile(path.join(f.source.source, "tests", "e2e", "form.spec.js"), "// the refusal shows\n");
   await commitBase(f, ["tests/e2e/form.spec.js"]);
   const result = await check(1);
   assert.equal(result.check.passed, true, JSON.stringify(result.check));
-  assert.deepEqual(base.runs.map((run) => run.runArgv.join(" ")), ["node --test tests/form.test.js", "npx playwright test tests/e2e/form.spec.js"],
+  assert.deepEqual(runner.runs.map((run) => run.runArgv.join(" ")), ["node --test tests/form.test.js", "npx playwright test tests/e2e/form.spec.js"],
     "each part ran once, with its own files");
   assert.deepEqual([result.check.label, result.check.exit, result.check.runId], ["unit, browser", 0, "run-1 run-2"]);
   assert.equal(result.check.command, "node --test tests/form.test.js; npx playwright test tests/e2e/form.spec.js");
 
-  // A file no part lists is refused by name, whatever the other parts ran (on a changed tree: a passed check of the
-  // same tree is not run again).
-  owns.browser = [];
-  await writeFile(path.join(f.source.source, "tests", "e2e", "form.spec.js"), "// the refusal shows, again\n");
-  const refused = (await check(1)).check;
+  // A file no pattern matches is refused by name, and nothing runs.
+  const { check: other, runner: none } = await world(t, "`tests/form.test.js`, `docs/form.md`", { stack: PARTS });
+  const refused = (await other(1)).check;
   assert.equal(refused.passed, false, JSON.stringify(refused));
-  // 7 Dec 2026: such a file read as "… are not files of <the last part>", naming a part that was never its own.
-  assert.equal(refused.reason, "no part of the Verification lists tests/e2e/form.spec.js");
-  assert.match(refused.fix, /## Test files \(vibe64-helper spec test-files\)/u);
+  assert.equal(refused.reason, "docs/form.md matches no file pattern: the Stack's ## Test files patterns are "
+    + "`tests/e2e/**/*.spec.js` (browser), `tests/**/*.test.js` (unit)");
+  assert.match(refused.fix, /## Test files \(- Files of `<label>` matching `<glob>`/u);
+  assert.equal(none.runs.length, 0);
 });
 
 // 23 Dec 2026: several parts' answer took a part with no exit (a host's run ended by a signal) as exit 0, so the item
 // passed on a part that never finished; one part's answer with no exit fails the item.
 test("several parts' run fails when a part answers no exit status, as one part's does", async (t) => {
-  const parts = {
-    verification: [{ label: "unit", argv: ["node", "--test"] }, { label: "browser", argv: ["npx", "playwright", "test"] }],
-    testFiles: [],
-    scripts: {}
-  };
-  const owns = { unit: ["tests/form.test.js"], browser: ["tests/e2e/form.spec.js"] };
   const base = fakeRunner();
   const runner = {
     runs: base.runs,
     runWhole: base.runWhole,
     async runNamedFiles(request) {
-      const listed = request.files.filter((file) => owns[request.label].includes(file));
-      if (listed.length < request.files.length) return { refusal: { reason: "not all listed", fix: "", listed } };
       const answer = await base.runNamedFiles(request);
       return request.label === "browser" ? { ...answer, exit: null } : answer;
     }
   };
-  const { f, check } = await world(t, "`tests/form.test.js`, `tests/e2e/form.spec.js`", { runner, stack: parts, onBase: ["tests/form.test.js"] });
+  const { f, check } = await world(t, "`tests/form.test.js`, `tests/e2e/form.spec.js`", { runner, stack: PARTS, onBase: ["tests/form.test.js"] });
   await mkdir(path.join(f.source.source, "tests", "e2e"), { recursive: true });
   await writeFile(path.join(f.source.source, "tests", "e2e", "form.spec.js"), "// the refusal shows\n");
   await commitBase(f, ["tests/e2e/form.spec.js"]);
@@ -273,35 +264,17 @@ test("several parts' run fails when a part answers no exit status, as one part's
   assert.equal(result.exit, null);
 });
 
-// 6 Dec 2026: a part whose runner takes only some kinds of file (go test, only _test.go files) was dropped for an item
-// that names others too, so its files ran nowhere.
-test("a part whose runner takes only some of an item's files runs those, and the rest run with the part that takes them", async (t) => {
-  const parts = { verification: [{ label: "go", argv: ["go", "test"] }, { label: "unit", argv: ["node", "--test"] }], testFiles: [], scripts: {} };
-  const { f, check, runner } = await world(t, "`svc/a_test.go`, `tests/form.test.js`", { stack: parts, onBase: ["tests/form.test.js"] });
-  await mkdir(path.join(f.source.source, "svc"), { recursive: true });
-  await writeFile(path.join(f.source.source, "svc", "a_test.go"), "package svc\n");
-  await commitBase(f, ["svc/a_test.go"]);
-  const result = await check(1);
-  assert.equal(result.check.passed, true, JSON.stringify(result.check));
-  assert.deepEqual(runner.runs.map((run) => run.runArgv.join(" ")), ["go test ./svc", "node --test tests/form.test.js"]);
-});
-
-test("files a part listed and then ran nothing are refused with that part's own reason, never as files no part lists", async (t) => {
-  const parts = { verification: [{ label: "unit", argv: ["node", "--test"] }, { label: "browser", argv: ["npx", "playwright", "test"] }], testFiles: [], scripts: {} };
+test("a part the host refuses ends the item's check with that part's own reason, though another part ran", async (t) => {
   const base = fakeRunner();
-  let browser = (files) => ({ refusal: { reason: "the test machine is gone", fix: "start one", listed: files } });
   const runner = { runs: base.runs, runWhole: base.runWhole,
-    runNamedFiles: async (request) => (request.label === "browser" ? browser(request.files)
-      : request.files.every((file) => file.endsWith(".test.js")) ? base.runNamedFiles(request)
-        : { refusal: { reason: "unit lists fewer", fix: "", listed: request.files.filter((file) => file.endsWith(".test.js")) } }) };
-  const { f, check } = await world(t, "`tests/form.test.js`, `tests/e2e/form.spec.js`", { runner, stack: parts });
+    runNamedFiles: async (request) => (request.label === "browser" ? { refusal: { reason: "the test machine is gone", fix: "start one" } }
+      : base.runNamedFiles(request)) };
+  const { f, check } = await world(t, "`tests/form.test.js`, `tests/e2e/form.spec.js`", { runner, stack: PARTS });
   await mkdir(path.join(f.source.source, "tests", "e2e"), { recursive: true });
   await writeFile(path.join(f.source.source, "tests", "e2e", "form.spec.js"), "// the refusal shows\n");
-  assert.equal((await check(1)).check.reason, "the test machine is gone");
-  // A host that doesn't say which files its listing names: its own reason too, though another part ran.
-  browser = () => ({ refusal: { reason: "nothing was run: the browser suite can't list here", fix: "" } });
-  await writeFile(path.join(f.source.source, "tests", "e2e", "form.spec.js"), "// the refusal shows, again\n");
-  assert.equal((await check(1)).check.reason, "nothing was run: the browser suite can't list here");
+  const refused = (await check(1)).check;
+  assert.deepEqual([refused.passed, refused.reason, refused.fix], [false, "the test machine is gone", "start one"]);
+  assert.equal(base.runs.length, 1, "the unit part ran first");
 });
 
 test("a check that can't read the Stack, or whose run throws, says why on the item: none leaves it silently untested", async (t) => {
@@ -325,39 +298,17 @@ test("items checked together each keep their record: the records file is written
   assert.deepEqual((await readItemChecks(f.context)).map((record) => record.item).sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8]);
 });
 
-test("a browser suite's files are refused by the Stack's suite where the host runs no browser checks, never run with a Verification runner, saying how to prove them by hand", async (t) => {
-  // mobilynet's Stack, 10 Dec 2026: its specs went to `npm run verify`'s Node runner, which failed them all.
-  const scripts = { verify: "jskit test", "test:e2e": "playwright test tests/e2e" };
-  const stack = {
-    verification: [{ label: "application", argv: ["npm", "run", "verify"] }], testFiles: [], scripts,
-    browserSuites: [{ id: "e2e", workdir: ".", argv: ["npm", "run", "test:e2e"], target: "test-app", scripts }]
-  };
-  // A host's runner that doesn't say it runs browser checks (no `runsBrowserChecks`).
-  const runner = fakeRunner();
-  assert.equal(runner.runsBrowserChecks, undefined);
-  const { check } = await world(t, "`tests/e2e/form.spec.ts`, `tests/form.test.js`", { stack, runner });
-  const { check: refused } = await check(1);
-  assert.equal(refused.passed, false);
-  assert.equal(refused.browserSuite, "e2e");
-  assert.match(refused.reason, /^tests\/e2e\/form\.spec\.ts is a test of the browser suite `e2e` \(test target `test-app`\)/u);
-  assert.match(refused.fix, /`vibe64-helper playwright --target test-app test tests\/e2e\/form\.spec\.ts`/u);
-  assert.match(refused.fix, /tests\/form\.test\.js with `vibe64-helper check`/u);
-  assert.match(refused.fix, /Checked: by hand/u);
-  assert.equal(runner.runs.length, 0, "nothing ran with the Verification's runner");
-  // A host that runs browser checks, but no Verification check runs the suite: refused the same, never sent to the Node runner.
-  runner.runsBrowserChecks = async () => true;
-  const { check: again } = await check(1);
-  assert.deepEqual([again.passed, again.browserSuite, again.reason, again.fix], [false, "e2e", refused.reason, refused.fix]);
-  assert.equal(runner.runs.length, 0, "the spec never went to the Node runner");
-});
-
-// Plan item 10: a host whose runner runs browser checks (a test machine) runs an item's specs through the Verification
-// check that runs their suite like any file, rather than asking for a proof by hand.
-const BROWSER_SCRIPTS = { verify: "jskit test", "test:e2e": "playwright test tests/e2e" };
+// Plan item 10: an item's specs run through the Verification check that runs their suite, like any file; 26 Dec 2026, a
+// project's Quality pass: its specs went to `npm test`, the first part, whose Node runner failed each. Each file goes to
+// the part its Test files pattern names.
 const BROWSER_STACK = {
   verification: [{ label: "application", argv: ["npm", "run", "verify"] }, { label: "e2e", argv: ["npm", "run", "test:e2e"] }],
-  testFiles: [], scripts: BROWSER_SCRIPTS,
-  browserSuites: [{ id: "e2e", workdir: ".", argv: ["npm", "run", "test:e2e"], target: "test-app", scripts: BROWSER_SCRIPTS }]
+  testFiles: [
+    { label: "e2e", patterns: ["tests/e2e/**/*.spec.ts"], argv: ["npm", "run", "test:e2e", "--"] },
+    { label: "application", patterns: ["tests/**/*.test.js"], argv: ["npm", "run", "verify", "--"] }
+  ],
+  // Its runner names no files of its own: the specs a check runs are the ones it is given.
+  scripts: { verify: "jskit test", "test:e2e": "playwright test" }
 };
 /** A spec of the suite `e2e`, committed where the plan's changes start. */
 async function specOnBase(f) {
@@ -366,186 +317,32 @@ async function specOnBase(f) {
   await commitBase(f, ["tests/e2e/form.spec.ts", "tests/form.test.js"]);
 }
 
-test("a host that runs browser checks runs an item's spec through the Verification check that runs its suite", async (t) => {
-  const runner = Object.assign(fakeRunner(), { runsBrowserChecks: async () => true });
-  const { f, check } = await world(t, "`tests/e2e/form.spec.ts`", { stack: BROWSER_STACK, runner });
+test("an item's spec runs through the Verification check its pattern names", async (t) => {
+  const { f, check, runner } = await world(t, "`tests/e2e/form.spec.ts`", { stack: BROWSER_STACK });
   await specOnBase(f);
   const { check: result } = await check(1);
   assert.equal(result.passed, true, JSON.stringify(result));
-  assert.equal(result.browserSuite, undefined);
   assert.deepEqual(runner.runs.map((run) => [run.worktree, run.runArgv.join(" ")]), [[false, "npm run test:e2e -- tests/e2e/form.spec.ts"]],
     "on the tree, with the suite's own check, unsharded");
   assert.deepEqual([result.label, result.exit], ["e2e", 0]);
 });
 
-test("an item of a spec and a Node test runs each through its own Verification check, no longer refused whole", async (t) => {
-  const runner = Object.assign(fakeRunner(), { runsBrowserChecks: async () => true });
-  const { f, check } = await world(t, "`tests/e2e/form.spec.ts`, `tests/form.test.js`", { stack: BROWSER_STACK, runner });
+test("an item of a spec and a Node test runs each through its own Verification check", async (t) => {
+  const { f, check, runner } = await world(t, "`tests/e2e/form.spec.ts`, `tests/form.test.js`", { stack: BROWSER_STACK });
   await specOnBase(f);
   const { check: result } = await check(1);
   assert.equal(result.passed, true, JSON.stringify(result));
-  assert.deepEqual(runner.runs.map((run) => run.runArgv.join(" ")), ["npm run verify -- tests/form.test.js", "npm run test:e2e -- tests/e2e/form.spec.ts"],
+  assert.deepEqual(runner.runs.map((run) => run.runArgv.join(" ")), ["npm run test:e2e -- tests/e2e/form.spec.ts", "npm run verify -- tests/form.test.js"],
     "the Node runner never gets the spec");
-  assert.equal(result.label, "application, e2e");
+  assert.equal(result.label, "e2e, application");
 });
 
-// F91, 27 Dec 2026: a project whose Stack declares its specs only as a Browser suite (its Verification runs no
-// Playwright) had every spec refused, though its host ran browser checks on test machines: a host whose runner runs a
-// suite's named files (`runSuiteFiles`) runs them through the suite's own command, as any file.
-const SUITE_SCRIPTS = { verify: "jskit test", "test:e2e": "playwright test" };
-const SUITE_ONLY_STACK = {
-  verification: [{ label: "application", argv: ["npm", "run", "verify"] }], testFiles: [], scripts: SUITE_SCRIPTS,
-  browserSuites: [{ id: "e2e", workdir: ".", argv: ["npm", "run", "test:e2e"], target: "test-app", scripts: SUITE_SCRIPTS, testDir: "tests/e2e" }]
-};
-/** A host's runner that runs browser checks (`browserChecks`) and a suite's named files, keeping what each route was asked. */
-function suiteRunner({ browserChecks = true } = {}) {
-  const runner = Object.assign(fakeRunner(), { runsBrowserChecks: async () => browserChecks, nodeAsks: [], suiteAsks: [] });
-  const ran = runner.runNamedFiles;
-  runner.runNamedFiles = (request) => {
-    runner.nodeAsks.push(request.files);
-    return ran(request);
-  };
-  runner.runSuiteFiles = (request) => {
-    runner.suiteAsks.push(request);
-    return ran(request);
-  };
-  return runner;
-}
-const SPEC_RUN = ["npm", "run", "test:e2e", "--", "tests/e2e/form.spec.ts"];
-
-test("a host that runs a Browser suite's named files runs an item's spec through the suite's own command, on the tree", async (t) => {
-  const runner = suiteRunner();
-  const { f, check } = await world(t, "`tests/e2e/form.spec.ts`", { stack: SUITE_ONLY_STACK, runner });
-  await specOnBase(f);
-  const { check: result } = await check(1);
-  assert.equal(result.passed, true, JSON.stringify(result));
-  assert.equal(result.browserSuite, undefined);
-  assert.deepEqual(runner.suiteAsks.map(({ suite, workdir, files, runArgv, listArgv, cwd }) => [suite, workdir, files, runArgv, listArgv, cwd]), [[
-    "e2e", ".", ["tests/e2e/form.spec.ts"], SPEC_RUN, ["npm", "run", "--silent", "--ignore-scripts", "test:e2e", "--", "--list", "tests/e2e/form.spec.ts"],
-    f.source.source
-  ]], "on the tree, through the suite");
-  assert.deepEqual(runner.nodeAsks, [], "the Verification's Node runner never gets the spec");
-  assert.deepEqual([result.label, result.ranWith, result.exit], ["suite e2e", "suite e2e: playwright test", 0]);
-});
-
-test("a host that runs no browser checks now never runs a suite's spec, though its runner could", async (t) => {
-  const runner = suiteRunner({ browserChecks: false });
-  const { f, check } = await world(t, "`tests/e2e/form.spec.ts`", { stack: SUITE_ONLY_STACK, runner });
-  await specOnBase(f);
-  const { check: refused } = await check(1);
-  assert.deepEqual([refused.passed, refused.browserSuite], [false, "e2e"]);
-  assert.match(refused.reason, /^tests\/e2e\/form\.spec\.ts is a test of the browser suite `e2e` \(test target `test-app`\)/u);
-  assert.deepEqual([runner.suiteAsks, runner.nodeAsks], [[], []], "nothing ran");
-});
-
-test("an item of a suite's spec and a Node test runs each through its own route: the spec through the suite, the test through its part", async (t) => {
-  const runner = suiteRunner();
-  const { f, check } = await world(t, "`tests/e2e/form.spec.ts`, `tests/form.test.js`", { stack: SUITE_ONLY_STACK, runner });
-  await specOnBase(f);
-  const { check: result } = await check(1);
-  assert.equal(result.passed, true, JSON.stringify(result));
-  assert.deepEqual(runner.nodeAsks, [["tests/form.test.js"]], "the Node part never gets the spec");
-  assert.deepEqual(runner.suiteAsks.map(({ files }) => files), [["tests/e2e/form.spec.ts"]]);
-  assert.deepEqual([result.label, result.ranWith], ["application, suite e2e", "application: jskit test; suite e2e: playwright test"]);
-});
-
-test("a Verification check that runs the suite still takes its spec, the suite's own route unasked", async (t) => {
-  const runner = suiteRunner();
-  const { f, check } = await world(t, "`tests/e2e/form.spec.ts`", { stack: BROWSER_STACK, runner });
-  await specOnBase(f);
-  const { check: result } = await check(1);
-  assert.equal(result.passed, true, JSON.stringify(result));
-  assert.deepEqual([result.label, runner.suiteAsks.length, runner.nodeAsks.length], ["e2e", 0, 1]);
-});
-
-// Review R15: the runner's runsBrowserChecks is a method, asked once by each item check that names a suite's files, so
-// machines added or removed since the editor started count, and a host whose answer hangs costs the check a bounded wait.
-/** A runner whose runsBrowserChecks answers as `answer()` does, counting its calls. */
-function askedRunner(answer) {
-  const runner = fakeRunner();
-  runner.asked = 0;
-  runner.runsBrowserChecks = () => {
-    runner.asked += 1;
-    return answer();
-  };
-  return runner;
-}
-
-test("a host whose runner answers that it runs no browser checks has the spec refused, and is asked again by the next check", async (t) => {
-  let answer = false;
-  const runner = askedRunner(async () => answer);
-  const { f, check } = await world(t, "`tests/e2e/form.spec.ts`", { stack: BROWSER_STACK, runner });
-  await specOnBase(f);
-  const { check: refused } = await check(1);
-  assert.deepEqual([refused.passed, refused.browserSuite], [false, "e2e"]);
-  assert.match(refused.fix, /`vibe64-helper playwright --target test-app test tests\/e2e\/form\.spec\.ts`/u);
-  assert.equal(runner.runs.length, 0, "nothing ran");
-  assert.equal(runner.asked, 1, "asked once by the check");
-  // A test machine added since: the next check sees it.
-  answer = true;
-  const { check: ran } = await check(1);
-  assert.equal(ran.passed, true, JSON.stringify(ran));
-  assert.equal(runner.asked, 2, "asked again by the next check, once");
-});
-
-test("a host whose runner never answers, or throws, has the spec refused once the wait ends", async (t) => {
-  const runner = askedRunner(() => new Promise(() => {}));
-  const { f, check } = await world(t, "`tests/e2e/form.spec.ts`", { stack: BROWSER_STACK, runner, browserChecksMs: 20 });
-  await specOnBase(f);
-  const { check: refused } = await check(1);
-  assert.deepEqual([refused.passed, refused.browserSuite, runner.asked, runner.runs.length], [false, "e2e", 1, 0]);
-  runner.runsBrowserChecks = () => {
-    runner.asked += 1;
-    throw new Error("mobilynet is unreachable");
-  };
-  const { check: thrown } = await check(1);
-  assert.deepEqual([thrown.passed, thrown.browserSuite, runner.asked, runner.runs.length], [false, "e2e", 2, 0]);
-});
-
-test("an item naming no browser suite's file never asks the runner whether it runs browser checks", async (t) => {
-  const runner = askedRunner(async () => true);
-  const { check } = await world(t, "`tests/form.test.js`", { stack: BROWSER_STACK, onBase: ["tests/form.test.js"], runner });
-  assert.equal((await check(1)).check.passed, true);
-  assert.equal(runner.asked, 0);
-});
-
-// A project, 10 Dec 2026: its test:e2e became `playwright test`, its folder only in the config's testDir, and the item's
-// spec went to the Node runner, which failed it 0/1.
-test("a suite whose command names no folder owns the specs under its config's testDir, read from the config", async (t) => {
-  const scripts = { verify: "jskit test", "test:e2e": "playwright test" };
-  const stack = {
-    verification: [{ label: "application", argv: ["npm", "run", "verify"] }], testFiles: [], scripts,
-    browserSuites: [{ id: "e2e", workdir: ".", argv: ["npm", "run", "test:e2e"], target: "test-app", scripts, testDir: "tests/e2e" }]
-  };
-  const { check, runner } = await world(t, "`tests/e2e/form.spec.ts`, `tests/form.test.js`", { stack });
-  const { check: refused } = await check(1);
-  assert.equal(refused.browserSuite, "e2e");
-  assert.match(refused.fix, /`vibe64-helper playwright --target test-app test tests\/e2e\/form\.spec\.ts`/u);
-  assert.equal(runner.runs.length, 0, "the spec never went to the Node runner");
-
-  const root = await mkdtemp(path.join(os.tmpdir(), "playwright-test-dir-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  await mkdir(path.join(root, "e2e-config"), { recursive: true });
-  await writeFile(path.join(root, "playwright.config.mjs"), 'export default defineConfig(browserTestConfig({ testDir: "./tests/e2e" }));\n');
-  await writeFile(path.join(root, "e2e-config", "smoke.config.ts"), "export default { testDir: '../tests/smoke' };\n");
-  assert.equal(await playwrightTestDir(root, ["playwright", "test"]), "tests/e2e");
-  assert.equal(await playwrightTestDir(root, ["playwright", "test", "--config", "e2e-config/smoke.config.ts"]), "tests/smoke");
-  assert.equal(await playwrightTestDir(root, ["playwright", "test", "--config=e2e-config/smoke.config.ts"]), "tests/smoke");
-  await writeFile(path.join(root, "playwright.config.mjs"), "export default defineConfig({ testDir: TEST_DIR });\n");
-  assert.equal(await playwrightTestDir(root, ["playwright", "test"]), null, "a testDir that isn't plain text places nothing");
-  // Of several configs, the one Playwright loads: .ts, .js, .mts, .mjs, .cts, .cjs, in that order.
-  await writeFile(path.join(root, "playwright.config.mts"), 'export default { testDir: "./tests/mts" };\n');
-  assert.equal(await playwrightTestDir(root, ["playwright", "test"]), "tests/mts", "a .mts is loaded before a .mjs");
-  await writeFile(path.join(root, "playwright.config.js"), 'export default { testDir: "./tests/js" };\n');
-  assert.equal(await playwrightTestDir(root, ["playwright", "test"]), "tests/js", "a .js is loaded before a .mts");
-});
-
-test("a runner Vibe64 doesn't know leaves the item Built with the reason and the fix, and runs nothing", async (t) => {
+test("a file no Test files pattern matches leaves the item Built with the reason and the fix, and runs nothing", async (t) => {
   const make = { verification: [{ label: "unit", argv: ["make", "test"] }], testFiles: [], scripts: {} };
   const { f, check, runner } = await world(t, "`tests/form.test.js`", { stack: make });
   const result = await check(1);
   assert.equal(result.check.passed, false);
-  assert.match(result.check.reason, /no test runner Vibe64 can ask/u);
+  assert.equal(result.check.reason, "tests/form.test.js matches no file pattern: the Stack's ## Test files declares no file patterns");
   assert.match(result.check.fix, /## Test files/u);
   assert.equal(runner.runs.length, 0);
   const shown = await itemStatus(f);

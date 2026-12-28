@@ -86,7 +86,7 @@ async function managedSource(root, sessionId) {
 // A host's check runner whose runs all pass.
 const PASSING_CHECK_RUNNER = Object.freeze({
   runWhole: async () => ({ command: "npm run verify", counts: { passed: 1, failed: 0 }, exit: 0, runId: "whole-run" }),
-  runNamedFiles: async ({ runArgv }) => ({ command: runArgv.join(" "), counts: { passed: 1, failed: 0 }, exit: 0, runId: "named-run" })
+  runNamedFiles: async ({ label, files }) => ({ command: [label, ...files].join(" "), counts: { passed: 1, failed: 0 }, exit: 0, runId: "named-run" })
 });
 
 async function fixture(t, preferences = { mode: "auto" }, {
@@ -350,7 +350,7 @@ export { fixture, planDocument, publishPlanFixture };
  * the host's plan queue into another session of the project, for the tests that give one.
  */
 async function planCommands(f, {
-  checkRunner, planCheckStack, planCheckAnswerBy, planCheckBrowserChecksMs, queuePlanInSession, publishSessionChanged = async () => {},
+  checkRunner, planCheckStack, planCheckAnswerBy, queuePlanInSession, publishSessionChanged = async () => {},
   logger = silentLogger, startPlan = (id, input) => f.service.startPlan(id, input, f.context)
 } = {}) {
   f.context.runtime.store.readSessionSourceDescriptor = async () => ({ sessionId: "session-1", metadata: f.source?.metadata ||
@@ -363,8 +363,7 @@ async function planCommands(f, {
   startPlan,
   queuePlan: (id, input) => f.service.queuePlan(id, input, f.context),
   ...(queuePlanInSession ? { queuePlanInSession } : {}),
-  ...(checkRunner ? { checkRunner } : {}), ...(planCheckStack ? { planCheckStack } : {}), ...(planCheckAnswerBy ? { planCheckAnswerBy } : {}),
-  ...(planCheckBrowserChecksMs ? { planCheckBrowserChecksMs } : {}) });
+  ...(checkRunner ? { checkRunner } : {}), ...(planCheckStack ? { planCheckStack } : {}), ...(planCheckAnswerBy ? { planCheckAnswerBy } : {}) });
   await commands.bindSession("session-1", { wrapperHostDir: f.context.runtime.stateRoot });
   async function plan(input) {
     const readNative = f.agent.sessionState;

@@ -25,7 +25,9 @@
 
 ## Test files
 
-- Files of `server`, listed with `--list`: `npm` `run` `test:full`
+- Files of `server` matching `tests/server/*.test.js`: `npm` `run` `test:full` `--`
+- Files of `client` matching `tests/client/*.vitest.js`: `npm` `run` `test:client` `--`
+- Files of `browser` matching `tests/e2e/**/*.spec.ts`: `npm` `run` `test:e2e` `--`
 
 ## Deployment
 

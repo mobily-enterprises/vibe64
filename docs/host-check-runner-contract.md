@@ -28,8 +28,8 @@ import {
 - The host's feature **provides** its runner under `TERMINALS_CHECK_RUNNER_TOKEN`.
   The terminals feature takes it as an optional capability and checks it with
   `assertCheckRunner` at setup: an object with the functions `runNamedFiles`
-  and `runWhole`, and optionally `runQuickCheck`,
-  `runsBrowserChecks` and `runSuiteFiles`, or nothing.
+  and `runWhole`, and optionally `runQuickCheck` and
+  `runsBrowserChecks`, or nothing.
 - The terminals feature **provides** the check policy under
   `TERMINALS_CHECK_POLICY_TOKEN`. The host's feature requires it (or takes it
   as optional) and calls it from its own `vibe64-helper check` group.
@@ -40,20 +40,24 @@ import {
 
 Runs exactly the named test files of one Verification check. Vibe64 calls it
 for an item's own check (`vibe64-helper plan check --item N`): once, on the
-session's tree.
+session's tree, with each group of the item's files the Stack's `## Test files`
+maps to one runner (`testFileRuns` in `@local/vibe64-genesis/server`: each file
+goes to the first `Files of` entry one of whose patterns matches it).
 
 Its `request` holds:
 
 | Field | Type | Meaning |
 |---|---|---|
 | `session` | object | The session: `sessionId` (and `id`), its source descriptor's fields and its `metadata` (`source_path`, `connected_copies`, …). |
-| `label` | string | The Verification check's label in the Stack's `## Verification`. |
-| `argv` | string[] | The check's command for named files: its `## Test files` entry, or else its Verification command. |
-| `files` | string[] | The test files, relative to the session source's root, sorted as the item names them. A name the session's source doesn't hold may still be a file of the check: a runner's own name for a file of another checkout (a connected repository's tests, say). A check whose runner lists its files decides by its listing; one whose runner takes its operands as they are refuses it as missing. |
-| `runArgv` | string[] | The command that runs exactly those files (`namedFilesPlan` in `@local/vibe64-genesis/server`): `argv` with the files after it (after `--` for an npm script). |
-| `listArgv` | string[] \| null | The runner's own listing, which runs no test: run it first, and run `runArgv` only when it lists exactly `files`. Null: the runner takes exactly the operands it is given (`node --test`), so they are its listing. |
+| `label` | string | The `Files of` entry's Verification label. |
+| `files` | string[] | The test files, relative to the session source's root, in the order the item names them. |
 | `cwd` | string | The absolute folder to run in: the session source's root. |
 | `onStarted` | function, optional | Call it with the run's id (the `runId` it will answer) as soon as the host has made the run, before it waits or runs: a plan check that answers before its runs end names the checks it is still running. A host that never calls it still works; the answer then names no check. |
+
+The host runs the files with the runner the Stack in `cwd` maps them to: the
+entry's command, then the files as plain arguments (for Playwright and Jest,
+which read names as path patterns, each file's exact path as one). Its exit
+status is the result.
 
 It answers one of:
 
@@ -73,28 +77,12 @@ It answers one of:
   - `output` (string): the run's output, passed or failed. Vibe64 reads
     what failed from it with the runner's own knowledge (below). An item's
     check runs all its named files every time.
-- `{ refusal: { reason, fix, listed } }`, nothing ran: the listing did not list
-  exactly `files`, a file is missing, or the host can't run the check. When the
-  listing names only some of `files`, `listed` (optional, string[]) names those
-  it does, as they were given. Each file goes to the check whose listing names
-  it: Vibe64 asks each Verification check with the files no earlier one took,
-  runs a check that refused with `listed` again with exactly those, so each
-  check runs once with its own files, and refuses a file no check lists by name
-  ("no part of the Verification lists …", pointing to `## Test files` and
-  `vibe64-helper spec test-files`). A check
-  whose runner takes only some kinds of file (go test, only `_test.go` files) is
-  asked only with those. An item of several checks' files answers their
-  commands joined by `; `, the first failing exit, their counts summed, their
-  run ids and each check's own answer in `parts`. Files a check refused for a reason of its own (it listed them and
-  then ran nothing, or never sent `listed`) are refused with that check's
-  `reason` and `fix`, which the item shows, staying **Built**.
-  A listing that ran and exited otherwise than 0 adds `listing` (optional,
-  `{ exit, output, runId }`: its exit code, its output's end and the refused
-  check's id). A failed listing stays a refusal.
-
-The host runs only the Stack's declared check, planned and listed as above,
-never `argv` as it is: a request whose check the Stack in `cwd` doesn't declare
-is a refusal, since its exit would prove an item.
+- `{ refusal: { reason, fix } }`, nothing ran: a file is missing, starts with
+  `-` or no pattern matches it, the entry's runner can't run exactly the files
+  given, or the host can't run the check. The item shows it, staying **Built**.
+  An item whose files go to several runners runs each group in turn and answers
+  their commands joined by `; `, the first failing exit, their counts summed and
+  their run ids.
 
 Checks of different items of one session run at once, each sending its runs
 as soon as it starts, so the host places each as any check (a free
@@ -103,56 +91,13 @@ it and sends nothing.
 
 ### `runsBrowserChecks()`, optional
 
-Answers a promise of `true` when the host runs a Browser suite's test files
-now (through a Verification check that runs the suite, or with
-`runSuiteFiles` through the suite's own command), on a test machine with a
-browser and the check's own databases, and `false` otherwise: a host with test machines
-answers whether one takes the workspace's checks now, since machines come and
-go. Vibe64 calls it once in each item's check that names a Browser
-suite's file, and never in one that names none. A call that throws, rejects or hasn't
-answered after 10 seconds counts as `false`. A runner without it runs no
-browser test file.
-
-An item's named file under a Stack Browser suite (a path its command gives its
-runner, or its Playwright config's `testDir`) runs only through a Verification
-check whose runner for it is the suite's own (JSKIT's `npm run test:e2e`,
-Playwright's): when `runsBrowserChecks()` answers `true`, its item check asks
-that check with it through `runNamedFiles`, as any file, and the item's other
-files through their own checks; no other check is asked with it, since another
-runner (a Node one) would take it as it is and fail it. A check of named files is never split
-into shards: a part `## Test files` declares sharded (`Shards of`) runs its
-declared command with the files, as a narrowed part of a whole run does.
-
-When no Verification check runs the suite (the Stack declares its specs only
-under `## Browser suites`), a runner with `runSuiteFiles` runs them through
-the suite's own command (below).
-
-Otherwise the item's check runs nothing and records why (`browserSuite`), with
-the by-hand fix.
-
-### `runSuiteFiles(request)`, optional
-
-Runs exactly the named test files of one Stack Browser suite through the
-suite's own command (its `Run`, in its `Workdir`), as `runNamedFiles` runs a
-Verification check's: Vibe64 asks it only while `runsBrowserChecks()` answers
-`true`, for a suite's file that no Verification check runs, in an item's check.
-Its `request` holds `session`, `cwd` and `onStarted` as `runNamedFiles`' does,
-and:
-
-| Field | Type | Meaning |
-|---|---|---|
-| `suite` | string | The suite's id in the Stack's `## Browser suites`. |
-| `workdir` | string | The suite's Workdir, relative to `cwd`, where its command runs. |
-| `files` | string[] | The test files, relative to `workdir`, as the suite's command takes them after it. |
-| `runArgv` | string[] | The suite's command with the files after it (`namedFilesPlan`). |
-| `listArgv` | string[] \| null | The runner's own listing (Playwright's `--list`), run first in `workdir`: run the files only when it lists exactly them. |
-
-It runs on the host's test machine, never where the session's own commands
-run, so the suite's own servers start from the tree under test (JSKIT's local
-browser mode builds it), never a test target's, so the session's change
-reaches what the spec drives. It answers as `runNamedFiles` does, a
-refused listing's `listing` included; Vibe64 reads the run's paths from
-`workdir`.
+Answers a promise of `true` when the host runs browser checks now, on a test
+machine with a browser and the check's own databases, and `false` otherwise: a
+host with test machines answers whether one takes the workspace's checks now,
+since machines come and go. A call that throws, rejects or answers late counts
+as `false`. A check of named files is never split into shards: a part
+`## Test files` declares sharded (`Shards of`) runs its files' runner with the
+files, as a narrowed part of a whole run does.
 
 ### `runQuickCheck(request)`, optional
 
@@ -267,7 +212,7 @@ and the Stack's declared names from the Development Env, and its databases
 (`TEST_DB_NAME`, `BROWSER_TEST_DB_NAME`) from the host's development
 provisioning, a set of its own on another machine.
 
-Every command the host runs for a check, a listing included, gets the check's
+Every command the host runs for a check gets the check's
 id as `VIBE64_CHECK_ID`. Vibe64's own test runners (`npm test`, `npm run
 test:full`, `npm run test:client:file`) refuse to run in the shell of a session
 whose `vibe64-helper` has a `check` group unless it is set, printing the check
@@ -457,10 +402,10 @@ itself); given only `check` and `files`, before a check of named files.
     is (its wall time and slowest files): the host prints it too, so a run it
     answers still gives its times.
   - `{ narrow, key }`: its last run failed. `narrow` holds `runArgv` (the
-    command that runs only what failed: run it instead of the check's own,
-    after the check's listing of its named files, if any; for a whole check
-    narrowed by files, list them with the check's Test files entry first and
-    run it whole if the listing doesn't take them all), `after` (the failed
+    command that runs only what failed: run it instead of the check's own;
+    for a whole check narrowed by files, run them with the runner the Stack's
+    `## Test files` maps them to when that is the check's own entry, and run it
+    whole otherwise), `after` (the failed
     run's id), `files` (what failed, by file), `tests` (by test, when the
     runner names them) and `line` (what to print: "rerunning only …").
   - `{ run: true, key }`: run the check as asked.
@@ -524,11 +469,12 @@ export const HostChecksFeature = {
   provides: { checkRunner: TERMINALS_CHECK_RUNNER_TOKEN },
   setup({ checkPolicy }) {
     const checkRunner = {
-      async runNamedFiles({ session, runArgv, listArgv, files, cwd }) {
+      async runNamedFiles({ session, files, cwd }) {
         await prepareWorkspace(session, cwd); // the Workspace setup's Prepare steps for this tree
-        if (listArgv && !sameFiles(await listFiles(session, listArgv, cwd), files)) {
-          return { refusal: { reason: `${listArgv.join(" ")} did not list exactly ${files.join(", ")}`, fix: "name the files the runner runs" } };
-        }
+        const routed = testFileRuns(await stackTestFiles(cwd), files, { scripts: await packageScripts(cwd) }); // ## Test files
+        if (routed.refusal) return routed;
+        const [{ argv, args }] = routed.runs;
+        const runArgv = [...argv, ...args]; // the files' runner, then the files
         const run = await runCheck(session, runArgv, cwd); // on a test machine, with its own databases and budget
         return { command: runArgv.join(" "), counts: run.counts, exit: run.exit, runId: run.id, failedFiles: run.failedFiles };
       },
