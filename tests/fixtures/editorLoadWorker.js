@@ -3,7 +3,8 @@
 // answers every plan change with each open page's summary read (the plan view's: readWorkPlanPage's summary and the files
 // changed since its mark, serviceAgentConversations.js readSessionWorkPlan), runs each session's Main chat turns through
 // routing with a fake engine whose goal read is JSKIT's real readClaudeHistory over the session's native transcript, and
-// tries each session's plan complete as its Review would. It counts what it reads (bytes, through every fs read), what it
+// tries each session's plan complete as its Review would, timing its wait for the plan's lock apart from its own work
+// (editorLoadBar.js timeLocked). It counts what it reads (bytes, through every fs read), what it
 // parses (JSON.parse calls and characters) and the folders it lists.
 // Lines in: "measure" starts a window (counters, CPU, event-loop delay, timings), "stop" answers the window's numbers,
 // "end" closes and exits. Lines out: "ready" with each session's control, then one JSON answer per line in.
@@ -108,6 +109,7 @@ const { planChangesSinceMark } = await optional(`${server}planSourceChanges.js`)
 const { readClaudeHistory } = await import("@jskit-ai/assistant-core/server/claude-history");
 const { silentLogger } = await import("@jskit-ai/kernel/server/runtime/logger");
 const { fixture: routingFixture } = await optional("./assistantRouting.js");
+const { timeLocked } = await import("./editorLoadBar.js");
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const jitter = (ms) => ms / 2 + Math.random() * ms;
@@ -234,11 +236,12 @@ async function completes(session) {
     if (ending) break;
     const plan = await readWorkPlan(session.context).catch(() => null);
     if (!plan) continue;
-    const began = performance.now();
-    await manageWorkPlan(session.context, {
+    const { lockWaitMs, workMs } = await timeLocked((stages) => manageWorkPlan(session.context, {
       operation: "complete", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || ""
-    }, "review").catch(() => null);
-    timed("complete", performance.now() - began);
+    }, "review", { stages }));
+    timed("complete", lockWaitMs + workMs);
+    timed("completeLockWait", lockWaitMs);
+    timed("completeWork", workMs);
   }
 }
 
@@ -268,7 +271,7 @@ function startWindow() {
     beganAt: Math.round(performance.now() - startedAt), began: performance.now(), cpu: process.cpuUsage(),
     faults: process.resourceUsage().majorPageFault, utilization: performance.eventLoopUtilization(), counters: { ...counters, byKind: { ...counters.byKind } }, delay,
     pageReads: 0, pageFailures: 0, turnFailures: 0,
-    times: { page: [], turnStart: [], turnSend: [], goalRead: [], complete: [] }
+    times: { page: [], turnStart: [], turnSend: [], goalRead: [], complete: [], completeLockWait: [], completeWork: [] }
   };
 }
 

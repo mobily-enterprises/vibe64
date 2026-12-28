@@ -9,9 +9,13 @@
 // a window that opens once every helper has had its first plan read answered and closes once it has answered five
 // commands per helper (about 20 s, a helper's commands a few seconds apart): its CPU per wall second, its event
 // loop's delay, each command's time, and what it read and parsed per request. The bar is the owner's: event-loop
-// delay p99 under 100 ms, plan read p95 under 500 ms, complete and turn start p95 under 1 s, under one core-second of
-// CPU per wall second; and the bytes and parses a request costs at 10 sessions within half again of their cost at 2,
-// since each session's history is the same size in both.
+// delay p99 under 100 ms, plan read p95 under 500 ms, turn start p95 under 1 s, under one core-second of CPU per wall
+// second; and the bytes and parses a request costs at 10 sessions within half again of their cost at 2, since each
+// session's history is the same size in both. A complete is timed in two (28 Dec 2026, editorLoadBar.js): its own work
+// under the plan's lock, held to 1 s at p95, and its wait for the lock behind other writers, which follows the machine's
+// disk (the same code's 10-session complete p95 ranged from 17 to 878 ms across runs on one machine, its work 1 to 3 ms):
+// past 1 s it warns, past 3 s it fails, the owner's time rule. A turn start takes no lock a helper holds (its chat's
+// routing has a plan of its own), so its time stays whole.
 // A machine whose disk can't hold 10 sessions (about 470 MB each) runs as many as it holds, each of the real size, and
 // says so.
 import assert from "node:assert/strict";
@@ -25,6 +29,7 @@ import { fileURLToPath } from "node:url";
 
 import { manageWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { requestUnixJsonCommand } from "../../packages/vibe64-terminals/src/server/unixJsonCommand.js";
+import { judgeLocked } from "../fixtures/editorLoadBar.js";
 import {
   HELPER_FILES, MAIN_BYTES, SOURCE_FILES, STORED_READS, ARCHIVED_PLANS, helperId, readEntry, readHookEvent, sourceName, writeBusySessions
 } from "../fixtures/editorLoadSessions.js";
@@ -338,7 +343,9 @@ test("the editor holds the owner's bar, and a request costs the same at 2 sessio
   const row = (result) => `${result.sessions} sessions: CPU ${result.editor.cpuPerWallSecond} core-s/s; event-loop delay p50 ` +
     `${result.editor.eventLoopDelay.p50} p99 ${result.editor.eventLoopDelay.p99} max ${result.editor.eventLoopDelay.max} ms; plan read p50 ` +
     `${result.commands.read.p50} p95 ${result.commands.read.p95} ms (${result.commands.read.count}); complete p50 ` +
-    `${result.editor.times.complete.p50} p95 ${result.editor.times.complete.p95} ms; turn start p50 ${result.editor.times.turnStart.p50} p95 ` +
+    `${result.editor.times.complete.p50} p95 ${result.editor.times.complete.p95} ms (own work p50 ${result.editor.times.completeWork.p50} p95 ` +
+    `${result.editor.times.completeWork.p95} ms, lock wait p50 ${result.editor.times.completeLockWait.p50} p95 ` +
+    `${result.editor.times.completeLockWait.p95} ms); turn start p50 ${result.editor.times.turnStart.p50} p95 ` +
     `${result.editor.times.turnStart.p95} ms (${result.editor.times.turnStart.count}); tick p95 ${result.commands.tick.p95} ms; write p95 ` +
     `${result.commands.write.p95} ms; read hook p95 ${result.commands.readHook.p95} ms; page read p95 ${result.editor.times.page.p95} ms ` +
     `(${result.editor.pageReads}); per request ${result.perRequest.bytesRead} bytes read, ${result.perRequest.parses} parses, ` +
@@ -354,7 +361,10 @@ test("the editor holds the owner's bar, and a request costs the same at 2 sessio
   const value = (number) => number ?? Infinity;
   check(large.editor.eventLoopDelay.p99 < BAR.eventLoopP99, `event-loop delay p99 ${large.editor.eventLoopDelay.p99} ms, bar ${BAR.eventLoopP99}`);
   check(value(large.commands.read.p95) < BAR.planReadP95, `plan read p95 ${large.commands.read.p95} ms, bar ${BAR.planReadP95}`);
-  check(value(large.editor.times.complete.p95) < BAR.completeP95, `complete p95 ${large.editor.times.complete.p95} ms, bar ${BAR.completeP95}`);
+  const complete = judgeLocked("complete", { workP95: large.editor.times.completeWork.p95,
+    lockWaitP95: large.editor.times.completeLockWait.p95 }, BAR.completeP95);
+  failures.push(...complete.failures);
+  for (const warning of complete.warnings) t.diagnostic(`Warning: ${warning}`);
   check(value(large.editor.times.turnStart.p95) < BAR.turnStartP95, `turn start p95 ${large.editor.times.turnStart.p95} ms, bar ${BAR.turnStartP95}`);
   check(large.editor.cpuPerWallSecond < BAR.cpuPerWallSecond, `CPU ${large.editor.cpuPerWallSecond} core-seconds per second, bar ${BAR.cpuPerWallSecond}`);
   check(large.pendingAfterDrain === 0, `${large.pendingAfterDrain} commands still unanswered ${DRAIN_MS / 1000} s after the window`);
