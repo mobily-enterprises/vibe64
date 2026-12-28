@@ -84,71 +84,6 @@ async function selectApplicationIdentity(input = {}) {
   };
 }
 
-// Just after Preview switches to a browser-test target, its address may not answer for a moment and hangs up on a
-// request (tickets 112 and PR-7FQXRXFY, 22 Dec 2026). The sign-in's first GET, which changes nothing, waits for it to
-// answer, as long as a test server takes to start; any other failure, or one that lasts, is the sign-in's.
-const PREVIEW_ANSWER_WAIT_MS = 60000;
-const PREVIEW_ANSWER_RETRY_MS = 250;
-const PREVIEW_AWAY = /socket hang up|ECONNRESET|ECONNREFUSED|EPIPE/u;
-
-async function previewAnswered(requestContext, previewUrl) {
-  const deadline = Date.now() + PREVIEW_ANSWER_WAIT_MS;
-  for (;;) {
-    try {
-      return await requestContext.get(previewUrl);
-    } catch (error) {
-      if (!PREVIEW_AWAY.test(String(error?.message || error)) || Date.now() >= deadline) throw error;
-      await new Promise((resolve) => setTimeout(resolve, PREVIEW_ANSWER_RETRY_MS));
-    }
-  }
-}
-
-// Waits, on a request context of its own, until the Preview answers, so the wrapper asks for the sign-in's grant only
-// then: the grant lives 60 s from issue, and a test app may take longer than that to come up.
-async function waitForPreviewAnswer(input = {}) {
-  const requestContext = await request.newContext();
-  try {
-    await previewAnswered(requestContext, input.previewUrl);
-    return { answered: true };
-  } finally {
-    await requestContext.dispose();
-  }
-}
-
-async function writePlaywrightStorageState(input = {}) {
-  const outputPath = outputPathFromInput(input);
-  if (!outputPath || !path.isAbsolute(outputPath)) {
-    throw new Error("Managed Playwright storage state requires an absolute output path.");
-  }
-  const storageContext = await request.newContext();
-  try {
-    // Establish the host's preview cookie without rendering the application.
-    await previewAnswered(storageContext, input.previewUrl);
-    await exchangeApplicationIdentity(storageContext, input.previewUrl, input.grant);
-    const storageState = await storageContext.storageState();
-    try {
-      await writeFile(outputPath, JSON.stringify(storageState) + "\\n", {
-        flag: "wx",
-        mode: 0o600
-      });
-    } catch (error) {
-      if (error?.code === "EEXIST") {
-        const immutablePathError = new Error(
-          "Managed Playwright storage-state path already exists: " + outputPath
-        );
-        immutablePathError.code = "vibe64_managed_playwright_storage_state_exists";
-        throw immutablePathError;
-      }
-      throw error;
-    }
-    return {
-      outputPath
-    };
-  } finally {
-    await storageContext.dispose();
-  }
-}
-
 async function waitForScreenshotReady() {
   try {
     await page.waitForLoadState("load");
@@ -288,12 +223,6 @@ async function runBrowserCommand(command, input = {}) {
   }
   if (command === "identity") {
     return selectApplicationIdentity(input);
-  }
-  if (command === "preview-answered") {
-    return waitForPreviewAnswer(input);
-  }
-  if (command === "storage-state") {
-    return writePlaywrightStorageState(input);
   }
   if (command === "eval") {
     await ensureBrowser(input.previewUrl, {

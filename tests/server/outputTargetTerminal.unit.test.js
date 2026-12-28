@@ -80,7 +80,7 @@ process.env[VIBE64_RUNTIME_NAMESPACE_ENV] = "unit-owner";
 
 const execFileAsync = promisify(execFile);
 
-test("preview status, open, identity selection and its check reject frozen sessions before project access", async (t) => {
+test("preview status, open, identity selection, its check and a browser test's sign-in reject frozen sessions before project access", async (t) => {
   let projectReads = 0;
   const frozen = {
     code: "vibe64_session_renewal_quiesced",
@@ -108,6 +108,8 @@ test("preview status, open, identity selection and its check reject frozen sessi
     identity: "guest"
   });
   const verified = await controller.verifyPreviewIdentity("session-frozen", { identityName: "developer" });
+  // A browser test's sign-in, which the editor makes itself, is refused too.
+  const signedIn = await controller.signedInState("session-frozen", { mode: "identity", identityName: "developer", worker: 0 });
 
   assert.deepEqual(status, frozen);
   assert.deepEqual(start, frozen);
@@ -115,6 +117,7 @@ test("preview status, open, identity selection and its check reject frozen sessi
   assert.equal(identity.ok, false);
   assert.equal(identity.code, frozen.code);
   assert.deepEqual([verified.ok, verified.code], [false, frozen.code]);
+  assert.deepEqual([signedIn.ok, signedIn.code, signedIn.storageState], [false, frozen.code, undefined]);
   assert.equal(projectReads, 0);
 });
 

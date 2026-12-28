@@ -156,7 +156,7 @@ function agentPlaywrightCommandSource({
 } = {}) {
   return `#!/usr/bin/env -S node --
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
@@ -349,6 +349,7 @@ function managedPreview(applicationRoot = "", {
       });
     return {
       baseUrl: url.origin,
+      targetId: String(status.outputTargetId || "").trim(),
       identityTypes,
       identityRequired: identityTypes.length > 0,
       managed: true,
@@ -362,34 +363,9 @@ function managedPreview(applicationRoot = "", {
   }
 }
 
-// The identity exchange runs through the Preview proxy, so the login state comes back stamped for
-// the proxy's host, while the suite visits the direct application endpoint. A browser sends a
-// cookie only to its own host, so the application's cookies and storage move to the tested origin;
-// the proxy's own __Host- cookie means nothing there and stays behind. An HTTPS Preview's cookies
-// are partitioned (made for the editor's cross-site Preview pane), keyed by the Preview's site,
-// which the tested origin is not: they move as the tested origin's own cookies.
-function moveStorageStateToBaseUrl(storageState = {}, baseUrl = "") {
-  const target = new URL(baseUrl);
-  const secure = target.protocol === "https:";
-  return {
-    ...storageState,
-    cookies: (Array.isArray(storageState.cookies) ? storageState.cookies : [])
-      .filter((cookie) => !String(cookie?.name || "").startsWith("__Host-"))
-      .map(({ partitionKey: _partitionKey, _crHasCrossSiteAncestor: _crossSiteAncestor, ...cookie }) => ({
-        ...cookie,
-        domain: target.hostname,
-        secure,
-        // A cookie sent to every site must be secure, so over plain HTTP it stays with the tested site.
-        ...(!secure && cookie.sameSite === "None" ? { sameSite: "Lax" } : {})
-      })),
-    origins: (Array.isArray(storageState.origins) ? storageState.origins : [])
-      .map((entry) => ({ ...entry, origin: target.origin }))
-  };
-}
-
-// One worker's signed-in state, in the run's own directory (the daemon's, which it removes when the run ends): the
-// managed browser signs in on that worker's app server, whose database is its own, and the state moves to its origin.
-function workerStorageState(applicationRoot = "", identity = "default", baseUrl = "", directory = "", worker = 0) {
+// One worker's signed-in state, in the run's own directory (the daemon's, which it removes when the run ends): Vibe64
+// signs in on that worker's app server, whose database is its own, for that server's own address.
+function workerStorageState(applicationRoot = "", identity = "default", directory = "", worker = 0) {
   const storageStatePath = path.join(directory, "storage-state-" + worker + ".json");
   return new Promise((resolve) => {
     const child = spawn(managedNodePath, [
@@ -411,51 +387,27 @@ function workerStorageState(applicationRoot = "", identity = "default", baseUrl 
     };
     child.stdout.on("data", collect);
     child.stderr.on("data", collect);
-    const signInTimeoutMs = Math.max(1, Number(process.env.VIBE64_PLAYWRIGHT_SIGN_IN_TIMEOUT_MS) || 120_000);
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGTERM");
-    }, signInTimeoutMs);
-    child.once("error", (error) => {
-      clearTimeout(timer);
-      resolve({ diagnostics: error.message });
-    });
+    child.once("error", (error) => resolve({ diagnostics: error.message }));
     child.once("close", (code) => {
-      clearTimeout(timer);
-      const storageState = code === 0 && !timedOut ? readJson(storageStatePath) : null;
-      if (!storageState) {
-        const printed = diagnostics.trim();
-        resolve({
-          diagnostics: timedOut
-            ? "Signing in took longer than " + Math.ceil(signInTimeoutMs / 1000) + " s, so Vibe64 stopped it." +
-              (printed ? "\\n" + printed : "")
-            : printed
-        });
-        return;
-      }
-      writeFileSync(storageStatePath, JSON.stringify(moveStorageStateToBaseUrl(storageState, baseUrl)) + "\\n", {
-        mode: 0o600
-      });
-      resolve({ storageStatePath });
+      resolve(code === 0 && readJson(storageStatePath) ? { storageStatePath } : { diagnostics: diagnostics.trim() });
     });
   });
 }
 
-async function managedPlaywrightStorageStates(applicationRoot = "", identity = "default", workerUrls = []) {
+async function managedPlaywrightStorageStates(applicationRoot = "", identity = "default", { targetId = "", workerUrls = [] } = {}) {
   const directory = String(process.env.VIBE64_PLAYWRIGHT_STATE_DIR || "").trim();
   if (!path.isAbsolute(directory) || !existsSync(directory)) {
     fail(
       "Vibe64 did not give this browser test its own directory for the signed-in state. Project tests were not started."
     );
   }
-  const states = await Promise.all(workerUrls.map((baseUrl, worker) =>
-    workerStorageState(applicationRoot, identity, baseUrl, directory, worker)));
+  const states = await Promise.all(workerUrls.map((_baseUrl, worker) =>
+    workerStorageState(applicationRoot, identity, directory, worker)));
   const failed = states.find((state) => !state.storageStatePath);
   if (failed) {
     fail(
-      "Vibe64 could not prepare the managed browser and application identity for Playwright. " +
-      "Project tests were not started." +
+      "Vibe64 could not prepare the managed browser and application identity for Playwright" +
+      (targetId ? " on target " + targetId : "") + ". Project tests were not started." +
       (failed.diagnostics ? "\\n" + failed.diagnostics : "")
     );
   }
@@ -561,7 +513,7 @@ async function managedExecution(runtime = {}, applicationRoot = "", {
     refuseConfigTamperingWithLogin(applicationRoot);
   }
   const storageStatePaths = suppliesLogin
-    ? await managedPlaywrightStorageStates(applicationRoot, identity, preview.workerUrls)
+    ? await managedPlaywrightStorageStates(applicationRoot, identity, preview)
     : [];
   if (suppliesLogin) {
     warnWhenConfigIgnoresLogin(applicationRoot);

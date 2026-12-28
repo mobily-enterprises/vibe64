@@ -66,8 +66,12 @@ const commandServers = createSessionCommandServers({
   routePrefix: "/agent-preview-command",
   routes: {
     "/agent-preview-command/identity": {
+      handle: ({ commandService, input, sessionId }) => commandService.authorizeBrowserIdentity(sessionId, input.identity),
+      status: vibe64StatusCode
+    },
+    "/agent-preview-command/signed-in-state": {
       handle: ({ commandService, input, sessionId }) =>
-        commandService.authorizeBrowserIdentity(sessionId, input.identity, input.worker ?? 0),
+        commandService.signedInState(sessionId, input.identity, input.worker ?? 0),
       status: vibe64StatusCode
     },
     "/agent-preview-command/playwright-status": {
@@ -239,6 +243,7 @@ function createAgentPreviewCommandService({
   return Object.freeze({
     logger,
     authorizeBrowserIdentity: commandLine.authorizeBrowserIdentity,
+    signedInState: commandLine.signedInState,
     browserToken,
     testApprovalStatus: browserTests.testApprovalStatus,
     resumeTestApproval: browserTests.resumeTestApproval,

@@ -114,14 +114,10 @@ function createAgentPreviewCommandLine({
   previewOpenTimeoutMs,
   readSessionUiState
 }) {
-  /**
-   * A grant for the managed browser's sign-in as `identity`, on app server `worker` of a browser-test run's target (0,
-   * the only one, for every other Preview).
-   */
-  async function authorizeBrowserIdentity(sessionId = "", identity = "", worker = 0) {
-    const normalizedSessionId = normalizeText(sessionId);
+  /** The identity `identity` names, as Preview identity selection takes it; a refusal when it names none. */
+  function requestedIdentity(sessionId, identity) {
     const requested = normalizeText(identity).toLowerCase();
-    if (!normalizedSessionId) {
+    if (!normalizeText(sessionId)) {
       return commandFailure(
         "Vibe64 preview command session id is required.",
         "vibe64_agent_preview_command_session_required"
@@ -133,12 +129,22 @@ function createAgentPreviewCommandLine({
         "vibe64_agent_preview_identity_required"
       );
     }
-    // Worker 0 is every Preview's one app server, so only another worker is named.
-    const onWorker = worker > 0 ? { worker } : {};
-    if (requested === "guest") {
-      return launchTarget.selectPreviewIdentity(normalizedSessionId, { mode: "guest", ...onWorker });
-    }
-    return launchTarget.selectPreviewIdentity(normalizedSessionId, { identityName: requested, mode: "identity", ...onWorker });
+    return requested === "guest" ? { mode: "guest" } : { identityName: requested, mode: "identity" };
+  }
+
+  /** A grant for the managed browser's sign-in as `identity` through the Preview. */
+  async function authorizeBrowserIdentity(sessionId = "", identity = "") {
+    const input = requestedIdentity(sessionId, identity);
+    return input.ok === false ? input : launchTarget.selectPreviewIdentity(normalizeText(sessionId), input);
+  }
+
+  /**
+   * Playwright's signed-in state as `identity` on app server `worker` of the Preview's target (0, the only one, for
+   * every other Preview), signed in by the editor itself once the target is ready (previewSignIn.js).
+   */
+  async function signedInState(sessionId = "", identity = "", worker = 0) {
+    const input = requestedIdentity(sessionId, identity);
+    return input.ok === false ? input : launchTarget.signedInState(normalizeText(sessionId), { ...input, worker });
   }
 
   /**
@@ -489,6 +495,7 @@ function createAgentPreviewCommandLine({
 
   return Object.freeze({
     authorizeBrowserIdentity,
+    signedInState,
     run
   });
 }

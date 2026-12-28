@@ -1248,21 +1248,24 @@ test("a browser-test worker signs in only on an app server its test target serve
   const f = await fixture(t, "parallel-identity", { testBudget: () => 4, availableMemory: async () => 64 * 1024 ** 3 },
     { extraOutputs: parallelTarget });
   await f.waitReady(await f.controller.startTerminal(f.sessionId, { outputTargetId: "app", outputParameters: { label: "the person's" } }));
-  let granted;
+  let signedIn;
   let refused;
   const result = await f.controller.withPreviewTarget(f.sessionId, "parallel", async () => {
-    const select = worker => f.controller.selectPreviewIdentity(f.sessionId, { identityName: "tester", worker });
-    granted = await Promise.all([0, 1].map(select));
+    const { activeTerminal } = await f.controller.launchStatus(f.sessionId);
+    const ports = activeTerminal.metadata.testWorkers.map(({ url }) => new URL(url).port);
+    const signIn = worker => f.controller.signedInState(f.sessionId, { identityName: "tester", mode: "identity", worker });
+    signedIn = { ports, states: await Promise.all([0, 1].map(signIn)) };
     // The run serves two app servers: worker 2 is none of them, nor is a negative, fractional or non-numeric worker.
-    refused = await Promise.all([2, -1, 1.5, "1"].map(select));
+    refused = await Promise.all([2, -1, 1.5, "1"].map(signIn));
     return { ok: true, exitCode: 0 };
   }, { waitUntilReady: f.waitReady, workers: 2 });
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.deepEqual(granted.map(({ ok }) => ok), [true, true], JSON.stringify(granted));
-  assert.ok(granted.every(({ grant }) => typeof grant === "string" && grant), "each served worker is granted its sign-in");
-  assert.notEqual(granted[0].grant, granted[1].grant, "each worker's grant is its own");
+  assert.deepEqual(signedIn.states.map(({ ok }) => ok), [true, true], JSON.stringify(signedIn.states));
+  // Each worker's state is its own server's sign-in, for that server's own address.
+  assert.deepEqual(signedIn.states.map(({ storageState }) => storageState.cookies.map(({ name, value, domain }) => [name, value, domain])),
+    signedIn.ports.map(port => [["test_login", `port-${port}`, "127.0.0.1"]]));
   assert.deepEqual(refused.map(({ ok, code }) => [ok, code]), Array(4).fill([false, "vibe64_preview_identity_worker_unavailable"]));
-  assert.ok(refused.every(({ grant }) => grant === undefined), "no grant is given for a server that does not exist");
+  assert.ok(refused.every(({ storageState }) => storageState === undefined), "nothing signs in on a server that does not exist");
 });
 
 test("a start that finds the test target stopped during a browser-test run is refused, not started over the run's fixtures", async t => {

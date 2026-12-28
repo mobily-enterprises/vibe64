@@ -1,13 +1,13 @@
-// A project, 25 Dec 2026: every managed browser run ended before its first test with "Preview identity grant has
-// expired". The wrapper asked for the sign-in's grant, which lives 60 s from issue, and only then did the browser
-// worker wait for the run's freshly started test app to answer, which took longer. The grant is now asked for once
-// the Preview answers, so a test app slower than the grant's life still signs in; a grant keeps its 60 s, its single
-// use and its binding to the Preview that issued it.
+// A project, 25 Dec 2026 (ticket 157): every managed browser run ended before its first test with "Preview identity grant
+// has expired". The wrapper asked for the sign-in's grant, which lives 60 s from issue, and only then did the browser
+// worker wait for the run's freshly started test app to answer, which took longer. A browser test's sign-in now asks for
+// no grant at all: once its target printed its own ready line the editor signs in on the app server itself
+// (previewSignIn.js), so nothing can expire while a test app comes up. The interactive browser's grant keeps its 60 s,
+// its single use and its binding to the Preview that issued it.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import http from "node:http";
 import { createRequire } from "node:module";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -17,7 +17,6 @@ import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { configureVibe64Host } from "../../packages/vibe64-execution/src/server/index.js";
 import {
   APPLICATION_COMMAND_PREVIEW_AUTH_KIND,
-  PREVIEW_IDENTITY_CONTROL_PATH,
   PREVIEW_IDENTITY_LOGIN_OPERATION,
   createPreviewIdentityGrant
 } from "../../packages/vibe64-core/src/server/previewAuth.js";
@@ -28,7 +27,6 @@ import {
 } from "../../packages/vibe64-terminals/src/server/agentPreviewCommand.js";
 
 const execFileAsync = promisify(execFile);
-const TEST_APP_START_MS = 90_000;
 const SELECTION = Object.freeze({
   operation: PREVIEW_IDENTITY_LOGIN_OPERATION,
   selector: { type: "email", value: "ada@example.com" }
@@ -72,7 +70,7 @@ exports.chromium = { launch() { throw new Error("Storage state must not start Ch
   configureVibe64Host({ runtimePackRoot: runtimeRoot });
 }
 
-function previewCommandService({ previewUrl, selectPreviewIdentity }) {
+function previewCommandService({ previewUrl, selectPreviewIdentity, signedInState }) {
   return createAgentPreviewCommandService({
     logger: silentLogger,
     publishSessionChanged: async () => null,
@@ -90,54 +88,31 @@ function previewCommandService({ previewUrl, selectPreviewIdentity }) {
           previewTarget: { available: true, href: previewUrl }
         };
       },
-      selectPreviewIdentity
+      selectPreviewIdentity,
+      signedInState
     }
   });
 }
 
-test("a run's sign-in still signs in when its test app takes longer than the grant's 60 s to answer", async () => {
+test("a run's sign-in asks for no grant: the editor's signed-in state for the app server is written as it is", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-grant-slow-start-"));
   const sessionId = "grant-slow-start-session";
   const outputPath = path.join(root, "storage-state.json");
-  const previewAuth = previewAuthFor();
-  // The editor's clock, in milliseconds: the test app's first answer takes 90 s of it.
-  let clockMs = 1_000_000_000;
-  const consume = createPreviewIdentityGrantConsumer(previewAuth, { now: () => clockMs });
-  let started = false;
-  const issuedAt = [];
-  const server = http.createServer(async (request, response) => {
-    if (request.method === "GET") {
-      if (!started) {
-        started = true;
-        clockMs += TEST_APP_START_MS;
-      }
-      response.writeHead(200, { "Set-Cookie": "preview_session=host; Path=/; HttpOnly" });
-      response.end("ok");
-      return;
-    }
-    let body = "";
-    for await (const chunk of request) body += chunk;
-    try {
-      assert.equal(request.url, PREVIEW_IDENTITY_CONTROL_PATH);
-      consume(JSON.parse(body).grant);
-      response.writeHead(200, {
-        "Content-Type": "application/json",
-        "Set-Cookie": "app_session=ada; Path=/; HttpOnly; SameSite=Lax"
-      });
-      response.end(JSON.stringify({ ok: true }));
-    } catch (error) {
-      response.writeHead(403, { "Content-Type": "application/json" });
-      response.end(JSON.stringify({ code: error.code, error: error.message, ok: false }));
-    }
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const previewUrl = `http://127.0.0.1:${server.address().port}/home?vibe64_preview_token=test`;
+  const storageState = {
+    cookies: [{
+      name: "app_session", value: "ada", domain: "127.0.0.1", path: "/", expires: -1, httpOnly: true, secure: false, sameSite: "Lax"
+    }],
+    origins: []
+  };
+  const asked = [];
   const commandService = previewCommandService({
-    previewUrl,
+    previewUrl: "http://127.0.0.1:4102/home?vibe64_preview_token=test",
     async selectPreviewIdentity() {
-      issuedAt.push(clockMs);
-      const nowSeconds = Math.floor(clockMs / 1000);
-      return { grant: createPreviewIdentityGrant(previewAuth, SELECTION, { nowSeconds }), ok: true };
+      throw new Error("A browser test's sign-in asks for no grant.");
+    },
+    async signedInState(receivedSessionId, input) {
+      asked.push([receivedSessionId, input]);
+      return { ok: true, storageState };
     }
   });
   try {
@@ -145,18 +120,14 @@ test("a run's sign-in still signs in when its test app takes longer than the gra
     const prepared = await prepareAgentPreviewCommand({
       commandService, env: {}, sessionId, wrapperHostDir: path.join(root, "commands")
     });
-    await execFileAsync(prepared.hostWrapperPath, ["browser", "storage-state", "default", "--output", outputPath], {
+    await execFileAsync(prepared.hostWrapperPath, ["browser", "storage-state", "default", "--output", outputPath, "--worker", "1"], {
       env: { ...process.env, ...prepared.env }
     });
-    const state = JSON.parse(await readFile(outputPath, "utf8"));
-    assert.deepEqual(state.cookies.map(({ name, value }) => ({ name, value })), [
-      { name: "preview_session", value: "host" },
-      { name: "app_session", value: "ada" }
-    ]);
-    assert.deepEqual(issuedAt, [1_000_000_000 + TEST_APP_START_MS], "the grant is issued once the test app answers");
+    assert.deepEqual(JSON.parse(await readFile(outputPath, "utf8")), storageState);
+    assert.equal((await stat(outputPath)).mode & 0o777, 0o600);
+    assert.deepEqual(asked, [[sessionId, { identityName: "default", mode: "identity", worker: 1 }]]);
   } finally {
     await commandService.closeAllForSession(sessionId);
-    await new Promise((resolve) => server.close(resolve));
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -170,7 +141,7 @@ test("a grant is used once, only on its own Preview, and expires 60 s after issu
   const grant = createPreviewIdentityGrant(previewAuthFor(), SELECTION, { nowSeconds });
   assert.throws(() => anotherRun(grant), { code: "vibe64_preview_identity_grant_scope_mismatch" });
   clockMs += 59_000;
-  assert.deepEqual(consume(grant).selection, SELECTION);
+  assert.deepEqual(consume(grant), SELECTION);
   assert.throws(() => consume(grant), { code: "vibe64_preview_identity_grant_replayed" });
 
   const unused = createPreviewIdentityGrant(previewAuthFor(), SELECTION, { nowSeconds });

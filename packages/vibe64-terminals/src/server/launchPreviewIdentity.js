@@ -165,7 +165,7 @@ function createPreviewIdentityGrantConsumer(previewAuth = {}, { now = Date.now }
       );
     }
     consumedPreviewIdentityGrantNonces.set(verified.nonce, verified.expiresAt);
-    return { selection: verified.selection, worker: verified.worker };
+    return verified.selection;
   };
 }
 
@@ -173,7 +173,7 @@ function createPreviewIdentityGrantConsumer(previewAuth = {}, { now = Date.now }
  * @param {import("node:http").IncomingMessage} request
  * @param {import("node:http").ServerResponse} response
  * @param {object} options
- * @param {((grant: string) => { selection: object, worker: number }) | null} options.consumeIdentityGrant null when the
+ * @param {((grant: string) => object) | null} options.consumeIdentityGrant null when the
  *   Preview has no identity signing
  * @param {((input: object) => Promise<object>) | null} options.executePreviewIdentityCommand null when the Preview was launched without identity switching
  * @param {(header: string) => boolean} [options.holdCookie] keeps an app cookie the Preview holds for the page's held session
@@ -200,7 +200,7 @@ async function proxyPreviewIdentityExchange(request, response, {
       );
     }
     const grant = await previewIdentityRequestGrant(request);
-    const { selection, worker } = consumeIdentityGrant(grant);
+    const selection = consumeIdentityGrant(grant);
     if (!executePreviewIdentityCommand) {
       throw previewIdentityProxyError(
         "Application preview identity command is unavailable. Restart the preview.",
@@ -210,8 +210,7 @@ async function proxyPreviewIdentityExchange(request, response, {
     }
     const commandResult = await executePreviewIdentityCommand({
       previewAuth,
-      selection,
-      worker
+      selection
     });
     // The app's session cookies, as the Preview's other answers give them (previewSetCookies).
     const appSetCookie = Array.isArray(commandResult?.setCookie) ? commandResult.setCookie : [];

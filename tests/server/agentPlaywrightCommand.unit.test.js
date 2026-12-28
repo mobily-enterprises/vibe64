@@ -85,51 +85,8 @@ async function createProject(projectRoot, version) {
   ].join("\n") + "\n", "utf8");
 }
 
-// What the Preview identity exchange writes: the login state stamped for the proxy's host, with the
-// proxy's own cookie beside the application's.
-function proxyStorageState(identity = "default") {
-  const proxyHost = "v64preview-0123456789ab.example.test";
-  return {
-    cookies: [{
-      domain: proxyHost,
-      expires: -1,
-      httpOnly: true,
-      name: "__Host-vibe64_preview",
-      path: "/",
-      sameSite: "Lax",
-      secure: true,
-      value: "proxy"
-    }, {
-      domain: proxyHost,
-      expires: -1,
-      httpOnly: true,
-      name: "app_session",
-      path: "/",
-      sameSite: "Lax",
-      secure: true,
-      value: identity
-    }, {
-      // An HTTPS Preview's cookie, partitioned for the editor's cross-site Preview pane, as
-      // Playwright's storageState writes it.
-      _crHasCrossSiteAncestor: false,
-      domain: proxyHost,
-      expires: -1,
-      httpOnly: false,
-      name: "app_csrf",
-      partitionKey: "https://example.test",
-      path: "/",
-      sameSite: "None",
-      secure: true,
-      value: identity + "-csrf"
-    }],
-    origins: [{
-      localStorage: [{ name: "app_identity", value: identity }],
-      origin: "https://" + proxyHost
-    }]
-  };
-}
-
-// What the suite receives for the direct application endpoint http://127.0.0.1:4104, or another worker's.
+// What the editor signs in and the suite receives, for the direct application endpoint http://127.0.0.1:4104, or another
+// worker's.
 function authenticatedStorageState(identity = "default", origin = "http://127.0.0.1:4104") {
   return {
     cookies: [{
@@ -186,7 +143,9 @@ async function writeAuthenticatedPreviewWrapper(wrapperPath, previewUrl, managed
     "if (args[0] === \"browser\" && args[1] === \"storage-state\" && args[2]) {",
     "  const workerIndex = args.indexOf(\"--worker\");",
     "  const identity = args[2] + (workerIndex >= 0 ? \"@\" + args[workerIndex + 1] : \"\");",
-    `  const storageState = ${proxyStorageState.toString()}(identity);`,
+    `  const workerUrls = ${JSON.stringify(testWorkers.length ? testWorkers : [previewUrl])};`,
+    "  const origin = new URL(workerUrls[workerIndex >= 0 ? Number(args[workerIndex + 1]) : 0]).origin;",
+    `  const storageState = ${authenticatedStorageState.toString()}(identity, origin);`,
     "  const outputIndex = args.indexOf(\"--output\");",
     "  const outputPath = outputIndex >= 0 ? args[outputIndex + 1] : \"\";",
     "  if (!outputPath) process.exit(64);",
@@ -986,7 +945,7 @@ test("a target run with several app servers signs each worker in on its own and 
     baseURL,
     storageState: path.join(directory, `storage-state-${worker}.json`)
   })));
-  // Worker i signs in on its own server (--worker i), and its state moves to that server's origin.
+  // Worker i signs in on its own server (--worker i), its state made for that server's origin.
   assert.deepEqual(result.workerStates, origins.map((origin, worker) => (
     authenticatedStorageState(worker === 0 ? "admin" : `admin@${worker}`, origin)
   )));
@@ -1328,6 +1287,8 @@ test("a misspelled managed Playwright command is named as unsupported before any
   }
 });
 
+// The run's sign-in is bounded where it asks the editor (the preview wrapper's storage-state, 120 s by default); a run
+// whose sign-in ran out of time says so, naming the target it signed in on, instead of giving no reason.
 test("a managed browser sign-in that runs out of time says so instead of giving no reason", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-playwright-signin-timeout-"));
   let fixture;
@@ -1340,15 +1301,17 @@ test("a managed browser sign-in that runs out of time says so instead of giving 
       "  process.stdout.write(JSON.stringify({",
       "    diagnostics: { directApplicationEndpoint: { url: \"http://127.0.0.1:4104/home\" } },",
       "    identityTypes: [\"email\"],",
+      "    outputTargetId: \"test-app\",",
       "    ready: true",
       "  }));",
       "  process.exit(0);",
       "}",
       "if (args[0] === \"browser\" && args[1] === \"storage-state\") {",
-      "  setInterval(() => {}, 1000);",
-      "} else {",
-      "  process.exit(64);",
-      "}"
+      "  process.stderr.write(\"Signing in as default on app server 0 of the Preview's target did not answer within 120 s, \" +",
+      "    \"so Vibe64 stopped waiting.\\n\");",
+      "  process.exit(1);",
+      "}",
+      "process.exit(64);"
     ].join("\n") + "\n");
     const directory = await mkdtemp(path.join(root, "run-"));
     await assert.rejects(
@@ -1356,14 +1319,13 @@ test("a managed browser sign-in that runs out of time says so instead of giving 
         cwd: fixture.projectRoot,
         env: playwrightChildEnvironment({
           ...fixture.prepared.env,
-          VIBE64_PLAYWRIGHT_SIGN_IN_TIMEOUT_MS: "300",
           VIBE64_PLAYWRIGHT_STATE_DIR: directory,
           VIBE64_PLAYWRIGHT_TARGET_RUN: "fixture-parent-run"
         })
       }),
       (error) => {
-        assert.match(error.stderr, /could not prepare the managed browser and application identity for Playwright/u);
-        assert.match(error.stderr, /Signing in took longer than 1 s, so Vibe64 stopped it\./u);
+        assert.match(error.stderr, /could not prepare the managed browser and application identity for Playwright on target test-app\./u);
+        assert.match(error.stderr, /did not answer within 120 s, so Vibe64 stopped waiting\./u);
         return true;
       }
     );

@@ -540,8 +540,8 @@ tell gets one; without a provider it is this process's. The launch reserves
 that many consecutive ports, waits for every server's readiness, and records
 them as the terminal's `testWorkers`, the one record of the count: a start
 asking another count does not reuse it. Each worker signs in on its own server:
-the identity grant names worker *i* (`previewAuth.js`), the Preview refuses one
-it does not serve, and the identity command gets that server's URL. The
+the identity command gets that server's URL, and a worker the target does not
+serve is refused (`previewSignIn.js`). The
 wrapper makes every worker's state at once in the run's own directory, which
 the daemon makes for each run with a target and removes when it ends however
 it ended (a removal that fails is logged,
@@ -576,23 +576,18 @@ failure excerpts, expanding those artifacts only when needed. Startup, resource
 and restoration errors remain part of the result even when test assertions pass.
 The scoped runner reads the target's ready status rather than repeating startup
 after the target owner has already awaited readiness. Playwright authentication
-uses an isolated request context: it obtains the host's Preview cookie and runs
-the declared identity exchange without rendering extra application pages or
-launching another Chromium process. Before it asks for its identity grant, the
-wrapper has the browser worker started and a GET of the Preview's address, which
-changes nothing, answered: it waits up to 60 s for an address that hangs up or
-refuses just after Preview switched to the target, for each worker's sign-in
-alike (`preview-answered` and `previewAnswered` in
-`agentPreviewBrowserWorkerCommands.js`). A grant lives 60 s from issue
-(`previewAuth.js`), so a worker or test app slower than that to start still
-signs in (a project, 25 Dec 2026: every run had ended with an expired grant); an
-interactive `browser identity` likewise starts the browser on the Preview first.
-The sign-in then GETs the address again for the host's cookie and sends the
-identity exchange, which spends its grant, never twice: a grant is used once,
-only on the Preview that issued it. The test runner receives that temporary
-cookie state moved to the tested address, each cookie as the tested address's
-own (an HTTPS Preview's partition key does not move with it); interactive browser
-identities remain separate. That state, and the run's other files, are in a
+has one path: the target starts and prints its own ready line once every app
+server it serves answers its Ready when, and only then does the editor sign in.
+It runs the declared identity command itself for the app server the suite tests
+(`vibe64-helper preview browser storage-state`, `signedInState` in
+`outputTargetLaunchStatus.js`) and hands back that command's cookies as
+Playwright's state for that server's own address (`previewSignIn.js`). Nothing
+goes through the Preview's proxy, no Chromium starts and no grant is issued, so
+nothing expires, hangs up or is refused while a test app comes up; a target that
+has not printed its ready line signs nothing in. Interactive browser identities
+remain separate: an interactive `browser identity` starts the browser on the
+Preview first, then spends a grant that lives 60 s, once, only on the Preview
+that issued it (`previewAuth.js`). A run's signed-in state, and its other files, are in a
 `vibe64-playwright-run-*` folder in the temporary folder of the session whose
 browser the run registered, in its own project (`agentPreviewBrowserTests.js`),
 which the session view walls from other people's sessions, never in the

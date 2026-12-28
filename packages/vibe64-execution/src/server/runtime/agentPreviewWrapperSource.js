@@ -34,7 +34,7 @@ const AGENT_PREVIEW_USAGE = [
   "  browser eval: result (the code's JSON-safe return value), logs [{level, values}] from console, url (the page afterwards).",
   "  identities: the project's Managed app identities [{name, type, value}] (first is the default) and the Stack's declared Preview identity types.",
   "  identities save: replaces the whole ordered list with the JSON array on stdin (or {\"identities\": [...]}, refused with any other field, such as the identityTypes or invalidIdentities a read also returns); each type must be declared. Save only names and accounts the person asked for or confirmed; never create app accounts or change roles for this. Then verify each with preview browser identity <name>.",
-  "  browser storage-state: writes the identity's Playwright storage state to a new file at --output; the interactive browser keeps its identity. --worker signs in on that app server of a browser-test run's target, whose test database is its own (status diagnostics.testWorkers).",
+  "  browser storage-state: once the Preview's target is ready, Vibe64 signs the identity in on the app server itself and writes its Playwright storage state, for that server's direct address (status diagnostics.directApplicationEndpoint), to a new file at --output; the interactive browser keeps its identity. --worker signs in on that app server of a browser-test run's target, whose test database is its own (status diagnostics.testWorkers).",
   "",
   "When the person asks to see a page, run preview open with its path inside the app (/orders/42?tab=notes): it moves every Preview pane they have open for this session to that page, as their Preview address box would, and they see a note that the AI opened it. Only paths starting with a single / are accepted, never other sites. If it reports moved: 0, give them the path to type into the Preview address box instead. Your own browser commands never move their pane.",
   "Screenshot commands emit JSON metadata for a uniquely named, immutable PNG.",
@@ -65,7 +65,7 @@ function agentPreviewWrapperSource({
 } = {}) {
   return `#!/usr/bin/env -S node --
 import crypto from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import process from "node:process";
@@ -167,10 +167,11 @@ function writePayload(payload = {}) {
   }
 }
 
-async function controlRequest(requestPath, input = {}) {
+async function controlRequest(requestPath, input = {}, { timeoutMs = 0 } = {}) {
   let response;
   try {
     response = await requestSocket({
+      timeoutMs,
       body: {
         // The parent command identity scopes workflow approval waits.
         parentExecutionId: String(process.env.VIBE64_EXECUTION_ID || "").trim(),
@@ -274,10 +275,9 @@ async function remoteCommand(args = [], extra = {}) {
   });
 }
 
-async function authorizeBrowserIdentity(identity = "", worker = 0) {
+async function authorizeBrowserIdentity(identity = "") {
   const payload = await controlRequest("/agent-preview-command/identity", {
-    identity,
-    worker
+    identity
   });
   if (payload.ok === false) {
     throw new Error(payload.error || "Vibe64 could not authorize the preview identity exchange.");
@@ -296,12 +296,17 @@ async function readStdin() {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-function requestedOutputPath(args = []) {
+// --output as given.
+function requestedOutput(args = []) {
   const outputIndex = args.indexOf("--output");
   const outputEntry = args.find((arg) => String(arg || "").startsWith("--output="));
-  const requested = outputIndex >= 0
+  return outputIndex >= 0
     ? String(args[outputIndex + 1] || "").trim()
     : String(outputEntry || "").slice("--output=".length).trim();
+}
+
+function requestedOutputPath(args = []) {
+  const requested = requestedOutput(args);
   return requested ? path.resolve(requested) : "";
 }
 
@@ -580,20 +585,36 @@ try {
     }
     if (browserCommand === "storage-state") {
       const identity = String(browserArgs[0] || "").trim();
-      const outputPath = requestedOutputPath(browserArgs.slice(1));
+      const outputPath = requestedOutput(browserArgs.slice(1));
       if (!identity || !outputPath) {
         fail("Managed Playwright storage state requires an identity and --output path.", 64);
       }
+      if (!path.isAbsolute(outputPath)) {
+        fail("Managed Playwright storage state requires an absolute output path.", 64);
+      }
+      // Never written over: an existing file is refused before the (bounded) sign-in is asked for.
+      if (existsSync(outputPath)) {
+        fail("Managed Playwright storage-state path already exists: " + outputPath);
+      }
       const worker = requestedWorker(browserArgs.slice(1));
-      const session = await previewSession();
-      // A grant lives 60 s from issue, so it is asked for once the worker has started and the Preview answers, as
-      // long as a test app takes to come up (a project, 25 Dec 2026: every run ended with an expired grant).
-      await interactiveCommand("preview-answered", {}, session);
-      const authorization = await authorizeBrowserIdentity(identity, worker);
-      printJson(await interactiveCommand("storage-state", {
-        grant: authorization.grant,
-        outputPath
-      }, session));
+      const signInTimeoutMs = Math.max(1, Number(process.env.VIBE64_PLAYWRIGHT_SIGN_IN_TIMEOUT_MS) || 120000);
+      const payload = await controlRequest("/agent-preview-command/signed-in-state", { identity, worker }, {
+        timeoutMs: signInTimeoutMs
+      }).catch((error) => {
+        if (error?.code !== "vibe64_agent_control_timeout") throw error;
+        fail("Signing in as " + identity + " on app server " + worker + " of the Preview's target did not answer within " +
+          Math.ceil(signInTimeoutMs / 1000) + " s, so Vibe64 stopped waiting. Check the target's log (vibe64-helper preview " +
+          "logs) and its identity command.");
+      });
+      if (payload.ok === false) {
+        fail(payload.error || "Vibe64 could not sign the identity in.");
+      }
+      try {
+        writeFileSync(outputPath, JSON.stringify(payload.storageState) + "\\n", { flag: "wx", mode: 0o600 });
+      } catch (error) {
+        fail(error?.code === "EEXIST" ? "Managed Playwright storage-state path already exists: " + outputPath : error.message);
+      }
+      printJson({ outputPath });
       process.exit(0);
     }
     if (browserCommand === "eval") {

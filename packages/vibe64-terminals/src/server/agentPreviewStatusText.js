@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { WEB_LAUNCH_READINESS_TIMEOUT_SECONDS } from "./launchTargetTerminal.js";
 import { PREVIEW_PROXY_TOKEN_QUERY_PARAM } from "../shared/launchPreviewProtocol.js";
 import { previewLastPath, previewLogPath } from "./previewDiagnosticFiles.js";
+import { previewApplicationUrl } from "./previewSignIn.js";
 import { isRecord, normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { previewApplicationIdentityLabel } from "@local/vibe64-core/shared/previewIdentity";
 
@@ -201,11 +202,9 @@ function previewStatusSummary(status = {}, options = {}) {
   const {
     previewState = null
   } = options;
-  const lastOutputTarget = isRecord(status.lastOutputTarget) ? status.lastOutputTarget : {};
   const activeMetadata = isRecord(status.activeTerminal?.metadata) ? status.activeTerminal.metadata : {};
-  const openTarget = isRecord(status.openTarget) ? status.openTarget : {};
   const previewTarget = isRecord(status.previewTarget) ? status.previewTarget : {};
-  const applicationUrl = normalizeText(lastOutputTarget.agentHref || activeMetadata.targetUrl || openTarget.href);
+  const applicationUrl = previewApplicationUrl(status);
   const browserUrl = previewInspectionUrl(status, { previewState });
   const browserEndpoint = previewReady(status) ? previewEndpoint(previewTarget.href) : null;
   const identityTypes = (Array.isArray(status.previewIdentity?.identityTypes)

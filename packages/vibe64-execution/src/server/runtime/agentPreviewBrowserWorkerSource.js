@@ -250,7 +250,7 @@ try {
   process.stderr.write("Vibe64 managed browser worker could not load Playwright: " + reason + "\\n");
   process.exit(1);
 }
-const { chromium, request } = playwright;
+const { chromium } = playwright;
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 ${embeddedFunctions({ documentReadyForScreenshot, pngVisualMetrics, domTextFacts })}${WORKER_STATE_SOURCE}${WORKER_COMMANDS_SOURCE}`;
 }

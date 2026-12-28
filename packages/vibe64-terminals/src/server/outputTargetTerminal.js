@@ -308,6 +308,7 @@ function createOutputTargetTerminalController({
     launchStarts,
     launchStatus,
     selectPreviewIdentity: outputStatus.selectPreviewIdentity,
+    signedInState: outputStatus.signedInState,
     verifyPreviewIdentity: outputStatus.verifyPreviewIdentity,
     ensurePreview,
     withPreviewTarget: previewTests.withPreviewTarget,

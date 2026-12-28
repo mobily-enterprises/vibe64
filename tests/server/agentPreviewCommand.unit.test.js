@@ -204,11 +204,6 @@ function fakeBrowserSignalsRoot(runtimeRoot) {
 }
 
 /** A file whose presence makes the fake browser's next navigation fail, once. */
-// How many of the fake request context's next GETs of the Preview hang up, as a Preview that does not answer yet does.
-function fakePreviewHangupsPath(runtimeRoot) {
-  return path.join(runtimeRoot, "preview-hangups");
-}
-
 function fakeNavigationFailurePath(runtimeRoot) {
   return path.join(runtimeRoot, "fail-next-navigation");
 }
@@ -251,20 +246,12 @@ const browserSource = "process.on('SIGTERM', () => { " +
   "require('node:fs').writeFileSync(require('node:path').join(process.argv[1], String(process.pid)), 'SIGTERM'); " +
   "process.exit(0); }); setInterval(() => {}, 1000);";
 const navigationFailurePath = ${JSON.stringify(fakeNavigationFailurePath(runtimeRoot))};
-const previewHangupsPath = ${JSON.stringify(fakePreviewHangupsPath(runtimeRoot))};
 // A context created with a storage state holding the app's session cookie starts signed in as that user.
 function identityRequestContext(storageState = null) {
   const restored = storageState?.cookies?.find((cookie) => cookie.name === "app_session")?.value || "";
   let selectedIdentity = restored ? { [restored.includes("@") ? "email" : "login"]: restored } : null;
   return {
     async dispose() {},
-    async get() {
-      const left = existsSync(previewHangupsPath) ? Number(readFileSync(previewHangupsPath, "utf8")) : 0;
-      if (left > 0) {
-        require("node:fs").writeFileSync(previewHangupsPath, String(left - 1));
-        throw new Error("apiRequestContext.get: socket hang up");
-      }
-    },
     async post(url, options) {
       if (new URL(url).pathname !== identityControlPath) {
         throw new Error("Managed browser used the wrong identity control path.");
@@ -324,7 +311,6 @@ function identityRequestContext(storageState = null) {
     }
   };
 }
-exports.request = { async newContext() { return identityRequestContext(); } };
 let launchCount = 0;
 exports.chromium = {
   async launch() {
@@ -458,6 +444,7 @@ exports.chromium = {
 function createReadyPreviewCommandService({
   onEnsurePreview = null,
   selectPreviewIdentity = null,
+  signedInState = null,
   previewUrl,
   project = {
     runInProjectContext: (_slug, operation) => operation(),
@@ -504,6 +491,9 @@ function createReadyPreviewCommandService({
           };
         }
         return selectPreviewIdentity(sessionId, input);
+      },
+      async signedInState(sessionId, input) {
+        return signedInState(sessionId, input);
       }
     },
     ...(typeof runManagedCommand === "function" ? { runManagedCommand } : {}),
@@ -2028,22 +2018,28 @@ test("managed preview writes authenticated Playwright state without changing the
   const previewUrl = "https://preview.example.test/home?vibe64_preview_token=identity-token";
   const sessionId = "browser-storage-state-session";
   const outputPath = path.join(root, "playwright", "storage-state.json");
+  let asked = 0;
   const commandService = createReadyPreviewCommandService({
     previewUrl,
-    async selectPreviewIdentity(receivedSessionId, input) {
+    async signedInState(receivedSessionId, input) {
+      asked += 1;
       assert.equal(receivedSessionId, sessionId);
       assert.equal(input.mode, "identity");
       assert.equal(input.identityName, "default");
       return {
-        grant: "grant:ada@example.com",
         ok: true,
-        requestedIdentity: {
-          mode: "identity",
-          name: "admin",
-          selector: {
-            type: "email",
+        storageState: {
+          cookies: [{
+            domain: "preview.example.test",
+            expires: -1,
+            httpOnly: true,
+            name: "app_session",
+            path: "/",
+            sameSite: "Lax",
+            secure: true,
             value: "ada@example.com"
-          }
+          }],
+          origins: []
         }
       };
     }
@@ -2091,15 +2087,28 @@ test("managed preview writes authenticated Playwright state without changing the
       origins: []
     });
     assert.equal((await stat(outputPath)).mode & 0o777, 0o600);
+    // A state is never written over: an existing file is refused and kept, before the editor is asked to sign in.
+    const written2 = await readFile(outputPath, "utf8");
+    await assert.rejects(execFileAsync(prepared.hostWrapperPath, ["browser", "storage-state", "default", "--output", outputPath], {
+      env: commandEnv
+    }), (error) => error.stderr.includes(`Managed Playwright storage-state path already exists: ${outputPath}`));
+    assert.equal(await readFile(outputPath, "utf8"), written2);
+    // A relative --output is refused, as the old worker refused it, before the editor is asked either.
+    const relative = ["browser", "storage-state", "default", "--output", "state.json"];
+    await assert.rejects(execFileAsync(prepared.hostWrapperPath, relative, {
+      cwd: root,
+      env: commandEnv
+    }), (error) => error.stderr.includes("Managed Playwright storage state requires an absolute output path."));
+    assert.equal(asked, 1, "only the first write asked the editor to sign in");
 
     const browserStatus = JSON.parse((await execFileAsync(
       prepared.hostWrapperPath,
       ["browser", "status"],
       { env: commandEnv }
     )).stdout);
-    assert.equal(browserStatus.applicationIdentity, null);
-    assert.equal(browserStatus.started, false);
-    assert.equal(browserStatus.browserProcessGroupCount, 0);
+    // The editor signed in on its own: no browser worker started, let alone a browser, so no interactive identity changed.
+    assert.equal(browserStatus.running, false);
+    assert.equal(Object.hasOwn(browserStatus, "applicationIdentity"), false);
   } finally {
     await commandService.closeAllForSession(sessionId);
     await rm(root, {
@@ -2109,126 +2118,34 @@ test("managed preview writes authenticated Playwright state without changing the
   }
 });
 
-// Tickets 112 and PR-7FQXRXFY, 22 Dec 2026: a browser-test run started right after Preview switched to its test target
-// ended with "apiRequestContext.get: socket hang up ... Project tests were not started", every time with two workers:
-// the sign-in's first GET of the Preview's address came while it did not answer yet. Each worker's sign-in waits for
-// the address to answer, as long as a server takes to come up, and then signs in.
-test("each worker's sign-in waits for a Preview address that hangs up at first, then writes its state", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-preview-storage-hangup-"));
+// The editor's sign-in waits for the launch and the app's identity command; the wrapper bounds it and says why it stopped,
+// as the run's sign-in did before (VIBE64_PLAYWRIGHT_SIGN_IN_TIMEOUT_MS, 120 s by default).
+test("a managed browser sign-in that runs out of time says so instead of giving no reason", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-preview-signin-timeout-"));
   const runtimeRoot = path.join(root, "runtime-packs");
-  const sessionId = "browser-storage-hangup-session";
+  const sessionId = "browser-signin-timeout-session";
+  const outputPath = path.join(root, "storage-state.json");
   const commandService = createReadyPreviewCommandService({
     previewUrl: "https://preview.example.test/home?vibe64_preview_token=identity-token",
-    async selectPreviewIdentity() {
-      return { grant: "grant:ada@example.com", ok: true, requestedIdentity: { mode: "identity", name: "admin" } };
-    }
+    signedInState: () => new Promise(() => {})
   });
   try {
     await createFakePlaywrightRuntime(runtimeRoot);
-    await writeFile(fakePreviewHangupsPath(runtimeRoot), "4");
     const prepared = await prepareAgentPreviewCommand({
-      commandService,
-      env: packEnv(runtimeRoot),
-      sessionId,
-      wrapperHostDir: path.join(root, "commands")
+      commandService, env: packEnv(runtimeRoot), sessionId, wrapperHostDir: path.join(root, "commands")
     });
-    const commandEnv = { ...process.env, ...prepared.env };
-    const outputs = [0, 1].map((worker) => path.join(root, `storage-state-${worker}.json`));
-    await Promise.all(outputs.map((outputPath, worker) => execFileAsync(prepared.hostWrapperPath, [
-      "browser", "storage-state", "default", "--output", outputPath, ...(worker ? ["--worker", String(worker)] : [])
-    ], { env: commandEnv })));
-    for (const outputPath of outputs) {
-      assert.equal(JSON.parse(await readFile(outputPath, "utf8")).cookies[0].value, "ada@example.com", outputPath);
-    }
-    assert.equal(await readFile(fakePreviewHangupsPath(runtimeRoot), "utf8"), "0", "every hang-up was waited out");
+    const args = ["browser", "storage-state", "admin", "--output", outputPath, "--worker", "1"];
+    await assert.rejects(execFileAsync(prepared.hostWrapperPath, args, {
+      env: { ...process.env, ...prepared.env, VIBE64_PLAYWRIGHT_SIGN_IN_TIMEOUT_MS: "300" }
+    }), (error) => {
+      assert.match(error.stderr, /Signing in as admin on app server 1 of the Preview's target did not answer within 1 s/u);
+      assert.match(error.stderr, /so Vibe64 stopped waiting\./u);
+      return true;
+    });
+    assert.equal(existsSync(outputPath), false);
   } finally {
     await commandService.closeAllForSession(sessionId);
     await rm(root, { force: true, recursive: true });
-  }
-});
-
-test("Playwright state preserves host and application cookies without starting Chromium", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-preview-request-state-"));
-  const runtimeRoot = path.join(root, "runtime-packs");
-  const sessionId = "request-state-session";
-  const outputPath = path.join(root, "storage-state.json");
-  const requests = [];
-  let invalidExchangeStatus = null;
-  const server = http.createServer(async (request, response) => {
-    requests.push([request.method, request.url]);
-    if (request.method === "GET") {
-      response.writeHead(401, { "Set-Cookie": "preview_session=host; Path=/; HttpOnly" });
-      response.end('<script src="/must-not-load.js"></script>');
-      return;
-    }
-    let body = "";
-    for await (const chunk of request) body += chunk;
-    if (invalidExchangeStatus !== null) {
-      response.writeHead(invalidExchangeStatus, { "Content-Type": "text/html" });
-      response.end("<html>Unexpected application page with private details</html>");
-      return;
-    }
-    const authorized = request.url === PREVIEW_IDENTITY_CONTROL_PATH &&
-      request.headers.cookie?.includes("preview_session=host") &&
-      JSON.parse(body).grant === "request-state-grant";
-    response.writeHead(authorized ? 200 : 403, {
-      "Content-Type": "application/json",
-      ...(authorized ? { "Set-Cookie": "app_session=ada; Path=/; HttpOnly; SameSite=Lax" } : {})
-    });
-    response.end(JSON.stringify({ ok: authorized }));
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const previewUrl = `http://127.0.0.1:${server.address().port}/home?vibe64_preview_token=test`;
-  const commandService = createReadyPreviewCommandService({
-    previewUrl,
-    async selectPreviewIdentity() {
-      return { ok: true, grant: "request-state-grant", requestedIdentity: { mode: "identity" } };
-    }
-  });
-  try {
-    const { playwrightModule } = await createFakePlaywrightRuntime(runtimeRoot);
-    const playwrightPath = createRequire(import.meta.url).resolve("playwright");
-    await writeFile(path.join(playwrightModule, "index.js"), `
-exports.request = require(${JSON.stringify(playwrightPath)}).request;
-exports.chromium = { launch() { throw new Error("Storage state must not start Chromium."); } };
-`, "utf8");
-    const prepared = await prepareAgentPreviewCommand({
-      commandService, env: packEnv(runtimeRoot), sessionId,
-      wrapperHostDir: path.join(root, "commands")
-    });
-    await execFileAsync(prepared.hostWrapperPath, ["browser", "storage-state", "default", "--output", outputPath], {
-      env: { ...process.env, ...prepared.env }
-    });
-    const state = JSON.parse(await readFile(outputPath, "utf8"));
-    assert.deepEqual(state.cookies.map(({ name, value, httpOnly }) => ({ name, value, httpOnly })), [
-      { name: "preview_session", value: "host", httpOnly: true },
-      { name: "app_session", value: "ada", httpOnly: true }
-    ]);
-    // The first GET waits for the Preview to answer before the grant is asked for; the sign-in's own GET sets its cookie.
-    assert.deepEqual(requests, [
-      ["GET", "/home?vibe64_preview_token=test"],
-      ["GET", "/home?vibe64_preview_token=test"],
-      ["POST", PREVIEW_IDENTITY_CONTROL_PATH]
-    ]);
-    assert.deepEqual(state.origins, []);
-    for (const status of [404, 200]) {
-      invalidExchangeStatus = status;
-      await assert.rejects(
-        execFileAsync(prepared.hostWrapperPath, ["browser", "storage-state", "default", "--output", outputPath], {
-          env: { ...process.env, ...prepared.env }
-        }),
-        (error) => {
-          assert.ok(error.stderr.includes(`Preview identity exchange failed (HTTP ${status}).`));
-          assert.doesNotMatch(error.stderr, /private details|request-state-grant/u);
-          return true;
-        }
-      );
-      assert.deepEqual(JSON.parse(await readFile(outputPath, "utf8")), state);
-    }
-  } finally {
-    await commandService.closeAllForSession(sessionId);
-    await new Promise((resolve) => server.close(resolve));
-    await rm(root, { recursive: true, force: true });
   }
 });
 

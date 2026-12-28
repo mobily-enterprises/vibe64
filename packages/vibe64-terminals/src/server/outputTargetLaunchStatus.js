@@ -13,8 +13,9 @@ import {
   previewIdentityCommandRunnerForLaunchTerminal,
   previewIdentitySelection
 } from "./launchPreviewAuth.js";
-import { launchWorkerCount, outputTargetFromMetadata, previewSleepState, previewStopState } from "./outputTargetMetadata.js";
+import { outputTargetFromMetadata, previewSleepState, previewStopState } from "./outputTargetMetadata.js";
 import { launchTerminalIsRunning } from "./launchPreviewReadiness.js";
+import { signInAppServer, signedInStorageState } from "./previewSignIn.js";
 import { latestLaunchTerminal, outputStatusResponseFromPreviewStatus } from "./launchPreviewStatus.js";
 import { readLatestPreviewDiagnostic } from "./launchPreviewDiagnostics.js";
 import { readLaunchContext, listOutputTargets } from "./outputTargetLaunchContext.js";
@@ -26,7 +27,7 @@ import { PREVIEW_ASLEEP_MESSAGE } from "../shared/projectRuntimeDormancy.js";
 
 /**
  * What a session's outputs show: the launch status, the open target, the
- * Preview identity grant and the targets a usage recording may launch.
+ * Preview identity grant, a browser test's signed-in state and the targets a usage recording may launch.
  * @param {object} dependencies
  * @param {OutputTargetTerminalState} dependencies.state
  * @param {OutputTargetLaunchCoordination} dependencies.launchCoordination
@@ -194,16 +195,56 @@ function createOutputTargetLaunchStatus({
         identities: status.previewIdentity?.identities || [],
         skippedIdentities: status.previewIdentity?.skippedIdentities || []
       });
-      // A browser-test run signs each worker in on its own app server: worker i of the ones the Preview serves.
-      const worker = input.worker ?? 0;
-      if (!Number.isSafeInteger(worker) || worker < 0 || worker >= launchWorkerCount(status.activeTerminal || {})) {
-        throw vibe64Error("This Preview serves no such browser-test worker.", "vibe64_preview_identity_worker_unavailable");
-      }
       return {
-        grant: createPreviewIdentityGrant(previewAuth, identity.selection, { worker }),
+        grant: createPreviewIdentityGrant(previewAuth, identity.selection),
         ok: true,
         requestedIdentity: identity.requestedIdentity
       };
+    });
+  }
+
+  /**
+   * Playwright's signed-in state for app server `worker` of the Preview's target (previewSignIn.js): once the target
+   * printed its own ready line, the app's identity command signs `input`'s identity in on that server itself.
+   * @param {string} sessionId
+   * @param {{ identityName?: string, mode: string, worker?: number }} input
+   */
+  async function signedInState(sessionId, input) {
+    return vibe64Result(async () => {
+      const status = await launchStatus(sessionId);
+      if (status?.ok === false) {
+        throw vibe64Error(status.error || "Preview identity is unavailable.", status.code || "vibe64_preview_identity_unavailable");
+      }
+      const unavailable = launchCoordination.launchAdmissionFailure(sessionId);
+      if (unavailable) {
+        return unavailable;
+      }
+      const terminal = status.activeTerminal || null;
+      const href = signInAppServer(status, input.worker ?? 0);
+      const runner = previewIdentityCommandRunnerForLaunchTerminal({
+        context: await readLaunchContext(project, sessionId),
+        runCommand,
+        targetHref: href,
+        terminal
+      });
+      if (!runner) {
+        throw vibe64Error(
+          "This preview does not support application identity switching.",
+          "vibe64_preview_application_identity_unsupported"
+        );
+      }
+      const identity = previewIdentitySelection(input, {
+        identities: status.previewIdentity?.identities || [],
+        skippedIdentities: status.previewIdentity?.skippedIdentities || []
+      });
+      const result = await runner(identity.selection);
+      if (result?.ok !== true) {
+        throw vibe64Error(
+          String(result?.error || "Application preview identity was rejected."),
+          String(result?.code || "vibe64_preview_identity_application_rejected")
+        );
+      }
+      return { ok: true, storageState: signedInStorageState(result.setCookie, href) };
     });
   }
 
@@ -317,6 +358,7 @@ function createOutputTargetLaunchStatus({
   return Object.freeze({
     launchStatus,
     selectPreviewIdentity,
+    signedInState,
     verifyPreviewIdentity,
     usageRecordingTargets,
     openOutputTarget

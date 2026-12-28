@@ -339,18 +339,11 @@ async function ensureLaunchPreviewProxy({
       publicProtocol: options.publicProtocol
     }),
     executePreviewIdentityCommand: terminal?.metadata?.previewIdentity
-      ? async ({ selection, worker = 0 }) => {
-        // A browser-test run's worker i signs in on its own app server, which has its own copy of the test database.
-        const workerHref = worker === 0 ? targetHref : terminal.metadata.testWorkers?.[worker]?.url;
-        if (!workerHref) {
-          throw new AppError(409, "This Preview serves no such browser-test worker.", {
-            code: "vibe64_preview_identity_worker_unavailable"
-          });
-        }
+      ? async ({ selection }) => {
         const runner = previewIdentityCommandRunnerForLaunchTerminal({
           context,
           runCommand: options.runCommand,
-          targetHref: workerHref,
+          targetHref,
           terminal
         });
         if (!runner) {
