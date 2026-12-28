@@ -7,6 +7,7 @@ import { CHECK_ENVIRONMENT_FIRST } from "@local/vibe64-runtime/shared/assistantW
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { commitNamed, sourceGit } from "./afterPlanBase.js";
 import { readPlanState } from "./assistantWorkPlan.js";
+import { createCheckRecords } from "./checkRecords.js";
 import { endWithPlan } from "./assistantRoutingRequests.js";
 import { readPassCheck } from "./passCheckState.js";
 import { PASS_COMMAND, PASS_STEPS, passMarkers } from "./passRequests.js";
@@ -135,9 +136,6 @@ function uncommittedRefusal(paths) {
  * @returns {Promise<{ checkpoint: boolean, quick: boolean, head: string, tree: string } | { refusal: string }>}
  */
 async function passCheckNeeds({ checkRunner, genesisPass }, context, passRun) {
-  if (!checkRunner) {
-    return { refusal: "The pass's final check couldn't run: this host has no check runner for it, so the pass can't be finished here." };
-  }
   let status;
   try {
     status = await genesisPass.status(context, { pass: passRun.pass });
@@ -158,8 +156,34 @@ async function passCheckNeeds({ checkRunner, genesisPass }, context, passRun) {
   // Genesis's own hash of the tree the check runs on (its status's `tree`, its codebase hash), which `verified` names
   // and `finish` compares with the tree as it is then.
   const tree = typeof status?.tree === "string" ? status.tree : "";
+  const runStartedAt = typeof status?.run?.startedAt === "string" ? status.run.startedAt : "";
   // readable-check: allow method-probe - optional operation: a host's runner may offer a quick check (hostChecks.js)
-  return { checkpoint, quick: checkpoint && typeof checkRunner.runQuickCheck === "function", head, tree };
+  const quick = checkpoint && Boolean(checkRunner) && typeof checkRunner.runQuickCheck === "function";
+  return { checkpoint, quick, head, tree, runStartedAt };
+}
+
+// What a pass's `verified` says while passes finish on their focused tests (the owner, 28 Dec 2026: "consider the pass
+// finished once the focused tests pass"): no whole Verification ran. Genesis 1.11.3 finishes a run only after
+// `verified`. This host:focused-tests-only record lasts only until the Genesis 1.12.1 pin, which finishes a pass after its review.
+const FOCUSED_ONLY = "focused tests only, no full run";
+const FOCUSED_IDS_NAMED = 50;
+
+/**
+ * The ref of a focused-only `verified`: FOCUSED_ONLY, then the ids of the checks the session ran since its run started
+ * (the project's check records, checkRecords.js, oldest first), or "none recorded".
+ * @param {object} context the session's, with its project's state root
+ * @param {string} since when the run started (Genesis's status), an ISO time
+ */
+async function focusedRef(context, since) {
+  const records = createCheckRecords({
+    stateRoot: async () => context.runtime.stateRoot, environment: async () => ({}), copiesOf: () => null
+  });
+  const kept = await records.readRecords().catch(() => []);
+  const ids = [...new Set(kept.filter((record) => record.sessionId === context.session.sessionId && !record.carried &&
+    record.runId && since && String(record.at || "") >= since).map((record) => String(record.runId)))].reverse();
+  if (!ids.length) return `${FOCUSED_ONLY}; none recorded`;
+  const more = ids.length > FOCUSED_IDS_NAMED ? `, and ${ids.length - FOCUSED_IDS_NAMED} more` : "";
+  return `${FOCUSED_ONLY}; checks ${ids.slice(-FOCUSED_IDS_NAMED).join(", ")}${more}`;
 }
 
 /**
@@ -208,6 +232,6 @@ function passFixRequest(failed) {
 }
 
 export {
-  PASS_AUTOMATIC_FIX_NOTICE, createCheckOwners, passCheckNeeds, passCheckpoint, passFixRequest, passFixTurn, sourceHeadTree,
-  uncommittedRefusal, uncommittedTracked
+  FOCUSED_ONLY, PASS_AUTOMATIC_FIX_NOTICE, createCheckOwners, focusedRef, passCheckNeeds, passCheckpoint, passFixRequest, passFixTurn,
+  sourceHeadTree, uncommittedRefusal, uncommittedTracked
 };

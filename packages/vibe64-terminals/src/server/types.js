@@ -165,6 +165,9 @@
  *   Browser suite's named `files` (from its `workdir`, inside `cwd`) through the suite's own command, as
  *   runNamedFiles runs a Verification check's: its runner's listing must name exactly them, and its whole output is
  *   answered; asked only while runsBrowserChecks answers true
+ * @property {(request: { session: object, checkId: string }) => Promise<void>} [stopCheck] stops the session's check
+ *   `checkId` (its runner's own stop): a pass's final check an earlier editor left running, as the pass finishes on its
+ *   focused tests
  * @property {() => Promise<{ atOnce: number }>} [helperConcurrency] how many helpers the host's machine runs at once
  *   (a host's, from its task and CPU limits): a request with Work in parallel on asks for up to that many at once;
  *   without the method, or when it throws, answers after 2 s or with no whole number of at least 1, it asks for all at

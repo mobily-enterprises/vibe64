@@ -22,6 +22,9 @@ const PASS_STATE_FOLDER = "passes";
 // Who Vibe64's own submissions are recorded as, and the person's own decisions on the Passes page.
 const BY_VIBE64 = "host:vibe64";
 const BY = Object.freeze([BY_VIBE64, "person"]);
+// Who reports a pass's `verified` when it finished on its focused tests, with no whole Verification (passFinalCheck.js).
+const BY_FOCUSED_TESTS = "host:focused-tests-only";
+const VERIFIED_BY = Object.freeze([BY_VIBE64, BY_FOCUSED_TESTS]);
 const STEPS = Object.freeze(["fixed", "reviewed", "verified"]);
 const QUEUE_SCOPES = Object.freeze(["whole", "since-last"]);
 const VERIFY = Object.freeze(["each", "end"]);
@@ -128,7 +131,7 @@ function fixKindFlags(kind, breakPatch) {
   return [textOption("kind", kind), ...(breakPatch ? [textOption("break", breakPatch)] : [])];
 }
 
-function stepFlags({ step, through, head, tree, exit, ref, checkpoint }) {
+function stepFlags({ step, through, head, tree, exit, ref, checkpoint, by = BY_VIBE64 }) {
   if (!STEPS.includes(step)) throw inputError(`Vibe64 writes the steps ${STEPS.join(", ").replace(/, (?=[^,]*$)/u, " or ")}.`);
   if (step === "reviewed") {
     if (!through) throw inputError("A review is written through a commit: the session's HEAD.");
@@ -137,7 +140,8 @@ function stepFlags({ step, through, head, tree, exit, ref, checkpoint }) {
   if (step !== "verified") return [step];
   // A checkpoint is a mark of its own, which Genesis takes with none of a verification's evidence.
   if (checkpoint) return [step, "--checkpoint"];
-  return [step, "--head", String(head), "--tree", String(tree), "--exit", String(exit), "--ref", String(ref), "--by", BY_VIBE64];
+  if (!VERIFIED_BY.includes(by)) throw inputError(`A verification is reported as ${VERIFIED_BY.join(" or ")}, not ${JSON.stringify(by)}.`);
+  return [step, "--head", String(head), "--tree", String(tree), "--exit", String(exit), "--ref", String(ref), "--by", by];
 }
 
 /**
@@ -226,6 +230,7 @@ function createGenesisPassRun({ runGenesis = runGenesisInEditor } = {}) {
 }
 
 export {
+  BY_FOCUSED_TESTS,
   BY_VIBE64,
   DEFAULT_FIX_KIND,
   FIX_KINDS,

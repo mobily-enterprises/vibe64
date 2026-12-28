@@ -6,16 +6,15 @@ import test from "node:test";
 import { fixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { finish } from "../fixtures/assistantPlanFlow.js";
 import { writeFile } from "node:fs/promises";
-import { readPlanState, readWorkPlan, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
-import { readPassCheck } from "../../packages/vibe64-terminals/src/server/passCheckState.js";
+import { readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { createServerRun } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
 import { createFakeGenesisPassRun } from "./fakeGenesisPassRun.js";
 
 // Passes out of plans (the owner, 26 Dec 2026): a pass request runs with no plan, and Vibe64 drives its run's six steps
 // from Genesis's status (passRunSteps.js): the AI's report of the run finished is refused while a file is unread or a
 // finding open, naming the missing marker; then Vibe64 writes `fixed`, sends the run's own Review and Deslop of
-// startCommit..HEAD, writes `reviewed` through HEAD when it completes, and runs the final check, whose pass writes
-// `verified`, finishes the run (Genesis's record commit) and saves the work. 25 Dec 2026: a small "Since it last ran"
+// startCommit..HEAD, writes `reviewed` through HEAD when it completes, then `verified` on the focused tests (the owner,
+// 28 Dec 2026: no final check), finishes the run (Genesis's record commit) and saves the work. 25 Dec 2026: a small "Since it last ran"
 // Data pass made no plan, so it got no check, no review, no save and no record, and its ledger stayed open.
 
 const PASS_REQUEST = { messageId: "pass-1", message: "Security pass the whole app.", genesisTask: "security-pass", submissionKind: "send" };
@@ -270,32 +269,6 @@ test("a pass request's report is refused while a tracked file holds uncommitted 
   await assert.rejects(reportOutcome(f, "complete"), { code: "vibe64_assistant_workflow_pass_uncommitted" },
     "the Review and Deslop's report too");
   assert.deepEqual(stepsWritten(genesis), ["fixed"], "no reviewed was written");
-});
-
-// 26 Dec 2026 (review H2): Stop during a pass's final check, with a person's paused plan beside it, wrote the plan's
-// record and left the pass's Checking with nothing running.
-test("the person's Stop of a pass's final check beside a paused plan stops the pass's check, not the plan", async (t) => {
-  const started = Promise.withResolvers();
-  const checkRunner = {
-    runWhole: ({ signal }) => new Promise((resolve) => {
-      started.resolve();
-      signal.addEventListener("abort", () => resolve({ refusal: { reason: "stopped" } }));
-    })
-  };
-  const { f, genesis } = await passFixture(t, { checkRunner });
-  await sendPass(f);
-  await readAndFix(f, genesis);
-  await finish(f, "complete");
-  const checking = finish(f, "complete");
-  await started.promise;
-  await writePlanState(f.context, { on: false, phase: "building", at: "2026-12-26T00:00:00.000Z" });
-  await f.service.stop("session-1", f.context);
-  await checking;
-  assert.equal((await readPassCheck(f.context))?.waiting?.kind, "check-stopped", "the pass's check waits for the person");
-  assert.match((await readPassCheck(f.context)).waiting.message, /The pass's final check was stopped at your request/u);
-  assert.deepEqual(await readPlanState(f.context), { on: false, phase: "building", at: "2026-12-26T00:00:00.000Z" },
-    "the paused plan's record is as it was");
-  assert.ok(!stepsWritten(genesis).includes("verified"));
 });
 
 /** Waits for what the routing does after its lock, failing with `what` after `ms`. */

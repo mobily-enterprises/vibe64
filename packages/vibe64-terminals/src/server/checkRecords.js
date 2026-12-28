@@ -661,6 +661,8 @@ function createCheckRecords({ stateRoot, environment, copiesOf, warn = (text) =>
     const saved = await saveRecord({
       kind: "check-run",
       key,
+      // The session that ran it: a pass finished on its focused tests names its session's checks (focusedRef).
+      ...(check.session?.sessionId ? { sessionId: String(check.session.sessionId) } : {}),
       rerun: inputs.rerun,
       named: inputs.named,
       tree: inputs.tree,

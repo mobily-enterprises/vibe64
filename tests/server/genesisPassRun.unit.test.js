@@ -228,3 +228,16 @@ test("inputs the contract does not take are refused before Genesis runs", async 
 test("the adapter is frozen", () => {
   assert.ok(Object.isFrozen(recorded().passRun));
 });
+
+// The owner, 28 Dec 2026: a pass finishes on its focused tests, its `verified` reported by host:focused-tests-only.
+test("a verification is reported by host:vibe64 or host:focused-tests-only, never another", async () => {
+  const { passRun, runs } = recorded([{ exitCode: 0, stdout: "{}", stderr: "" }]);
+  const dir = passRun.stateDir(context);
+  const ref = "focused tests only, no full run; none recorded";
+  await passRun.step(context, { step: "verified", head: "e2", tree: "h1", exit: 0, ref, by: "host:focused-tests-only" });
+  assert.deepEqual(runs[0].args, ["pass", "step", "verified", "--head", "e2", "--tree", "h1", "--exit", "0", "--ref", ref,
+    "--by", "host:focused-tests-only", ...stateArgs(dir)]);
+  await assert.rejects(passRun.step(context, { step: "verified", head: "e2", tree: "h1", exit: 0, ref, by: "host:other" }),
+    { statusCode: 400, code: "vibe64_genesis_pass_input_invalid" });
+  assert.equal(runs.length, 1);
+});
