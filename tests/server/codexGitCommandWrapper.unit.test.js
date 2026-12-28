@@ -530,6 +530,7 @@ for (const client of CLIENTS) {
           ["alias.parent", "!printf '%s' \"$PPID\""],
           ["alias.echo", "!f() { cat; }; f"],
           ["alias.fail", "!exit 7"],
+          ["alias.refuse", "!f() { exit 7; }; f"],
           ["alias.killed", "!kill -KILL $PPID"],
           ["alias.wait", "!trap 'echo got-term; exit 0' TERM; echo ready; i=0; while [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done"]
         ]
@@ -544,6 +545,11 @@ for (const client of CLIENTS) {
       assert.equal(fetched.exitCode, 0, fetched.stderr);
       assert.equal(fetched.stdout, "fetch input");
       assert.equal(Buffer.from(calls.at(-1).inputBase64, "base64").toString("utf8"), "fetch input");
+      // Git that ends before it reads its input, more than a pipe holds, gives its own exit; writing it is no crash.
+      const refused = await runWrapper(wrapper("git"), ["refuse", "fetch", "--stdin"], { cwd: root, env,
+        input: "0000000000000000000000000000000000000000\n".repeat(50_000) });
+      assert.equal(refused.exitCode, 7, refused.stderr);
+      assert.equal(refused.stderr, "");
 
       // Without process.execve, Git runs as the wrapper's child.
       const probe = path.join(root, "no-execve.mjs");

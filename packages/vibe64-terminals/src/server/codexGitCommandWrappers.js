@@ -317,7 +317,14 @@ function runRealGit(plan, input) {
     }
   }
   const child = require("node:child_process").spawn(gitPath, args, { argv0: "git", env, stdio: [input === undefined ? "inherit" : "pipe", "inherit", "inherit"] });
-  if (input !== undefined) child.stdin.end(input);
+  if (input !== undefined) {
+    // Git can end before it reads its input (a refusal comes first): writing to it then fails with EPIPE, and Git's
+    // own exit is the result. Any other write failure ends the command.
+    child.stdin.on("error", (error) => {
+      if (error.code !== "EPIPE") fail("vibe64_codex_git_command_input_failed: Git's input could not be written (" + String(error.code || error) + ").");
+    });
+    child.stdin.end(input);
+  }
   // A terminal sends Ctrl-C and Ctrl-\\ to Git as well; anything else that stops this process stops Git.
   for (const signal of ["SIGINT", "SIGQUIT"]) process.on(signal, () => {});
   for (const signal of ["SIGHUP", "SIGTERM"]) process.on(signal, () => child.kill(signal));

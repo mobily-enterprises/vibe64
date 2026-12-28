@@ -38,7 +38,12 @@ async function git(cwd, args) {
 async function runCommand(request) {
   try {
     const running = execFileAsync(request.command, request.args, { cwd: request.cwd, encoding: "utf8" });
-    running.child.stdin.end(request.input ?? "");
+    // As the managed runner does: Git can end before it reads its input (rev-parse reads none, and a refusal comes
+    // first), and writing to it then fails with EPIPE; Git's own status is the result.
+    running.child.stdin.on("error", (error) => {
+      if (error.code !== "EPIPE") throw error;
+    });
+    running.child.stdin.end(request.input);
     const { stderr, stdout } = await running;
     return { ok: true, output: stdout, stderr, stdout };
   } catch (error) {

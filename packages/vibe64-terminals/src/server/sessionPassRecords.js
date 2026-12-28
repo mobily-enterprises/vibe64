@@ -37,7 +37,7 @@ function passRecordMessage(message) {
  * parents after its first (`extraParents`: a merge's other branch; none for a record), read in one Git call. A merge of
  * the saved branch itself into the session, every other parent already in the saved version's history, is not kept:
  * kept, it would put a merge of the saved branch into itself on the saved branch (F83, 27 Dec 2026: Update rebuilt such
- * a merge on the newer saved version, and Save published it, titled with the merge's message).
+ * a merge on the newer saved version, and Save pushed it to the project's main, titled with the merge's message).
  * @returns {Promise<{ commit: string, parent: string, extraParents: string[], passRecord: boolean, tree: string,
  *   message: string }[]>}
  */

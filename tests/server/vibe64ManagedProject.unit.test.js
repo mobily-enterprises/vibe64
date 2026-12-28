@@ -36,6 +36,11 @@ async function directCommand({ args = [], command = "", cwd = "", env = TEST_ENV
       maxBuffer: maxBuffer ?? 4 * 1024 * 1024,
       ...(outputEncoding === "base64" ? { encoding: "buffer" } : {})
     });
+    // Git can end before it reads its input (a refusal comes first); writing to it then fails with EPIPE, and Git's
+    // own status is the result, as the managed runner gives it.
+    execution.child.stdin.on("error", (error) => {
+      if (error.code !== "EPIPE") throw error;
+    });
     if (input !== undefined) execution.child.stdin.end(input);
     const result = await execution;
     return {
