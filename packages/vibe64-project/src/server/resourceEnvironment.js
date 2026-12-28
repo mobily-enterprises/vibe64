@@ -42,16 +42,18 @@ const REDIS_RESOURCE_KIND = "redis";
 // a token that reaches its own path and key alone. A store whose TLS uses a
 // private CA also gives `caCertificate`, that CA's certificate as PEM (several
 // lines, not a secret), which the application trusts for `url`; a store on
-// plain http or a public CA's TLS gives none, and the name stays unset. A host
-// may serve one.
+// plain http or a public CA's TLS gives none, and the name is written empty
+// where the Stack allows it empty, else stays unset (servedBindingValue). A
+// host may serve one.
 const SECRETS_RESOURCE_KIND = "secrets";
 // What a bucket's optional `driver` binding receives: the API every bucket speaks.
 const BUCKET_STORAGE_DRIVER = "s3";
 // The semantics a kind's preferred alternative binds: every required one, and
 // the optional ones it may add. Other alternatives stay the application's own.
 // `mayStayUnset` are the optional ones a resource is served without, its name
-// then unset: a secrets store's CA, which only a private CA's TLS has (a
-// bucket's driver, once bound, always has its value).
+// then empty where the Stack allows it empty, else unset (servedBindingValue):
+// a secrets store's CA, which only a private CA's TLS has (a bucket's driver,
+// once bound, always has its value).
 const RESOURCE_KIND_BINDINGS = Object.freeze({
   [BUCKET_RESOURCE_KIND]: Object.freeze({
     example: "`\"bucket\": \"STORAGE_BUCKET\"`",
@@ -139,6 +141,19 @@ function resourceSemanticIsSecret(semantic) {
  */
 function bindingMayStayUnset(kind = "", semantic = "") {
   return Object.hasOwn(RESOURCE_KIND_BINDINGS, kind) && RESOURCE_KIND_BINDINGS[kind].mayStayUnset.includes(semantic);
+}
+
+/**
+ * The value a host's resource gives a semantic its alternative binds: its own, when the resource has one. One it is
+ * served without (bindingMayStayUnset) is "" where the alternative allows it empty, since Genesis's check before a
+ * Preview starts takes an allowed-empty name as given only when it is set (case #219: a secrets store on plain http, the
+ * workspace's own OpenBao, gives no CA); else undefined, the name left unset. Never a value the resource lacks.
+ * @param {string} kind @param {string} semantic @param {Record<string, string>} values @param {string[]} [allowEmpty]
+ * @returns {string | undefined}
+ */
+function servedBindingValue(kind, semantic, values, allowEmpty = []) {
+  if (Object.hasOwn(values, semantic)) return values[semantic];
+  return bindingMayStayUnset(kind, semantic) && allowEmpty.includes(semantic) ? "" : undefined;
 }
 
 function objectRecord(value) {
@@ -593,20 +608,21 @@ function normalizeResourceEnvironment(resources, provided, options = {}) {
     for (const [semantic, name] of Object.entries(bindings)) {
       assertSafeResourceEnvironmentName(name);
       const unset = bindingMayStayUnset(declaration.resource.kind, semantic);
-      if (unset && !Object.hasOwn(values, semantic)) continue;
-      if (!Object.hasOwn(values, semantic) || (!values[semantic] && !allowEmpty.includes(semantic) && !unset)) {
+      const value = servedBindingValue(declaration.resource.kind, semantic, values, allowEmpty);
+      if (unset && value === undefined) continue;
+      if (value === undefined || (!value && !allowEmpty.includes(semantic) && !unset)) {
         throw codedError(
           `The host did not supply ${semantic} for resource ${declaration.resource.id}.`,
           "vibe64_resource_environment_value_missing"
         );
       }
-      if (Object.hasOwn(environment, name) && environment[name] !== values[semantic]) {
+      if (Object.hasOwn(environment, name) && environment[name] !== value) {
         throw codedError(
           `Managed resources assign conflicting values to ${name}.`,
           "vibe64_resource_environment_collision"
         );
       }
-      environment[name] = values[semantic];
+      environment[name] = value;
       sources[name] = `vibe64-host:managed-resource:${declaration.resource.kind}:${declaration.resource.id}`;
       if (resourceSemanticIsSecret(semantic)) {
         secretKeys.add(name);
@@ -823,6 +839,7 @@ export {
   resourceRequiredInDevelopment,
   resourceSemanticIsSecret,
   satisfiedAlternative,
+  servedBindingValue,
   trimmedValue,
   __testables
 };

@@ -389,8 +389,12 @@ and never exports or deletes. It may bind `caCertificate`, the PEM of the
 private CA the store's TLS uses: a plain semantic (`PLAIN_RESOURCE_SEMANTICS`),
 of several lines, and the one a resource is served without
 (`bindingMayStayUnset`, the kind's `mayStayUnset`): a host that gives no CA
-(its store on plain http) leaves the name unset, the alternative is satisfied
-without it, and Env offers its row without requiring it. None of the three
+(its store on plain http) writes the name empty where the alternative allows
+it empty and leaves it unset otherwise (`servedBindingValue`, which every host
+path that binds a store uses, since Genesis's check before a Preview starts
+counts an allowed-empty name as given only when it is set: case #219), the
+alternative is satisfied without it, and Env offers its row without requiring
+it. None of the three
 kinds takes optional bindings; a host that provides a secrets store gives each
 project and environment its own path, key and AppRole, which reach no other's,
 and every environment fills the same seven names

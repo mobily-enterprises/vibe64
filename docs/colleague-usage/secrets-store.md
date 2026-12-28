@@ -52,7 +52,7 @@ names, so your app's code is the same everywhere:
 | `secretId` | Its AppRole secret id: a secret, shown masked in Env |
 | `transitMount` | The transit engine's mount, usually `transit` |
 | `transitKey` | Your app's own transit key: derived, so every call gives a context, and never deleted |
-| `caCertificate` (may bind) | The certificate of the private CA the store's TLS uses, as PEM (several lines; not a secret). Only a store with its own TLS gives it; elsewhere the name stays unset |
+| `caCertificate` (may bind) | The certificate of the private CA the store's TLS uses, as PEM (several lines; not a secret). Only a store with its own TLS gives it; elsewhere the name is set empty when the alternative lists `caCertificate` in `allowEmpty` (which Preview needs: Genesis counts an allowed-empty name as given only when it is set), and stays unset otherwise |
 
 **Trusting the store's CA.** When `url` is `https://` and the CA certificate's
 name is set, your app trusts that certificate for the store's address (in

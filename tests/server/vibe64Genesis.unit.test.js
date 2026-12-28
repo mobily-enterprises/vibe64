@@ -42,6 +42,10 @@ import {
   vibe64DriverInputFromRegistry
 } from "../../packages/vibe64-genesis/src/server/promptContext.js";
 import { AGENT_SESSION_COMMAND_TIMEOUT_MS } from "../../packages/vibe64-terminals/src/server/agentSessionCommandRun.js";
+import {
+  RESOURCE_ENVIRONMENT_CONTRACT,
+  normalizeResourceEnvironment
+} from "../../packages/vibe64-project/src/server/resourceEnvironment.js";
 import { withTemporaryRoot } from "./vibe64TestHelpers.js";
 
 const execFileAsync = promisify(execFile);
@@ -777,6 +781,61 @@ test("Outputs in development need the Stack's missing database but not its missi
     assert.deepEqual(ready.diagnostics, []);
     assert.equal(ready.targets[0].available, true);
     assert.deepEqual(ready.resources.map(({ resource }) => resource.kind), ["postgresql", "bucket"]);
+  });
+});
+
+// Case #219 (dreambuildrun): the Stack binds its secrets store's CA with `allowEmpty`, the workspace's OpenBao is plain
+// http and gives none, and the name was left unset, so Genesis's check before Preview started found it missing.
+test("a secrets store served without a CA writes the CA name its Stack allows empty as empty, and Preview may start", async () => {
+  const bindings = {
+    url: "SECRETS_URL", mount: "SECRETS_MOUNT", path: "SECRETS_PATH", roleId: "SECRETS_ROLE_ID", secretId: "SECRETS_SECRET_ID",
+    transitMount: "SECRETS_TRANSIT_MOUNT", transitKey: "SECRETS_TRANSIT_KEY", caCertificate: "SECRETS_CA_CERTIFICATE"
+  };
+  // The managed store's values (managedSecretsResource.js's linkValues): plain http on loopback, so no caCertificate.
+  const served = { url: "http://127.0.0.1:22400", mount: "secret", path: "v64-development-0123456789abcdef",
+    roleId: "v64-development-0123456789abcdef", secretId: "s".repeat(43), transitMount: "transit",
+    transitKey: "v64-development-0123456789abcdef" };
+  const pem = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUQ2E=\n-----END CERTIFICATE-----\n";
+  const contributed = (resources, values) => normalizeResourceEnvironment(resources, {
+    contract: RESOURCE_ENVIRONMENT_CONTRACT,
+    ok: true,
+    prepared: true,
+    resourceValues: [{ declaration: { component: resources[0].component, id: "secrets", kind: "secrets" }, values }]
+  }, { requireDatabaseTool: false }).environment;
+  await withTemporaryRoot(async (projectRoot) => {
+    await initializeGit(projectRoot);
+    await initializeGenesisProject({ projectRoot });
+    // dreambuildrun's declaration, as its genesis/stack.md writes it.
+    const declared = { id: "secrets", kind: "secrets", environmentAlternatives: [{ bindings, allowEmpty: ["caCertificate"], preferred: true }] };
+    await writeFile(path.join(projectRoot, "genesis", "stack.md"), [
+      "# Stack", "", "## Components", "", "## Resources", "",
+      "```json genesis-resource", JSON.stringify(declared, null, 2), "```", "",
+      "## Outputs", "",
+      "### Target `app`: Run app", "", "- Default.", "- Mode: `interactive`", "- Runtimes: `nodejs`", "- Run `Develop`: `npm` `run` `develop`", "",
+      "#### Presentation", "", "- Kind: `web`", "- Ready when: `GET` `/api/health` returns `200`", ""
+    ].join("\n"), "utf8");
+    const { resources } = await inspectGenesisEnvironment({ environment: {}, projectRoot });
+
+    const environment = contributed(resources, served);
+    assert.equal(environment.SECRETS_CA_CERTIFICATE, "", "written empty, never invented, never left unset");
+    assert.equal(environment.SECRETS_URL, served.url);
+    const ready = await inspectVibe64Outputs({ environment, projectRoot });
+    assert.deepEqual(ready.diagnostics, []);
+    assert.equal(ready.status, "ready");
+    assert.equal(ready.targets[0].available, true);
+    // Genesis's check needs the name present: unset, Preview can't start.
+    const { SECRETS_CA_CERTIFICATE: _unset, ...withoutName } = environment;
+    const blocked = await inspectVibe64Outputs({ environment: withoutName, projectRoot });
+    assert.equal(blocked.targets[0].available, false);
+    assert.deepEqual(blocked.diagnostics.map(({ details }) => details.resource), ["secrets"]);
+
+    // A store with its own CA gives its PEM, whole.
+    assert.equal(contributed(resources, { ...served, caCertificate: pem }).SECRETS_CA_CERTIFICATE, pem);
+    // The declaration as written, before Genesis sorts it, is read the same.
+    assert.equal(contributed([{ component: "project", resource: { ...declared, optionalBindings: {} } }], served).SECRETS_CA_CERTIFICATE, "");
+    // The older shape, which allows nothing empty (an alternative without allowEmpty): the name stays unset, as before.
+    const older = { ...declared, environmentAlternatives: [{ bindings, preferred: true }] };
+    assert.equal(Object.hasOwn(contributed([{ component: "project", resource: older }], served), "SECRETS_CA_CERTIFICATE"), false);
   });
 });
 
