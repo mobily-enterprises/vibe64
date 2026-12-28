@@ -58,7 +58,7 @@ test("a name that starts with - is no file, and is refused before any routing", 
   assert.match(testFileRuns(entries, ["tests/a.test.js", "--watch"]).refusal.reason, /^--watch starts with -, which no test file's name does$/u);
 });
 
-// 28 Dec 2026: daniela's `Files of` entry of its `lint` part ran eslint, a linter as a test runner, whose pattern (`**/*.js`) took
+// 28 Dec 2026: a project's `Files of` entry of its `lint` part ran eslint, a linter as a test runner, whose pattern (`**/*.js`) took
 // test files too. A linter is never a test runner: `Lint of` is how a lint is checked with files.
 test("a Files of entry that runs a linter is refused, at parse time and where its npm script is read, with the Lint of fix", () => {
   refusedLine("- Files of `lint` matching `**/*.js`: `npm` `exec` `--no` `--` `eslint`",

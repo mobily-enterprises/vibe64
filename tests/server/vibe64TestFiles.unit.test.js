@@ -60,7 +60,7 @@ test("testFileRuns gives each file to the first entry whose pattern matches it, 
 });
 
 // 28 Dec 2026: a check names its Verification part by its command, yet its files went to the first entry of any part
-// whose pattern matched them, so where two parts' globs overlapped (daniela's `node tests` and `lint`; mobilynet's
+// whose pattern matched them, so where two parts' globs overlapped (shop's `node tests` and `lint`; books'
 // server-1, server-2 and server-3) the check ran another part's runner. Given the part's label, only its entries take
 // the files; with none (a plan item's files, routed by the files alone), the first entry in the section's order does.
 test("testFileRuns given a part's label routes its files only among that part's entries, naming its patterns when none matches", () => {
@@ -88,7 +88,7 @@ test("testFileRuns given a part's label routes its files only among that part's 
     "tests/server/a.test.js matches no file pattern of `browser`: the Stack's ## Test files declares no Files of `browser`");
 });
 
-// Ticket PR-JVV45EG5 (json-rest-api): four Verification parts run the same test files on four backends, so their four
+// A project's four Verification parts run the same test files on four backends, so their four
 // Files of lines declare identical globs. The Stack reads them (only a label twice is refused); a check of each part's
 // command runs that part's runner, and an item's files, naming no part, go to the first.
 test("four parts with identical globs: each part's check runs its own runner, an item's files the first entry's", () => {

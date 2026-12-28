@@ -2,7 +2,7 @@
 // read, reviewed, finished; genesisPassRun.js) and Vibe64 drives what only it has. At every pass turn's end,
 // whatever the turn reported or asked, Vibe64 reads Genesis's status and the tree, and moves the step when its facts
 // hold (nextPassStep): the AI's own report never moves a pass step, and a pass's numbered question never holds the run
-// (the owner, 28 Dec 2026, Mobilynet: the facts held at 23:49, but the step moved only at 00:01, once the turn's
+// (the owner, 28 Dec 2026: in one project the facts held at 23:49, but the step moved only at 00:01, once the turn's
 // questions were answered). Read holding on a clean tree, the implementation's end sends the run's Review and Deslop
 // of its own changes (startCommit..HEAD) as Vibe64's own Senior turn; that turn's end writes `reviewed` through HEAD,
 // finishes the run (Genesis's record commit) and saves the work. No final check starts: the owner, 28 Dec 2026, a pass

@@ -784,7 +784,7 @@ test("Outputs in development need the Stack's missing database but not its missi
   });
 });
 
-// Case #219 (dreambuildrun): the Stack binds its secrets store's CA with `allowEmpty`, the workspace's OpenBao is plain
+// A project's Stack binds its secrets store's CA with `allowEmpty`, the workspace's OpenBao is plain
 // http and gives none, and the name was left unset, so Genesis's check before Preview started found it missing.
 test("a secrets store served without a CA writes the CA name its Stack allows empty as empty, and Preview may start", async () => {
   const bindings = {
@@ -805,7 +805,7 @@ test("a secrets store served without a CA writes the CA name its Stack allows em
   await withTemporaryRoot(async (projectRoot) => {
     await initializeGit(projectRoot);
     await initializeGenesisProject({ projectRoot });
-    // dreambuildrun's declaration, as its genesis/stack.md writes it.
+    // The project's declaration, as its genesis/stack.md writes it.
     const declared = { id: "secrets", kind: "secrets", environmentAlternatives: [{ bindings, allowEmpty: ["caCertificate"], preferred: true }] };
     await writeFile(path.join(projectRoot, "genesis", "stack.md"), [
       "# Stack", "", "## Components", "", "## Resources", "",
