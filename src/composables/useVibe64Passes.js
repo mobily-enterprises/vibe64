@@ -133,7 +133,7 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   const fullTestSuite = computed(() => resource.data.value?.fullTestSuite || null);
   /** @type {import("vue").ComputedRef<Vibe64PassLedger | null>} */
   const ledger = computed(() => resource.data.value?.ledger || null);
-  // The open items the project's passes left in later.md: the server counts its non-empty lines but headings.
+  // The items the project's passes left for later: the server counts the `- ` item lines of Genesis's later.md.
   const laterItems = computed(() => Number(resource.data.value?.laterItems) || 0);
   // The one suggestion: a pass, or the full test suite as a pass-shaped suggestion of its own, which has no runs.
   const recommendation = computed(() => {

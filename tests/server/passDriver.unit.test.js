@@ -371,27 +371,82 @@ const LATER = [
   "- Confirm the new email sender domain — deferred because it needs the person's DNS — src/mail.js:40 (security pass, 2026-12-28)"
 ];
 
-test("a finished pass lists the later items it added and asks to plan them; the answer asks for a plan naming each", async (t) => {
+const DECIDED = "Reviewed and deslopped.\n\nDecisions taken:\n- Kept the old export format for now.\n\nLater:\n- none new\n";
+
+/** A pass run to its finish, Genesis answering `later`, its report `report`: the fixture, and the finish's notice. */
+async function finishedPass(t, { later = LATER, report = DECIDED } = {}) {
   const { f, genesis } = await passFixture(t, { genesisSetup: (fake) => {
     const finished = fake.finish;
-    fake.finish = async (...args) => ({ ...await finished(...args), later: LATER });
+    fake.finish = async (...args) => ({ ...await finished(...args), later });
   } }, { mode: "senior", autoSave: true });
   await sendPass(f);
   await readAndFix(f, genesis);
   await endUnreported(f);
-  await endUnreported(f, "Reviewed and deslopped.\n\nDecisions taken:\n- Kept the old export format for now.\n\nLater:\n- none new\n");
+  await endUnreported(f, report);
   await until(() => genesis.sessions.get("session-1").done.length === 1, "the run finished");
-  const finished = [...f.notices.values()].map((turn) => turn.system.text).find((text) => /later items/u.test(text));
-  assert.ok(finished, "the finish names the later items");
+  const finished = [...f.notices.values()].find((turn) => turn.system.messageId.startsWith("assistant-pass-finished:"))?.system.text;
+  assert.ok(finished, "the pass's finish is said");
+  return { f, finished };
+}
+
+/** The person's answer to the finish's question, the finish the newest thing in the chat. */
+async function answer(f, finished, message) {
+  f.context.runtime.store.readConversationTail = async () => [{ turnId: "t-finish",
+    system: { messageId: "assistant-pass-finished:pass-1", text: finished } }];
+  return f.service.send("session-1", { messageId: `answer-${f.sends.length}`, message, submissionKind: "send" }, f.context);
+}
+
+test("a finished pass lists the later items it added and asks to plan them; the answer asks for a plan naming each", async (t) => {
+  const { f, finished } = await finishedPass(t);
+  assert.match(finished, /later items/u, "the finish names the later items");
   for (const line of LATER) assert.ok(finished.includes(line), `word for word: ${line}`);
   assert.match(finished, /Decisions taken:\n- Kept the old export format for now\./u, "and the decisions taken, but no Later list's");
   assert.doesNotMatch(finished, /none new/u);
   assert.match(finished, /\[1\] Make a plan for these later items\?\nPossible answers:\n- Make a plan for these\n- Not now/u);
 
   // The person answers with the chat's answer controls: the AI is asked for a plan naming each item.
-  f.context.runtime.store.readConversationTail = async () => [{ system: { messageId: "finish", text: finished } }];
-  await f.service.send("session-1", { messageId: "answer-1", message: "[1] Make a plan for these", submissionKind: "send" }, f.context);
+  await answer(f, finished, "[1] Make a plan for these");
   const asked = f.sends.at(-1).input.message;
   for (const line of LATER) assert.ok(asked.includes(line), `the plan request names ${line}`);
   assert.match(asked, /vibe64-helper plan new/u, "as a plan for the person to review and start");
+});
+
+// The review of the later items (28 Dec 2026): every form of the answer. Colleague's answer_questions adds the
+// person's context after the answer; "Not now" makes no AI turn; any other reply reaches the AI with what it answers.
+test("the plan answer with Colleague's added context asks for the plan with that context", async (t) => {
+  const { f, finished } = await finishedPass(t);
+  await answer(f, finished, "[1] Make a plan for these\n\nGroup them by file, please.");
+  const asked = f.sends.at(-1).input.message;
+  for (const line of LATER) assert.ok(asked.includes(line), `the plan request names ${line}`);
+  assert.match(asked, /vibe64-helper plan new/u);
+  assert.match(asked, /Group them by file, please\./u, "the person's context goes with it");
+});
+
+test("Not now, in any form, makes no AI turn: Vibe64 records the person's answer and nothing more", async (t) => {
+  for (const message of ["[1] Not now", "not now", "[1] Not now\n\nMaybe next week."]) {
+    const { f, finished } = await finishedPass(t);
+    const sent = f.sends.length;
+    const before = f.state();
+    const result = await answer(f, finished, message);
+    assert.equal(result?.delivered, true, message);
+    assert.equal(f.sends.length, sent, `no AI turn for ${JSON.stringify(message)}`);
+    assert.equal(await f.context.runtime.store.conversationMessageIdExists("session-1", `answer-${sent}`), true, "the answer is recorded");
+    assert.deepEqual(f.state(), before, "nothing else changes");
+  }
+});
+
+test("any other reply to the finish's question reaches the AI with the question and the items it answers", async (t) => {
+  const { f, finished } = await finishedPass(t);
+  await answer(f, finished, "[1] Only the payments key, the email can wait.");
+  const asked = f.sends.at(-1).input.message;
+  assert.match(asked, /Make a plan for these later items\?/u, "the AI knows what was asked");
+  for (const line of LATER) assert.ok(asked.includes(line), `and of which items: ${line}`);
+  assert.match(asked, /Only the payments key, the email can wait\./u);
+  assert.doesNotMatch(asked, /vibe64-helper plan new/u, "no plan is asked for");
+});
+
+test("a pass that took decisions but left nothing for later lists them and asks nothing", async (t) => {
+  const { finished } = await finishedPass(t, { later: [] });
+  assert.match(finished, /Decisions taken:\n- Kept the old export format for now\./u);
+  assert.doesNotMatch(finished, /\[1\]|Left for later/u);
 });

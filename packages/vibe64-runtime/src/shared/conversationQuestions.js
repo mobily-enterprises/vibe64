@@ -18,9 +18,12 @@ export function latestAssistantQuestionsAwaitingUserReply(conversationLog) {
   return asked && assistantWordsSincePerson(conversationLog).at(-1) === asked ? asked : vibe64QuestionAwaitingReply(conversationLog);
 }
 
+// The notices of a finished pass (assistantRoutingPlanFinish.js finishPass), the only Vibe64 notices that ask.
+const PASS_FINISHED_NOTICE = "assistant-pass-finished:";
+
 /**
- * Vibe64's own numbered question (a pass's finish asks whether to plan the items it left for later): the newest Vibe64
- * notice that asks numbered questions, while nothing the person or the AI wrote follows it; "" otherwise.
+ * Vibe64's own numbered question (a pass's finish asks whether to plan the items it left for later): the newest finished
+ * pass's notice that asks numbered questions, while nothing the person or the AI wrote follows it; "" otherwise.
  * @param {object | object[]} conversationLog
  */
 function vibe64QuestionAwaitingReply(conversationLog) {
@@ -29,7 +32,8 @@ function vibe64QuestionAwaitingReply(conversationLog) {
     const spoke = [turn?.user, turn?.assistant, ...(turn?.commentary || [])].some((message) => String(message?.text || "").trim()) ||
       (turn?.messages || []).some((message) => message?.role !== "system" && String(message?.text || "").trim());
     if (spoke) return "";
-    const text = String(turn?.system?.text || "").trim();
+    if (!String(turn?.system?.messageId || "").startsWith(PASS_FINISHED_NOTICE)) continue;
+    const text = String(turn.system.text || "").trim();
     if (text && parseNumberedQuestionPrompt(text).questions.length) return text;
   }
   return "";

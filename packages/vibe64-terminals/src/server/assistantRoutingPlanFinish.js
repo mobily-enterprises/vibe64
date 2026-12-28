@@ -8,7 +8,7 @@ import { endWithPlan, noticeKey, read, savesAutomatically, wasPlanStep } from ".
 import { masterPassPageNote } from "./masterPassRecord.js";
 import { pauseQueue } from "./assistantRoutingPlanQueue.js";
 import { PASS_COMMAND, passRunOf } from "./passRequests.js";
-import { passFinishReport } from "./passLater.js";
+import { keepQueueLater, passFinishReport } from "./passLater.js";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
@@ -131,7 +131,7 @@ function createAssistantRoutingPlanFinish({
    * @param {object} context under the session's lock
    * @param {object} state the pass request
    * @param {{ saves?: boolean, decisions?: string[] }} [options] `decisions`: the pass report's "Decisions taken",
-   *   which the finish lists with the run's later items Genesis answers, and its question (passLater.js)
+   *   which the finish lists with the run's later items Genesis answers, and its question, a queue's at its end (passLater.js)
    * @returns {Promise<{ context: object, state: object, save: boolean, passFinished: { pass: string, title: string,
    *   recordCommit: string | null, queueId: string | null } } | null>} saveFinished's input, or null when it waits for the person
    */
@@ -155,9 +155,12 @@ function createAssistantRoutingPlanFinish({
     const recordCommit = finish?.recordCommit || null;
     moveRequest(state, "finish");
     if (saves) await records.save(context, state);
+    // A queue's pass lists its later items and decisions and asks nothing: its queue's end asks once (passLater.js).
+    const later = finish?.later;
+    if (run.queueId) await keepQueueLater(context, { queueId: run.queueId, title: run.title, later, decisions });
     await records.writeNotice(context, state, {
       messageId: `assistant-pass-finished:${noticeKey(state)}`,
-      text: [passFinishedLine(run.title, recordCommit), passFinishReport({ later: finish?.later || [], decisions })]
+      text: [passFinishedLine(run.title, recordCommit), passFinishReport({ later, decisions, ask: !run.queueId })]
         .filter(Boolean).join("\n\n")
     });
     return {

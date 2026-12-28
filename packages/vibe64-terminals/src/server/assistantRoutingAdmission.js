@@ -3,7 +3,7 @@ import { currentPlanStep, manageWorkPlan, planChecking, readPlanState, readWorkP
 import { workPlanWork } from "../shared/assistantWorkPlan.js";
 import { planRunState, workPlanState } from "../shared/planState.js";
 import { carriedPassInput, carriedPassRun, requestedPasses, resumesPassRun, startPassRequest } from "./passRequestAdmission.js";
-import { laterPlanFor } from "./passLater.js";
+import { laterAnswer } from "./passLater.js";
 import {
   VIBE64_ASSISTANT_SELECTION_METADATA,
   sameVibe64AssistantSelection,
@@ -513,14 +513,26 @@ async function withSessionSelection(resolveSessionStart, sessionId, context) {
 
 /**
  * What a person's message sends when it is a pass's: the open pass it carries on (carriedPassInput), or, as a plain
- * message, the answer "Make a plan for these" to a finished pass's question, which asks for a plan of its later items
- * (passLater.js); otherwise nothing changes.
+ * message, its answer to a finished pass's open question about its later items (passLater.js laterAnswer); otherwise
+ * nothing changes.
  * @param {object | null} carried the pass it carries on (carriedPassRun)
  * @param {boolean} plain the message starts no pass and runs no suite
  */
 async function passMessageInput(context, input, carried, plain) {
   if (carried) return carriedPassInput(carried, input);
-  return (plain && await laterPlanFor(context, input)) || {};
+  const answer = plain ? await laterAnswer(context, input) : null;
+  return answer?.message ? answer : {};
+}
+
+/**
+ * "Not now" to a finished pass's question about its later items (passLater.js) makes no AI turn: the person's answer
+ * is recorded, and nothing more. Null for any other message.
+ * @param {boolean} plain the message starts no pass and runs no suite
+ */
+async function notNowRecorded(records, context, state, input, plain) {
+  if (!plain || !(await laterAnswer(context, input))?.notNow) return null;
+  await records.writeMessage(context, state, input);
+  return { ok: true, delivered: true, messageId: input.messageId };
 }
 
 /**
@@ -652,9 +664,8 @@ function createAssistantRoutingAdmission({
     let checks = false;
     const task = { cancelled: false, finished: Promise.withResolvers() };
     let key;
-    // A new message refused here, including while the lock is busy, has not
-    // reached the AI. Saying so lets the chat show it as not sent, with Edit and
-    // Cancel, instead of an unconfirmed receipt that no delivery check can settle.
+    // A new message refused here, including while the lock is busy, has not reached the AI. Saying so lets the chat show
+    // it as not sent, with Edit and Cancel, instead of an unconfirmed receipt that no delivery check can settle.
     // A retry of an existing request keeps that request's own delivery state, and the person's No to the whole-project
     // checks is no message at all.
     let refusedBeforeAdmission = !input.reviewAction;
@@ -735,6 +746,8 @@ function createAssistantRoutingAdmission({
         direct = { ok: true, delivered: true, duplicate: true, messageId: input.messageId };
         return;
       }
+      direct = await notNowRecorded(records, context, state, input, !explicit && !suiteRun);
+      if (direct) return;
       if (state?.messageId === input.messageId &&
           (state.delivery === "uncertain" || state.delivery === "sending" && state.attemptedMessageId === input.messageId)) {
         if (state.input.message !== input.message) {
@@ -765,8 +778,7 @@ function createAssistantRoutingAdmission({
         await interrupt(sessionId, context).catch((error) => logInterruptFailure(logger, sessionId, error));
         native = await afterStoppedTurn(agent, sessionId, context, state, native, ORPHAN_TURN_ENDING);
       }
-      // Steering keeps the running model and its instructions. It never goes
-      // through the classifier, including while a review turn is running.
+      // Steering keeps the running model and its instructions. It never goes through the classifier, even in a review turn.
       if (native?.turn?.active) {
         if (explicit) {
           throw failure(

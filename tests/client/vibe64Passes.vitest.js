@@ -744,3 +744,15 @@ it("Passes' own words never mention a plan", () => {
   const planLines = read("../../src/composables/useVibe64Passes.js").split("\n").filter((line) => /plan/iu.test(line));
   expect(planLines.filter((line) => !/Pause|Resume|pause|resume/u.test(line))).toEqual([]);
 });
+
+// The owner, 28 Dec 2026: the panel says how many items the project's passes left for later, the server's count of
+// later.md's items (projectPasses.js), in words the person can act on, naming no file they cannot find.
+it("the panel counts the items the passes left for later, naming no file", async () => {
+  mocks.resource.data.value = { ...mocks.resource.data.value, laterItems: 3 };
+  const { state } = passes();
+  expect(state.laterItems.value).toBe(3);
+  const menu = renderedMenu(state);
+  await nextTick();
+  const note = menu.find((node) => node.props.role === "status" && /left for later/u.test(menu.text(node)));
+  expect(menu.text(note)).toBe("3 items left for later");
+});

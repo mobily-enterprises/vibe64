@@ -18,6 +18,7 @@ import { assistantRoutingFromMetadata } from "@local/vibe64-runtime/shared/assis
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { passLedgerDirectory } from "./assistantWorkPlan.js";
 import { read } from "./assistantRoutingRequests.js";
+import { takeQueueLater } from "./passLater.js";
 import { PASS_COMMAND, passRunFrom } from "./passRequests.js";
 
 // The start a request under way owes to its end, in the editor's private pass folder.
@@ -66,9 +67,9 @@ function createMasterPassNextPass({
    * work here starts nothing in Genesis either; then Genesis starts the item (`queue next`), and the request takes the
    * run it answered (`passRun`, master) and Genesis's request for it as its input. Its first turn, Vibe64's with no
    * message of the person's, sends that request with the pass's own Genesis task, and the chat says which pass started.
-   * A queue with nothing left starts nothing and says the queue is done. Genesis's refusal (an open run, uncommitted
-   * changes) starts nothing and says why in Genesis's words; a refused delivery waits as a plan's next turn does
-   * (refusedStep).
+   * A queue with nothing left starts nothing and says the queue is done, with what its passes left for later and its
+   * one question (passLater.js). Genesis's refusal (an open run, uncommitted changes) starts nothing and says why in
+   * Genesis's words; a refused delivery waits as a plan's next turn does (refusedStep).
    * @param {object} context under the lock
    * @param {{ queueId: string, submittedBy: object | null }} owed
    * @returns {Promise<{ started: boolean, done?: boolean, refused?: string }>}
@@ -79,7 +80,14 @@ function createMasterPassNextPass({
     const queue = (await passRun.queue(context))?.queue || null;
     const item = queue?.id === owed.queueId ? queue.items?.find((entry) => entry.state === "queued") : null;
     if (!item) {
-      if (queue?.id === owed.queueId) await notice("done", "The pass queue is done: every pass in it has finished.");
+      // The queue's end lists what its passes left for later and asks once, as a finished pass's notice (passLater.js).
+      const later = await takeQueueLater(context, owed.queueId);
+      if (queue?.id === owed.queueId) {
+        await records.writeNotice(context, current, {
+          messageId: `assistant-pass-finished:queue:${owed.queueId}`,
+          text: ["The pass queue is done: every pass in it has finished.", later].filter(Boolean).join("\n\n")
+        });
+      }
       return { started: false, done: true };
     }
     const mode = assistantRoutingFromMetadata(context.session.metadata)?.mode || "auto";

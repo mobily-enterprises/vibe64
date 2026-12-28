@@ -39,6 +39,7 @@ async function world(t, { autoSave = true, save = () => "Saved automatically.", 
       source_path_authority: "managed_session_source", source_kind: "session_clone" });
   }
   const notices = [];
+  const noticeIds = [];
   const events = [];
   // What the routing logged: a start that failed says why here, and no test expects one.
   const warnings = [];
@@ -48,7 +49,11 @@ async function world(t, { autoSave = true, save = () => "Saved automatically.", 
     writeMetadataValue: async (_id, name, value) => { metadata[name] = value; return { revision: 1 }; },
     listSessionConversations: async () => [],
     readConversationTail: async () => [],
-    writeConversationSystemMessage: async (_scope, notice) => { notices.push(notice.text); return null; }
+    writeConversationSystemMessage: async (_scope, notice) => {
+      notices.push(notice.text);
+      noticeIds.push(notice.messageId);
+      return null;
+    }
   };
   const context = { runtime: { store, stateRoot: root }, session: { sessionId: "session-1", metadata } };
   const fake = createFakeGenesisPassRun({ files: ["src/a.js"], titles: { "security-pass": "Security pass", "data-pass": "Data pass" },
@@ -100,7 +105,7 @@ async function world(t, { autoSave = true, save = () => "Saved automatically.", 
     logger: { warn: (fields, message) => { warnings.push(`${message} ${fields?.error || ""}`); } },
     startPassQueueNext: (sessionId, finished) => next.startAfterFinish(sessionId, finished)
   });
-  return { root, context, metadata, notices, events, warnings, fake, records, next, planFinish, under, delivered, refused, own };
+  return { root, context, metadata, notices, noticeIds, events, warnings, fake, records, next, planFinish, under, delivered, refused, own };
 }
 
 /** Drives Genesis's open run through its steps to Finish (read, reviewed), as the pass driver does. */
@@ -169,6 +174,40 @@ test("a queue's pass finishes in Genesis's record commit, is saved, and only the
   assert.deepEqual(w.events, ["finish", "save developer"]);
   assert.equal(w.delivered.length, 1);
   assert.ok(w.notices.includes("The pass queue is done: every pass in it has finished."));
+});
+
+// The review of the later items (28 Dec 2026): a queue asks once. Each pass's finish lists what it left for later and
+// the decisions it took, with no question; when the queue's last pass finishes and saves, the queue's end lists every
+// pass's, and asks the one question, as a finished pass's notice, which the chat's answer controls answer.
+test("a queue's passes list their later items without asking, and the queue's end asks once for all of them", async (t) => {
+  const w = await world(t);
+  const { planFinish } = w;
+  const later = { "security-pass": ["- Rotate the key — deferred because only the person holds it — src/pay.js:12 (security pass, 2026-12-28)"],
+    "data-pass": ["- Index the orders table — deferred because it needs real sizes — src/orders.js:3 (data pass, 2026-12-28)"] };
+  const finish = w.fake.finish;
+  w.fake.finish = async (...args) => {
+    const pass = w.fake.sessions.get("session-1").run?.record.pass;
+    return { ...await finish(...args), later: later[pass] };
+  };
+  const first = await masterPassRequest(w);
+  await stepTo(w);
+  await planFinish.saveFinished("session-1", await planFinish.finishPass(w.context, first, { decisions: ["Kept the old export."] }));
+  const firstFinish = w.notices.find((text) => text.startsWith("Security pass finished"));
+  assert.ok(firstFinish.includes(later["security-pass"][0]), "the pass's finish lists its later items");
+  assert.match(firstFinish, /Decisions taken:\n- Kept the old export\./u);
+  assert.doesNotMatch(firstFinish, /\[1\]/u, "and asks nothing: the queue goes on");
+
+  const last = JSON.parse(w.metadata.assistant_routing_request);
+  await stepTo(w);
+  await planFinish.saveFinished("session-1", await planFinish.finishPass(w.context, last, { decisions: ["Left the orders index."] }));
+  assert.doesNotMatch(w.notices.find((text) => text.startsWith("Data pass finished")), /\[1\]/u);
+  const end = w.notices.findIndex((text) => text.startsWith("The pass queue is done"));
+  const done = w.notices[end];
+  assert.ok(w.noticeIds[end].startsWith("assistant-pass-finished:"), "a finished pass's notice, which the answer controls read");
+  for (const line of [...later["security-pass"], ...later["data-pass"]]) assert.ok(done.includes(line), `the queue's end lists ${line}`);
+  assert.match(done, /Decisions taken:\n- Security pass: Kept the old export\.\n- Data pass: Left the orders index\./u);
+  assert.equal(done.match(/\[1\] Make a plan for these later items\?/gu)?.length, 1, "asked once");
+  assert.equal(w.notices.filter((text) => text.includes("[1]")).length, 1, "and nowhere else");
 });
 
 test("a single pass is finished and saved and starts nothing; a run Genesis records nothing for says it finished without a record", async (t) => {
