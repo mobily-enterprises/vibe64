@@ -886,9 +886,12 @@ test("each area stages in its own hidden folder; its next write clears only item
   const olds = await Promise.all(incomingFolders.map((folder) => lstat(path.join(folder, "old"))));
   await waitForFileClock(root, Math.max(...olds.map((old) => old.ctimeMs)), 50);
   for (const folder of incomingFolders) await writeFile(path.join(folder, "recent"), "recent");
-  const old = await lstat(path.join(p.repoIncoming, "old"));
-  const recent = await lstat(path.join(p.repoIncoming, "recent"));
-  t.mock.timers.enable({ apis: ["Date"], now: Math.round((old.ctimeMs + recent.ctimeMs) / 2) + 7 * 24 * 60 * 60 * 1000 });
+  // The moment is between the newest old item and the oldest recent one in every folder, which the file clock wait
+  // keeps 50 ms apart; one folder's pair alone left a later folder's old item after it when the old ones took long.
+  const newestOld = Math.max(...olds.map((old) => old.ctimeMs));
+  const recents = await Promise.all(incomingFolders.map((folder) => lstat(path.join(folder, "recent"))));
+  const oldestRecent = Math.min(...recents.map((recent) => recent.ctimeMs));
+  t.mock.timers.enable({ apis: ["Date"], now: Math.round((newestOld + oldestRecent) / 2) + 7 * 24 * 60 * 60 * 1000 });
   assert.equal((await call("upload", { area: "repo", path: "fresh.txt" }, { options: upload("fresh") })).ok, true);
   assert.equal((await call("mkdir", { path: "fresh" })).ok, true);
   assert.equal((await project("mkdir", { area: "project-drop-zone", path: "fresh" })).ok, true);
