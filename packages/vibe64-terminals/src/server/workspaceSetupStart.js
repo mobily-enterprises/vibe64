@@ -7,6 +7,7 @@ import { samePreparedTree, workspaceSetupState } from "@local/vibe64-runtime/ser
 
 import { loadProjectExecutionEnvRecords, projectExecutionEnvFromRecords } from "./projectExecutionEnv.js";
 import { failed, persist, persistInspectedState } from "./workspaceSetupRecords.js";
+import { listSessionPasses } from "./planPasses.js";
 import {
   CONNECTED_PREPARATION_LABEL,
   CONNECTED_PREPARATION_PERSON_REQUIRED,
@@ -59,10 +60,11 @@ function createWorkspaceSetupStart({
 }) {
   /**
    * Whether Genesis refuses the session's pass record until `genesis migrate` converts it. Any other answer, a refusal
-   * included, is the Passes page's to show, never the preparation's.
+   * included, is the Passes page's to show, never the preparation's. It is the session's own listing, with its
+   * connected copies, as every listing of a session's passes is.
    */
-  async function passRecordToConvert(sourcePath) {
-    const refusal = await listPasses({ projectRoot: sourcePath }).then(() => null, (error) => error);
+  async function passRecordToConvert(session) {
+    const refusal = await listSessionPasses(listPasses, session).then(() => null, (error) => error);
     return toText(refusal?.code) === PASS_RECORD_CONVERSION_REQUIRED;
   }
 
@@ -162,7 +164,7 @@ function createWorkspaceSetupStart({
     }
     // The pass record converts once, in the session's tree: its change goes with the session's next Save, as any
     // change of the session's, and Vibe64 commits nothing of it.
-    if (!migrationStartedAt && await passRecordToConvert(sourcePath)) {
+    if (!migrationStartedAt && await passRecordToConvert(session)) {
       const migration = await setupMigration.runGenesisMigration({
         runtime,
         session,

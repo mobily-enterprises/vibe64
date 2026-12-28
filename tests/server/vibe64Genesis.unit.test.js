@@ -1050,7 +1050,9 @@ test("Vibe64 uses the current bounded opening and component-scoped Stack guidanc
     assert.equal(deslop.context.task, "deslop");
     assert.match(deslop.prompt, new RegExp(`Deslop commit ${commit}\\.`, "u"));
     assert.match(deslop.prompt, /explicit commit.*takes precedence/su);
-    assert.match(deslop.prompt, /dirty worktree\s+is allowed/u);
+    // From Genesis 1.12 a dirty worktree is allowed by what Deslop does with it: it takes its own changes from the
+    // task's history, not the whole dirty diff, keeps the rest and the staging, and leaves its cleanup uncommitted.
+    assert.match(deslop.prompt, /Your own changes come from task and edit history, not the whole dirty diff;[\s\S]*?Preserve unrelated edits and existing staging\.\s+Without a PASS RUN, leave the cleanup uncommitted for review\./u);
     assert.doesNotMatch(deslop.prompt, /Require a clean worktree/u);
     assert.match(deslop.prompt, /SELECTED STACK CLEANUP GUIDANCE/u);
     assert.match(deslop.prompt, /For every affected JSKIT screen/u);
