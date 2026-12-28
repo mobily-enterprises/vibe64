@@ -333,6 +333,18 @@ the bounded output, re-inspects the resulting Stack contract, and then runs the
 declared preparation recipe. It does not migrate a current, newer, invalid, or
 otherwise unrecognized project merely because setup inspection failed.
 
+Any preparation also runs `genesis migrate --json` once when Genesis refuses the
+session's pass record as one written before Genesis 1.12
+(`PASS_RECORD_CONVERSION_REQUIRED`). Vibe64 commits what it changed as a commit
+of its own on the session's branch, `Genesis 1.12 pass record`, naming the
+session's speaker as every commit in the session's source does
+(`agentGuidanceCommit.js`'s `commitVibe64Change`): only the files Genesis reports
+changed that Git shows changed, never the session's own work. When one of those
+files already held uncommitted changes of the session's before the migration,
+nothing is committed and the transcript says so. The next Save folds the commit
+into its work commit, as it does every commit but a pass record or a bring-in
+merge.
+
 Preparation uses the shared terminal surface's subtle theme-aware background in
 both compact and expanded states, separating the operation from the conversation.
 During preparation, the workspace shows one compact progress line. Opening its

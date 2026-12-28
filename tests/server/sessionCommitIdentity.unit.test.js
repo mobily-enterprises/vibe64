@@ -487,7 +487,7 @@ test("a speaker change is one write of the session's record; the same speaker ag
 // Save's operation child and the guidance refresh here, a pass finish in genesisPassFinishIdentity.unit.test.js; each
 // commits naming Vibe64 (F58).
 const COMMIT_PATHS = Object.freeze({
-  "packages/vibe64-terminals/src/server/agentGuidanceCommit.js": "session source: the guidance refresh, run as the message's work (withMessageSpeaker)",
+  "packages/vibe64-terminals/src/server/agentGuidanceCommit.js": "session source: the guidance refresh, run as the message's work (withMessageSpeaker), and a workspace preparation's pass record conversion, run as the session's work (workspaceSetupMigration.js, withSessionSpeaker)",
   "packages/vibe64-terminals/src/server/sessionWorkGit.js": "session source: Save's and Update's virtual commits, through sessionWorkSaveContext's runner (withSessionSpeaker)",
   "packages/vibe64-terminals/src/server/sessionWorkPublication.js": "session source: Save's own commits, through sessionWorkSaveContext's runner (withSessionSpeaker)",
   "packages/vibe64-execution/src/server/gitTurnCheckpoint.js": "session source: a turn's, Save's or Update's checkpoint, run as the session's work (sessionTurnCheckpoint.js, sessionWorkSaveContext); Vibe64 when no record names a person, as the daemon's job may run",

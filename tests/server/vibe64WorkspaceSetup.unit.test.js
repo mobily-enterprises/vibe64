@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
@@ -1480,42 +1480,127 @@ test("workspace preparation retry migrates a recognized legacy Genesis project b
 });
 
 // Genesis 1.12.0 refuses a pass record in the shape earlier Genesis wrote until `genesis migrate` converts it once: the
-// session's preparation runs it in the session's source on any start, and the converted record goes with the session's
-// next Save. Vibe64 commits nothing of it.
-test("workspace preparation converts a pass record Genesis refuses, once, in the session's source, committing nothing", async () => {
-  await withTemporaryRoot(async (targetRoot) => {
-    const { runtime, session, sourceRoot } = await workspaceSession(targetRoot);
-    const calls = [];
-    const probes = [];
-    let converted = false;
-    const runner = createWorkspaceSetupRunner({
-      async listPasses(options) {
-        probes.push(options.projectRoot);
-        if (!converted) {
-          throw Object.assign(new Error("The pass record is in the shape Genesis wrote before 1.12.0; run `genesis migrate` once."),
-            { code: "PASS_RECORD_CONVERSION_REQUIRED" });
-        }
-        return { unavailable: null, passes: [], master: null };
-      },
-      project: { ...readyProject(), inspectWorkspaceSetup: () => readySetup() },
-      async runCommand(request) {
-        calls.push(request);
-        if (request.command === "genesis") converted = true;
-        return { exitCode: 0, ok: true, output: request.command === "genesis" ? "Converted the pass record." : "Dependencies are current." };
-      }
-    });
+// session's preparation runs it in the session's source on any start, and commits what it changed as a commit of its
+// own, so the session never reads "unsaved" with a change nobody made; the session's next Save carries it.
+const OLD_PASS_RECORD = { "genesis/passes.json": "{\n  \"review\": \"2026-12-01T09:00:00Z\"\n}\n",
+  "genesis/passes-added.json": "{\n  \"deslop\": \"2026-12-02T09:00:00Z\"\n}\n" };
+const CONVERTED_PASS_RECORD = "{\n  \"deslop\": {\n    \"commit\": \"" + "b".repeat(40) + "\",\n    \"lastRun\": \"2026-12-02T09:00:00Z\"\n  }\n}\n";
+const GENESIS_IGNORES = "# Genesis\n/.genesis/\n";
 
-    const started = await runner.start({ runtime, session });
-    const succeeded = await started.completion;
-    assert.equal(succeeded.status, "succeeded");
-    assert.deepEqual(probes, [sourceRoot]);
-    assert.deepEqual(calls.map(({ args, command, cwd }) => ({ args, command, cwd })), [
-      { args: ["migrate"], command: "genesis", cwd: sourceRoot },
-      { args: ["install"], command: "npm", cwd: sourceRoot }
-    ], "genesis migrate, then the setup's own steps; no Git command commits the record");
-    assert.match(succeeded.transcript, /converts the project's pass record once, in this session's source; the session's next Save carries it/u);
-    assert.match(succeeded.transcript, /\[Migrate Genesis project\] Succeeded\./u);
-    assert.match(succeeded.transcript, /Converted the pass record\./u);
+/**
+ * A session whose committed pass record Genesis refuses until `genesis migrate` converts it, and a runner whose
+ * `genesis migrate --json` does what Genesis's does to it: rewrites genesis/passes.json, removes
+ * genesis/passes-added.json, adds its ignores to .gitignore, writes its ignored index, and reports each of those, and a
+ * file it left as it was, as changed. `before(sourceRoot, git)` makes the session's own changes before it runs.
+ */
+async function passRecordConversion(targetRoot, before = async () => {}) {
+  const { runtime, session, sourceRoot } = await workspaceSession(targetRoot);
+  const git = await gitRepository(sourceRoot);
+  await mkdir(path.join(sourceRoot, "genesis"), { recursive: true });
+  await writeFile(path.join(sourceRoot, ".gitignore"), "node_modules/\n");
+  await writeFile(path.join(sourceRoot, "genesis", "blueprint.md"), "# Blueprint\n");
+  for (const [file, text] of Object.entries(OLD_PASS_RECORD)) await writeFile(path.join(sourceRoot, file), text);
+  await git("add", ".");
+  await git("commit", "--quiet", "-m", "Pass record before Genesis 1.12");
+  await before(sourceRoot, git);
+  const calls = [];
+  const probes = [];
+  let converted = false;
+  const runner = createWorkspaceSetupRunner({
+    async listPasses(options) {
+      probes.push(options.projectRoot);
+      if (!converted) {
+        throw Object.assign(new Error("The pass record is in the shape Genesis wrote before 1.12.0; run `genesis migrate` once."),
+          { code: "PASS_RECORD_CONVERSION_REQUIRED" });
+      }
+      return { unavailable: null, passes: [], master: null };
+    },
+    project: { ...readyProject(), inspectWorkspaceSetup: () => readySetup() },
+    async runCommand(request) {
+      calls.push(request);
+      if (request.command !== "genesis") return { exitCode: 0, ok: true, output: "Dependencies are current." };
+      converted = true;
+      await writeFile(path.join(sourceRoot, "genesis", "passes.json"), CONVERTED_PASS_RECORD);
+      await rm(path.join(sourceRoot, "genesis", "passes-added.json"));
+      await appendFile(path.join(sourceRoot, ".gitignore"), GENESIS_IGNORES);
+      await mkdir(path.join(sourceRoot, ".genesis"), { recursive: true });
+      await writeFile(path.join(sourceRoot, ".genesis", "index.json"), "{}\n");
+      const answer = JSON.stringify({
+        status: "updated",
+        summary: "Genesis project format 3 is current.",
+        changedFiles: [".genesis/index.json", ".gitignore", "genesis/blueprint.md", "genesis/passes-added.json", "genesis/passes.json"],
+        diagnostics: []
+      });
+      return { exitCode: 0, ok: true, output: answer, stdout: answer };
+    }
+  });
+  const head = (await git("rev-parse", "HEAD")).stdout.trim();
+  const succeeded = await (await runner.start({ runtime, session })).completion;
+  assert.equal(succeeded.status, "succeeded", succeeded.diagnostic);
+  assert.deepEqual(probes, [sourceRoot]);
+  assert.deepEqual(calls.map(({ args, command, cwd }) => ({ args, command, cwd })), [
+    { args: ["migrate", "--json"], command: "genesis", cwd: sourceRoot },
+    { args: ["install"], command: "npm", cwd: sourceRoot }
+  ], "genesis migrate, then the setup's own steps");
+  assert.match(succeeded.transcript, /converts the project's pass record once, in this session's source, and Vibe64 commits the conversion/u);
+  assert.match(succeeded.transcript, /Genesis project format 3 is current\.\nChanged files:\n {2}- \.genesis\/index\.json\n/u);
+  assert.match(succeeded.transcript, /\[Migrate Genesis project\] Succeeded\./u);
+  const output = async (...args) => (await git(...args)).stdout;
+  return { head, output, sourceRoot, transcript: succeeded.transcript };
+}
+
+test("workspace preparation converts a pass record Genesis refuses, once, and commits only what it changed, as its own commit", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const { head, output, sourceRoot, transcript } = await passRecordConversion(targetRoot);
+
+    assert.equal(await output("status", "--porcelain", "--untracked-files=all"), "", "the session's tree is clean");
+    assert.equal((await output("rev-parse", "HEAD^")).trim(), head, "one new commit, on the session's branch");
+    assert.equal((await output("rev-parse", "--abbrev-ref", "HEAD")).trim(), "main");
+    assert.equal((await output("log", "-1", "--format=%s")).trim(), "Genesis 1.12 pass record");
+    assert.match(await output("log", "-1", "--format=%b"),
+      /^`genesis migrate` converted the pass record to the form Genesis 1.12 reads \(genesis\/passes-added\.json merged into genesis\/passes\.json\) and added Genesis's ignores\./u);
+    // Only what the migration reported and Git shows changed: not its ignored index, not the file it left as it was.
+    assert.equal(await output("show", "--name-status", "--no-renames", "--format=", "HEAD"),
+      "M\t.gitignore\nD\tgenesis/passes-added.json\nM\tgenesis/passes.json\n");
+    assert.equal(await output("show", "HEAD:genesis/passes.json"), CONVERTED_PASS_RECORD);
+    // Nobody has spoken in this session: its commit names Vibe64 itself, as every commit in a session's source does then.
+    assert.equal((await output("log", "-1", "--format=%an|%cn")).trim(), "Vibe64|Vibe64");
+    const commit = (await output("rev-parse", "--short=12", "HEAD")).trim();
+    assert.match(transcript, new RegExp(`Committed "Genesis 1\\.12 pass record" \\(${commit}\\): `
+      + "\\.gitignore, genesis/passes-added\\.json, genesis/passes\\.json\\.", "u"));
+    assert.equal(await readFile(path.join(sourceRoot, ".genesis", "index.json"), "utf8"), "{}\n");
+  });
+});
+
+test("a pass record conversion never commits the session's own uncommitted edits, and commits nothing that held them", async () => {
+  // Edits of the session's own elsewhere stay as they were, uncommitted, staged or not; the conversion is committed.
+  await withTemporaryRoot(async (targetRoot) => {
+    const { head, output, sourceRoot } = await passRecordConversion(targetRoot, async (root, git) => {
+      await writeFile(path.join(root, "README.md"), "the person's edit\n");
+      await writeFile(path.join(root, "notes.md"), "staged by the person\n");
+      await git("add", "notes.md");
+      await writeFile(path.join(root, "draft.md"), "untracked\n");
+    });
+    assert.equal((await output("rev-parse", "HEAD^")).trim(), head);
+    assert.equal((await output("log", "-1", "--format=%s")).trim(), "Genesis 1.12 pass record");
+    assert.equal(await output("show", "--name-status", "--no-renames", "--format=", "HEAD"),
+      "M\t.gitignore\nD\tgenesis/passes-added.json\nM\tgenesis/passes.json\n");
+    assert.equal(await output("status", "--porcelain", "--untracked-files=all"), " M README.md\nA  notes.md\n?? draft.md\n");
+    assert.equal(await readFile(path.join(sourceRoot, "README.md"), "utf8"), "the person's edit\n");
+    assert.equal(await output("show", ":notes.md"), "staged by the person\n");
+    assert.equal(await readFile(path.join(sourceRoot, "draft.md"), "utf8"), "untracked\n");
+  });
+
+  // An edit of the session's own in a file the conversion changes: nothing is committed, and the transcript says why.
+  await withTemporaryRoot(async (targetRoot) => {
+    const { head, output, sourceRoot, transcript } = await passRecordConversion(targetRoot, async (root) => {
+      await appendFile(path.join(root, ".gitignore"), "dist/\n");
+    });
+    assert.equal((await output("rev-parse", "HEAD")).trim(), head, "no commit");
+    assert.equal(await output("status", "--porcelain", "--untracked-files=all"),
+      " M .gitignore\n D genesis/passes-added.json\n M genesis/passes.json\n");
+    assert.equal(await readFile(path.join(sourceRoot, ".gitignore"), "utf8"), `node_modules/\ndist/\n${GENESIS_IGNORES}`);
+    assert.match(transcript, /Left the conversion uncommitted: \.gitignore already held this session's own uncommitted changes, and Vibe64 commits only its own\./u);
   });
 });
 
