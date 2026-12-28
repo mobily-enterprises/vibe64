@@ -324,11 +324,10 @@ async function wordsAfterQuestion(records, context, state, turnId) {
  * (assistantRequestState.js requestView). A request that asks only for a reply (a chat's own work beside no plan, at
  * any level and in Auto alike) ends with its turn: an ordinary reply, or one that says how its turn ended.
  * @param {{ save: Function }} records
- * @param {{ run: { state?: string }, reported: object | null, plan: object | null, works: boolean,
- *   passSteps: { settledAtTurnEnd: Function } }} turn
+ * @param {{ run: { state?: string }, reported: object | null, plan: object | null, works: boolean }} turn
  * @returns {Promise<object | null>}
  */
-async function outcomeToActOn(records, context, state, { run, reported, plan, works, passSteps }) {
+async function outcomeToActOn(records, context, state, { run, reported, plan, works }) {
   if (state.stopped) {
     if (works) {
       await endPlanRequest(records, context, state);
@@ -341,13 +340,6 @@ async function outcomeToActOn(records, context, state, { run, reported, plan, wo
   const outcome = reported && (plan?.revision || null) === reported.planRevision &&
     (plan?.progressRevision || null) === reported.progressRevision ? reported : null;
   if (outcome) return outcome;
-  // A pass's implementation turn that reported nothing, its run settled as Genesis's status shows it, goes on as its
-  // report of the run finished would, whatever started the turn (passRunSteps.js settledAtTurnEnd; F95, F74).
-  if (!reported && run.state === "completed" && isPassRequest(state) &&
-      await finalReplyConfirmed(context.runtime.store, context.session.sessionId, state) &&
-      await passSteps.settledAtTurnEnd(context, state)) {
-    return { decision: "complete", explanation: "Genesis's status shows the run read and every finding settled.", turnId: state.turnId };
-  }
   if (!requestReports(state, works)) {
     moveRequest(state, "reply");
     if (run.state !== "completed") state.error = `The ${state.stage || "AI's"} turn ${run.state || "stopped"}. Send a message to go on.`;
@@ -870,6 +862,8 @@ function createAssistantRoutingOutcomes({
         await records.save(context, state);
         return;
       }
+      const moved = await passSteps.movedAtTurnEnd(context, state, run);
+      if (moved) return void (checking = moved.checking);
       // A turn that ends asking the person something ends its request, whatever outcome was reported: their reply is
       // the next request. It asks only while nothing the AI wrote follows its questions (questionAtEnd). A plan this turn
       // worked waits for the person's answer, which carries it on; any later word of the AI's closes the question.
@@ -907,7 +901,7 @@ function createAssistantRoutingOutcomes({
         else checking = await planChecks.beginPlanCheck(context, state);
         return;
       }
-      const outcome = await outcomeToActOn(records, context, state, { run, reported, plan, works, passSteps });
+      const outcome = await outcomeToActOn(records, context, state, { run, reported, plan, works });
       if (!outcome) return;
       // A report beside a plan that waits outside the chat is the AI's latest word on that wait (outsideWaitAfter).
       if (!works) await records.replaceOutsideWait(context, outsideWaitAfter(outcome));
@@ -919,8 +913,7 @@ function createAssistantRoutingOutcomes({
           return;
         }
       }
-      // A pass request whose AI reported its run finished goes on to the run's next step (passRunSteps.js): its Review
-      // and Deslop, then its final check. A review's handoff is rework, which goes back to the implementation below.
+      // A pass's report of its run finished goes on to its next step (passRunSteps.js); a review's handoff is rework.
       if (isPassRequest(state) && ["complete", "handoff"].includes(outcome.decision) &&
           !(outcome.decision === "handoff" && assistantRunsPlanReview(state))) {
         checking = await passSteps.afterFinishedReport(context, state);
@@ -949,7 +942,6 @@ function createAssistantRoutingOutcomes({
       // The AI's "wait" ends its request: its reply says what it needs, and the person's next message goes on. Nothing
       // waits for a Continue that would only bring the same answer (whs2, 10 Dec 2026: "Waits for you: changing the
       // plan", Continue, the same reply, again).
-      // A pass's wait for fix checks Vibe64 runs is recorded, and carried on once they have ended (passCheckWake.js).
       if (outcome.decision === "wait") {
         const notice = assistantRoutingOutcomeNotice(state);
         moveRequest(state, "finish");

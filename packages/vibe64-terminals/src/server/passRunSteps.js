@@ -16,7 +16,7 @@ import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { commitNamed } from "./afterPlanBase.js";
 import { failure, noticeKey } from "./assistantRoutingRequests.js";
 import { uncommittedRefusal, uncommittedTracked } from "./passFinalCheck.js";
-import { PASS_COMMAND, passMarkers, passRunOf } from "./passRequests.js";
+import { PASS_COMMAND, isPassRequest, passMarkers, passRunOf } from "./passRequests.js";
 
 const NAMED = 10;
 const listed = (paths, count = paths.length) => `${paths.slice(0, NAMED).join(", ")}${count > NAMED ? `, and ${count - NAMED} more` : ""}`;
@@ -198,6 +198,8 @@ function createPassRunSteps({ passRun, records, delivery, planChecks, routingSta
    */
   async function afterFinishedReport(context, state) {
     let at = "";
+    // A question the turn asked holds nothing once the run moves on.
+    delete state.awaitingAnswer;
     try {
       const status = await openStatus(context, state);
       at = `${status.run.runId}:${status.step?.n ?? ""}`;
@@ -228,31 +230,40 @@ function createPassRunSteps({ passRun, records, delivery, planChecks, routingSta
   }
 
   /**
-   * A pass's implementation turn that ended without reporting its run finished (no report, or a wait), while Genesis's
-   * status says it is: every ledger file read, none waiting for the person, `read` written and no finding open, and a
-   * clean tree, the checks refuseReport makes of a report. Vibe64 then carries the run on as that report would
-   * (afterFinishedReport: `fixed`, once, then its Review and Deslop), whatever started the turn: the person's message,
-   * their answer to a numbered question, Colleague's, or Continue (F95, F74, 27 Dec 2026: passes whose turns wrote that
-   * every finding was proven or dismissed and Vibe64 ran Review and Deslop next, with no report, sat ended with nothing
-   * driving the run). Answers whether it did; a status Genesis or Git can't give, or a run no longer the request's,
-   * leaves the turn's end as it was.
+   * Whether a pass's implementation turn ended with its run's facts holding, as Genesis's status and Git say: every
+   * ledger file read, none waiting for the person, `read` written, no finding open, and a clean tree, the checks
+   * refuseReport makes of a report. Every pass turn's end asks, whatever the turn reported or asked (the owner, 28 Dec
+   * 2026), and Vibe64 then carries the run on (afterFinishedReport). A status Genesis or Git can't give, or a run no
+   * longer the request's, moves nothing.
    */
-  async function settledAtTurnEnd(context, state) {
-    if (state.stage !== "implementation" || state.planReview) return false;
-    const run = passRunOf(state);
+  async function settledAtTurnEnd(context, state, run) {
+    if (!isPassRequest(state) || state.stopped || run?.state !== "completed" || state.stage !== "implementation" ||
+        state.planReview) return false;
+    const own = passRunOf(state);
     const [status, tracked] = await Promise.all([
-      passRun.status(context, { pass: run.pass }).catch(() => null),
+      passRun.status(context, { pass: own.pass }).catch(() => null),
       uncommittedTracked(context.session).catch(() => null)
     ]);
-    if (status?.run?.runId !== run.runId || !passMarkers(status).has("read") || unfinishedRun(status) || !tracked ||
+    if (status?.run?.runId !== own.runId || !passMarkers(status).has("read") || unfinishedRun(status) || !tracked ||
         uncommittedRefusal(tracked)) return false;
     return true;
+  }
+
+  /**
+   * At every pass turn's end, whatever the turn reported or asked, its run moves on when Genesis's facts hold
+   * (settledAtTurnEnd): a pass's numbered question never holds the run (the owner, 28 Dec 2026, Mobilynet: the facts
+   * held at 23:49, but the step moved only at 00:01, once the turn's questions were answered). Answers null when it
+   * moved nothing, else `{ checking }`, what afterFinishedReport answered, for the turn's end to run.
+   */
+  async function movedAtTurnEnd(context, state, run) {
+    if (!await settledAtTurnEnd(context, state, run)) return null;
+    return { checking: await afterFinishedReport(context, state) };
   }
 
   return Object.freeze({
     refuseReport,
     afterFinishedReport,
-    settledAtTurnEnd
+    movedAtTurnEnd
   });
 }
 

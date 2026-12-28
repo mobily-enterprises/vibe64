@@ -479,3 +479,30 @@ test("a pass turn started from an answer that reports with the question's turn's
   assert.equal(f.sends.length, sent + 1, "the Review and Deslop started at the turn's end");
   assert.equal(f.state().stage, "review");
 });
+
+// The owner, 28 Dec 2026 (live, Mobilynet): a pass's facts held at 23:49 (nothing unread, nothing waiting, nothing to
+// commit), but its turn ended on numbered questions, so the step moved only at 00:01, once they were answered. At every
+// pass turn's end Vibe64 reads Genesis's status and the tree, and moves the step when its facts hold, whatever the turn
+// reported or asked: a pass's numbered question never holds the run.
+test("a pass turn that ends on numbered questions moves on at once when the run's facts hold", async (t) => {
+  const { f, genesis } = await passFixture(t);
+  await sendPass(f);
+  await genesis.tick(f.context, { files: FILES, by: "host:vibe64" });
+  const sent = f.sends.length;
+  await endUnreported(f, "Every file is read.\n\n[1] Shall I also look at the export route?");
+  assert.equal(f.state().stage, "review", "the run's Review and Deslop started");
+  assert.equal(f.state().awaitingAnswer, undefined, "the question holds nothing");
+  assert.equal(f.sends.length, sent + 1, "the review went as Vibe64's own turn");
+  assert.match(f.sends.at(-1).input.message, /Security pass's Review and Deslop/u);
+});
+
+test("a pass turn that reports wait moves on at once when the run's facts hold", async (t) => {
+  const { f, genesis } = await passFixture(t);
+  await sendPass(f);
+  await genesis.tick(f.context, { files: FILES, by: "host:vibe64" });
+  const sent = f.sends.length;
+  await finish(f, "wait", { waitsFor: "a test machine" });
+  assert.equal(f.state().stage, "review", "the run's Review and Deslop started");
+  assert.equal(f.sends.length, sent + 1, "the review went as Vibe64's own turn");
+  assert.match(f.sends.at(-1).input.message, /Security pass's Review and Deslop/u);
+});
