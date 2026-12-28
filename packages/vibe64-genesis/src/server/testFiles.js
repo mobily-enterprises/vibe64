@@ -1,15 +1,17 @@
 import {
   backtickedArguments, invalidStackOperation, isExplicitlyEmptyStackSection, processArguments, stackOperationSpecMessage
 } from "./stackOperation.js";
-import { testFilesEntryProblem } from "./testFileRunners.js";
+import { LINTERS, linterIn, testFilesEntryProblem } from "./testFileRunners.js";
 
 /**
  * `## Test files`: which runner runs each test file, so nothing guesses (28 Dec 2026, the owner: "The Stack's `## Test
  * files` maps each file pattern to its runner"). A `Files of` entry gives one Verification part's file patterns (globs
  * from the project's root, `tests/**\/*.test.js`) and the command that runs such files, given after its words as plain
- * arguments. A check of named files runs each file with the first entry, in the section's order, one of whose patterns
- * matches it; a file no pattern matches is refused, naming the patterns (testFileRunners.js's testFileRuns). The command
- * is the runner's normal command line, as on a laptop or in CI: nothing in it needs Vibe64.
+ * arguments. A check of a Verification command's named files runs each file with that part's entry, never another part's
+ * whose pattern matches it too; an item's check, which names no part, with the first entry, in the section's order, one
+ * of whose patterns matches it. A file no pattern matches is refused, naming the patterns (testFileRunners.js's
+ * testFileRuns). The command is the runner's normal command line, as on a laptop or in CI: nothing in it needs Vibe64,
+ * and it is never a linter's (a `Lint of` entry's).
  *
  * A `Shards of` entry splits a Verification part a whole run runs into shards, one check each: the runner's own argument
  * that runs one shard (`--shard={k}/{n}`), and the most shards it may be split into. Genesis owns `## Verification`'s
@@ -53,16 +55,13 @@ function shardEntry(source, line) {
   return { label, shard: { argument, max }, line };
 }
 
-// The linters a `Lint of` command may run: it lints the files given after it, never runs tests as a lint.
-const LINTERS = new Set(["eslint", "biome", "oxlint", "stylelint", "ruff", "rubocop", "golangci-lint"]);
-const linterOf = (argv) => argv.some((word) => LINTERS.has(word.split("/").at(-1).replace(/\.(?:[cm]?js|cmd|exe)$/u, "")));
-
 /** A `Lint of` entry's label and command, refused naming its line unless it is the form and runs a linter. */
 function lintEntry(source, line) {
   const match = source.match(/^- Lint of `([^`\r\n]+)`:[ \t]+(.+)$/u);
   if (!match) invalidStackOperation(CODE, LOCATION, `Use: ${TEST_FILES_ENTRY_FORMS[2]} (line ${line}: ${source})`, line);
   const argv = processArguments(match[2], CODE, LOCATION, "A Lint of command", line);
-  if (!linterOf(argv)) {
+  // It lints the files given after it (testFileRunners.js's LINTERS); a `Files of` entry never runs a linter.
+  if (!linterIn(argv)) {
     invalidStackOperation(CODE, LOCATION, `A Lint of command runs a linter (${[...LINTERS].join(", ")}) (line ${line}: ${source})`, line);
   }
   return { label: match[1], argv, line };

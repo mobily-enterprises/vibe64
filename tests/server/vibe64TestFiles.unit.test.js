@@ -59,6 +59,51 @@ test("testFileRuns gives each file to the first entry whose pattern matches it, 
   assert.deepEqual(testFileRuns(entries, ["tests/[id] page.test.js"]).runs[0].files, ["tests/[id] page.test.js"]);
 });
 
+// 28 Dec 2026: a check names its Verification part by its command, yet its files went to the first entry of any part
+// whose pattern matched them, so where two parts' globs overlapped (daniela's `node tests` and `lint`; mobilynet's
+// server-1, server-2 and server-3) the check ran another part's runner. Given the part's label, only its entries take
+// the files; with none (a plan item's files, routed by the files alone), the first entry in the section's order does.
+test("testFileRuns given a part's label routes its files only among that part's entries, naming its patterns when none matches", () => {
+  const entries = parseVibe64TestFilesLines([
+    "- Files of `server-1` matching `tests/**/*.test.js`: `node` `--test` `--test-shard=1/2`",
+    "- Files of `server-2` matching `tests/server/*.test.js` `lib/*.test.js`: `node` `--test` `--test-shard=2/2`"
+  ]);
+  // Both parts' patterns match it: the part the check names runs it, whichever is first.
+  assert.deepEqual(testFileRuns(entries, ["tests/server/a.test.js"], { label: "server-2" }).runs.map(({ label, argv, files }) => [label, argv, files]),
+    [["server-2", ["node", "--test", "--test-shard=2/2"], ["tests/server/a.test.js"]]]);
+  assert.deepEqual(testFileRuns(entries, ["tests/server/a.test.js"], { label: "server-1" }).runs.map(({ label }) => label), ["server-1"]);
+  // With no part named, the first entry in the section's order owns it, as a plan item's files are routed.
+  assert.deepEqual(testFileRuns(entries, ["tests/server/a.test.js"]).runs.map(({ label }) => label), ["server-1"]);
+  // A file only another part's pattern matches is refused, naming the checked part's patterns, and nothing runs.
+  const { refusal, runs } = testFileRuns(entries, ["tests/server/a.test.js", "tests/client/b.test.js"], { label: "server-2" });
+  assert.equal(runs, undefined);
+  assert.deepEqual(refusal, {
+    reason: "tests/client/b.test.js matches no file pattern of `server-2`: the Stack's ## Test files patterns of `server-2` are "
+      + "`tests/server/*.test.js` (server-2), `lib/*.test.js` (server-2)",
+    fix: "name server-2's test files, check another part's files with that part's Verification command, or declare their runner "
+      + "under the Stack's ## Test files (- Files of `server-2` matching `<glob>`: `<command>`; vibe64-helper spec test-files)"
+  });
+  // A part that declares no Files of entry takes no files.
+  assert.equal(testFileRuns(entries, ["tests/server/a.test.js"], { label: "browser" }).refusal.reason,
+    "tests/server/a.test.js matches no file pattern of `browser`: the Stack's ## Test files declares no Files of `browser`");
+});
+
+// Ticket PR-JVV45EG5 (json-rest-api): four Verification parts run the same test files on four backends, so their four
+// Files of lines declare identical globs. The Stack reads them (only a label twice is refused); a check of each part's
+// command runs that part's runner, and an item's files, naming no part, go to the first.
+test("four parts with identical globs: each part's check runs its own runner, an item's files the first entry's", () => {
+  const backends = [["node tests", "tooling/run-node.mjs"], ["AnyAPI", "tooling/run-anyapi.mjs"], ["Express 4", "tooling/run-express4.mjs"],
+    ["native databases", "tooling/run-native.mjs"]];
+  const { entries, diagnostics } = vibe64TestFilesInspection({ status: "ready", lines: backends.map(([label, runner]) =>
+    `- Files of \`${label}\` matching \`tests/**/*.test.js\`: \`node\` \`${runner}\``) });
+  assert.deepEqual([entries.length, diagnostics], [4, []], "identical globs across parts are no refusal");
+  for (const [label, runner] of backends) {
+    assert.deepEqual(testFileRuns(entries, ["tests/rest/get.test.js"], { label }).runs.map((run) => [run.label, [...run.argv, ...run.args]]),
+      [[label, ["node", runner, "tests/rest/get.test.js"]]], label);
+  }
+  assert.deepEqual(testFileRuns(entries, ["tests/rest/get.test.js"]).runs.map(({ label }) => label), ["node tests"]);
+});
+
 test("testFileRuns refuses a file no pattern matches, naming the patterns, and runs nothing", () => {
   const entries = parseVibe64TestFilesLines(["- Files of `unit` matching `tests/**/*.test.js` `lib/*.test.js`: `node` `--test`"]);
   const { refusal, runs } = testFileRuns(entries, ["tests/a.test.js", "src/app.js", "README.md"]);

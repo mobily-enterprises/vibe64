@@ -54,10 +54,14 @@ Its `request` holds:
 | `cwd` | string | The absolute folder to run in: the session source's root. |
 | `onStarted` | function, optional | Call it with the run's id (the `runId` it will answer) as soon as the host has made the run, before it waits or runs: a plan check that answers before its runs end names the checks it is still running. A host that never calls it still works; the answer then names no check. |
 
-The host runs the files with the runner the Stack in `cwd` maps them to: the
-entry's command, then the files as plain arguments (for Playwright and Jest,
-which read names as path patterns, each file's exact path as one). Its exit
-status is the result.
+The host runs the files with the runner the Stack in `cwd` maps them to among
+`label`'s entries (`testFileRuns(entries, files, { label })`): the entry's
+command, then the files as plain arguments (for Playwright and Jest, which read
+names as path patterns, each file's exact path as one). Its exit status is the
+result. A check of a Verification command then `--` and files routes them the
+same way, among that command's part's entries only, never another part's whose
+pattern also matches them; a file none of the part's patterns matches is
+refused, naming them.
 
 It answers one of:
 
@@ -469,9 +473,9 @@ export const HostChecksFeature = {
   provides: { checkRunner: TERMINALS_CHECK_RUNNER_TOKEN },
   setup({ checkPolicy }) {
     const checkRunner = {
-      async runNamedFiles({ session, files, cwd }) {
+      async runNamedFiles({ session, label, files, cwd }) {
         await prepareWorkspace(session, cwd); // the Workspace setup's Prepare steps for this tree
-        const routed = testFileRuns(await stackTestFiles(cwd), files, { scripts: await packageScripts(cwd) }); // ## Test files
+        const routed = testFileRuns(await stackTestFiles(cwd), files, { scripts: await packageScripts(cwd), label }); // ## Test files
         if (routed.refusal) return routed;
         const [{ argv, args }] = routed.runs;
         const runArgv = [...argv, ...args]; // the files' runner, then the files

@@ -2,7 +2,8 @@ import path from "node:path";
 
 /**
  * Which runner a check's named files go to, from the Stack's `## Test files` (testFiles.js): each file to the first entry
- * one of whose patterns matches it, given after the entry's command as plain arguments. Nothing here guesses a runner
+ * (of the checked Verification part, when the check names one) one of whose patterns matches it, given after the entry's
+ * command as plain arguments. A `Files of` entry never runs a linter: `Lint of` is a lint's. Nothing here guesses a runner
  * for a file. The runners Vibe64 recognises in a command (runnerOf, runsWholeSuite) are for reading a run's own words,
  * never for choosing where a file goes.
  */
@@ -48,14 +49,41 @@ function namesPatternFiles(word, pattern) {
   return folder !== "" && (folder === plain || folder.startsWith(`${plain}/`) || plain.startsWith(`${folder}/`));
 }
 
+// The linters a `Lint of` command runs (testFiles.js): a lint of the files given after it, never a test runner.
+const LINTERS = new Set(["eslint", "biome", "oxlint", "stylelint", "ruff", "rubocop", "golangci-lint"]);
+
+/** The linter among a command's words, by its name (`node_modules/.bin/eslint`, `eslint.cmd`), or "". */
+const linterIn = (argv) => argv.map((word) => String(word).split("/").at(-1).replace(/\.(?:[cm]?js|cmd|exe)$/u, ""))
+  .find((name) => LINTERS.has(name)) || "";
+
 /**
- * Why a `Files of` entry's runner can't run exactly the files given after its command, or "": it reads them as filters
- * (go test, cargo test); its command, or its npm script, names files of its own (a glob, a path its patterns hold); or an
- * npm command hands them to npm, with no `--` of its own. `scripts`: package.json's, for an npm script's own words.
+ * Why a `Files of` entry is a lint, and its fix, or null: its command, or its npm script, runs a linter, which is never a
+ * test runner; a lint of named files is a `Lint of` entry's (testFiles.js).
+ */
+function lintFilesEntry({ label, argv }, scripts = {}) {
+  const own = linterIn(argv);
+  const resolved = resolveCommand(argv, scripts);
+  const linter = own || (resolved.problem ? "" : linterIn(resolved.tokens));
+  if (!linter) return null;
+  // Its own words name the linter: they are the Lint of command; a script that runs one needs the linter's own command.
+  const command = own ? argv.map((word) => `\`${word}\``).join(" ") : `\`<command>\` \`<argument>\`..., a command that runs ${linter}`;
+  return {
+    reason: `Files of \`${label}\` runs ${linter}, a linter, which is never a test runner`,
+    fix: `declare it as - Lint of \`${label}\`: ${command}`
+  };
+}
+
+/**
+ * Why a `Files of` entry's runner can't run exactly the files given after its command, or "": it is a linter
+ * (lintFilesEntry); it reads them as filters (go test, cargo test); its command, or its npm script, names files of its
+ * own (a glob, a path its patterns hold); or an npm command hands them to npm, with no `--` of its own. `scripts`:
+ * package.json's, for an npm script's own words.
  * @param {{ label: string, patterns: string[], argv: string[] }} entry
  * @param {Record<string, string>} [scripts]
  */
 function testFilesEntryProblem({ label, patterns, argv }, scripts = {}) {
+  const lint = lintFilesEntry({ label, argv }, scripts);
+  if (lint) return `${lint.reason}: ${lint.fix}`;
   if (handsOnAfterDashes(argv)) {
     return `Files of \`${label}\` hands its files to npm, which takes them as its own: end the command with \`--\``;
   }
@@ -71,16 +99,21 @@ function testFilesEntryProblem({ label, patterns, argv }, scripts = {}) {
  * The runs that take `files`: each file goes to the first entry one of whose patterns matches it (its path from the
  * project's root); each run is that entry's label, its command (`argv`), its runner's name (`runner`, runnerOf's), its
  * files in the order named, and the words that name them after the command (`args`): each file's path, or, for a runner
- * that reads names as path patterns (Playwright, Jest), its exact path as one. A file no pattern matches, a name that
- * starts with `-`, or an entry whose runner can't run exactly its files (testFilesEntryProblem) is refused.
+ * that reads names as path patterns (Playwright, Jest), its exact path as one. Given a `label`, the Verification part a
+ * check names by its command, the files go only to that part's entries: two parts' patterns may match one file (a lint
+ * part's `**\/*.js` and the tests'), and the check runs its own part's runner or nothing. A file no pattern matches, a name
+ * that starts with `-`, or an entry whose runner can't run exactly its files (testFilesEntryProblem) is refused.
  * @param {{ label: string, patterns: string[], argv: string[] }[]} entries the Stack's `Files of` entries, in order
  * @param {string[]} files paths from the project's root
- * @param {{ scripts?: Record<string, string> }} [options] package.json's scripts, for an npm script entry
+ * @param {{ scripts?: Record<string, string>, label?: string }} [options] package.json's scripts, for an npm script
+ *   entry; the part whose entries alone take the files
  * @returns {{ runs: { label: string, argv: string[], runner: string, files: string[], args: string[] }[] }
  *   | { refusal: { reason: string, fix: string } }}
  */
-function testFileRuns(entries, files, { scripts = {} } = {}) {
-  const declared = Array.isArray(entries) ? entries : [];
+function testFileRuns(entries, files, { scripts = {}, label } = {}) {
+  const every = Array.isArray(entries) ? entries : [];
+  const part = typeof label === "string";
+  const declared = part ? every.filter((entry) => entry.label === label) : every;
   const named = (Array.isArray(files) ? files : []).map(String);
   const dashed = named.filter(option);
   if (dashed.length > 0) {
@@ -100,16 +133,22 @@ function testFileRuns(entries, files, { scripts = {} } = {}) {
   }
   if (unmatched.length > 0) {
     const patterns = declared.flatMap((entry) => entry.patterns.map((pattern) => `\`${pattern}\` (${entry.label})`));
-    const known = patterns.length ? `the Stack's ## Test files patterns are ${patterns.join(", ")}` : "the Stack's ## Test files declares no file patterns";
+    const of = part ? ` of \`${label}\`` : "";
+    const known = patterns.length ? `the Stack's ## Test files patterns${of} are ${patterns.join(", ")}`
+      : part ? `the Stack's ## Test files declares no Files of \`${label}\`` : "the Stack's ## Test files declares no file patterns";
+    const declare = `declare their runner under the Stack's ## Test files (- Files of \`${part ? label : "<label>"}\` `
+      + "matching `<glob>`: `<command>`; vibe64-helper spec test-files)";
     return {
       refusal: {
-        reason: `${unmatched.join(", ")} ${unmatched.length === 1 ? "matches" : "match"} no file pattern: ${known}`,
-        fix: "name test files a pattern matches, or declare their runner under the Stack's ## Test files (- Files of `<label>` "
-          + "matching `<glob>`: `<command>`; vibe64-helper spec test-files)"
+        reason: `${unmatched.join(", ")} ${unmatched.length === 1 ? "matches" : "match"} no file pattern${of}: ${known}`,
+        fix: part ? `name ${label}'s test files, check another part's files with that part's Verification command, or ${declare}`
+          : `name test files a pattern matches, or ${declare}`
       }
     };
   }
   for (const { entry } of runs) {
+    const lint = lintFilesEntry(entry, scripts);
+    if (lint) return { refusal: lint };
     const problem = testFilesEntryProblem(entry, scripts);
     if (problem) return { refusal: { reason: problem, fix: "" } };
   }
@@ -256,4 +295,4 @@ function expandShards(entry, n) {
   });
 }
 
-export { expandShards, handsOnAfterDashes, runnerOf, runsWholeSuite, testFileRuns, testFilesEntryProblem };
+export { LINTERS, expandShards, handsOnAfterDashes, linterIn, runnerOf, runsWholeSuite, testFileRuns, testFilesEntryProblem };

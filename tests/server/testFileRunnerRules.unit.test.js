@@ -58,6 +58,24 @@ test("a name that starts with - is no file, and is refused before any routing", 
   assert.match(testFileRuns(entries, ["tests/a.test.js", "--watch"]).refusal.reason, /^--watch starts with -, which no test file's name does$/u);
 });
 
+// 28 Dec 2026: daniela's `Files of` entry of its `lint` part ran eslint, a linter as a test runner, whose pattern (`**/*.js`) took
+// test files too. A linter is never a test runner: `Lint of` is how a lint is checked with files.
+test("a Files of entry that runs a linter is refused, at parse time and where its npm script is read, with the Lint of fix", () => {
+  refusedLine("- Files of `lint` matching `**/*.js`: `npm` `exec` `--no` `--` `eslint`",
+    /^Files of `lint` runs eslint, a linter, which is never a test runner: declare it as - Lint of `lint`: `npm` `exec` `--no` `--` `eslint` \(line 1: /u);
+  refusedLine("- Files of `style` matching `src/**/*.css`: `npx` `stylelint`", /runs stylelint, a linter.*- Lint of `style`: `npx` `stylelint`/u);
+  // Routed to directly (the entries as a host holds them), it is refused with its fix, and nothing runs.
+  assert.deepEqual(testFileRuns([{ label: "lint", patterns: ["src/**/*.js"], argv: ["node_modules/.bin/eslint.js"] }], ["src/a.js"]), {
+    refusal: { reason: "Files of `lint` runs eslint, a linter, which is never a test runner", fix: "declare it as - Lint of `lint`: `node_modules/.bin/eslint.js`" }
+  });
+  // An npm script that runs one is the same lint, read where package.json is.
+  const [entry] = parseVibe64TestFilesLines(["- Files of `lint` matching `src/**/*.js`: `npm` `run` `lint` `--`"]);
+  assert.deepEqual(testFileRuns([entry], ["src/a.js"], { scripts: { lint: "eslint --max-warnings=0" } }).refusal, {
+    reason: "Files of `lint` runs eslint, a linter, which is never a test runner",
+    fix: "declare it as - Lint of `lint`: `<command>` `<argument>`..., a command that runs eslint"
+  });
+});
+
 test("a Files of label at most once, and a Lint of command runs a linter", () => {
   assert.throws(() => parseVibe64TestFilesLines(["- Files of `unit` matching `a/*.test.js`: `node` `--test`",
     "- Files of `unit` matching `b/*.test.js`: `node` `--test`"]), (error) => /Duplicate Verification label/u.test(error.message) && error.details.line === 2);

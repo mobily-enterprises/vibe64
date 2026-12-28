@@ -243,6 +243,23 @@ test("an item's files of several parts each run with the part whose pattern matc
   assert.equal(none.runs.length, 0);
 });
 
+// 28 Dec 2026: a check that names a Verification part routes its files only among that part's Test files entries; an
+// item's check names none, so its files go by themselves: each to the first entry, in the section's order, that matches.
+test("an item's file two parts' patterns match runs with the first of them, the item naming no part", async (t) => {
+  const overlapping = {
+    verification: [{ label: "application", argv: ["npm", "run", "verify"] }, { label: "unit", argv: ["node", "--test"] }],
+    testFiles: [
+      { label: "application", patterns: ["tests/**/*.test.js"], argv: ["npm", "run", "verify", "--"] },
+      { label: "unit", patterns: ["tests/*.test.js"], argv: ["node", "--test"] }
+    ],
+    scripts: { verify: "jskit test" }
+  };
+  const { check, runner } = await world(t, "`tests/form.test.js`", { stack: overlapping });
+  const { check: result } = await check(1);
+  assert.equal(result.passed, true, JSON.stringify(result));
+  assert.deepEqual(runner.runs.map((run) => [run.label, run.runArgv.join(" ")]), [["application", "npm run verify -- tests/form.test.js"]]);
+});
+
 // 23 Dec 2026: several parts' answer took a part with no exit (a host's run ended by a signal) as exit 0, so the item
 // passed on a part that never finished; one part's answer with no exit fails the item.
 test("several parts' run fails when a part answers no exit status, as one part's does", async (t) => {
