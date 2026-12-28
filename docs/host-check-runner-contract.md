@@ -28,7 +28,7 @@ import {
 - The host's feature **provides** its runner under `TERMINALS_CHECK_RUNNER_TOKEN`.
   The terminals feature takes it as an optional capability and checks it with
   `assertCheckRunner` at setup: an object with the functions `runNamedFiles`
-  and `runWhole`, and optionally `endPlanCheck`, `runQuickCheck`,
+  and `runWhole`, and optionally `runQuickCheck`,
   `runsBrowserChecks` and `runSuiteFiles`, or nothing.
 - The terminals feature **provides** the check policy under
   `TERMINALS_CHECK_POLICY_TOKEN`. The host's feature requires it (or takes it
@@ -39,9 +39,8 @@ import {
 ### `runNamedFiles(request)`
 
 Runs exactly the named test files of one Verification check. Vibe64 calls it
-for an item's own check (`vibe64-helper plan check --item N`): once on the
-session's tree (green) and, for an item that adds behaviour, once on the
-before-change worktree (red).
+for an item's own check (`vibe64-helper plan check --item N`): once, on the
+session's tree.
 
 Its `request` holds:
 
@@ -53,12 +52,7 @@ Its `request` holds:
 | `files` | string[] | The test files, relative to the session source's root, sorted as the item names them. A name the session's source doesn't hold may still be a file of the check: a runner's own name for a file of another checkout (a connected repository's tests, say). A check whose runner lists its files decides by its listing; one whose runner takes its operands as they are refuses it as missing. |
 | `runArgv` | string[] | The command that runs exactly those files (`namedFilesPlan` in `@local/vibe64-genesis/server`): `argv` with the files after it (after `--` for an npm script). |
 | `listArgv` | string[] \| null | The runner's own listing, which runs no test: run it first, and run `runArgv` only when it lists exactly `files`. Null: the runner takes exactly the operands it is given (`node --test`), so they are its listing. |
-| `cwd` | string | The absolute folder to run in: the session source's root, or the before-change worktree beside it, in the session's `check-copies` (below). |
-| `red` | boolean | True for the before-change run: Vibe64 expects it to fail. |
-| `connected` | `{ name, path }[]`, optional | Red runs only: the session's connected copies as they were when the plan began, each a worktree Vibe64 made beside the source (below). Run with each `path` in place of the session's copy of that `name` (`connected/<name>` beside the source), as that copy would be sent and laid out; a copy it doesn't name is used as it is. |
-| `itemCheck` | boolean, optional | True for a run of an item's own check, sent only to a runner that has `endPlanCheck` (below). |
-| `item` | integer, optional | The item's number (1 for the first), sent with `itemCheck`. |
-| `proof` | boolean, optional | True for a pass's fix check's runs (`vibe64-helper pass fix check`). Vibe64 never answers such a run from a stored pass; a host runs it as any other. |
+| `cwd` | string | The absolute folder to run in: the session source's root. |
 | `onStarted` | function, optional | Call it with the run's id (the `runId` it will answer) as soon as the host has made the run, before it waits or runs: a plan check that answers before its runs end names the checks it is still running. A host that never calls it still works; the answer then names no check. |
 
 It answers one of:
@@ -77,9 +71,8 @@ It answers one of:
     setup step, a crash, a time limit) answers `[]`. When the answer carries
     `output`, Vibe64 reads the failed files from it itself and this is not read.
   - `output` (string): the run's output, passed or failed. Vibe64 reads
-    what failed from it with the runner's own knowledge (below), so an item's
-    run on the session's tree whose last run failed runs only the files that
-    failed.
+    what failed from it with the runner's own knowledge (below). An item's
+    check runs all its named files every time.
 - `{ refusal: { reason, fix, listed } }`, nothing ran: the listing did not list
   exactly `files`, a file is missing, or the host can't run the check. When the
   listing names only some of `files`, `listed` (optional, string[]) names those
@@ -103,30 +96,10 @@ The host runs only the Stack's declared check, planned and listed as above,
 never `argv` as it is: a request whose check the Stack in `cwd` doesn't declare
 is a refusal, since its exit would prove an item.
 
-### `endPlanCheck({ session, item })` (optional)
-
-Vibe64 calls it once when an item's own check ends, after all its runs,
-however it ended: green failed, no red run was needed, a run was refused or
-threw, or both ran. `session` is as above; `item` is the item's number, as its
-runs sent it. It may answer a promise, which Vibe64 awaits.
-
-It lets a host keep one place for an item's runs. Between a run with
-`itemCheck: true` and this call, the host may keep that run's place (its
-machine, its slot, the session's turn where the session's checks take turns)
-for the check's next run. That run then takes the place at once instead of
-queuing again behind other checks. This call lets the kept place go. A host
-should also let it go after a bounded time of its own, since a check whose
-process ends early never calls it.
-
 Checks of different items of one session run at once, each sending its runs
 as soon as it starts, so the host places each as any check (a free
 test-machine slot). A second check of an item whose check is running joins
-it and sends nothing. A host keeps each item's place apart, by the session
-and `item`: one place for the whole session would let one item's check end
-or take another's.
-
-A runner without `endPlanCheck` gets no `itemCheck` or `item` field, and
-nothing else changes.
+it and sends nothing.
 
 ### `runsBrowserChecks()`, optional
 
@@ -135,7 +108,7 @@ now (through a Verification check that runs the suite, or with
 `runSuiteFiles` through the suite's own command), on a test machine with a
 browser and the check's own databases, and `false` otherwise: a host with test machines
 answers whether one takes the workspace's checks now, since machines come and
-go. Vibe64 calls it once in each item's check or fix proof that names a Browser
+go. Vibe64 calls it once in each item's check that names a Browser
 suite's file, and never in one that names none. A call that throws, rejects or hasn't
 answered after 10 seconds counts as `false`. A runner without it runs no
 browser test file.
@@ -144,11 +117,9 @@ An item's named file under a Stack Browser suite (a path its command gives its
 runner, or its Playwright config's `testDir`) runs only through a Verification
 check whose runner for it is the suite's own (JSKIT's `npm run test:e2e`,
 Playwright's): when `runsBrowserChecks()` answers `true`, its item check asks
-that check with it through `runNamedFiles`, green on the session's tree and
-red on the before-change worktree, as any file, and the item's other files through their
-own checks; no other check is asked with it, since another runner (a Node
-one) would take it as it is and fail it. A spec new in the plan fails on the
-base without a run, as any new file. A check of named files is never split
+that check with it through `runNamedFiles`, as any file, and the item's other
+files through their own checks; no other check is asked with it, since another
+runner (a Node one) would take it as it is and fail it. A check of named files is never split
 into shards: a part `## Test files` declares sharded (`Shards of`) runs its
 declared command with the files, as a narrowed part of a whole run does.
 
@@ -164,10 +135,9 @@ the by-hand fix.
 Runs exactly the named test files of one Stack Browser suite through the
 suite's own command (its `Run`, in its `Workdir`), as `runNamedFiles` runs a
 Verification check's: Vibe64 asks it only while `runsBrowserChecks()` answers
-`true`, for a suite's file that no Verification check runs, in an item's check
-and a pass's fix proof alike, green and red. Its `request` holds `session`,
-`cwd`, `red`, `connected`, `itemCheck`, `item` and `proof` as `runNamedFiles`'
-does, and:
+`true`, for a suite's file that no Verification check runs, in an item's check.
+Its `request` holds `session`, `cwd` and `onStarted` as `runNamedFiles`' does,
+and:
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -179,8 +149,8 @@ does, and:
 
 It runs on the host's test machine, never where the session's own commands
 run, so the suite's own servers start from the tree under test (JSKIT's local
-browser mode builds it), never a test target's: a change reverted on the red
-side reaches what the spec drives. It answers as `runNamedFiles` does, a
+browser mode builds it), never a test target's, so the session's change
+reaches what the spec drives. It answers as `runNamedFiles` does, a
 refused listing's `listing` included; Vibe64 reads the run's paths from
 `workdir`.
 
@@ -288,8 +258,7 @@ that check and gives its result, never starting a second one beside it.
 
 The host runs each request where its `check` would run that check: on a test
 machine that serves the session, or where the session is. `cwd` is the session
-source's root, or the before-change worktree beside it (with its `connected`
-worktrees), so a host that sends checks to another machine sends that tree, as `vibe64-helper spec checks` describes ("A helper's
+source's root, so a host that sends checks to another machine sends that tree, as `vibe64-helper spec checks` describes ("A helper's
 worktree"). The check gets what `vibe64-helper spec checks` lists under "What a
 check gets": the tree as it is, the Workspace setup's Prepare steps, the test
 budget (`V64_TEST_CONCURRENCY`, `PLAYWRIGHT_WORKERS`), a whole run's failure
@@ -305,79 +274,16 @@ whose `vibe64-helper` has a `check` group unless it is set, printing the check
 to run instead: there, tests run only through the host's check, every file in
 one check, which the session's check terminal shows.
 
-### The before-change worktree
-
-For an item that adds behaviour, Vibe64 prepares the red run's worktree itself,
-before calling `runNamedFiles` with `red: true`:
-
-- It is at `check-copies/plan-check-<8 hex digits>` in the session's folder,
-  beside the source and never inside it, a detached Git worktree of the
-  commit the plan began at, recorded when it became current, even once a Save
-  or Update rebased the session's work past it (else where the session's work
-  leaves its canonical history, or HEAD).
-- Each connected copy gets one too, at
-  `check-copies/plan-check-<8 hex digits>-connected/<name>`: a detached
-  worktree of the copy's commit when the plan began, which Vibe64 records with
-  the plan's base (for a plan begun before it did, the commit the project's
-  `vibe64.connections.lock.json` pinned at that base; a copy with neither is
-  not given, and its run uses the copy as it is). It reuses the copy's
-  installed dependencies as the source's worktree does. They reach the runner
-  as `connected`; the runner uses each in place of that copy, so a test that
-  lives in a connected repository runs on it as it was before the change.
-- It holds that commit's files plus, as the session has them now, its Stack
-  (`genesis/stack.md` and `genesis/version`) and the item's named test files
-  the session's source holds, written through Git's own objects
-  (`git hash-object -w`, then `git update-index` and `git checkout-index` in
-  the worktree). Both runs so go by the session's Stack, its `## Test files`
-  and Verification commands. Vibe64 reads the base's own Stack first, before
-  putting the session's there.
-- A named file the session's source holds and that commit doesn't is new in
-  the plan: it is not run there and counts as failing, as the behaviour it
-  tests didn't exist either. When every named file is new, no worktree is made
-  and no red run is asked.
-- A named file whose Verification part the base's own Stack doesn't declare
-  (neither its label nor its command: a part the plan added) is not run there
-  either and counts as failing, the same way. The green run shows which part
-  ran the file. When the base's Stack can't be read or declares no
-  Verification, every file runs.
-- It reuses the session's installed dependencies (`node_modules`) in every
-  npm root of the source (each folder whose tracked `package.json` has an
-  installed `node_modules` beside it, the source itself or a subfolder) that
-  the base holds and that has none there: a mirror of real folders whose
-  files are hard links to the installed ones, so what a run adds or removes
-  there stays in the worktree and the session's dependencies are never moved,
-  removed or replaced. When a reused root's lockfile (`package-lock.json`,
-  `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`) differs from the
-  base's, the run still goes, and the item's red result says "base
-  dependencies differ from the session's (<lockfile>)", each lockfile named
-  by its path in the source (`app/package-lock.json`).
-- Everything else is the base's: its code, its `package.json` and the scripts
-  in it. A part the base declares but whose runner can't run there (a runner
-  script the plan changed, say) fails its listing, and the red run is refused,
-  saying so on the item. When several checks refuse files without
-  saying which they list, the item shows the first one's reason.
-
-The host runs its Workspace setup's Prepare steps there, as for any worktree
-or test machine (installing dependencies, say), then the listing and the run.
-It removes nothing Vibe64 owns: Vibe64 removes the worktrees
-(`git worktree remove --force`, then `git worktree prune`, in the source and
-each copy) once `runNamedFiles` answers.
-
 ### How results map to items
 
 Each plan item names its tests on its Tests line, `` Tests: `file`, `file` ``,
 or `Tests: refactor` for an item that changes no behaviour, which names none
 and runs no item check.
 
-- **An item's own check** passes when its green run exits `0` and its red run
-  fails: it exits other than `0`, or a named file is new in the plan or runs
-  in a part the base's Stack doesn't declare. Only
-  that makes the item **Built, tests pass**. A red run that passes too leaves
-  the item **Built**: "Its tests pass before the change too". A red run that
-  ran nothing leaves it **Built** with "Its run before the change (on
-  <commit>) ran nothing: <the host's reason>". Every check that doesn't pass
-  records why on the item: a Stack that can't be read, a run that threw, a
-  worktree that couldn't be made.
+- **An item's own check** passes when its run exits `0`: only that makes the
+  item **Built, tests pass**. Every check that doesn't pass records why on the
+  item: a failed run, a Stack that can't be read, a refusal or a run that
+  threw.
 - **The plan's final check** maps to no item: its failing parts, or its
   refusal, leave the whole plan waiting for the person with one message
   (above), which the plan keeps for the AI; the card shows only its line. A
@@ -449,9 +355,9 @@ host's runner):
   whole when a failure is in a file it didn't name (a helper, the code under
   test), and, for a runner that names files only, as asked when every named
   file failed. Such a run keeps no pass and counts toward no full test suite,
-  so the check asked again after it passes runs whole once; a run before an
-  item's change never runs only what failed. An item's run narrows by files
-  through `runNamedFiles`. A record keeps at most 100 failing tests (past
+  so the check asked again after it passes runs whole once. An item's own
+  check runs all its named files every time, never only those that failed
+  last. A record keeps at most 100 failing tests (past
   that, their files) and 50 failing files (past that, nothing: the check runs
   whole).
 - **The plan's final check reruns only what failed too.** A part whose last

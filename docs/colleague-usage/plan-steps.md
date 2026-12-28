@@ -26,8 +26,7 @@ list of passes, and no pass runs after it: run passes from
     another's result, run one after another. Each turn starts every ready item
     together and marks it **Working on**; an item that needs you shows
     **Needs you** with the reason. Once an item is built, Vibe64 runs the tests
-    the item names (red on the code before the plan's changes, then green), and
-    only that run shows **Built, tests pass** (see [Checklist marks and item
+    the item names once, on the session's code, and only that run shows **Built, tests pass** (see [Checklist marks and item
     statuses](plans.md#checklist-marks-and-item-statuses)); its failure holds
     nothing up. No turn runs the full test suite, and a turn that runs it in the
     shell has its report refused, naming the command. Each turn the AI ends

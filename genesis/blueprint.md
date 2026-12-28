@@ -509,10 +509,8 @@ chat makes and changes plans too, but Vibe64 starts no building turn there:
 Implement plan, and a Resume or a message that would carry a plan's
 building on, are refused, naming Auto, Senior or Junior, while a Resume
 to the plan's Review and Deslop or final check goes on, and a failed final check
-is only run again, never fixed. A Genesis pass run there still makes and builds
-its own plan on the Custom model, as a turn the person asks in chat to build one
-does (`vibe64-helper plan start` refuses no chat mode); once such a plan waits,
-it goes on in an Auto, Senior or Junior chat. A turn
+is only run again, never fixed. A Genesis pass runs there on the Custom model,
+with no plan. A turn
 that may only tick the plan (Deslop or the UI pass typed on its own, Fix it
 with AI, a turn with no running request) says so when it tries a change, and
 how the person gets it.
@@ -638,13 +636,9 @@ question an earlier release left in a chat ("Run the full test suite?") is no
 longer shown or answered. The plan's Review and Deslop stays light and never counts as
 Genesis's Review or Deslop pass: when the plan finishes, whatever its final check
 found, Vibe64 records neither, and a pass's record moves only when a run of the pass
-itself is finished: Vibe64 archives that run's completed plan, after its final check
-or as the person closes it, and Genesis, given the plan's own request, records the
-pass in a commit of its own, which Save and Update keep, with the pass's work, as a
-commit of its own. Saving partway through a pass records nothing. Inside a Master
-pass no pass plan is recorded on its own: however the Master pass ends, Genesis
-records each pass it settled, at the commit that pass had seen through, from the
-Master pass's own run log only. An item that
+itself is finished: Genesis records the pass in a commit of its own, which Save and
+Update keep, with the pass's work, as a commit of its own. Saving partway through a
+pass records nothing. An item that
 names the whole run, in a plan made before this rule, is never ticked on focused
 tests: the plan's Review and Deslop rewrites it into what the review proves and
 records in Progress that the plan's final check runs the whole suite after it. Chat links to that session's plan
@@ -1938,16 +1932,11 @@ on an indented Tests line Senior writes at planning ("Tests: `file`, `file`", or
 them with the plan. Only Vibe64 runs them: `vibe64-helper plan check --item N`
 runs exactly those files with the runner the Stack declares for them (its
 Verification command, or its `## Test files` entry, the runner listing them
-first), on the host's check runner. For an item that adds behaviour they run red
-first, on a worktree of the commit the plan's changes start from (in the
-session's folder beside its source, `check-copies/<name>`, never inside the
-project, and removed after), with each connected repository as it was when the
-plan began beside it, so tests that live in a connected repository prove their
-change too, where they must
-fail, then green on the session's tree; Vibe64 records the command, counts, exit
-status, run id and the tree, and only that record shows the item as Built, tests
-pass. A test that passes before the change proves nothing and the item says so;
-a refactor item needs no red run; a runner Vibe64 doesn't know, or a host with no
+first), on the host's check runner, once, on the session's tree, all of them
+every time; the run's exit is its result. Vibe64 records the command, counts,
+exit status, run id and the tree, and only a passing record shows the item as
+Built, tests pass. A refactor item names no tests and runs none; a runner
+Vibe64 doesn't know, or a host with no
 check runner, leaves the item Built with the reason and the fix; a check that
 passed on the same tree is never run again, its record returned. An agent's
 write that adds or changes a Checked line is refused, unless the line is a proof
@@ -2040,14 +2029,26 @@ codebase and says so, or every file again, even for a pass done before. One pass
 for it as the person's message; several run one after another, in Genesis's
 order, in one request. Either is a request of its own on Senior (a Custom chat's
 on its Custom model, Fix it with AI's on its own); it does not change the
-selected chat mode. A Genesis pass makes and builds its own plan, as its deep
-run says, and commits its own work in small commits, never pushing or deploying;
-Deslop and the UI pass typed on their own make no plan, run from the list they
-make and build theirs, and neither commits. The list
-offers no Deep run.
+selected chat mode. A Genesis pass makes no plan: Genesis keeps its run (its
+files, findings and steps), and the AI commits its own work in small commits,
+never pushing or deploying, and takes its recommended option where a choice
+comes up instead of asking. Deslop and the UI pass typed on their own work on
+the person's own changes and commit nothing.
 
-A Master pass runs Genesis's passes one after another in one request, each as
-its own plan. The person starts it from Passes, with every pass selected and
+A pass runs in four steps: started, read, reviewed and finished. The AI reads
+every file on its ledger and fixes what it finds as it goes, each fix with its
+test, and records each finding: fixed in its commit, or not fixed with its
+reason. Once every file is read or left out, none waits for the person and
+nothing is uncommitted, Vibe64 sends the pass's Review and Deslop of its own
+changes: a Senior reads the whole diff, tests included, and fixes what it finds.
+Then the pass is finished, Genesis records it, and Vibe64 saves the work. No
+final check runs: the whole Verification runs only when the person asks for it.
+A pass's question never holds it: at every turn's end Vibe64 moves the pass on
+once its facts hold. Its finish lists what the pass left for later and offers
+to make a plan of it.
+
+A Master pass runs Genesis's passes one after another, Genesis's queue, each
+pass a request of its own. The person starts it from Passes, with every pass selected and
 Run, when Genesis's Master pass and every pass in its order can run here, or by
 typing "Master pass" alone in main chat; Colleague can send it too. Vibe64 never
 guesses one from other words. Its passes commit their work, so their commit ids
@@ -2055,13 +2056,9 @@ must stay as they are: while it runs, in main chat or a temporary chat, Save and
 Update are held for everyone, buttons, actions and the AI's own commands alike,
 and automatic save waits. It keeps running while it waits for the person, whose
 reply carries it on; while it waits, Stop takes Pause's place, since stopping
-is how the person ends it without replying. Each pass plan ends with one review
-of its own changes and no Deslop, and the next pass starts by itself. When it
-ends, however it ends (finished, stopped, cancelled or failed), Genesis records
-its passes and then Vibe64 saves its work once, with Automatically save changes
-on. A record refused because the Master pass left no run log of its own still
-saves the work, unrecorded; a record that failed saves nothing until its Retry
-records it, then saves.
+is how the person ends it without replying. Each pass is finished, recorded
+and saved before the next starts by itself, and the queue's last finish records
+the Master pass.
 Genesis records each pass's last completed run in the project, and only its own
 runs count. A project whose own Genesis is too old to run a pass sees why and
 the update that fixes it, instead of that pass's runs. A pass Genesis runs only
@@ -2070,9 +2067,8 @@ and the UI masterclass pass, is never suggested and never runs with other
 passes: it is listed apart, under One-off passes, with its own Run instead of a
 tick, or runs from a message that names it.
 
-A pass keeps the files it reads in a ledger beside its plan, one line a file,
-so its plan holds only the work: the readers' batches, the findings and their
-fixes. As it starts, the AI tells the person at once which files it will read
+A pass keeps the files it reads in a ledger Genesis keeps, one line a file,
+where no AI can write. As it starts, the AI tells the person at once which files it will read
 and which it leaves out and why (links, deleted, generated or vendored files,
 lockfiles, binaries, empty files, and what the pass itself leaves out, such as
 Review leaving tests to the Test pass), and starts without waiting; the person
@@ -2084,8 +2080,8 @@ files. A file is ticked only when Vibe64 saw an agent of the session, the main
 one or any helper, receive it whole since the pass started, in Claude Code and
 Codex alike; searches, head and tail and output cut short never count, and the
 AI's word never ticks one. A tick is never undone during the pass: its own
-fixes never send a file back to be read. The pass's plan completes only when
-nothing on its ledger is unread or waiting, and Genesis then records the pass.
+fixes never send a file back to be read. The pass moves past its read step only
+when nothing on its ledger is unread or waiting.
 Any other file left out, whether the AI leaves it out on its own or says the
 person asked, is recorded as the AI's and waits for the person: the chat's
 Passes shows it with the AI's reason (a dot on its button while any wait), and

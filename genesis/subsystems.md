@@ -958,45 +958,36 @@ final check and, through the host check policy's `recordWholeRun` in `hostChecks
 Verification entry on one tree). Owns the chat's Passes list (`projectPasses.js`:
 Genesis's passes and runs, each run an ordinary request, and the "Full test suite is due" reminder beside them; the
 suggestion's Later and Dismiss in the project's `settings/pass-suggestions.json`). It never writes Genesis's
-own pass record, which Genesis owns: a plan's Review and Deslop never count as a pass. It owns the moment a pass is
-finished: a completed plan that Vibe64 archives, after its final check or as the person closes it, has Genesis record
-the pass of its pass ledger, if it has one, in a commit of its own in the session's source (`finishArchivedPlan` in
-`serviceSessionWork.js`, the session work child's `pass-finished` operation; the archived plan's `<id>.finish.json`
-keeps what Genesis did, so no plan is asked twice; the message the session's AI recorded for the work, while it
-describes it, becomes the record commit's message with Genesis's line last), and Save ends a commit of its own on the
+own pass record, which Genesis owns: a plan's Review and Deslop never count as a pass, and a plan runs no pass. A
+pass's finish is Genesis's `pass finish`, a record commit of its own in the session's source, and Save ends a commit of its own on the
 saved branch at each such record (`saveSegments` in `sessionWorkSave.js`), as Update keeps each one a commit of its own
 on the newer saved version (`keptPassRecords` in `sessionWorkUpdate.js`; both read them with `sessionPassRecords.js`).
 They keep a merge commit the session holds the same way, with its extra parents: Update's bring-in of another branch
 (`update-bring-in-prepare`, `prepareSessionWorkBringInDirect`) merges that branch into the session's saved work as one,
 and the update check counts the commits of the project's branch a session saving to another branch lacks
 (`mainBehind`).
-Owns pass ledgers (`passLedger.js`, `passLedgerStart.js`, `passLedgerReads.js`, `passLedgerCommands.js`,
-`passLedgerDone.js`): a pass's files kept beside its plan, one line a file, made by `vibe64-helper pass start` (every
-file of the session's source with what is left out and why, or, for a next run, only what changed since the pass's
-recorded commit), ticked only by reads of the session's agents that read coverage saw received the file whole since the
-pass started, never undone, with files added or left out by the AI (`vibe64-helper pass leave-out`, recorded as "the AI",
-or "the AI, at the person's word" with `--person`, never as the person's, each with its reason); a file the AI leaves
-out waits for the person's own Leave out (or Add) in the chat's Passes (`passLedgerPerson.js`, a person's act and no
-tool), and only that and the ledger's declared rules (`LEFT_OUT_RULES`) settle a left-out file; a plan read's first page
-carries the open ledger's counts, and its plan completes only once nothing on it is unread or waiting. No plan command gates or recounts a
-pass's reads (24 Dec 2026: the deep-run gate that did took 80 s and more and is gone).
+Hosts Genesis's pass runs (`genesisPassRun.js`: each call one `genesis pass` command with `--state-dir` in the
+session's pass folder in the editor's private state, so Genesis keeps the one copy of a run's ledger, ticks, findings,
+steps and queue and no AI writes it). A pass request (`passRequests.js`, `passRequestAdmission.js`) runs with no plan
+and keeps only which run it drives; `vibe64-helper pass` (`passLedgerCommands.js`) gives the AI `status`, `tick` (only
+files read coverage saw an agent receive whole since the run started, `passLedgerReads.js`), `add`, `leave-out` (which
+waits for the person) and `finding` (fixed in a commit, or not fixed with a reason); the person's Leave out, Add and
+Abandon in the chat's Passes are a person's act (`passLedgerPerson.js`). A pass's step moves from Genesis's facts at
+every pass turn's end (`passRunSteps.js`: started, read, reviewed, finished): with the read step written on a clean
+tree, Vibe64 sends the run's Review and Deslop of its own changes, whose end writes `reviewed`, finishes the run and
+saves; no final check runs, and a whole Verification the person asked for records the run verified
+(`verifyOpenPass` in `hostChecks.js`). A pass's finish lists what it left for later and asks once whether to plan it
+(`passLater.js`).
 Owns the Master pass's request (task `master-pass`: Colleague's `genesisTask`, Passes' Run with every pass selected, or
-a typed "Master pass", which admission sends as Genesis's run request). While a pass run is open, as Genesis's status
-says, the AI's Save and Update are held (`sessionPassRunOpen` in `serviceSessionRecords.js`, from `masterPassRecord.js`;
-the hold is described whole in Save work's `program/source/save-work.md`) and automatic save waits
-(`automaticSaveWait.js`), and the person's message or Resume carries the open run on (`carriedPassRun`); each pass plan ends with one review that commits its own fixes, and nothing records
-or saves a pass plan on its own. However the request ends (finished, stopped, cancelled, failed, its plan archived, a
-new request replacing it), it has Genesis record each pass that settled at the commit it had seen through, by the same
-record commit, only from a run log that names that request (`masterPassRecord.js`, `finishEndedMasterPass`), with the
-chat's note and its Retry, then, when its chat's Automatically save changes is on, saves the Master pass's work once
-(`masterPassEnded` in `assistantRoutingPlanFinish.js`), also after a refused record; a failed record saves nothing, and Retry records, then
-saves. It serves
-`vibe64-helper passes page`, a Vibe64 page per run that the session publishes and keeps up to date as a pass's plan
-changes and its ledger takes a start, tick, added file or file left out (`passRunPage.js`), and publishes itself, with
-its link in the chat, when a running Master pass's first plan is written; it shows only which pass runs (N of M), each
-pass's state with its done commit and date (Genesis's run status and pass record), and the running pass's files read
-from its ledger, its findings and fixes, and the time since its last tick; the pages themselves stay the Pages
-subsystem's.
+a typed "Master pass", which admission sends as Genesis's queue). While a pass run is open, as Genesis's status says,
+the AI's Save and Update are held (`masterPassRecord.js`; the hold is described whole in Save work's
+`program/source/save-work.md`) and automatic save waits (`automaticSaveWait.js`), and the person's message or Resume
+carries the open run on (`carriedPassRun`). Each pass is finished, saved, and only then is the next started, by itself
+(`masterPassNextPass.js`); the queue's last finish records the Master pass. It serves `vibe64-helper passes page`, a
+Vibe64 page per run that the session publishes and keeps up to date as a pass run's state changes (`passRunPage.js`),
+and publishes itself, with its link in the chat, when a Master pass starts; it shows only which pass runs (N of M),
+each pass's state with its done commit and date (Genesis's queue and pass record), and the running pass's step, files
+read and findings; the pages themselves stay the Pages subsystem's.
 
 ### Source
 - Directory `packages/vibe64-terminals`
@@ -1313,9 +1304,9 @@ run since a commit, Genesis's changed ranges with their context, the files
 deleted since and whether the run falls back to the whole app
 (`listGenesisProjectChanges`, `inspect changes`), and a pass or Master pass's
 run status from its log (`inspectGenesisPassRun`, `inspect run`). The pass
-prompt it composes, and the session guidance, tell a pass's AI to work through
-the pass's ledger in place of the checklist parts, `Files:` lines and
-`Deep run:` line Genesis's DEEP RUN asks for (`passLedgerGuidance.js`).
+prompt is Genesis's own, composed with the host's variables
+(`GENESIS_PASS_HOST_ENV`), and the session guidance says how a pass runs here
+(`passLedgerGuidance.js`).
 Its process starter (`genesisProcessStarter.js`) starts each Genesis command through Execution's spawner and gives
 each `git` command the editor's Git rules first; a Stack's Verification commands never reach it: the boundary's
 verify takes the caller's project command runner and refuses a call without one.

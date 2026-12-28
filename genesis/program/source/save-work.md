@@ -133,6 +133,7 @@ Git commands.
 - `packages/vibe64-runtime/src/server/sessionRecords.js`
 - `packages/vibe64-runtime/src/server/agentWriteLock.js`
 - `packages/vibe64-terminals/src/server/serviceSessionWork.js`
+- `packages/vibe64-terminals/src/server/sessionPassRecords.js`
 - `packages/vibe64-terminals/src/server/sessionAuthorityMove.js`
 - `packages/vibe64-terminals/src/server/serviceSessionWorkInspection.js`
 - `packages/vibe64-terminals/src/server/sessionSaveCommitMessage.js`

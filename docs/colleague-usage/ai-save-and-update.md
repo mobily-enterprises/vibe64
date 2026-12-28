@@ -131,18 +131,14 @@ or an open temporary chat's) is Checking, Waiting for you or Paused it refuses
 as well, as
 automatic save waits then: a plan's work is saved only once its final check has
 passed, so the AI tells you the work waits for that check to pass, or for you
-to choose **Save**. While a Master pass runs in the session, Save and Update
-are held for everyone, your buttons included, also while it waits for your
-reply: `session save` answers **Not saved: A Master pass is running in this
-session. …**, `session update` answers that it waits for the Master pass's end,
-and both tell the AI not to run them again. The refusal says what happens at
-its end: when the Master pass's chat has **Automatically save changes** on,
-Vibe64 saves its work once, when it ends; when it is off, nothing saves it, and
-you choose **Save** once it ends (see [A Master pass](passes.md#a-master-pass)).
-Every Save, your **Save** button included, is also refused while a pass's open
-run has findings that are added but neither proven nor dismissed, naming them:
-Save would merge their fix commits before their fix checks prove them (see
-[When a pass is finished](passes.md#when-a-pass-is-finished)).
+to choose **Save**. While a pass's run is open in the session, the AI's
+`session save` and `session update` are refused with **Security pass's run is
+open in this session. Its steps keep commit ids that a Save or Update would
+rewrite, so the AI's Save and Update wait until it finishes; …**, which says
+what happens at its finish: with Main chat's **Automatically save changes** on,
+Vibe64 saves its work then; with it off, nothing saves it, and you choose
+**Save** once it finishes (see [A Master pass](passes.md#a-master-pass)). Your
+own **Save** and **Update this session** stay yours to choose.
 The same applies on desktop and mobile.
 
 ## Acts only you do, by your answer in the chat

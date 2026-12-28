@@ -284,15 +284,10 @@ for an item that changes no behaviour. Once an item is built, the AI asks
 Vibe64 to check it (`vibe64-helper plan check --item N`). Vibe64 runs exactly
 those files with the project's own test runner (in a project of several test
 parts, each file with the part whose runner lists it, each part once), once,
-on the session's code, where they must pass. Only that run shows the item as
+on the session's code: the check passes when the run exits 0. Only that run shows the item as
 **Built, tests pass**, with the command that ran. When it can't prove the
 item, the item stays **Built** and says why and how to fix it, for example:
 
-- a run proves nothing: its runner ran none of the item's tests ("runner
-  <runner> ran none of <files>"), or Vibe64 can't read its results. Vibe64
-  reads each run's result from the tests it ran, never from its exit alone:
-  make the Stack's runner for those files run them (`## Test files`), or name
-  only files a part runs;
 - the project's test command is no runner Vibe64 can ask which files it would
   run: declare the runner's own command for named files under the Stack's
   `## Test files`;
@@ -316,10 +311,8 @@ naming it and why (**Item 5 failed its last check: run vibe64-helper plan
 check --item N for each, or, where no automated check can cover it, write its
 Checked line by hand saying how it was proven, then report again.**); it also
 names an item whose title or Tests line changed since its check. Their ticks
-stay as they are. An item's check that failed
-runs only the files that failed when it runs again, saying so; once those pass,
-the next check of the item runs all its files once, and the plan's final check
-runs everything. A refactor item needs no tests of its own; the plan's full run
+stay as they are. An item's check runs all its named files every time, and the
+plan's final check runs everything. A refactor item needs no tests of its own; the plan's full run
 at its end covers it.
 
 An item's check runs its tests once, on the session's code. Checks of different
@@ -410,10 +403,7 @@ Only proven items go to Review and Deslop. The implementing turn reports the
 plan finished once every item is proven (`- [x]`); Vibe64 refuses that report
 while an item is still not built or only built, or its recorded check doesn't
 prove it on the code as it is now, naming each, and the turn goes on proving them. The bar then reads, for example, **Plan: working · 5 of 5
-built, 3 proven**. A plan that was already in its Review and Deslop with items
-only built when this rule came goes back to them the same way: your next
-message (or **Resume**) starts the implementing turn, which hears that the
-review waits for those items' proof. Then the plan's Review and Deslop starts on Senior: it verifies every
+built, 3 proven**. Then the plan's Review and Deslop starts on Senior: it verifies every
 item against the work and completes the plan; then the final check runs. If the
 review can't start then (a goal, a lesson), the plan waits for you (**Waiting
 for you: its Review and Deslop needs your message to start**), and your next
