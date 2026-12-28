@@ -225,6 +225,8 @@ for (const width of [390, 900]) {
     });
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}`);
     await expect(page.getByLabel("Message AI assistant")).toBeAttached();
+    // Once the chat toggle is drawn: a phone opens the Dashboard's page on the project side, the chat behind Show chat.
+    await expect(page.getByRole("button", { name: /^(?:Show chat|Show project|Collapse chat)$/u }).first()).toBeVisible();
     const showChat = page.getByRole("button", { name: "Show chat", exact: true });
     if (await showChat.isVisible()) await showChat.click();
     await page.getByRole("link", { name: "Download the Word staff guide", exact: true }).click();

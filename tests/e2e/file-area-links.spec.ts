@@ -201,7 +201,9 @@ const WIDTH_AND_SCHEME = [[390, "light"], [1280, "dark"]] as const;
 
 const reply = Object.values(LINKS).map(([label, href]) => `- [${label}](${href})`).join("\n");
 
+// The chat toggle is drawn once the page has opened: before it, a phone's hidden chat has no Show chat to press yet.
 async function showChat(page: Page) {
+  await shown(page.getByRole("button", { name: /^(?:Show chat|Show project|Collapse chat)$/u }));
   const button = page.getByRole("button", { name: "Show chat", exact: true });
   if (await button.isVisible()) await button.click();
 }
