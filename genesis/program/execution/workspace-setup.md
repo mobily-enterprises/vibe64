@@ -325,23 +325,30 @@ its process.
 
 If an explicit retry finds that Genesis recognizes the project as unversioned
 or outdated and prescribes migration, Vibe64 runs its bundled `genesis migrate`
-command through the same locked managed-source execution boundary. That command
-declares both its Node and Git runtimes and receives the exact session source as
-a Git-safe directory, so the managed daemon identity can inspect the
-session-owned worktree without weakening Git policy elsewhere. Vibe64 records
-the bounded output, re-inspects the resulting Stack contract, and then runs the
-declared preparation recipe. It does not migrate a current, newer, invalid, or
+command (`genesis migrate --json`) through the same locked managed-source
+execution boundary. That command declares both its Node and Git runtimes and
+receives the exact session source as a Git-safe directory, so the managed daemon
+identity can inspect the session-owned worktree without weakening Git policy
+elsewhere. Vibe64 records Genesis's summary and changed files, commits them as
+below, re-inspects the resulting Stack contract, and then runs the declared
+preparation recipe. It does not migrate a current, newer, invalid, or
 otherwise unrecognized project merely because setup inspection failed.
 
-Any preparation also runs `genesis migrate --json` once when Genesis refuses the
+Any preparation also runs the same migration once when Genesis refuses the
 session's pass record as one written before Genesis 1.12
-(`PASS_RECORD_CONVERSION_REQUIRED`). Vibe64 commits what it changed as a commit
-of its own on the session's branch, `Genesis 1.12 pass record`, naming the
-session's speaker as every commit in the session's source does
-(`agentGuidanceCommit.js`'s `commitVibe64Change`): only the files Genesis reports
-changed that Git shows changed, never the session's own work. When one of those
-files already held uncommitted changes of the session's before the migration,
-nothing is committed and the transcript says so. The next Save folds the commit
+(`PASS_RECORD_CONVERSION_REQUIRED`). Either way, one path
+(`runGenesisMigration`) commits what `genesis migrate --json` changed as a commit
+of its own on the session's branch, never pushed, named from Genesis's answer
+(`migrationCommitMessage`): `Genesis project format <from> → <to>` for a format
+migration, `Genesis 1.12 pass record` for a pass record conversion, and
+`Genesis project format <from> → <to> and 1.12 pass record` for a run that did
+both. It names the session's speaker as every commit in the session's source
+does (`agentGuidanceCommit.js`'s `commitVibe64Change`): only the files Genesis
+reports changed that Git shows changed, never the session's own work. When one
+of those files already held uncommitted changes of the session's before the
+migration, or a rebase, merge or conflicts are unfinished, nothing is committed
+and the transcript says why; a commit that cannot be made never fails the
+preparation. The next Save folds the commit
 into its work commit, as it does every commit but a pass record or a bring-in
 merge.
 

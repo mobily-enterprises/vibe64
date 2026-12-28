@@ -1426,13 +1426,16 @@ test("workspace preparation retry migrates a recognized legacy Genesis project b
       },
       async runCommand(request) {
         calls.push(request);
-        return {
-          exitCode: 0,
-          ok: true,
-          output: request.command === "genesis"
-            ? "Migrated Genesis project format to 2."
-            : "Dependencies are current."
-        };
+        if (request.command !== "genesis") return { exitCode: 0, ok: true, output: "Dependencies are current." };
+        const answer = JSON.stringify({
+          status: "updated",
+          summary: "Migrated Genesis project format from unversioned to 2.",
+          fromVersion: null,
+          toVersion: 2,
+          changedFiles: [],
+          diagnostics: []
+        });
+        return { exitCode: 0, ok: true, output: answer, stdout: answer };
       }
     });
 
@@ -1453,7 +1456,7 @@ test("workspace preparation retry migrates a recognized legacy Genesis project b
     assert.equal(formatInspectionCount, 1);
     assert.equal(inspectionCount, 5, "The migrated recipe is rechecked after environment preparation and admission.");
     assert.deepEqual(calls.map(({ args, command, cwd }) => ({ args, command, cwd })), [{
-      args: ["migrate"],
+      args: ["migrate", "--json"],
       command: "genesis",
       cwd: sourceRoot
     }, {
@@ -1473,7 +1476,7 @@ test("workspace preparation retry migrates a recognized legacy Genesis project b
     assert.equal(calls[0].timeout, WORKSPACE_SETUP_COMMAND_TIMEOUT_MS);
     assert.match(succeeded.transcript, /Workspace preparation retry started\./u);
     assert.match(succeeded.transcript, /\[Migrate Genesis project\] Running\./u);
-    assert.match(succeeded.transcript, /Migrated Genesis project format to 2\./u);
+    assert.match(succeeded.transcript, /Migrated Genesis project format from unversioned to 2\./u);
     assert.match(succeeded.transcript, /\[Migrate Genesis project\] Succeeded\./u);
     assert.match(succeeded.transcript, /\[Install JavaScript dependencies\] Succeeded\./u);
   });
@@ -1600,7 +1603,138 @@ test("a pass record conversion never commits the session's own uncommitted edits
     assert.equal(await output("status", "--porcelain", "--untracked-files=all"),
       " M .gitignore\n D genesis/passes-added.json\n M genesis/passes.json\n");
     assert.equal(await readFile(path.join(sourceRoot, ".gitignore"), "utf8"), `node_modules/\ndist/\n${GENESIS_IGNORES}`);
-    assert.match(transcript, /Left the conversion uncommitted: \.gitignore already held this session's own uncommitted changes, and Vibe64 commits only its own\./u);
+    assert.match(transcript, /Left the migration uncommitted: \.gitignore already held this session's own uncommitted changes, and Vibe64 commits only its own\./u);
+  });
+});
+
+/**
+ * A session whose committed Genesis project is format 2, with its pass record before Genesis 1.12 when `passRecord`,
+ * whose setup Genesis refuses to inspect until it is migrated, and a runner whose `genesis migrate --json` does what
+ * Genesis's does to it: writes format 3 to genesis/version, converts the pass record it finds, adds its ignores to
+ * .gitignore, writes its ignored index, and reports each of those, and a file it left as it was, as changed. Prepare
+ * workspace (`retry`) runs it. `before(sourceRoot, git)` makes the session's own changes before it runs.
+ */
+async function retriedFormatMigration(targetRoot, { passRecord = false, before = async () => {} } = {}) {
+  const { runtime, session, sourceRoot } = await workspaceSession(targetRoot);
+  const git = await gitRepository(sourceRoot);
+  await mkdir(path.join(sourceRoot, "genesis"), { recursive: true });
+  await writeFile(path.join(sourceRoot, ".gitignore"), "node_modules/\n");
+  await writeFile(path.join(sourceRoot, "genesis", "stack.md"), "# Stack\n");
+  await writeFile(path.join(sourceRoot, "genesis", "version"), "2\n");
+  if (passRecord) for (const [file, text] of Object.entries(OLD_PASS_RECORD)) await writeFile(path.join(sourceRoot, file), text);
+  await git("add", ".");
+  await git("commit", "--quiet", "-m", "Genesis project format 2");
+  await before(sourceRoot, git);
+  const calls = [];
+  let migrated = false;
+  const runner = createWorkspaceSetupRunner({
+    inspectProjectFormat: () => ({ action: "migrate", projectVersion: 2, status: "outdated", supportedVersion: 3 }),
+    project: {
+      ...readyProject(),
+      inspectWorkspaceSetup() {
+        if (!migrated) throw Object.assign(new Error("Project format 2 is older than this CLI's format 3. Run `genesis migrate`."), { code: "PROJECT_FORMAT_OUTDATED" });
+        return readySetup();
+      }
+    },
+    async runCommand(request) {
+      calls.push(request);
+      if (request.command !== "genesis") return { exitCode: 0, ok: true, output: "Dependencies are current." };
+      migrated = true;
+      await writeFile(path.join(sourceRoot, "genesis", "version"), "3\n");
+      const converted = passRecord ? ["genesis/passes-added.json", "genesis/passes.json"] : [];
+      if (passRecord) {
+        await writeFile(path.join(sourceRoot, "genesis", "passes.json"), CONVERTED_PASS_RECORD);
+        await rm(path.join(sourceRoot, "genesis", "passes-added.json"));
+      }
+      await appendFile(path.join(sourceRoot, ".gitignore"), GENESIS_IGNORES);
+      await mkdir(path.join(sourceRoot, ".genesis"), { recursive: true });
+      await writeFile(path.join(sourceRoot, ".genesis", "index.json"), "{}\n");
+      const answer = JSON.stringify({
+        status: "updated",
+        summary: "Migrated Genesis project format from 2 to 3.",
+        fromVersion: 2,
+        toVersion: 3,
+        changedFiles: [".genesis/index.json", ".gitignore", ...converted, "genesis/stack.md", "genesis/version"],
+        diagnostics: []
+      });
+      return { exitCode: 0, ok: true, output: answer, stdout: answer };
+    }
+  });
+  const head = (await git("rev-parse", "HEAD")).stdout.trim();
+  const succeeded = await (await runner.start({ retry: true, runtime, session })).completion;
+  assert.equal(succeeded.status, "succeeded", succeeded.diagnostic);
+  assert.deepEqual(calls.map(({ args, command, cwd }) => ({ args, command, cwd })), [
+    { args: ["migrate", "--json"], command: "genesis", cwd: sourceRoot },
+    { args: ["install"], command: "npm", cwd: sourceRoot }
+  ], "genesis migrate, then the setup's own steps");
+  assert.match(succeeded.transcript, /Workspace preparation retry started\.\n\[Migrate Genesis project\] Running\./u);
+  assert.match(succeeded.transcript, /Migrated Genesis project format from 2 to 3\.\nChanged files:\n {2}- \.genesis\/index\.json\n/u);
+  assert.match(succeeded.transcript, /\[Migrate Genesis project\] Succeeded\./u);
+  const output = async (...args) => (await git(...args)).stdout;
+  return { head, output, sourceRoot, transcript: succeeded.transcript };
+}
+
+test("Prepare workspace's format migration commits only what Genesis changed, as one commit naming what it did", async () => {
+  for (const { passRecord, subject, body, files } of [{
+    passRecord: false,
+    subject: "Genesis project format 2 → 3",
+    body: "`genesis migrate` migrated the project's Genesis format from 2 to 3 and added Genesis's ignores. ",
+    files: "M\t.gitignore\nM\tgenesis/version\n"
+  }, {
+    passRecord: true,
+    subject: "Genesis project format 2 → 3 and 1.12 pass record",
+    body: "`genesis migrate` migrated the project's Genesis format from 2 to 3, converted the pass record to the form "
+      + "Genesis 1.12 reads (genesis/passes-added.json merged into genesis/passes.json) and added Genesis's ignores. ",
+    files: "M\t.gitignore\nD\tgenesis/passes-added.json\nM\tgenesis/passes.json\nM\tgenesis/version\n"
+  }]) {
+    await withTemporaryRoot(async (targetRoot) => {
+      const { head, output, sourceRoot, transcript } = await retriedFormatMigration(targetRoot, { passRecord });
+      assert.equal(await output("status", "--porcelain", "--untracked-files=all"), "", "the session's tree is clean");
+      assert.equal((await output("rev-parse", "HEAD^")).trim(), head, "one new commit, on the session's branch");
+      assert.equal((await output("rev-parse", "--abbrev-ref", "HEAD")).trim(), "main");
+      assert.equal((await output("log", "-1", "--format=%s")).trim(), subject);
+      assert.ok((await output("log", "-1", "--format=%b")).startsWith(body), await output("log", "-1", "--format=%b"));
+      // Only what the migration reported and Git shows changed: not its ignored index, not the file it left as it was.
+      assert.equal(await output("show", "--name-status", "--no-renames", "--format=", "HEAD"), files);
+      assert.equal(await output("show", "HEAD:genesis/version"), "3\n");
+      assert.equal((await output("log", "-1", "--format=%an|%cn")).trim(), "Vibe64|Vibe64");
+      const commit = (await output("rev-parse", "--short=12", "HEAD")).trim();
+      const committed = files.trim().split("\n").map((line) => line.split("\t")[1]).join(", ");
+      assert.ok(transcript.includes(`Committed "${subject}" (${commit}): ${committed}.`), transcript);
+      assert.equal(await readFile(path.join(sourceRoot, ".genesis", "index.json"), "utf8"), "{}\n");
+    });
+  }
+});
+
+test("Prepare workspace's format migration never commits the session's own edits, and commits nothing that held them", async () => {
+  // Edits of the session's own elsewhere stay as they were, uncommitted, staged or not; the migration is committed.
+  await withTemporaryRoot(async (targetRoot) => {
+    const { head, output, sourceRoot } = await retriedFormatMigration(targetRoot, {
+      async before(root, git) {
+        await writeFile(path.join(root, "README.md"), "the person's edit\n");
+        await writeFile(path.join(root, "notes.md"), "staged by the person\n");
+        await git("add", "notes.md");
+        await writeFile(path.join(root, "draft.md"), "untracked\n");
+      }
+    });
+    assert.equal((await output("rev-parse", "HEAD^")).trim(), head);
+    assert.equal((await output("log", "-1", "--format=%s")).trim(), "Genesis project format 2 → 3");
+    assert.equal(await output("show", "--name-status", "--no-renames", "--format=", "HEAD"), "M\t.gitignore\nM\tgenesis/version\n");
+    assert.equal(await output("status", "--porcelain", "--untracked-files=all"), " M README.md\nA  notes.md\n?? draft.md\n");
+    assert.equal(await readFile(path.join(sourceRoot, "README.md"), "utf8"), "the person's edit\n");
+    assert.equal(await output("show", ":notes.md"), "staged by the person\n");
+    assert.equal(await readFile(path.join(sourceRoot, "draft.md"), "utf8"), "untracked\n");
+  });
+
+  // An edit of the session's own in a file the migration changes: nothing is committed, and the transcript says why.
+  await withTemporaryRoot(async (targetRoot) => {
+    const { head, output, sourceRoot, transcript } = await retriedFormatMigration(targetRoot, {
+      async before(root) { await appendFile(path.join(root, ".gitignore"), "dist/\n"); }
+    });
+    assert.equal((await output("rev-parse", "HEAD")).trim(), head, "no commit");
+    assert.equal(await output("status", "--porcelain", "--untracked-files=all"), " M .gitignore\n M genesis/version\n");
+    assert.equal(await readFile(path.join(sourceRoot, ".gitignore"), "utf8"), `node_modules/\ndist/\n${GENESIS_IGNORES}`);
+    assert.match(transcript, /Left the migration uncommitted: \.gitignore already held this session's own uncommitted changes, and Vibe64 commits only its own\./u);
   });
 });
 

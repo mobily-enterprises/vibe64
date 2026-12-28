@@ -8,7 +8,6 @@ import { samePreparedTree, workspaceSetupState } from "@local/vibe64-runtime/ser
 import { loadProjectExecutionEnvRecords, projectExecutionEnvFromRecords } from "./projectExecutionEnv.js";
 import { failed, persist, persistInspectedState } from "./workspaceSetupRecords.js";
 import { listSessionPasses } from "./planPasses.js";
-import { PASS_RECORD_CONVERSION_COMMIT_MESSAGE } from "./workspaceSetupMigration.js";
 import {
   CONNECTED_PREPARATION_LABEL,
   CONNECTED_PREPARATION_PERSON_REQUIRED,
@@ -164,8 +163,8 @@ function createWorkspaceSetupStart({
       ({ migrationStartedAt, migrationTranscript, setup, stateBase } = migration);
     }
     // The pass record converts once, in the session's tree, and Vibe64 commits what the conversion changed as a commit
-    // of its own (PASS_RECORD_CONVERSION_COMMIT_MESSAGE), so no change nobody made is left uncommitted; the session's
-    // next Save carries it like any commit.
+    // of its own, as it does a retry's format migration (runGenesisMigration), so no change nobody made is left
+    // uncommitted; the session's next Save carries it like any commit.
     if (!migrationStartedAt && await passRecordToConvert(session)) {
       const migration = await setupMigration.runGenesisMigration({
         runtime,
@@ -174,7 +173,6 @@ function createWorkspaceSetupStart({
         sourcePath,
         previous,
         renewal,
-        commitMessage: PASS_RECORD_CONVERSION_COMMIT_MESSAGE,
         why: "Genesis converts the project's pass record once, in this session's source, and Vibe64 commits the conversion as a commit of its own; the session's next Save carries it."
       });
       if (Object.hasOwn(migration, "state")) return { completion: null, state: migration.state };

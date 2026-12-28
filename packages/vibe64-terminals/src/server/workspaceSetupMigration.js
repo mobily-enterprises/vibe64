@@ -23,15 +23,42 @@ import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
 /** @typedef {import("./types.js").WorkspaceSetupRunnerState} WorkspaceSetupRunnerState */
 
-// The commit a preparation makes of the pass record `genesis migrate` converts (Genesis 1.12 refuses the older one), as
-// Genesis's own record commits are made: a commit of its own on the session's branch, holding only what the migration
-// changed. The session's next Save carries it like any commit.
-const PASS_RECORD_CONVERSION_COMMIT_MESSAGE = [
-  "Genesis 1.12 pass record",
-  "`genesis migrate` converted the pass record to the form Genesis 1.12 reads (genesis/passes-added.json merged into "
-    + "genesis/passes.json) and added Genesis's ignores. Vibe64 committed it while preparing the session's workspace, "
-    + "with only the files the migration changed."
-].join("\n\n");
+// Where Genesis before 1.12.0 kept its pass record, the files `genesis migrate` converts once.
+const PASS_RECORD_FILES = Object.freeze(["genesis/passes.json", "genesis/passes-added.json"]);
+
+/** The project format version `genesis migrate` read, in its summary's words: "unversioned" when the project had none. */
+function formatVersion(value) {
+  return Number.isInteger(value) ? String(value) : "unversioned";
+}
+
+/**
+ * The commit message for what `genesis migrate --json` answered it did, named from its own fields: the project format
+ * it migrated (`fromVersion` → `toVersion`), the pass record it converted (a pass record file among `changedFiles`),
+ * or both. A preparation commits it as Genesis's own record commits are made: a commit of its own on the session's
+ * branch, holding only what the migration changed; the session's next Save carries it like any commit.
+ */
+function migrationCommitMessage(answer) {
+  const changedFiles = Array.isArray(answer?.changedFiles) ? answer.changedFiles.map(String) : [];
+  const formatMigrated = Number.isInteger(answer?.toVersion) && answer.fromVersion !== answer.toVersion;
+  const format = formatMigrated ? `${formatVersion(answer.fromVersion)} → ${answer.toVersion}` : "";
+  const passRecord = PASS_RECORD_FILES.some((file) => changedFiles.includes(file));
+  const subject = format && passRecord
+    ? `Genesis project format ${format} and 1.12 pass record`
+    : format ? `Genesis project format ${format}`
+      : passRecord ? "Genesis 1.12 pass record" : "Genesis project migration";
+  const merged = changedFiles.includes(PASS_RECORD_FILES[1]) ? ` (${PASS_RECORD_FILES[1]} merged into ${PASS_RECORD_FILES[0]})` : "";
+  const did = [
+    format ? `migrated the project's Genesis format from ${formatVersion(answer.fromVersion)} to ${answer.toVersion}` : "",
+    passRecord ? `converted the pass record to the form Genesis 1.12 reads${merged}` : "",
+    changedFiles.includes(".gitignore") ? "added Genesis's ignores" : ""
+  ].filter(Boolean);
+  const done = did.length ? `${did.slice(0, -1).join(", ")}${did.length > 1 ? " and " : ""}${did.at(-1)}` : "updated Genesis's project files";
+  return [
+    subject,
+    `\`genesis migrate\` ${done}. Vibe64 committed it while preparing the session's workspace, with only the files the `
+      + "migration changed."
+  ].join("\n\n");
+}
 
 /** A JSON object Genesis answered with, or null. */
 function genesisAnswer(text) {
@@ -62,13 +89,13 @@ const COMMIT_SKIPPED = Object.freeze({
 });
 
 /** The transcript's line for what committing the migration's changes, under `message`, did. */
-function conversionCommitLine(message, { committed = [], commit = "", skipped = "", mixed = [] }) {
+function migrationCommitLine(message, { committed = [], commit = "", skipped = "", mixed = [] }) {
   if (commit) return `Committed "${message.split("\n")[0]}" (${commit.slice(0, 12)}): ${committed.join(", ")}.`;
   if (skipped === "changed-before") {
-    return `Left the conversion uncommitted: ${mixed.join(", ")} already held this session's own uncommitted changes, `
+    return `Left the migration uncommitted: ${mixed.join(", ")} already held this session's own uncommitted changes, `
       + "and Vibe64 commits only its own. The session's next Save carries them with the rest.";
   }
-  if (skipped) return `Left the conversion uncommitted (${COMMIT_SKIPPED[skipped] || skipped}); the session's next Save carries it.`;
+  if (skipped) return `Left the migration uncommitted (${COMMIT_SKIPPED[skipped] || skipped}); the session's next Save carries it.`;
   return "";
 }
 
@@ -86,14 +113,14 @@ function createWorkspaceSetupMigration({
   runnerState
 }) {
   /**
-   * Runs `genesis migrate` for a retried outdated project, or a project whose
-   * pass record Genesis converts once (`why`, the transcript's first line), then
-   * reinspects it. Returns { state } when the migration or reinspection failed.
-   * With `commitMessage`, what the migration changed is committed as a commit
-   * of its own (commitConversion).
+   * Runs `genesis migrate --json` for a retried outdated project, or a project
+   * whose pass record Genesis converts once (`why`, the transcript's first
+   * line), commits what it changed as a commit of its own (commitMigration),
+   * then reinspects it. Returns { state } when the migration or reinspection
+   * failed; a commit that could not be made never fails it.
    */
   async function runGenesisMigration({
-    runtime, session, sessionId, sourcePath, previous, renewal, why = "Workspace preparation retry started.", commitMessage = ""
+    runtime, session, sessionId, sourcePath, previous, renewal, why = "Workspace preparation retry started."
   }) {
     const currentLabel = "Migrate Genesis project";
     const migrationStartedAt = new Date().toISOString();
@@ -130,11 +157,11 @@ function createWorkspaceSetupMigration({
       if (!migrationRuntime.available) {
         throw new Error(migrationRuntime.disabledReason);
       }
-      const changedBefore = commitMessage ? await sourceChangedPaths(sourcePath).catch(() => null) : null;
+      const changedBefore = await sourceChangedPaths(sourcePath).catch(() => null);
       const result = await runCommand({
         actor: "app",
         allowedRoots: [sourcePath],
-        args: commitMessage ? ["migrate", "--json"] : ["migrate"],
+        args: ["migrate", "--json"],
         baseEnv: await runtime.resolvePromptEnvironment(),
         command: "genesis",
         cwd: sourcePath,
@@ -149,7 +176,7 @@ function createWorkspaceSetupMigration({
         shimDirs: withGenesisCommandShim(),
         timeout: WORKSPACE_SETUP_COMMAND_TIMEOUT_MS
       });
-      const answer = commitMessage && result?.ok === true ? genesisAnswer(result.stdout) : null;
+      const answer = result?.ok === true ? genesisAnswer(result.stdout) : null;
       migrationTranscript = appendWorkspaceSetupTranscript(
         migrationTranscript,
         capturedCommandOutput(answer ? { output: migrationText(answer) } : result, redactionSecrets)
@@ -165,12 +192,10 @@ function createWorkspaceSetupMigration({
         });
         return { state };
       }
-      if (commitMessage) {
-        migrationTranscript = appendWorkspaceSetupTranscript(
-          migrationTranscript,
-          sanitizeOperationText(await commitConversion({ answer, changedBefore, commitMessage, session, sourcePath }), redactionSecrets)
-        );
-      }
+      migrationTranscript = appendWorkspaceSetupTranscript(
+        migrationTranscript,
+        sanitizeOperationText(await commitMigration({ answer, changedBefore, session, sourcePath }), redactionSecrets)
+      );
       migrationTranscript = appendWorkspaceSetupTranscript(
         migrationTranscript,
         stepStatus(currentLabel, "Succeeded", redactionSecrets)
@@ -226,24 +251,26 @@ function createWorkspaceSetupMigration({
   }
 
   /**
-   * Commits the files `genesis migrate` reports it changed, as the session's speaker, and says what it did: never a
-   * path that held the session's own changes before it ran (`changedBefore`, unread when null), never one it did not
-   * report. One that cannot be committed stays as the migration left it, and the preparation goes on.
+   * Commits the files `genesis migrate` reports it changed, as the session's speaker, under the message naming what it
+   * did (migrationCommitMessage), and says what it did: never a path that held the session's own changes before it ran
+   * (`changedBefore`, unread when null), never one it did not report. One that cannot be committed stays as the
+   * migration left it, and the preparation goes on.
    */
-  async function commitConversion({ answer, changedBefore, commitMessage, session, sourcePath }) {
-    if (!answer) return conversionCommitLine(commitMessage, { skipped: "Genesis's answer named no changed files" });
+  async function commitMigration({ answer, changedBefore, session, sourcePath }) {
+    if (!answer) return migrationCommitLine("", { skipped: "Genesis's answer named no changed files" });
     if (!changedBefore) {
-      return conversionCommitLine(commitMessage, { skipped: "Vibe64 could not read the session's changes before it ran" });
+      return migrationCommitLine("", { skipped: "Vibe64 could not read the session's changes before it ran" });
     }
+    const message = migrationCommitMessage(answer);
     try {
       const changedFiles = Array.isArray(answer.changedFiles) ? answer.changedFiles.map(String) : [];
-      return conversionCommitLine(commitMessage, await withSessionSpeaker(session, () => commitVibe64Change(sourcePath, changedFiles, {
+      return migrationCommitLine(message, await withSessionSpeaker(session, () => commitVibe64Change(sourcePath, changedFiles, {
         changedBefore,
         includeNew: true,
-        message: commitMessage
+        message
       })));
     } catch (error) {
-      return conversionCommitLine(commitMessage, { skipped: toText(error?.message) || "Git refused the commit" });
+      return migrationCommitLine(message, { skipped: toText(error?.message) || "Git refused the commit" });
     }
   }
 
@@ -253,6 +280,5 @@ function createWorkspaceSetupMigration({
 }
 
 export {
-  createWorkspaceSetupMigration,
-  PASS_RECORD_CONVERSION_COMMIT_MESSAGE
+  createWorkspaceSetupMigration
 };

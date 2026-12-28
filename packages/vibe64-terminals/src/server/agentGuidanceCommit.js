@@ -1,7 +1,8 @@
 // Commits what Vibe64 itself changed in a session's source, so a change the AI never asked for leaves no uncommitted
 // work behind: Vibe64's guidance refresh (a pass's start and finish, and every check of a clean tree, refused it: F17,
-// 26 Dec 2026), and the pass record a workspace preparation converts with `genesis migrate` (which left the session
-// reading "unsaved" right after a Save, with work nobody made: 28 Dec 2026).
+// 26 Dec 2026), and what a workspace preparation's `genesis migrate` changes, a pass record it converts or a project
+// format Prepare workspace migrates (which left the session reading "unsaved" right after a Save, with work nobody made:
+// 28 Dec 2026).
 import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { sourceGit } from "./afterPlanBase.js";
