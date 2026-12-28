@@ -517,9 +517,9 @@ function readResultRange(result) {
   const returned = readToolLines(file);
   const start = Number(file.startLine);
   const total = Number(file.totalLines);
-  // At the file's end, a final empty line is its last newline, which Claude Code counts as one more line (the result is
-  // then none, as the line count is not the file's): only a range ending before the end keeps its empty last line.
-  if (returned.at(-1) === "" && start + returned.length - 1 >= total) returned.pop();
+  // Claude Code counts a file's final newline as one more, empty, line, in totalLines and in the range that reaches it:
+  // every range of one Read result keeps that count, so ranges read one after another join at it (#170, 28 Dec 2026:
+  // the last range, refused here, was taken at the file's own count, one less, and never joined the others).
   if (!Number.isSafeInteger(start) || start < 1 || returned.length !== Number(file.numLines) || !Number.isSafeInteger(total)) return null;
   return { file: file.filePath, start, end: start + returned.length - 1, total, hash: rangeHash(returned, 1, returned.length) };
 }

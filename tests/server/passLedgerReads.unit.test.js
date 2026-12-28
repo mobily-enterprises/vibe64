@@ -198,3 +198,33 @@ test("through the session's index: two helpers' chunks tick, a gap and a read be
   assert.deepEqual((await passLedgerReads(f.coverage, { start: at(0), files: [{ path: "src/early.js" }] })).files.get("src/early.js"),
     { at: at(1), agent: "main", transcript: f.main, total: 30 });
 });
+
+// #170 (support, 28 Dec 2026): the 15,593-line file read in line ranges still didn't tick. Claude Code counts a file's
+// final newline as one more line (totalLines, and the last range's numLines and content): its middle ranges kept that
+// count, while its last range, refused as "not the file's count", was taken from its numbered lines at the file's own
+// count, one less, so the ranges never joined.
+test("a main agent's Read results in ranges with Claude Code's line count, the final newline counted, join up", async (t) => {
+  const f = await fixture(t);
+  const name = "docs/progress.md";
+  const file = path.join(f.source, name);
+  const lines = ["# Progress", "one", "", "two", "three", "", "four"];
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, `${lines.join("\n")}\n`);
+  // Claude Code's view of the file: its lines and the empty one after its final newline.
+  const claude = [...lines, ""];
+  let calls = 0;
+  const readRange = async (start, count) => {
+    const id = `toolu_claude_${++calls}`;
+    const returned = claude.slice(start - 1, start - 1 + count);
+    await appendFile(f.main, JSON.stringify({ type: "assistant", cwd: f.source, timestamp: at(10 + calls),
+      message: { role: "assistant", content: [{ type: "tool_use", id, name: "Read", input: { file_path: file, offset: start, limit: count } }] } }) + "\n");
+    await appendFile(f.main, JSON.stringify({ type: "user", timestamp: at(10 + calls),
+      toolUseResult: { type: "text", file: { filePath: file, content: returned.join("\n"), numLines: returned.length, startLine: start, totalLines: claude.length } },
+      message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: returned.map((line, index) => `${start + index}\t${line}`).join("\n") }] } }) + "\n");
+  };
+  await readRange(1, 3);
+  await readRange(4, 3);
+  await readRange(7, 2);
+  const result = await passLedgerReads(f.coverage, { start: at(5), files: [{ path: name }] });
+  assert.ok(result.files.get(name), `read whole across its ranges: ${JSON.stringify(result.unreceived.get(name))}`);
+});
