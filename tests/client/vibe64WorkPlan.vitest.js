@@ -556,7 +556,7 @@ it("names the plan files Vibe64 cannot use above History, which still lists ever
 it("an item shows Built, tests pass only from a check Vibe64 recorded, and a refused check says why and how to fix it", async () => {
   const text = "Status: active\n# Shop launch\n- [~] Refuse a blank name\n  Tests: `tests/form.test.js`\n- [~] Export threads\n  Tests: `tests/export.test.js`\n";
   const itemChecks = [
-    { item: 1, passed: true, reason: "", fix: "", command: "node --test tests/form.test.js", exit: 0, red: { exit: 1 } },
+    { item: 1, passed: true, reason: "", fix: "", command: "node --test tests/form.test.js", exit: 0 },
     { item: 2, passed: false, reason: "make test: no test runner Vibe64 can ask which files it would run", fix: "declare a ## Test files entry", command: "" }
   ];
   const f = mount({ ...active, text, built: 2, total: 2, itemChecks });
@@ -571,7 +571,7 @@ it("an item shows Built, tests pass only from a check Vibe64 recorded, and a ref
 it("a full tick shows how it was proven: green with the command for a recorded check, the Checked line's words and never green by hand", async () => {
   const text = "Status: active\n# Shop launch\n- [x] Refuse a blank name\n  Tests: `tests/form.test.js`\n" +
     "- [x] Phone layout\n  Tests: refactor\n  Checked: by hand — a real phone only: tapped through every screen on one\n";
-  const itemChecks = [{ item: 1, passed: true, reason: "", fix: "", command: "node --test tests/form.test.js", exit: 0, red: { exit: 1 } }];
+  const itemChecks = [{ item: 1, passed: true, reason: "", fix: "", command: "node --test tests/form.test.js", exit: 0 }];
   const f = mount({ ...active, text, built: 2, checked: 2, total: 2, itemChecks });
   expect(f.state().sections.filter((row) => row.status).map((row) => [row.status, row.detail])).toEqual([
     ["proven", "node --test tests/form.test.js"],
@@ -589,14 +589,25 @@ it("a full tick shows how it was proven: green with the command for a recorded c
   expect(item("byHand")).not.toContain("text-success");
 });
 
-it("a tested item whose check ran before the change on the session's dependencies says so on its one line", async () => {
-  const text = "Status: active\n# Shop launch\n- [~] Refuse a blank name\n  Tests: `tests/form.test.js`\n";
-  const itemChecks = [{ item: 1, passed: true, reason: "", fix: "", command: "node --test tests/form.test.js", exit: 0,
-    red: { exit: 1, dependencies: "base dependencies differ from the session's (package-lock.json)" } }];
-  const f = mount({ ...active, text, built: 1, total: 1, itemChecks });
+// The simplification, 28 Dec 2026: an item's check is one run of its named tests, passed or failed: an item with a
+// passed run shows its command, a built item whose run failed shows why and the fix, and a ticked item stays Proven
+// with no failure line under its green badge (nothing runs its check again).
+it("an item's check shows as its one run: passed with its command, or failed with why and the fix on a built item", () => {
+  const text = "Status: active\n# Shop launch\n- [x] Refuse a blank name\n  Tests: `tests/form.test.js`\n" +
+    "- [x] Export threads\n  Tests: `tests/export.test.js`\n- [~] Receipts\n  Tests: `tests/receipts.test.js`\n";
+  const itemChecks = [
+    { item: 1, passed: true, reason: "", fix: "", command: "node --test tests/form.test.js", exit: 0 },
+    { item: 2, passed: false, reason: "tests/export.test.js: 1 of 3 tests failed", fix: "make the failing test pass, then check again",
+      command: "node --test tests/export.test.js", exit: 1 },
+    { item: 3, passed: false, reason: "tests/receipts.test.js: 2 of 2 tests failed", fix: "", command: "node --test tests/receipts.test.js", exit: 1 }
+  ];
+  const f = mount({ ...active, text, built: 3, checked: 2, total: 3, itemChecks });
   expect(f.state().sections.filter((row) => row.status).map((row) => [row.status, row.detail])).toEqual([
-    ["tested", "node --test tests/form.test.js. Before the change: base dependencies differ from the session's (package-lock.json)"]
+    ["proven", "node --test tests/form.test.js"],
+    ["proven", ""],
+    ["built", "tests/receipts.test.js: 2 of 2 tests failed"]
   ]);
+  expect(JSON.stringify(f.state().sections)).not.toMatch(/Before the change/u);
 });
 
 // A turn waiting only on its background tasks, all quiet for 10 minutes or more (the server's quiet-wait watchdog),

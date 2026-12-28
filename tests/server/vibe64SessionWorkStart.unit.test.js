@@ -5,15 +5,11 @@
 // end whatever becomes of the request, and a second press while one runs gets that one.
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 import test from "node:test";
 import Fastify from "fastify";
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
 import { createVibe64ActionPolicy, registerVibe64ActionContext } from "@local/vibe64-core/server/actionContext";
 import { createSessionActions } from "../../packages/vibe64-sessions/src/server/sessionActions.js";
-import { createSessionPassUnproven } from "../../packages/vibe64-terminals/src/server/masterPassRecord.js";
 import { registerRoutes } from "../../packages/vibe64-sessions/src/server/registerRoutes.js";
 import { createSessionsService } from "./vibe64SessionsTestHelpers.js";
 import { findRegisteredRoute, testRouteApp, withRouteProject } from "./vibe64RouteTestHelpers.js";
@@ -61,7 +57,7 @@ async function eventually(check, message) {
  * for the agent-write lock (`lock`), records its start, reports a step, then holds (`work`) like the connected
  * repositories' Update did for minutes, before returning.
  */
-function sessionWorkWorld({ passUnproven = null, metadata: startMetadata = {} } = {}) {
+function sessionWorkWorld({ metadata: startMetadata = {} } = {}) {
   const tasks = new Map();
   const metadata = new Map();
   const publications = [];
@@ -111,16 +107,11 @@ function sessionWorkWorld({ passUnproven = null, metadata: startMetadata = {} } 
     return result;
   }
   // The pass run Genesis's status shows open, as the test sets it.
-  // The open run's findings not yet proven or dismissed (`unproven`), or a status Vibe64 can't read (`unreadable`).
-  const passRun = { open: null, unproven: null, unreadable: null };
+  const passRun = { open: null };
   // The handlers the sessions service fills Terminals' slots with: automatic save's, and vibe64-helper session save's.
   const slots = {};
   const service = createSessionsService({
     passRunOpen: async () => passRun.open,
-    passUnproven: passUnproven || (async () => {
-      if (passRun.unreadable) throw passRun.unreadable;
-      return passRun.unproven;
-    }),
     project: {
       async createRuntimeWithoutSource() { return runtime; },
       async readCurrentProject() { return { slug: "unit_project", repository: { mode: "managed_git", defaultBranch: "main" } }; }
@@ -373,93 +364,3 @@ test("the waiting Update, the one vibe64-helper and Fix Update run, still answer
   assert.equal(result.running, undefined);
 });
 
-// F46 (27 Dec 2026, the person's decision): Save folds the session's commits since the last Save into one commit on the
-// saved version, and a pass's fix check needs each fix commit, with its own parent, and the run's start commit in HEAD's
-// history. A Save while the open run has findings added but neither proven nor dismissed left red runs that could never
-// be built again, so every Save waits for them, naming them, and a pass status that can't be read never lets it through.
-const UNPROVEN = {
-  pass: "ux-pass",
-  title: "UX pass",
-  unproven: [{ n: 3, summary: "Login button unlabeled" }, { n: 7, summary: "Empty list says nothing" }]
-};
-const UNPROVEN_REFUSAL = "Save would merge the commits of findings 3 (Login button unlabeled), 7 (Empty list says nothing) " +
-  "of the UX pass run before they are proven: their fix checks need each fix commit as it is. Prove each (vibe64-helper " +
-  "pass fix check <n> --commit <sha>) or dismiss it (vibe64-helper pass fix dismiss <n> --reason \"<why>\"), then Save.";
-const ONE_UNPROVEN_REFUSAL = "Save would merge the commits of finding 3 (Login button unlabeled) of the UX pass run before " +
-  "it is proven: its fix check needs each fix commit as it is. Prove each (vibe64-helper pass fix check <n> --commit " +
-  "<sha>) or dismiss it (vibe64-helper pass fix dismiss <n> --reason \"<why>\"), then Save.";
-const UNREADABLE_REFUSAL = "Save can't read this session's pass run, so it can't tell whether it would merge the commits " +
-  "of findings not yet proven: genesis pass status failed (exit 1): state damaged. Save again once vibe64-helper pass " +
-  "status answers.";
-
-test("every Save waits while the open pass run has findings not yet proven, naming them; once none are, it goes ahead", async () => {
-  await withRouteProject(async (project) => {
-    const world = sessionWorkWorld();
-    const server = await listen(world.service, project);
-    try {
-      world.gates.save.lock.open();
-      world.passRun.unproven = UNPROVEN;
-      const button = await within(server.post("/save", { destinationReview, originId: "tab:test" }).answer, ANSWER_WAIT_MS,
-        "the person's Save did not answer");
-      assert.equal(button.status, 400, JSON.stringify(button.body));
-      assert.deepEqual([button.body.code, button.body.error], ["vibe64_pass_findings_unproven", UNPROVEN_REFUSAL]);
-      // vibe64-helper session save's, and automatic save's, the Save no person reviews first.
-      const helper = await within(world.slots.sessionSave(SESSION_ID, { requestedByAgent: true }), ANSWER_WAIT_MS, "the AI's Save did not answer");
-      assert.deepEqual([helper.ok, helper.code, helper.error], [false, "vibe64_pass_findings_unproven", UNPROVEN_REFUSAL]);
-      const pullRequest = await world.service.createSessionPullRequest(SESSION_ID, { destinationReview, title: "Fix" });
-      assert.deepEqual([pullRequest.ok, pullRequest.code], [false, "vibe64_pass_findings_unproven"], "a pull request saves the work too");
-      world.passRun.unproven = { ...UNPROVEN, unproven: UNPROVEN.unproven.slice(0, 1) };
-      const one = await world.service.saveSessionWork(SESSION_ID, { destinationReview });
-      assert.equal(one.error, ONE_UNPROVEN_REFUSAL);
-      assert.equal(world.calls.save, 0, "nothing is asked of Save while a finding is unproven");
-      assert.equal(world.calls.pullRequest, undefined);
-      assert.equal(world.tasks.has("save-work"), false);
-
-      // Every finding proven or dismissed, or no run at all.
-      world.passRun.unproven = null;
-      const started = await within(server.post("/save", { destinationReview, originId: "tab:test" }).answer, ANSWER_WAIT_MS,
-        "the person's Save did not start");
-      assert.equal(started.status, 202, JSON.stringify(started.body));
-      await eventually(() => world.calls.save === 1, "the person's Save did not reach the work");
-    } finally {
-      world.gates.save.work.open();
-      await server.close();
-    }
-  });
-});
-
-test("a pass status Save can't read refuses the Save, saying so", async () => {
-  const world = sessionWorkWorld();
-  world.gates.save.lock.open();
-  world.passRun.unreadable = Object.assign(new Error("genesis pass status failed (exit 1): state damaged."), {
-    code: "vibe64_pass_status_unreadable"
-  });
-  const refused = await within(world.service.saveSessionWork(SESSION_ID, { destinationReview }), ANSWER_WAIT_MS, "Save did not answer");
-  assert.deepEqual([refused.ok, refused.code, refused.error], [false, "vibe64_pass_status_unreadable", UNREADABLE_REFUSAL]);
-  assert.equal(world.calls.save, 0);
-});
-
-test("Vibe64's own save after a pass finishes saves: Genesis's status shows the run closed, and nothing else holds it", async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-save-after-pass-"));
-  t.after(() => rm(root, { force: true, recursive: true }));
-  const stateDir = path.join(root, "state", "passes");
-  await mkdir(stateDir, { recursive: true });
-  // As Genesis's status reads once `finish --no-next` has closed the run, every finding of it proven or dismissed.
-  const status = { run: null, queue: null };
-  const asked = [];
-  const passUnproven = createSessionPassUnproven({ passRun: {
-    stateDir: () => stateDir,
-    status: async (context, input) => { asked.push(input); return status; }
-  } });
-  const world = sessionWorkWorld({ passUnproven, metadata: {
-    assistant_routing: JSON.stringify({ mode: "senior", autoSave: true }),
-    source_path: path.join(root, "sessions", "active", SESSION_ID, "source"),
-    source_path_authority: "managed_session_source",
-    source_kind: "session_clone"
-  } });
-  world.gates.save.lock.open();
-  world.gates.save.work.open();
-  assert.equal(await world.slots.planCompleted(SESSION_ID, { submittedBy: null }), "Saved automatically.");
-  assert.equal(world.calls.save, 1);
-  assert.deepEqual(asked, [{}], "Save asked Genesis's status, the pass commands' own read");
-});

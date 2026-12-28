@@ -297,9 +297,12 @@ function savesAutomatically(metadata) {
 // How a pass request's run finishes (passes out of plans, 26 Dec 2026), after the workflow's own outcome rules, which it
 // overrides where they speak of a plan: a Save during the run would rebase the commits its steps are recorded at.
 const PASS_OUTCOME = "This request runs a Genesis pass, with no plan: its run's steps are Genesis's (vibe64-helper pass status). " +
-  "Report complete once every ledger file is read and every finding proven or dismissed; Vibe64 refuses it before, " +
-  "naming what is missing. Vibe64 then runs the run's Review and Deslop as its own turn, its final check on a test " +
-  "machine, has Genesis record the pass and saves the work: never run vibe64-helper session save during the pass.";
+  "Read every ledger file, fix and record each finding (vibe64-helper pass finding), run the focused tests of what you " +
+  "changed together, commit everything and end your turn: at every turn's end Vibe64 reads the run's state and moves " +
+  "it on once those hold, whatever you report. Where you would ask the person, take your recommended option and go " +
+  "on. Vibe64 then runs the run's Review and Deslop as its own turn, has Genesis record the pass and saves the work; " +
+  "a pass has no final check, and the whole Verification runs only when the person asks: never run " +
+  "vibe64-helper session save during the pass, nor a check per finding.";
 /**
  * The workflow outcome instructions a routed turn opens with (assistantRoutingDelivery.js), or "" for a turn that gets
  * none: a request that asks only for a reply, and the plan's final check run by the AI, whose request carries its own.

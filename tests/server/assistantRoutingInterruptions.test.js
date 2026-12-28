@@ -120,7 +120,7 @@ test("a pass's turn the host cut is resumed by itself once for its run's step, w
   assert.equal(state.error, undefined);
   assert.match(resumeNotes[0], /your previous turn was interrupted\. The connection to the AI was lost at .*: Claude event processing exceeded its queue limit\./u);
   assert.ok(resumeNotes[0].includes(` ${HELPERS_LINE}]`), "it names the helpers the cut turn had running");
-  assert.match(resumeNotes[0], /\[Vibe64: Continue Data pass: step 2 of 6 \(vibe64-helper pass status\)\.\]$/u);
+  assert.match(resumeNotes[0], /\[Vibe64: Continue Data pass: step 2 of 4 \(vibe64-helper pass status\)\.\]$/u);
   assert.equal(notices.length, 1);
   assert.match(notices[0].text, /^The connection to the AI was lost at .*: Claude event processing exceeded its queue limit\.\nResumed after the connection to the AI was lost at /u);
 
@@ -140,7 +140,7 @@ test("a pass's turn the host cut is resumed by itself once for its run's step, w
   assert.equal(await routing.afterInterruption("s1", context, state,
     await routing.interruptionOf(state, hostCutTurn("turn-3").run)), true);
   assert.deepEqual(delivered, ["s1", "s1"]);
-  assert.match(resumeNotes.at(-1), /step 3 of 6/u);
+  assert.match(resumeNotes.at(-1), /step 3 of 4/u);
 });
 
 test("a pass's turn whose AI engine process died is resumed by itself too", async () => {
@@ -187,7 +187,7 @@ test("a turn an AI account change cut is resumed by itself once, recorded as the
     assert.equal(state.error, undefined);
     assert.deepEqual(state.interruptions.map(({ cause, resumedAt }) => [cause, Boolean(resumedAt)]), [["account-change", true]]);
     assert.match(resumeNotes[0], /^\[Vibe64 note: your previous turn was interrupted\. The AI account changed at \d\d:\d\d UTC, which stopped this turn\. Vibe64 resumed this conversation\./u);
-    if (pass) assert.match(resumeNotes[0], /\[Vibe64: Continue Data pass: step 2 of 6 \(vibe64-helper pass status\)\.\]$/u);
+    if (pass) assert.match(resumeNotes[0], /\[Vibe64: Continue Data pass: step 2 of 4 \(vibe64-helper pass status\)\.\]$/u);
     assert.match(notices[0].text, /^The AI account changed at \d\d:\d\d UTC, which stopped this turn\.\nResumed after the AI account changed at \d\d:\d\d UTC\.$/u);
 
     // The same end seen again decides nothing.

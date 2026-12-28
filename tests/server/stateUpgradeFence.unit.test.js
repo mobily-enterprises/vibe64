@@ -45,10 +45,10 @@ const KNOWN_TAIL = [REVISIONS_ID, MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID
   SESSION_RENEWAL_RECORDS_ID, SESSION_REPOSITORY_RECORDS_ID, HELPER_OWNERS_ID, SESSION_REPOSITORY_AUTHORITY_ID, REPOSITORY_WORKFLOW_PRIVATE_ID,
   PLANNED_RESTARTS_PRIVATE_ID, LEARNER_RECORDS_PRIVATE_ID, ASSISTANT_SETTINGS_PRIVATE_ID, SESSION_CREATORS_ID, PROJECT_RECORDS_PRIVATE_ID,
   CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID, PASS_RUNS_ID, COLLEAGUE_ARCHIVED_CHATS_ID];
-// The sessions' given values' move and the plans' Review-only step have their owners run against real session records
-// in sessionSecretsUpgrade.unit.test.js and planReviewOnlyUpgrade.unit.test.js.
+// The sessions' given values' move and the requests that never wait have their owners run against real session records
+// in sessionSecretsUpgrade.unit.test.js and requestsNeverWaitUpgrade.unit.test.js.
 const runUpgrades = options => stateUpgrades.runStateUpgrades({ moveSessionSecretValues: async () => {},
-  upgradePlanReviewOnly: async () => {}, upgradeRequestsNeverWait: async () => {}, upgradePlanOnFlag: async () => {}, upgradePassLedgerMove: async () => {}, upgradePassRuns: async () => {}, moveColleagueArchivedChats: async () => {}, ...options });
+  upgradeRequestsNeverWait: async () => {}, upgradePlanOnFlag: async () => {}, upgradePassAndCheckRecords: async () => {}, moveColleagueArchivedChats: async () => {}, ...options });
 
 /**
  * Whether release 19 or 20 starts on a ledger: their readLedger's check, word for word (stateUpgrades.js at

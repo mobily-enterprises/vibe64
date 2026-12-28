@@ -4,11 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
-import { assistantRoutingFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
 import chatFinishingSteps from "../../packages/vibe64-core/src/server/stateUpgrades/20261107-chat-finishing-steps.js";
 import { __testables, upgradeChatFinishingSteps } from "../../packages/vibe64-terminals/src/server/chatFinishingStepsUpgrade.js";
-import { __testables as afterPlanTestables } from "../../packages/vibe64-terminals/src/server/afterPlanPassesUpgrade.js";
-import { __testables as planReviewOnly } from "../../packages/vibe64-terminals/src/server/planReviewOnlyUpgrade.js";
 import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
 
 // This upgrade runs on state from before 20261203-trusted-records, which kept a session's trusted records in
@@ -16,7 +13,6 @@ import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/s
 enterTrustedRecordsFormerPlace();
 
 const { chatFinishingStepsChanges } = __testables;
-const { afterPlanPassesChanges } = afterPlanTestables;
 
 const opus = { schema: "vibe64.assistant-selection.v1", engineId: "claude", agentId: "claude", modelProviderId: "anthropic",
   modelId: "opus", variantId: "high", catalogRevision: `sha256:${"a".repeat(64)}`, selectionSource: "recommended" };
@@ -88,18 +84,6 @@ test("current values are left alone, so a retry changes nothing, and unreadable 
   assert.equal(chatFinishingStepsChanges({ renewal }).renewal, undefined);
   assert.throws(() => chatFinishingStepsChanges({ metadata: { assistant_routing: "{" } }), /unreadable/u);
   assert.throws(() => chatFinishingStepsChanges({ metadata: { assistant_routing: JSON.stringify({ mode: "plan" }) } }), /unsupported/u);
-});
-
-test("every converted value, once 20261114-after-plan-passes and 20261205-plan-review-only follow, reads back as the same choices at runtime", () => {
-  for (const saved of [{ mode: "auto", review: false, uiPass: true }, { mode: "senior" }, { mode: "junior", uiPass: true }, { mode: "fix" }]) {
-    const passes = afterPlanPassesChanges({ metadata: { assistant_routing: JSON.stringify(main(saved)) } }).metadata.assistant_routing;
-    const raw = planReviewOnly.reviewOnlyChanges({ metadata: { assistant_routing: passes } }).metadata.assistant_routing;
-    const read = assistantRoutingFromMetadata({ assistant_routing: raw });
-    // Work in parallel came after these upgrades and has none of its own: a converted chat has no saved choice, and
-    // the runtime reads that as on.
-    assert.equal(Object.hasOwn(JSON.parse(raw), "workInParallel"), false, `${saved.mode}: the upgrades leave Work in parallel absent`);
-    assert.deepEqual(read, { ...JSON.parse(raw), workInParallel: true, fullTestSuite: true }, `${saved.mode}: absent Work in parallel reads as on`);
-  }
 });
 
 test("the numbered upgrade converts main and temporary chats with a backup through the stopped session store", async (t) => {

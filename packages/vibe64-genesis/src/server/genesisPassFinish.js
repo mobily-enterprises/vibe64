@@ -1,7 +1,7 @@
 // A pass's finish, run in the editor's own process (runGenesisPass) the way the host needs it: a finish that fails
 // leaves the pass record as it found it.
 //
-// Genesis commits the record (genesis/passes.json, genesis/passes-added.json) through Vibe64's process starter, whose
+// Genesis commits the record (genesis/passes.json) through Vibe64's process starter, whose
 // git in a session's source takes the session's commit identity from the speaker record the finish's work carries
 // (Execution's sessionCommitIdentity.js), as every commit there does; before that rule the editor's account named it,
 // or Git refused it with no identity of that account's (exit 128, 26 Dec 2026). Genesis stages the record before it
@@ -14,8 +14,8 @@ import { readFileBeneath, rmBeneath, writeFileBeneath } from "@local/vibe64-exec
 import { runGenesisPass } from "./index.js";
 import { genesisProcessStarter } from "./genesisProcessStarter.js";
 
-// The files Genesis's pass record is kept in (genesis-compiler pass-record.js PASS_RECORD_PATH, ADDED_PASS_RECORD_PATH).
-const PASS_RECORD_FILES = Object.freeze(["genesis/passes.json", "genesis/passes-added.json"]);
+// The file Genesis's pass record is kept in (genesis-compiler pass-record.js PASS_RECORD_PATH).
+const PASS_RECORD_FILES = Object.freeze(["genesis/passes.json"]);
 const BENEATH = Object.freeze({ area: "the project" });
 
 /**

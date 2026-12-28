@@ -1,10 +1,10 @@
-// What the pass-run page shows of its data.json (passRunPage.js passRunPageData), and nothing else (the owner's request,
-// 24 Dec 2026): which pass runs (pass N of M, by name), each pass's state (done with its commit and date, running, not
-// started), and for the running pass its step (N of 6), its bar of files read of those to read, its findings found and
-// fixed, the time since it started while no file is read yet, flagged in words after 3 hours, and how many files wait
-// for the person, who decides each in the session chat's Passes (this page has no buttons). The time since is the
-// reader's own clock (`now`), so it moves on while the page gets no new data. Plain words and numbers only: index.html
-// draws them.
+// What the pass-run page shows of its data.json (passRunPage.js passRunPageData), and nothing else (the owner's
+// request, 24 Dec 2026): which pass runs (pass N of M, by name), each pass's state (done with its commit and date,
+// running, not started), and for the running pass its step (N of M), its bar of files read of those to read, each
+// finding fixed in its commit or not fixed with its reason, the time since it started while no file is read yet,
+// flagged in words after 3 hours, and how many files wait for the person, who decides each in the session chat's Passes
+// (this page has no buttons). The time since is the reader's own clock (`now`), so it moves on while the page gets no
+// new data. Plain words and numbers only: index.html draws them.
 // The page loads this file beside index.html; tests run it in a sandbox and read globalThis.passRunView.
 (function definePassRunView(scope) {
   const STALLED_MS = 3 * 60 * 60 * 1000;
@@ -18,7 +18,7 @@
   };
 
   /**
-   * Genesis's step as words, "Step 2 of 6: Read", the marker's name as Genesis gives it, so a marker this page doesn't
+   * Genesis's step as words, "Step 2 of 5: Read", the marker's name as Genesis gives it, so a marker this page doesn't
    * know still reads; null without a whole step.
    * @param {{ n?: number, of?: number, name?: string } | null | undefined} step
    */
@@ -63,18 +63,19 @@
 
     // A bar never reads 100% while something is still unread.
     const percent = !running ? 0 : running.ticked >= running.total ? 100 : Math.min(99, Math.round((100 * running.ticked) / running.total));
-    // The share read is the running card's bar alone, so no tile repeats it.
-    const tiles = [
-      ...(master ? [{ status: "done", value: `${doneCount} / ${passes.length}`, label: "Passes done" }] : []),
-      ...(running && isCount(running.findings) ? [{ status: "neutral", value: number(running.findings), label: "Findings found" }] : []),
-      ...(running && isCount(running.fixes) ? [{ status: "done", value: number(running.fixes), label: "Fixed" }] : [])
-    ];
+    // The share read is the running card's bar alone, and the findings are listed, so no tile repeats either.
+    const tiles = master ? [{ status: "done", value: `${doneCount} / ${passes.length}`, label: "Passes done" }] : [];
+    const findings = running && Array.isArray(running.findings) ? running.findings.map((finding) => ({
+      summary: String(finding.summary || ""),
+      outcome: finding.commit ? `Fixed in ${finding.commit}` : `Not fixed: ${finding.reason}`
+    })) : [];
     return {
       empty: false,
       title,
       subtitle,
       headline,
       tiles,
+      findings,
       runningTitle: running ? String(running.title) : "",
       step: running ? stepOf(running.step) : null,
       progress: running ? { percent, label: `${number(running.ticked)} of ${number(running.total)} files read` } : null,

@@ -301,8 +301,9 @@ const sections = computed(() => {
   const text = (reading ? reading.text : planDocument.value === "progress" ? plan.value?.progressText : plan.value?.text) || "";
   // Each item's status (working on, built, built with its tests passing…), read from its mark and the State and Checked
   // lines under it, which show as its status rather than as text.
-  // Built, tests pass comes only from an item check Vibe64 recorded; a check that could not pass says why and the fix.
-  // An item proven by hand shows its Checked line's words, never green.
+  // Built, tests pass comes only from an item check Vibe64 recorded. An item's check is one run of its named tests: an
+  // item with a passed run shows its command, and a built item whose run failed shows why and the fix (a ticked item
+  // stays Proven, and nothing runs its check again). An item proven by hand shows its Checked line's words, never green.
   const checks = !reading && planDocument.value === "plan" && Array.isArray(plan.value?.itemChecks) ? plan.value.itemChecks : [];
   const { items, progressLines } = workPlanItems(text, { passed: checks.filter((check) => check.passed).map((check) => check.item) });
   const checkOf = (number) => checks.find((check) => check.item === number);
@@ -318,11 +319,9 @@ const sections = computed(() => {
       const { status, reason, byHand } = items[item];
       item += 1;
       const check = checkOf(item);
-      let detail = reason;
-      if (status === "tested" || status === "proven" && check?.passed) {
-        detail = check.red?.dependencies ? `${check.command}. Before the change: ${check.red.dependencies}` : check.command;
-      } else if (status === "byHand") detail = byHand;
-      else if (status === "built" && check && !check.passed) detail = [check.reason, check.fix && `Fix: ${check.fix}`].filter(Boolean).join(". ");
+      let detail = status === "byHand" ? byHand : reason;
+      if (check?.passed && (status === "tested" || status === "proven")) detail = check.command;
+      else if (check && status === "built") detail = [check.reason, check.fix && `Fix: ${check.fix}`].filter(Boolean).join(". ");
       result.push({ technical, checked: line.checked, built: line.built, status, detail, blocks: parseLongTextReviewBlocks(line.text) });
     } else if (!progressLines.has(index) && !/^Status: (active|completed)\s*$/u.test(line.text)) {
       prose.push(line.text);

@@ -7,7 +7,7 @@ import vm from "node:vm";
 // here in a sandbox with a minimal DOM stand-in whose append and replaceChildren turn anything that isn't a node into
 // text, as the browser's DOM does (a null child becomes the text "null"), so a part the view leaves out must never
 // reach the page as a word. The page draws only what the owner asked for (24 Dec 2026): which pass runs, each pass's
-// state, the running pass's step, bar and findings, and the time since it started while no file is read, and it colours only with the stylesheet's
+// state, the running pass's step, bar and findings (each fixed in its commit or not fixed with its reason), and the time since it started while no file is read, and it colours only with the stylesheet's
 // variables, so the reader's light or dark mode carries through.
 const FOLDER = new URL("../../packages/vibe64-terminals/src/server/passRunPage/", import.meta.url);
 const VIEW = readFileSync(new URL("view.js", FOLDER), "utf8");
@@ -99,7 +99,9 @@ const RUNNING = {
     { id: "speed-pass", title: "Speed pass", state: "not-started", commit: null, doneAt: null }
   ],
   running: { id: "security-pass", title: "Security pass", number: 2, of: 3, step: { n: 3, of: 6, name: "fixed" }, ticked: 1234,
-    total: 2000, waiting: 0, findings: 5, fixes: 3, start: "2026-12-24T08:00:00.000Z" },
+    total: 2000, waiting: 0, start: "2026-12-24T08:00:00.000Z", findings: [
+      { summary: "Sign-in accepted an expired session", commit: "eeeeeee", reason: null },
+      { summary: "Uploads kept no size limit", commit: null, reason: "the proxy already limits uploads" }] },
   generatedAt: "2026-12-24T12:00:00.000Z"
 };
 
@@ -115,7 +117,7 @@ test("the page draws which pass runs, the tiles, the running pass's bar and each
   const elements = await drawPage(RUNNING);
   assert.equal(elements.get("#problem")?.hidden ?? true, true, elements.get("#problem-text")?.textContent);
   assert.equal(elements.get("#headline").textContent, "Pass 2 of 3: Security pass");
-  assert.equal(elements.get("#tiles").textContent, "1 / 3Passes done5Findings found3Fixed");
+  assert.equal(elements.get("#tiles").textContent, "1 / 3Passes done");
   assert.equal(elements.get("#running").hidden, false);
   const running = elements.get("#running-card");
   assert.match(running.textContent, /^Security passRunningStep 3 of 6: Fixed1,234 of 2,000 files read62%$/u);
@@ -141,7 +143,7 @@ test("three hours with no file read draw an error chip with words; a page with n
   noNullText(between);
   // A single pass whose run records no findings has no tile at all: the row takes no room.
   const single = await drawPage({ ...RUNNING, run: "security-pass", title: "Security pass", passes: [RUNNING.passes[1]],
-    running: { ...RUNNING.running, number: 1, of: 1, findings: null, fixes: null } });
+    running: { ...RUNNING.running, number: 1, of: 1, findings: null } });
   assert.deepEqual([single.get("#tiles").hidden, single.get("#tiles").textContent, single.get("#running").hidden], [true, "", false]);
   assert.equal(between.get("#tiles").hidden, false, "a Master pass always has its passes-done tile");
   const empty = await drawPage({ run: "master-pass", title: "Master pass", empty: true, generatedAt: "2026-12-24T12:00:00.000Z" });
@@ -157,6 +159,24 @@ test("the running card draws Genesis's step under the pass's title, and nothing 
   assert.equal(classOf(line), "v64-card-meta");
   noNullText(stepped);
   noNullText(await drawPage({ ...RUNNING, running: { ...RUNNING.running, step: null } }));
+});
+
+// The simplification, 28 Dec 2026: a finding is only a record, so the page lists each one, fixed in its commit or not
+// fixed with its reason, and counts no proven or dismissed findings.
+test("the page lists each finding, fixed in its commit or not fixed with its reason, and hides the list without any", async () => {
+  const elements = await drawPage(RUNNING);
+  assert.equal(elements.get("#findings").hidden, false);
+  const list = elements.get("#findings-list");
+  assert.equal(list.textContent,
+    "Sign-in accepted an expired sessionFixed in eeeeeeeUploads kept no size limitNot fixed: the proxy already limits uploads");
+  assert.deepEqual(list.childNodes.map((item) => item.childNodes.map(classOf)), [
+    ["v64-card-title", "v64-card-meta"], ["v64-card-title", "v64-card-meta"]]);
+  noNullText(elements);
+  for (const findings of [[], null]) {
+    const none = await drawPage({ ...RUNNING, running: { ...RUNNING.running, findings } });
+    assert.deepEqual([none.get("#findings").hidden, none.get("#findings-list").textContent], [true, ""]);
+  }
+  assert.equal((await drawPage({ ...RUNNING, running: null })).get("#findings").hidden, true);
 });
 
 // Vibe64 Pages' rule: colour only with the stylesheet's tokens (or color-mix() of them), never a fixed colour, so the

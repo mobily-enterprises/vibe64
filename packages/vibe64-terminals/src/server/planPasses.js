@@ -20,19 +20,21 @@ function listSessionPasses(listPasses, session) {
   return listPasses({ projectRoot: sessionSourcePath(session), connectedRoots: sessionConnectedRoots(session), rootMode: "directory" });
 }
 
+// Genesis's request for a Review or Deslop over the changes since a base commit, which Genesis never records (Genesis
+// 1.12.0's baseRequest, which only review and deslop accept), `{base}` standing for the commit.
+const BASE_REQUEST = "{title}: the changes since base commit {base}, judged against the whole app.";
+
 /**
  * Genesis's requests for the plan's Review and Deslop: each pass's run over the changes since the session's after-plan
- * base (`sinceBase`, its `{base}` replaced), which Genesis never records. Never a pass's own whole-app run, which reads
- * every file and records the pass: a session whose history names no base gets no request, and says why. A pass the
- * Genesis serving the project can't run has no request, and its reason instead. A pass's run reviews its own changes:
- * `since`, the commit its run started from, is their base (passes out of plans, 26 Dec 2026).
+ * base (BASE_REQUEST), which Genesis never records. Never a pass's own whole-app run, which reads every file and records
+ * the pass: a session whose history names no base gets no request, and says why. A pass's run gets its review from
+ * Genesis's own `pass review` (assistantRoutingRecords.js passReviewMessage).
  * @param {object} session
  * @param {typeof import("@local/vibe64-genesis/server").listGenesisPasses} listPasses
- * @param {{ since?: string }} [options]
  * @returns {Promise<{ base: string, review: string, deslop: string, problems: string[] }>}
  */
-async function planReviewRequests(session, listPasses, { since = "" } = {}) {
-  const [base, listing] = await Promise.all([since || afterPlanBase(session), listSessionPasses(listPasses, session)]);
+async function planReviewRequests(session, listPasses) {
+  const [base, listing] = await Promise.all([afterPlanBase(session), listSessionPasses(listPasses, session)]);
   const requests = { base, review: "", deslop: "", problems: [] };
   if (!base) {
     requests.problems.push(NO_PLAN_BASE);
@@ -40,12 +42,11 @@ async function planReviewRequests(session, listPasses, { since = "" } = {}) {
   }
   for (const id of PLAN_REVIEW_PASSES) {
     const pass = listing.passes.find((entry) => entry.id === id);
-    const request = pass?.sinceBase?.request?.replace("{base}", base) || "";
-    if (!pass || pass.unavailable || !request) {
-      requests.problems.push(`${pass?.title || id} can't run here${pass?.unavailable ? `: ${pass.unavailable}` : "."}`);
+    if (!pass) {
+      requests.problems.push(`${id} can't run here.`);
       continue;
     }
-    requests[id] = request;
+    requests[id] = BASE_REQUEST.replace("{title}", pass.title).replace("{base}", base);
   }
   return requests;
 }

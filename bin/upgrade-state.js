@@ -30,13 +30,9 @@ import { moveSessionSecretValues } from "@local/vibe64-runtime/server/sessionSec
 import { upgradeChatHistoryRevisions, upgradeChatHistorySegments, upgradeChatTranscriptLogs } from "@local/vibe64-runtime/server/chatTranscriptLogUpgrade";
 import { upgradeAgentRunHistory } from "@local/vibe64-runtime/server/agentRunHistoryUpgrade";
 import { upgradeChatFinishingSteps } from "@local/vibe64-terminals/server/chatFinishingStepsUpgrade";
-import { upgradeAfterPlanPasses } from "@local/vibe64-terminals/server/afterPlanPassesUpgrade";
-import { upgradePassesInPlans } from "@local/vibe64-terminals/server/passesInPlansUpgrade";
-import { upgradePlanReviewOnly } from "@local/vibe64-terminals/server/planReviewOnlyUpgrade";
 import { upgradeRequestsNeverWait } from "@local/vibe64-terminals/server/requestsNeverWaitUpgrade";
 import { upgradePlanOnFlag } from "@local/vibe64-terminals/server/planOnFlagUpgrade";
-import { upgradePassLedgerMove } from "@local/vibe64-terminals/server/passLedgerMoveUpgrade";
-import { upgradePassRuns } from "@local/vibe64-terminals/server/passRunUpgrade";
+import { upgradePassAndCheckRecords } from "@local/vibe64-terminals/server/passAndCheckRecordsUpgrade";
 
 try {
   const { values } = parseArgs({ options: {
@@ -101,13 +97,9 @@ try {
     removeTemporaryRepairChats,
     removeConnectedSessionLinks,
     upgradeChatFinishingSteps,
-    upgradeAfterPlanPasses,
-    upgradePassesInPlans,
-    upgradePlanReviewOnly,
     upgradeRequestsNeverWait,
     upgradePlanOnFlag,
-    upgradePassLedgerMove,
-    upgradePassRuns,
+    upgradePassAndCheckRecords,
     moveColleagueArchivedChats,
     removeOldSessionTempFolders,
     moveSessionSecretValues,

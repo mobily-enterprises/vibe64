@@ -85,7 +85,7 @@ test("ticked passes and a Master pass are Genesis's queue, verified at its end, 
   const { f, fake, sentAtStart } = await passFixture(t);
   const words = "Run Security pass and Deslop since their last completed run.";
   await f.service.send("session-1", message("passes-1", words, { passes: ["deslop", "security-pass"], passRun: "since-last" }), f.context);
-  assert.deepEqual(calls(fake, "queueAdd"), [{ passes: ["security-pass", "deslop"], scope: "since-last", verify: "end", request: words }]);
+  assert.deepEqual(calls(fake, "queueAdd"), [{ passes: ["security-pass", "deslop"], scope: "since-last", request: words }]);
   assert.equal(calls(fake, "queueNext").length, 1);
   assert.equal(calls(fake, "start").length, 0, "the queue starts its first pass");
   assert.deepEqual(sentAtStart, [0], "the queue's first pass started before any prompt was sent");
@@ -107,7 +107,7 @@ test("ticked passes and a Master pass are Genesis's queue, verified at its end, 
   // A typed Master pass queues every pass the Master pass runs; Passes' Master pass of named passes queues those.
   const typed = await passFixture(t);
   await typed.f.service.send("session-1", message("master-1", "Master pass"), typed.f.context);
-  assert.deepEqual(calls(typed.fake, "queueAdd"), [{ passes: [...GENESIS_MASTER_PASS.passes], scope: "whole", verify: "end",
+  assert.deepEqual(calls(typed.fake, "queueAdd"), [{ passes: [...GENESIS_MASTER_PASS.passes], scope: "whole",
     request: "Master pass the whole app." }]);
   assertPassRequest(typed.f, "review", typed.f.state().passRun, "typed Master pass");
   assert.equal(typed.f.state().passRun.master, true);
@@ -115,11 +115,11 @@ test("ticked passes and a Master pass are Genesis's queue, verified at its end, 
   const named = await passFixture(t);
   const request = "Master pass (Security pass, Deslop) the whole app.";
   await named.f.service.send("session-1", message("master-1", request, { genesisTask: "master-pass" }), named.f.context);
-  assert.deepEqual(calls(named.fake, "queueAdd"), [{ passes: ["security-pass", "deslop"], scope: "whole", verify: "end", request }]);
+  assert.deepEqual(calls(named.fake, "queueAdd"), [{ passes: ["security-pass", "deslop"], scope: "whole", request }]);
   assert.equal(named.f.state().task, "security-pass");
 });
 
-test("a run Genesis refuses refuses the pass request unsent, with Genesis's words; a pass Genesis can't run is refused too", async (t) => {
+test("a run Genesis refuses refuses the pass request unsent, with Genesis's words", async (t) => {
   const fake = createFakeGenesisPassRun({ titles: TITLES, masterOrder: GENESIS_MASTER_PASS.passes });
   const refusing = Object.freeze({ ...fake, start: async () => {
     throw Object.assign(new Error("The source has uncommitted changes: commit them first."), { code: "PASS_DIRTY", statusCode: 409 });
@@ -131,14 +131,6 @@ test("a run Genesis refuses refuses the pass request unsent, with Genesis's word
   });
   assert.equal(f.sends.length, 0, "nothing was sent");
   assert.equal(f.state(), null, "no request was admitted");
-
-  const unavailable = await passFixture(t);
-  const reason = "This Genesis source (genesis-compiler 1.10.15) cannot run passes.";
-  unavailable.f.genesis.passes = unavailable.f.genesis.passes.map((pass) => ({ ...pass, unavailable: reason, runs: [] }));
-  await assert.rejects(unavailable.f.service.send("session-1", message("deslop-1", "Deslop"), unavailable.f.context), {
-    code: "vibe64_assistant_routing_pass_unavailable", delivery: "not-sent", message: reason
-  });
-  assert.equal(calls(unavailable.fake, "start").length, 0);
 
   // A routing with no Genesis pass runs refuses every pass request, unsent.
   const none = await fixture(t, { mode: "senior" }, { readyPlan: false, passRun: null });
@@ -244,7 +236,7 @@ test("a run whose request a message replaced is carried on from Genesis's status
   assert.equal(f.state().messageId, "resume-1");
   assertPassRequest(f, "security-pass", passRunFrom(started), "Resume");
   const sent = f.sends.at(-1).input;
-  assert.match(sent.message, /\n\n\[Vibe64: The person chose Resume: carry on with the pass\. Continue Security pass: step 2 of 6 \(vibe64-helper pass status\)\.\]$/u);
+  assert.match(sent.message, /\n\n\[Vibe64: The person chose Resume: carry on with the pass\. Continue Security pass: step 2 of 4 \(vibe64-helper pass status\)\.\]$/u);
   assert.equal(sent.displayMessage, "Resume");
   // With no run open, Resume with no plan is refused as before.
   await fake.abandon(f.context, { pass: "security-pass", reason: "Stopped." });
@@ -331,7 +323,7 @@ test("the same pass asked again while its run is open carries that run on, with 
   assertPassRequest(f, "quality-pass", run, "carried on");
   const sent = f.sends.at(-1).input;
   assert.equal(sent.displayMessage, words);
-  assert.match(sent.message, /^\[Vibe64: The person asked for Quality pass again while its run is open: carry that run on, never start another\. Continue Quality pass: step \d of 6 \(vibe64-helper pass status\)\.\]$/mu);
+  assert.match(sent.message, /^\[Vibe64: The person asked for Quality pass again while its run is open: carry that run on, never start another\. Continue Quality pass: step \d of 4 \(vibe64-helper pass status\)\.\]$/mu);
 });
 
 test("a run whose first prompt never left is reused for the same pass, and abandoned for another", async (t) => {

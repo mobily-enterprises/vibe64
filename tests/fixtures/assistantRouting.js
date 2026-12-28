@@ -116,8 +116,6 @@ async function fixture(t, preferences = { mode: "auto" }, {
     masterOrder: GENESIS_MASTER_PASS.passes }),
   // The session's pass-run pages after a pass run's step (passRunPage.js's passPlanChanged): none by default.
   passRunChanged,
-  // How long a pass's stale final check waits for a quiet tree (passCheckWake.js): routing's own unless a test gives its own.
-  passStaleTiming,
   // The host's timer for a usage limit's reset (serviceTurnLimitResume.js) and the clock it is read against: none and the
   // real one unless a test gives its own.
   limitResume,
@@ -274,7 +272,6 @@ async function fixture(t, preferences = { mode: "auto" }, {
     ...(noteQueuedPlanSender ? { noteQueuedPlanSender } : {}),
     ...(passRun ? { passRun } : {}),
     ...(passRunChanged ? { passRunChanged } : {}),
-    ...(passStaleTiming ? { passStaleTiming } : {}),
     ...(limitResume ? { limitResume } : {}),
     ...(now ? { now } : {}),
     checkRunner,

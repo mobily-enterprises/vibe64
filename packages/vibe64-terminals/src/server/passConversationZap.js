@@ -7,7 +7,7 @@
 // context's own (serviceAgentConversations.js zapAgentConversation, its operation id making a retry the same zap), and
 // the fresh conversation gets one brief as the pass's next request, carrying the open run on as the person's message
 // does: a request of Vibe64's own acting as the person whose request it follows (assistantRoutingPlanQueue.js
-// ownRequest, as masterPassNextPass.js and passCheckWake.js start theirs). Its delivery renders the pass's own Genesis
+// ownRequest, as masterPassNextPass.js starts its). Its delivery renders the pass's own Genesis
 // task, so the fresh conversation reads the pass's procedure as a pass start gives it; the brief adds where the pass got
 // (`vibe64-helper pass status`, bounded: STATUS_BYTES) and what the last turn was doing.
 //
@@ -42,15 +42,13 @@ const DOING_CHARS = 1500;
 // findings and the files waiting for the person, took the brief past the 64 KiB Genesis composes a prompt from
 // (genesis-compiler's requestText, PROMPT_REQUEST_INVALID), so the fresh conversation got the brief as written, without
 // the pass's procedure. The status is the one part the AI can read again (`vibe64-helper pass status`): its run and
-// ledger lines and its open findings come first, each line cut at LINE_BYTES, and the brief says where the rest is.
+// ledger lines and the files waiting for the person come first, each line cut at LINE_BYTES, and the brief says where
+// the rest is.
 const STATUS_BYTES = 16 * 1024;
 const LINE_BYTES = 2 * 1024;
-// The step a held-back automatic step leaves next (passRunSteps.js heldForZap): the brief's turn only reports the run
-// finished, and Vibe64 then runs that step in the fresh conversation.
-const NEXT_STEPS = Object.freeze({
-  review: "its Review and Deslop of the run's own changes, as Vibe64's own turn",
-  check: "its final check"
-});
+// The step a held-back automatic step leaves next (passRunSteps.js heldForZap): the brief's turn only reads where the
+// pass got, and its end runs that step in the fresh conversation.
+const NEXT_STEPS = Object.freeze({ review: "its Review and Deslop of the run's own changes, as Vibe64's own turn" });
 
 /**
  * A routing that measures no conversation (a temporary chat's, a test's): nothing reaches the limit, so nothing is zapped.
@@ -118,7 +116,7 @@ function cutToBytes(text, bytes) {
 
 /**
  * The pass's status as `vibe64-helper pass status` prints it, within STATUS_BYTES: whole when it fits, else its run and
- * ledger lines, the files waiting for the person, its open findings, then its other lines while they fit, each cut at
+ * ledger lines, the files waiting for the person, then its other lines while they fit, each cut at
  * LINE_BYTES, in the status's own order, and a last line naming the command that prints the rest.
  * @param {object} status Genesis's status of the run
  */
@@ -129,9 +127,8 @@ function boundedStatus(status) {
   const rest = (left) => `(The status is cut to fit here: ${left ? `${plural(left, "line")} left out, ` : ""}long lines shortened. ` +
     `Run ${PASS_COMMAND} status for the whole of it.)`;
   let room = STATUS_BYTES - byteLength(rest(lines.length));
-  // The run and ledger, then the files waiting for the person (the AI tells them), then the open findings.
-  const rank = (line, index) => (index < 2 || line.startsWith("Waiting for the person: ") || line === WAITING_NOTE ? 0
-    : /^Finding \d+ \(open\b/u.test(line) ? 1 : 2);
+  // The run and ledger, then the files waiting for the person (the AI tells them).
+  const rank = (line, index) => (index < 2 || line.startsWith("Waiting for the person: ") || line === WAITING_NOTE ? 0 : 1);
   const order = [...lines.keys()].sort((a, b) => rank(lines[a], a) - rank(lines[b], b) || a - b);
   const kept = new Set();
   for (const index of order) {
@@ -150,7 +147,7 @@ function boundedStatus(status) {
  * request renders the pass's own Genesis task, as its every turn does.
  * @param {{ run: object, status: object }} carried the pass it carries on (carriedPassRun)
  * @param {{ bytes: number, doing: string, next?: string }} facts `next`: the automatic step held back for the fresh
- *   conversation (NEXT_STEPS), which comes once the brief's turn reports the run finished
+ *   conversation (NEXT_STEPS), which comes as the brief's turn ends
  */
 function zappedPassInput({ run, status }, { bytes, doing, next = "" }) {
   const title = run.title || run.pass;
@@ -163,9 +160,8 @@ function zappedPassInput({ run, status }, { bytes, doing, next = "" }) {
     boundedStatus(status),
     "",
     `What the last turn was doing: ${doing || "it left no words."}`,
-    ...(NEXT_STEPS[next] ? ["", `Next step: the run's report of itself finished went through, and Vibe64 runs ${NEXT_STEPS[next]} ` +
-      `once you report complete. Read ${PASS_COMMAND} status, check nothing is unread and no finding is open, and report ` +
-      "complete; do no other work in this turn."] : [])
+    ...(NEXT_STEPS[next] ? ["", `Next step: Vibe64 runs ${NEXT_STEPS[next]} as this turn ends. Read ${PASS_COMMAND} ` +
+      "status and end the turn; do no other work in it."] : [])
   ];
   const displayMessage = `Carry on ${title} in a fresh conversation: this one reached ${conversationSizeText(bytes)}.`;
   return { message: `${lines.join("\n")}]`, displayMessage };

@@ -9,49 +9,35 @@ import { parseArgs } from "node:util";
 import * as genesisCompiler from "genesis-compiler";
 
 // Each pass form Vibe64 runs, with the options it takes beyond `--json` and `--state-dir`, exactly as Genesis's own CLI
-// takes them (genesis-compiler src/cli.js PASS_FORMS, 1.11.2), but those the editor gives Genesis itself (the project's
-// root, how it is read and its Stack packages) and `fix check --command`, with which Genesis would start the project's
-// test runner in the editor's process: Vibe64 runs a fix's red and green on a test machine. `review` and `verify` are
-// the host's own checks. genesisPassCommands.unit.test.js holds this table to the installed Genesis's.
+// takes them (genesis-compiler src/cli.js PASS_FORMS, 1.12.1), but those the editor gives Genesis itself (the project's
+// root, how it is read and its Stack packages). `verify` is the host's own step.
+// genesisPassCommands.unit.test.js holds this table to the installed Genesis's.
 const FORMS = Object.freeze({
   start: ["whole", "since", "since-last", "request"],
   status: [],
   tick: ["by", "pass"],
   add: ["by", "pass"],
   "leave-out": ["reason", "by", "pass"],
-  "fix add": ["test", "file", "kind", "break"],
-  "fix check": ["commit", "red-exit", "red-ref", "green-exit", "green-ref", "by", "results"],
-  "fix dismiss": ["reason"],
-  "step fixed": [],
+  finding: ["commit", "reason"],
   "step reviewed": ["through"],
-  "step verified": ["head", "tree", "exit", "ref", "by", "checkpoint"],
+  review: [],
+  "step verified": ["head", "tree", "exit", "ref", "by"],
   finish: ["no-next"],
   abandon: ["reason"],
   queue: [],
-  "queue add": ["whole", "since-last", "verify", "request"],
+  "queue add": ["whole", "since-last", "request"],
   "queue next": [],
   "queue clear": []
 });
 const COMMON = ["json", "state-dir"];
-const BOOLEANS = new Set(["json", "whole", "since-last", "checkpoint", "no-next"]);
-const MULTIPLE = new Set(["test", "file"]);
+const BOOLEANS = new Set(["json", "whole", "since-last", "no-next"]);
 const OPTIONS = Object.freeze(Object.fromEntries([...new Set([...COMMON, ...Object.values(FORMS).flat()])].map((name) =>
-  [name, BOOLEANS.has(name) ? { type: "boolean" } : { type: "string", ...(MULTIPLE.has(name) ? { multiple: true } : {}) }])));
+  [name, { type: BOOLEANS.has(name) ? "boolean" : "string" }])));
 const number = (value) => value === undefined ? undefined : Number(value);
 
 /** A refusal of the command line itself, with the code Genesis's CLI gives it. */
 function cliError(code, message) {
   return Object.assign(new TypeError(message), { code });
-}
-
-/** A host's `--results`, one JSON object, as Genesis's CLI reads it. */
-function resultsOf(text) {
-  if (text === undefined) return undefined;
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw cliError("CLI_ARGUMENT_INVALID", "Option --results takes one JSON object, {\"red\":{…},\"green\":{…}}.");
-  }
 }
 
 /**
@@ -75,7 +61,6 @@ function passCall(args) {
   if (foreign) throw cliError("CLI_OPTION_NOT_APPLICABLE", `Option --${foreign} is not applicable to pass ${form}.`);
   const operands = positionals.slice(form.split(" ").length);
   const { by, reason } = values;
-  const results = resultsOf(values.results);
   const g = genesisCompiler;
   const scope = values.whole ? "whole" : values["since-last"] ? "since-last" : "since";
   const forms = {
@@ -97,28 +82,9 @@ function passCall(args) {
       reason,
       by
     }),
-    "fix add": (where) => g.addPassFinding({
-      ...where,
-      summary: operands[0],
-      tests: values.test,
-      files: values.file ?? [],
-      kind: values.kind,
-      breakPatch: values.break
-    }),
-    "fix check": (where) => g.checkPassFinding({
-      ...where,
-      n: Number(operands[0]),
-      commit: values.commit,
-      redExit: number(values["red-exit"]),
-      redRef: values["red-ref"],
-      greenExit: number(values["green-exit"]),
-      greenRef: values["green-ref"],
-      results,
-      by
-    }),
-    "fix dismiss": (where) => g.dismissPassFinding({ ...where, n: Number(operands[0]), reason }),
-    "step fixed": (where) => g.writePassStep({ ...where, step: "fixed" }),
+    finding: (where) => g.recordPassFinding({ ...where, summary: operands[0], commit: values.commit ?? null, reason: reason ?? null }),
     "step reviewed": (where) => g.writePassStep({ ...where, step: "reviewed", through: values.through }),
+    review: (where) => g.passReviewPrompt(where),
     "step verified": (where) => g.writePassStep({
       ...where,
       step: "verified",
@@ -126,8 +92,7 @@ function passCall(args) {
       tree: values.tree,
       exit: number(values.exit),
       ref: values.ref,
-      by,
-      checkpoint: Boolean(values.checkpoint)
+      by
     }),
     finish: (where) => g.finishPass({ ...where, noNext: Boolean(values["no-next"]) }),
     abandon: (where) => g.abandonPass({ ...where, pass: operands[0], reason }),
@@ -136,7 +101,6 @@ function passCall(args) {
       ...where,
       passes: operands,
       scope: values.whole ? "whole" : "since-last",
-      verify: values.verify,
       request: values.request
     }),
     "queue next": (where) => g.passQueueNext(where),

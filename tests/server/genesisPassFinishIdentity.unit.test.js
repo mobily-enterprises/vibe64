@@ -90,10 +90,7 @@ async function readyToFinish(passRun, runContext, pass) {
   const started = await passRun.start(runContext, { pass, scope: { kind: "whole" } });
   const { ledger } = await passRun.status(runContext, { pass });
   await passRun.tick(runContext, { files: ledger.unread, by: "host:vibe64" });
-  await passRun.step(runContext, { step: "fixed" });
   await passRun.step(runContext, { step: "reviewed", through: "HEAD" });
-  const { tree } = await passRun.status(runContext);
-  await passRun.step(runContext, { step: "verified", head: head(), tree, exit: 0, ref: "chk-all" });
   assert.equal(started.run.startCommit, head());
   return head();
 }
@@ -107,7 +104,7 @@ test("a finish commits the record naming the session's speaker", TIMEOUT, async 
   assert.deepEqual([finished.recorded, finished.recordCommit], [true, head()]);
   assert.equal(git("log", "-1", "--format=%an <%ae>|%cn <%ce>", finished.recordCommit),
     "Sam Shop <sam@shop.example>|Vibe64 <vibe64@shop.example>");
-  assert.equal(git("show", "--name-only", "--format=%s", finished.recordCommit), `Pass finished: Deslop at ${before.slice(0, 7)}\n\ngenesis/passes.json`);
+  assert.equal(git("show", "--name-only", "--format=%s", finished.recordCommit), `Pass finished: Deslop at ${before.slice(0, 7)} (focused tests only)\n\ngenesis/passes.json`);
   assert.equal(git("status", "--porcelain", "--untracked-files=no"), "");
   for (const name of IDENTITY_ENV) assert.equal(process.env[name], undefined, `${name} stays out of the editor's env`);
 });
@@ -121,7 +118,7 @@ test("a finish whose speaker record is from before F34 (no identity) records the
   assert.deepEqual([finished.recorded, finished.recordCommit], [true, head()]);
   assert.equal(git("log", "-1", "--format=%an <%ae>|%cn <%ce>", finished.recordCommit),
     "Vibe64 <vibe64@local.users.vibe64.invalid>|Vibe64 <vibe64@local.users.vibe64.invalid>");
-  assert.equal(git("show", "--name-only", "--format=%s", finished.recordCommit), `Pass finished: Deslop at ${before.slice(0, 7)}\n\ngenesis/passes.json`);
+  assert.equal(git("show", "--name-only", "--format=%s", finished.recordCommit), `Pass finished: Deslop at ${before.slice(0, 7)} (focused tests only)\n\ngenesis/passes.json`);
   assert.equal(git("status", "--porcelain", "--untracked-files=no"), "");
   for (const name of IDENTITY_ENV) assert.equal(process.env[name], undefined, `${name} stays out of the editor's env`);
 });

@@ -12,12 +12,8 @@
 // their next message is one more fix and check (assistantRoutingAdmission.js). A host's run that left the plan waiting
 // gets one report turn (reportFailure) whose reply explains it. A chat whose "Run full test suite after plan" is off
 // skips Checking: the plan is Done without its suite. Replaced 7 Dec 2026: per-item reruns and attribution after a
-// failed run, and the automatic hand-back, which the owner found too complicated. A pass's final check (26 Dec 2026:
-// passes come out of plans) runs on the same path with its own record (passCheckState.js) in place of the plan's state,
-// through a small owner of that record (planOwner, passOwner): the Stack's whole Verification on the host's runner
-// whatever the chat's switch says, or inside a Master pass's queue that verifies at its end, the quick check for each
-// item but the last, as its checkpoint. A pass writes Genesis's `verified` with the check's evidence and has the pass
-// finished (planFinish.finishPass); its one automatic fix is the pass request's implementation turn, with no plan.
+// failed run, and the automatic hand-back, which the owner found too complicated. A pass has no final check: it finishes
+// once reviewed (passRunSteps.js, the owner, 28 Dec 2026).
 import { moveRequest, requestInFlight, requestIsOpen } from "@local/vibe64-runtime/shared/assistantRequestState";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import {
@@ -25,17 +21,10 @@ import {
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { ASSISTANT_PLAN_CHECK_MESSAGE, CHECK_ENVIRONMENT_FIRST } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { CHECK_FAILED_AFTER_FIX, planWaiting } from "../shared/planState.js";
-import { manageWorkPlan, readWorkPlan } from "./assistantWorkPlan.js";
+import { manageWorkPlan, readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
 import { fixRequest } from "./assistantRoutingAdmission.js";
 import { recordFullTestSuitePass } from "./fullTestSuiteRecord.js";
 import { treeIdentity } from "./planItemChecks.js";
-import { readPassCheck } from "./passCheckState.js";
-import { NO_PASS_CHECK_WAKE } from "./passCheckWake.js";
-import { isPassRequest, passRunOf } from "./passRequests.js";
-import { BY_FOCUSED_TESTS } from "./genesisPassRun.js";
-import {
-  PASS_AUTOMATIC_FIX_NOTICE, createCheckOwners, focusedRef, passCheckNeeds, passFixRequest, passFixTurn, sourceHeadTree
-} from "./passFinalCheck.js";
 import { CONVERSATION_BUSY, endWithPlan, noticeKey, read, runsFullTestSuite, stepWaitsForIdle } from "./assistantRoutingRequests.js";
 
 /** A part of a run, as the plan keeps it. */
@@ -176,14 +165,10 @@ async function turnRunsBeside(agent, context, error) {
 }
 
 /**
- * The chat's line as a final check starts on the host's runner: a plan's, or a pass's (`pass`), its whole Verification
- * or the quick check (`quick`: the chat's switch is off, or a Master pass's checkpoint).
+ * The chat's line as a plan's final check starts on the host's runner: its whole Verification, or the quick check
+ * (`quick`: the chat's switch is off).
  */
-function hostCheckNotice(quick, pass) {
-  if (pass) {
-    return quick ? "The pass is reviewed: Vibe64 runs the project's quick check as its checkpoint; the whole Verification runs " +
-      "after the Master pass's last pass." : "The pass is reviewed: Vibe64 runs its final check, the project's whole Verification, once.";
-  }
+function hostCheckNotice(quick) {
   return quick ? "The plan is built and reviewed: the full test suite is off for this chat, so Vibe64 runs the project's quick " +
     "check before saving." : "The plan is built and reviewed: Vibe64 runs its final check, the project's whole Verification, once.";
 }
@@ -202,243 +187,6 @@ async function personsRequestUnderWay(agent, context, state) {
     (await agent.sessionState(sessionId, context).catch(() => null))?.turn?.active === true;
   return Boolean(current) && current.messageId !== state?.messageId && (requestInFlight(current) ||
     current.awaitingAnswer === true || assistantRoutingStatusIsPending(current) || await runs());
-}
-
-/**
- * A pass's own steps of its final check (26 Dec 2026: passes come out of plans), which createAssistantRoutingPlanChecks
- * runs on the plan's path: its focused finish (no check starts, 28 Dec 2026), the needs it checks first, its one
- * automatic fix and its pass. Its waits, notices, the fix's delivery and the full test suite's record are that path's
- * own (`waitWithRequest`, `deliverFix`; the full test suite's record, recordSuitePass).
- * @param {object} dependencies
- */
-function createPassChecks({
-  records, planFinish, checkRunner, genesisPass, passOwner, waitWithRequest, deliverFix, logger, agent
-}) {
-  /**
-   * A pass request's reviewed end (the owner, 28 Dec 2026: "consider the pass finished once the focused tests pass"):
-   * no final check starts. Vibe64 reports `verified` as host:focused-tests-only, its ref naming the session's checks
-   * since the run started (focusedRef), and the pass finishes and saves as after a passing final check (passChecked).
-   * The whole Verification runs only when the person asks for it. A pass an earlier editor left in its final check
-   * finishes the same way here (reconcile), its check stopped (finishFocused). A pass Genesis hasn't recorded reviewed
-   * at HEAD, or a status Genesis can't give, leaves the pass waiting for the person, saying why.
-   * @param {object} context under the session's lock
-   * @param {object} state the pass request (passRunOf)
-   * @returns {Promise<{ skipped: true, finished: object } | null>} what runPlanCheck saves after the lock, or null
-   */
-  async function beginPassCheck(context, state) {
-    // Nothing is left to deliver for this request: a request left sending would read as interrupted (reconcile).
-    state.delivery = "accepted";
-    const finished = await finishFocused(context, state, passRunOf(state), { owned: true });
-    return finished && { skipped: true, finished };
-  }
-
-  /**
-   * Finishes a pass on its focused tests (beginPassCheck): the final check an earlier editor left running for it is
-   * stopped first, by its check id through the host runner's stop (`stopCheck`), then `verified` is written as
-   * host:focused-tests-only and the pass finishes (passChecked). This record lasts only until the Genesis 1.12.1 pin,
-   * which finishes a pass after its review, with no `verified`.
-   * @param {{ owned: boolean }} options whether `state` is the pass's own request
-   * @returns {Promise<object | null>} saveFinished's input, or null
-   */
-  async function finishFocused(context, state, passRun, { owned }) {
-    const left = await passOwner.read(context).catch(() => null);
-    const checkId = checkingNow(left) && !records.checkRunning(context) ? left.part?.checkId : "";
-    // readable-check: allow method-probe - optional operation: a host's runner may stop a check by its id (types.js)
-    if (checkId && typeof checkRunner?.stopCheck === "function") {
-      await Promise.resolve(checkRunner.stopCheck({ session: context.session, checkId })).catch(() => {});
-    }
-    const pending = await passCheckPending(context, state, passRun, { owned });
-    if (!pending) return null;
-    await records.writeNotice(context, state, {
-      messageId: `assistant-pass-focused:${noticeKey(state)}`,
-      text: "The pass is reviewed: Vibe64 finishes it on its focused tests, with no full run. The whole Verification runs " +
-        "only when you ask for it."
-    });
-    const ref = await focusedRef(context, pending.runStartedAt);
-    return passChecked(context, state, null, { saves: owned, suitePassed: false, pass: { ...pending.pass, ref, by: BY_FOCUSED_TESTS } });
-  }
-
-  /**
-   * The pass's check record is Checking its run, and what its check needs is read (passCheckNeeds). Anything missing
-   * leaves the pass waiting for the person (with its request ended when `owned`, the check's own request): null.
-   * @param {object} state the chat's request
-   * @param {object} passRun the run the check is for
-   * @param {{ owned: boolean }} options
-   * @returns {Promise<{ startedAt: string, quick: boolean,
-   *   pass: { passRun: object, checkpoint: boolean, head: string, tree: string } } | null>}
-   */
-  async function passCheckPending(context, state, passRun, { owned }) {
-    await passOwner.recordPhase(context, "checking", { passRun });
-    const needs = await passCheckNeeds({ checkRunner, genesisPass }, context, passRun);
-    if (needs.refusal) {
-      const waiting = planWaiting({ kind: "check-not-run", message: needs.refusal });
-      if (owned) await waitWithRequest(context, state, waiting, passOwner);
-      else await passOwner.waitForPerson(context, waiting);
-      return null;
-    }
-    const { checkpoint, quick, head, tree, runStartedAt } = needs;
-    return { startedAt: new Date().toISOString(), quick, runStartedAt, pass: { passRun, checkpoint, head, tree } };
-  }
-
-  /**
-   * A pass's failed final check's one automatic fix, Vibe64's own turn, on the chat's request as it is (`state`): the
-   * pass's check record is Building with its fix used (`automaticFix: "used"`), and the request becomes the pass's
-   * implementation turn again (passFixTurn: no plan, nothing reopened), told what failed (passFixRequest). Its end goes
-   * through the pass's own end again (its fixes proved, its Review and Deslop, the check), and a refused delivery is
-   * settled as fixOnce's is (deliverFix).
-   * @param {object} state the request the fix goes on
-   * @param {ReturnType<typeof planWaiting>} failed the check's failure (planWaiting, kind check-failed)
-   * @param {object} noticeOf the request whose chat line says the fix starts
-   * @param {object} passRun the run the check was for
-   */
-  async function passFixOnce(context, state, failed, noticeOf, passRun) {
-    await passOwner.recordPhase(context, "building", { passRun, automaticFix: "used" });
-    await records.writeNotice(context, noticeOf, { messageId: `assistant-plan-check-fixing:${noticeKey(noticeOf)}`, text: PASS_AUTOMATIC_FIX_NOTICE });
-    passFixTurn(state, passRun);
-    await records.prepareFollowup(context, state, "implementation");
-    state.followup = { ...state.followup, ...passFixRequest(failed) };
-    await deliverFix(context, state, failed, noticeOf, passOwner);
-  }
-
-  /**
-   * A pass's final check passed: Genesis records `verified` with its evidence (the HEAD it ran on, that commit's tree,
-   * exit 0, the run as its ref, and `checkpoint` for a Master pass item but its last), the chat says so, and the pass
-   * finishes (planFinish.finishPass: Genesis's finish, its record commit, the request's end), whose answer saveFinished
-   * takes after the lock. A `verified` Genesis refuses leaves the pass waiting for the person with Genesis's message; a
-   * finish that answers nothing and left the check record Checking leaves it waiting too, never Checking with nothing
-   * running. A finished pass's check record goes. A check whose request a message replaced (`saves` false) while that
-   * message's request is under way records `verified` and owes the finish and its save to the end of that request's
-   * turn (the record's `owed: "finish"`, owedAtTurnEnd), as a failed check owes its fix or report turn: Genesis's record
-   * commit and the save never run beside the person's live turn.
-   * @param {object} state the check's request (the pass request, or as it was when a message replaced it, `saves` false)
-   * @param {object | null} run the runner's answer
-   * @param {{ saves: boolean, suitePassed: boolean,
-   *   pass: { passRun: object, checkpoint: boolean, head: string, tree: string } }} options
-   * @returns {Promise<object | null>} saveFinished's input, or null
-   */
-  async function passChecked(context, state, run, { saves, suitePassed, pass }) {
-    const waits = async (waiting) => {
-      if (saves) await waitWithRequest(context, state, waiting, passOwner);
-      else await passOwner.waitForPerson(context, waiting);
-      return null;
-    };
-    // Genesis's hash of the tree the check ran on; Git's tree id only where Genesis's status named none.
-    const now = pass.tree ? null : await sourceHeadTree(context.session);
-    try {
-      await genesisPass.step(context, {
-        step: "verified",
-        head: pass.head || now?.head,
-        tree: pass.tree || now?.tree || "",
-        exit: 0,
-        ref: pass.ref || run?.runId || "",
-        ...(pass.by ? { by: pass.by } : {}),
-        ...(pass.checkpoint ? { checkpoint: true } : {})
-      });
-    } catch (error) {
-      return waits(planWaiting({
-        kind: "ended",
-        why: "Genesis didn't record the pass's final check",
-        message: `The pass's final check passed, but Genesis didn't record it: ${error.message}`
-      }));
-    }
-    if (run) state.planVerification = { status: "passed", run: runFacts(run) };
-    else delete state.planVerification;
-    delete state.wholeChecks;
-    if (run) {
-      await records.writeNotice(context, state, {
-        messageId: `assistant-plan-check-passed:${noticeKey(state)}`,
-        text: `The pass's ${pass.checkpoint ? "checkpoint" : "final check"} passed: ${run.command} (run ${run.runId}).`
-      });
-    }
-    if (suitePassed && !pass.checkpoint) await recordSuitePass(logger, context);
-    if (!saves && await personsRequestUnderWay(agent, context, null)) {
-      const current = (await passOwner.read(context).catch(() => null)) || { on: true, phase: "checking", passRun: pass.passRun };
-      const { at: _at, part: _part, ...record } = current;
-      await passOwner.record(context, { ...record, owed: "finish" });
-      await records.writeNotice(context, state, {
-        messageId: `assistant-pass-finish-owed:${noticeKey(state)}`,
-        text: "The pass's final check passed beside your message: Vibe64 finishes the pass and saves it once that message's turn ends."
-      });
-      return null;
-    }
-    return finishVerified(context, state, pass.passRun, saves, waits);
-  }
-
-  /**
-   * A pass whose check passed (`verified` recorded) finishes (planFinish.finishPass) on `state`, or on a copy naming the
-   * run where `state` is another request's; its check record goes. A finish that answers nothing and left the record
-   * Checking leaves it waiting (`waits`), never Checking with nothing running.
-   */
-  async function finishVerified(context, state, passRun, saves, waits) {
-    const own = passRunOf(state)?.runId === passRun.runId;
-    const finished = await planFinish.finishPass(context, own ? state : { ...state, passRun }, { saves });
-    if (finished) {
-      await passOwner.record(context, null);
-      return finished;
-    }
-    if (checkingNow(await passOwner.read(context).catch(() => null))) {
-      await waits(planWaiting({ kind: "ended", why: "the pass couldn't finish", message: "The pass's final check passed, but the pass couldn't finish." }));
-    }
-    return null;
-  }
-
-  /**
-   * The finish a passed check owed to the end of a person's request's turn (passChecked), now that it ended: Genesis's
-   * finish (which refuses a run its later changes moved past `verified`, saying why) and the pass's save after the lock.
-   * @param {object | null} current the chat's request now, the person's
-   * @param {object} record the pass's check record, owing the finish
-   * @returns {Promise<object | null>} saveFinished's input, or null
-   */
-  function finishOwed(context, current, record) {
-    const state = current || { messageId: `pass-check:${record.passRun.runId}` };
-    const waits = async (waiting) => {
-      await passOwner.waitForPerson(context, waiting);
-      return null;
-    };
-    return finishVerified(context, state, record.passRun, false, waits);
-  }
-
-  /**
-   * A pass's check an earlier editor left Checking (checkAgain): the pass finishes on its focused tests (finishFocused),
-   * its check stopped; the chat's request owns it only when it is the request of the same run.
-   * @param {object} record the pass's check record
-   */
-  async function checkAgain(context, state, record) {
-    const owned = passRunOf(state)?.runId === record.passRun.runId;
-    const finished = await finishFocused(context, state, record.passRun, { owned });
-    return finished && { skipped: true, finished };
-  }
-
-  /**
-   * A pass's final check that went stale (the code changed while it ran), taken up by Vibe64 itself once the session's
-   * tree is quiet (passCheckWake.js): while the pass's check record still waits with check-stale for the same run, what
-   * the pass needs is read (passCheckNeeds), the chat says why (`notice`) and the pass finishes on its focused tests
-   * (finishFocused), its save after the lock. A need missing answers its refusal and changes nothing; a record no longer
-   * waiting so answers null.
-   * @param {object | null} current the chat's request
-   * @param {string} runId the run whose check went stale
-   * @param {{ notice: string, key: string }} said the chat's line, and the staleness that names it
-   * @returns {Promise<{ pending: object } | { refusal: string } | null>}
-   */
-  async function recheckStalePass(context, current, runId, { notice, key }) {
-    const record = await passOwner.read(context).catch(() => null);
-    if (record?.waiting?.kind !== "check-stale" || record.passRun?.runId !== runId) return null;
-    const needs = await passCheckNeeds({ checkRunner, genesisPass }, context, record.passRun);
-    if (needs.refusal) return { refusal: needs.refusal };
-    const state = current || { messageId: `pass-check:${runId}` };
-    await records.writeNotice(context, state, { messageId: `assistant-pass-check-stale:${key}`, text: notice });
-    const owned = passRunOf(state)?.runId === runId;
-    return { pending: { skipped: true, finished: await finishFocused(context, state, record.passRun, { owned }) } };
-  }
-
-  return Object.freeze({
-    beginPassCheck,
-    checkAgain,
-    recheckStalePass,
-    finishOwed,
-    passFixOnce,
-    passChecked
-  });
 }
 
 /**
@@ -461,35 +209,33 @@ function createPassChecks({
  *   and Deslop, for a plan an earlier editor sent to its check before that review completed it
  * @param {{ allowAuto: boolean }} dependencies.routingState whether this chat takes Vibe64's own turns (the failed
  *   check's automatic fix and its report turn), as the plan's Review and Deslop does
- * @param {object} dependencies.passRun Genesis's pass runs (genesisPassRun.js's adapter), whose `status` says where a
- *   pass got and whose `step` records its Verification, or NO_PASS_RUNS
- * @param {{ staleAtCheckEnd: Function, followStale: Function }} [dependencies.passCheckWake] what follows a pass's final
- *   check that went stale: Vibe64 runs it again once the tree is quiet, or carries the pass on (passCheckWake.js)
  */
 function createAssistantRoutingPlanChecks({
-  records, delivery, planFinish, exclusiveAtTurnEnd, checkRunner, settleRefusedStep, agent, serverRun, reviewFirst, logger, routingState,
-  passRun: genesisPass, passCheckWake = NO_PASS_CHECK_WAKE
+  records, delivery, planFinish, exclusiveAtTurnEnd, checkRunner, settleRefusedStep, agent, serverRun, reviewFirst, logger, routingState
 }) {
   // A refused step that waits for the engine to be idle again: the end of the turn beside it sends it.
   const waitsForIdle = (context, state, error) => stepWaitsForIdle({ agent, records }, context, state, error);
 
-  // Whose record a final check keeps: the plan's state, or a pass's check record (passFinalCheck.js).
-  const { planOwner, passOwner, ownerNow, waitCheckForPerson } = createCheckOwners(records);
-  // A pass's own steps of its check, on this path's waits, notices and records (createPassChecks).
-  const passChecks = createPassChecks({
-    records, planFinish, checkRunner, genesisPass, passOwner, waitWithRequest, deliverFix, logger, agent
+  // The record a final check keeps: the plan's state, read, moved to a phase, left waiting for the person (aborting a
+  // check running now) and written whole.
+  const planOwner = Object.freeze({
+    kind: "plan",
+    read: (context) => readPlanState(context),
+    recordPhase: (context, phase, fields) => records.recordPhase(context, phase, fields),
+    waitForPerson: (context, waiting) => records.waitForPerson(context, waiting),
+    record: (context, record) => records.recordPlanState(context, record, { partOnly: false })
   });
-  /** The owner of a request's check: a pass request's is the pass's. */
-  const ownerOf = (state) => (isPassRequest(state) ? passOwner : planOwner);
+  /** Leaves the plan's check waiting for the person, aborting it as it runs: a restart's reconcile records this. */
+  const waitCheckForPerson = (context, waiting) => planOwner.waitForPerson(context, waiting);
   /**
    * Leaves the plan waiting for the person (records.waitForPerson), still on, and ends the request that worked it:
    * nothing is left to continue, and the person's next message carries the plan on (15 Dec 2026: no Stopped state).
    * @param {object} context under the session's lock
    * @param {object} state the request that worked the plan
    * @param {ReturnType<typeof planWaiting>} waiting why the plan waits (planWaiting)
-   * @param {typeof planOwner} [owner] whose record waits: the request's (a pass request's is its pass's)
+   * @param {typeof planOwner} [owner] whose record waits
    */
-  async function waitWithRequest(context, state, waiting, owner = ownerOf(state)) {
+  async function waitWithRequest(context, state, waiting, owner = planOwner) {
     await owner.waitForPerson(context, waiting);
     endWithPlan(state);
     delete state.planVerification;
@@ -527,11 +273,9 @@ function createAssistantRoutingPlanChecks({
    * @param {object} state the request the check starts under, as it is now
    * @param {string} startedAt when the check starts, which names its notice
    * @param {boolean} quick the host's quick check, not the whole Verification
-   * @param {{ passRun: object, checkpoint: boolean, head: string } | null} [pass] a pass's check: its run, whether it
-   *   is a checkpoint and the HEAD it checks
    */
-  async function hostCheck(context, state, startedAt, quick, pass = null) {
-    const text = hostCheckNotice(quick, pass);
+  async function hostCheck(context, state, startedAt, quick) {
+    const text = hostCheckNotice(quick);
     await records.writeNotice(context, state, { messageId: `assistant-plan-check:${noticeKey(state)}:${startedAt}`, text });
     // Its signal aborts when the plan starts waiting for the person while it runs.
     // The request as it is now: the check's end uses it if a message replaced the request meanwhile (E81).
@@ -540,8 +284,7 @@ function createAssistantRoutingPlanChecks({
       request: { ...state },
       session: context.session,
       running: records.startCheck(context),
-      ...(quick ? { quick: true } : {}),
-      ...(pass ? { pass } : {})
+      ...(quick ? { quick: true } : {})
     };
   }
 
@@ -619,12 +362,6 @@ function createAssistantRoutingPlanChecks({
    * @returns {Promise<object>} what runPlanCheck runs after the lock
    */
   async function checkAgain(context, state) {
-    // Its owner is the record that is Checking (ownerNow: a pass's first, a paused plan may sit beside it), never
-    // `state`, which may be a later message's request (E81).
-    if (await ownerNow(context) === passOwner) {
-      const passCheck = await readPassCheck(context).catch(() => null);
-      if (passCheck) return passChecks.checkAgain(context, state, passCheck);
-    }
     await records.recordPhase(context, "checking");
     return hostCheck(context, state, new Date().toISOString(), quickInstead(context));
   }
@@ -641,11 +378,11 @@ function createAssistantRoutingPlanChecks({
   async function runPlanCheck(sessionId, pending) {
     if (!pending || typeof pending !== "object") return;
     if (pending.skipped) return planFinish.saveFinished(sessionId, pending.finished);
-    const owner = pending.pass ? passOwner : planOwner;
+    const owner = planOwner;
     const work = owner.kind;
     let answer;
     let current = true;
-    let quick = Boolean(pending.quick);
+    const quick = Boolean(pending.quick);
     // The session's tree: a part that passed on the same tree doesn't run again, so the check run again goes on at the
     // part where the check stopped (E79, 8 Dec 2026).
     const tree = await treeIdentity(pending.session).catch(() => "");
@@ -653,11 +390,6 @@ function createAssistantRoutingPlanChecks({
       const onPart = (part) => void reportPart(sessionId, part, owner).catch(() => {});
       const request = { session: pending.session, signal: pending.running.signal, tree, onPart };
       answer = quick ? await checkRunner.runQuickCheck(request) : await checkRunner.runWhole(request);
-      // A pass's checkpoint on a project with no quick check is its whole Verification: Genesis needs a check's pass.
-      if (pending.pass && answer?.none) {
-        quick = false;
-        answer = await checkRunner.runWhole(request);
-      }
     } catch (error) {
       answer = { refusal: { reason: error.message } };
     } finally {
@@ -666,7 +398,6 @@ function createAssistantRoutingPlanChecks({
       current = pending.running.end() !== false;
     }
     let finished = null;
-    let followsStale = false;
     await exclusiveAtTurnEnd(sessionId, {}, async context => {
       // The check's end is the plan's while the plan is still Checking (only Stop stops it), paused or not: Pause lets a
       // running check finish and record its result (15 Dec 2026). A message may have replaced the check's request
@@ -682,19 +413,10 @@ function createAssistantRoutingPlanChecks({
       try {
         // A pass on a tree a message's answer has changed since counts for the tree it ran on only: the person's
         // next message runs it on the new tree.
-        // A pass's check counts only for the commit it ran on, whoever's request: Genesis's verified names it.
-        const moved = async () => (tree && await treeIdentity(pending.session).catch(() => "") !== tree) ||
-          (Boolean(pending.pass) && (await sourceHeadTree(pending.session)).head !== pending.pass.head);
-        const changed = (!own || Boolean(pending.pass)) && !checkStop(answer) && await moved();
+        const changed = !own && !checkStop(answer) && Boolean(tree) && await treeIdentity(pending.session).catch(() => "") !== tree;
         if (changed) {
-          // A plan's is never run again by itself: the person's next message runs it on the new code. A pass's never
-          // waits silently (F52): Vibe64 runs it again once the tree is quiet, or carries the pass on (passCheckWake.js).
-          followsStale = Boolean(pending.pass) && await passCheckWake.staleAtCheckEnd(context, {
-            messageId: state?.messageId || "", runId: pending.pass.passRun?.runId || "", rerun: Boolean(pending.staleRerun)
-          });
-          const message = !followsStale ? `The code changed while the ${work}'s final check ran: your next message runs it on the new code.`
-            : pending.staleRerun ? `The code changed again while Vibe64 ran the ${work}'s final check again: Vibe64 carries the ${work} on.`
-              : `The code changed while the ${work}'s final check ran: Vibe64 runs it again on the new code once nothing is changing it.`;
+          // It is never run again by itself: the person's next message runs it on the new code.
+          const message = `The code changed while the ${work}'s final check ran: your next message runs it on the new code.`;
           const waiting = planWaiting({ kind: "check-stale", message });
           if (own) await waitWithRequest(context, state, waiting, owner);
           else await owner.waitForPerson(context, waiting);
@@ -708,9 +430,7 @@ function createAssistantRoutingPlanChecks({
             });
           }
           const suitePassed = Boolean(run) && !quick;
-          finished = await checkEnded(context, request, checkStop(run || { exit: 0 }, work), run, {
-            saves: own, suitePassed, ...(pending.pass ? { pass: pending.pass } : {})
-          });
+          finished = await checkEnded(context, request, checkStop(run || { exit: 0 }, work), run, { saves: own, suitePassed });
         }
       } catch (error) {
         // Whatever fails as the check ends (its notice, the plan's archive) leaves the plan waiting for the person, saying
@@ -722,7 +442,6 @@ function createAssistantRoutingPlanChecks({
         else await owner.waitForPerson(context, waiting);
       }
     });
-    if (followsStale) passCheckWake.followStale(sessionId);
     await afterCheck(sessionId, finished);
   }
 
@@ -835,7 +554,7 @@ function createAssistantRoutingPlanChecks({
   /**
    * Sends a failed final check's automatic fix, prepared on `state`. A fix refused because another turn runs is owed to
    * that turn's end (owedAtTurnEnd); one whose message may have left waits for Check delivery; any other that can't
-   * start leaves the plan (or the pass, `owner`) waiting with the failure, the chat saying why.
+   * start leaves the plan waiting with the failure, the chat saying why.
    */
   async function deliverFix(context, state, failed, noticeOf, owner) {
     await records.save(context, moveRequest(state, "nextStep"));
@@ -867,12 +586,10 @@ function createAssistantRoutingPlanChecks({
    * What follows a check that left the plan waiting, now, on the chat's request as it is (`current`): the automatic fix
    * (fixOnce) or the report turn (reportFailure).
    * @param {"fix" | "report"} explains
-   * @param {{ fixed: boolean, failed: ReturnType<typeof planWaiting>, noticeOf: object, owner?: typeof planOwner,
-   *   passRun?: object | null }} how `owner`: whose check it was; `passRun`: a pass's run
+   * @param {{ fixed: boolean, failed: ReturnType<typeof planWaiting>, noticeOf: object, owner?: typeof planOwner }} how
    */
-  async function explainFailure(context, current, explains, { fixed, failed, noticeOf, owner = planOwner, passRun = null }) {
+  async function explainFailure(context, current, explains, { fixed, failed, noticeOf, owner = planOwner }) {
     if (!current) return;
-    if (explains === "fix" && owner === passOwner) return passChecks.passFixOnce(context, current, failed, noticeOf, passRun);
     if (explains === "fix") return fixOnce(context, current, failed, noticeOf);
     return reportFailure(context, current, fixed, owner);
   }
@@ -881,19 +598,12 @@ function createAssistantRoutingPlanChecks({
    * A turn ended: a final check that left the plan waiting while a turn of the person's ran (ownTurnWhen
    * "after-answer") owes its automatic fix or its report turn (the waiting's `owed`), and Vibe64 starts it now, through
    * the same path, once no turn runs. The person's Stop of that turn, or a chat that takes no automatic turns now, drops
-   * it. A pass's check that passed beside the person's request owes its finish (`owed: "finish"`, passChecked), run
-   * once no request of theirs is under way and answered for its save after the lock (afterCheck). A pass's record that
-   * owes anything comes first (a paused plan may sit beside it). Cheap: one read of each record.
+   * it. Cheap: one read of the plan's record.
    * @param {object} context under the session's lock
    */
   async function owedAtTurnEnd(context) {
-    const pass = await passOwner.read(context).catch(() => null);
-    if (pass?.owed === "finish" && checkingNow(pass)) {
-      if (await personsRequestUnderWay(agent, context, null)) return null;
-      return passChecks.finishOwed(context, await read(context.runtime.store, context.session.sessionId), pass);
-    }
-    const owner = pass?.waiting?.owed ? passOwner : await ownerNow(context);
-    const planState = owner === passOwner ? pass : await owner.read(context).catch(() => null);
+    const owner = planOwner;
+    const planState = await owner.read(context).catch(() => null);
     const owed = planState?.waiting?.owed || "";
     // A paused plan starts nothing (15 Dec 2026): what it owes stays recorded.
     if (!owed || planState.on === false) return null;
@@ -904,9 +614,7 @@ function createAssistantRoutingPlanChecks({
     const { at: _at, ...record } = planState;
     await owner.record(context, { ...record, waiting });
     if (when === "never" || !current || current.stopped) return null;
-    await explainFailure(context, current, owed, {
-      fixed: planState.automaticFix === "used", failed: waiting, noticeOf: current, owner, passRun: planState.passRun || null
-    });
+    await explainFailure(context, current, owed, { fixed: planState.automaticFix === "used", failed: waiting, noticeOf: current, owner });
     return null;
   }
 
@@ -919,17 +627,14 @@ function createAssistantRoutingPlanChecks({
    * it waits with its short headline (CHECK_FAILED_AFTER_FIX). A host's run that leaves the plan waiting gets the report
    * turn, whose reply explains it, a message's request the check ran beside (E81) included; the AI's own check turn is
    * its own report. While the person's own turn runs, the fix or report is owed, and that turn's end starts it
-   * (owedAtTurnEnd). A pass's check (`pass`, or a pass request's) keeps its record as the pass's (passOwner), its fix is
-   * the pass's (passFixOnce), and its pass is Genesis's verified and the pass's finish (passChecked).
+   * (owedAtTurnEnd).
    * @param {ReturnType<typeof checkStop>} failure why the check leaves the plan waiting (planWaiting's fields), or null:
    *   it passed
-   * @param {{ saves?: boolean, suitePassed?: boolean, pass?: { passRun: object, checkpoint: boolean, head: string } | null }}
-   *   [options] `pass`: a pass's check, as hostCheck began it
+   * @param {{ saves?: boolean, suitePassed?: boolean }} [options]
    * @returns {Promise<object | null>} what afterCheck does after the lock: saveFinished's input, or null
    */
-  async function checkEnded(context, state, failure, run = null, { saves = true, suitePassed = Boolean(run), pass = null } = {}) {
-    const passCheck = pass || (isPassRequest(state) ? { passRun: passRunOf(state), checkpoint: false, head: "" } : null);
-    const owner = passCheck ? passOwner : planOwner;
+  async function checkEnded(context, state, failure, run = null, { saves = true, suitePassed = Boolean(run) } = {}) {
+    const owner = planOwner;
     if (failure) {
       const planState = await owner.read(context).catch(() => null);
       const fixed = planState?.automaticFix === "used";
@@ -948,8 +653,7 @@ function createAssistantRoutingPlanChecks({
       // The fix now goes on the chat's request as it is: the check's own, or the answered message's that replaced it.
       const current = saves ? state : await read(context.runtime.store, context.session.sessionId);
       if (explains === "fix" && when === "now" && current) {
-        if (passCheck) await passChecks.passFixOnce(context, current, failed, state, passCheck.passRun);
-        else await fixOnce(context, current, failed, state);
+        await fixOnce(context, current, failed, state);
         return null;
       }
       const owed = when === "after-answer" && explains ? { owed: explains } : {};
@@ -957,11 +661,10 @@ function createAssistantRoutingPlanChecks({
       if (saves) await waitWithRequest(context, state, waiting, owner);
       else await owner.waitForPerson(context, waiting);
       if (when === "now" && explains) {
-        await explainFailure(context, current, explains, { fixed, failed, noticeOf: state, owner, passRun: passCheck?.passRun || null });
+        await explainFailure(context, current, explains, { fixed, failed, noticeOf: state, owner });
       }
       return null;
     }
-    if (passCheck) return passChecks.passChecked(context, state, run, { saves, suitePassed, pass: passCheck });
     const plan = await readWorkPlan(context);
     if (!plan || !saves && plan.status === "active") {
       endWithPlan(state);
@@ -999,7 +702,7 @@ function createAssistantRoutingPlanChecks({
    * refused because another turn runs owes the report turn to that turn's end (owedAtTurnEnd).
    * @param {object} state the chat's request, which the report turn follows
    * @param {boolean} fixed the plan's automatic fix ran before this failure
-   * @param {typeof planOwner} [owner] whose check it was: a pass's report names the pass
+   * @param {typeof planOwner} [owner] whose check it was
    */
   async function reportFailure(context, state, fixed, owner = planOwner) {
     const waiting = (await owner.read(context))?.waiting;
@@ -1009,10 +712,7 @@ function createAssistantRoutingPlanChecks({
     Object.assign(state, { planInvolved: false, planReview: false, workflow: false, review: false, reason: "conversation", resolvedMode: "senior" });
     delete state.wholeChecks;
     await records.prepareFollowup(context, state, null);
-    // A pass's report turn keeps the request's run, so the person's next message carries the pass on, and is marked
-    // (`reportsCheck`), so its end is a report's, never one of the pass's steps.
-    const words = reportWords(waiting, fixed, { work: owner.kind });
-    state.followup = { ...state.followup, ...words, ...(owner === passOwner ? { reportsCheck: true } : {}) };
+    state.followup = { ...state.followup, ...reportWords(waiting, fixed, { work: owner.kind }) };
     await records.save(context, moveRequest(state, "nextStep"));
     try {
       await delivery.deliver(context.session.sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
@@ -1052,9 +752,7 @@ function createAssistantRoutingPlanChecks({
 
   return Object.freeze({
     beginPlanCheck,
-    beginPassCheck: passChecks.beginPassCheck,
     checkAgain,
-    recheckStalePass: passChecks.recheckStalePass,
     runPlanCheck,
     startPlanCheck,
     afterCheck,

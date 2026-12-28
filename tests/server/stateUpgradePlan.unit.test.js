@@ -40,8 +40,9 @@ function legacyDocument(turns) {
 // own order, its upgrades list.
 async function registryIds(id) {
   const source = await readFile(new URL("../../packages/vibe64-core/src/server/stateUpgrades.js", import.meta.url), "utf8");
-  const named = new Map([...source.matchAll(/^import (\w+) from "\.\/stateUpgrades\/(\d{8}-[a-z0-9-]+)\.js";$/gmu)]
-    .map((match) => [match[1], match[2]]));
+  // Each upgrade by its name in the list: imported from its script, or retired (its id kept, its script gone).
+  const named = new Map([...source.matchAll(/^import (\w+) from "\.\/stateUpgrades\/(\d{8}-[a-z0-9-]+)\.js";$/gmu),
+    ...source.matchAll(/^const (\w+) = retiredUpgrade\("(\d{8}-[a-z0-9-]+)"\);$/gmu)].map((match) => [match[1], match[2]]));
   const ids = /^const upgrades = \[([^\]]*)\];$/mu.exec(source)[1].split(",").map((name) => named.get(name.trim()));
   assert.ok(ids.length === named.size && ids.every(Boolean) && ids.includes(id), id);
   return ids;
@@ -98,11 +99,11 @@ async function workspace(t, { active, archived, turns = 40 }) {
   const messages = [];
   return {
     root, systemRoot, stores, messages,
-    // The sessions' given values' move and the plans' Review-only step have their owners run against real session
-    // records in sessionSecretsUpgrade.unit.test.js and planReviewOnlyUpgrade.unit.test.js.
+    // The sessions' given values' move and the requests that never wait have their owners run against real session
+    // records in sessionSecretsUpgrade.unit.test.js and requestsNeverWaitUpgrade.unit.test.js.
     run: (apply) => runStateUpgrades({ systemRoot, projectsRoot: path.join(root, "sources"), apply, upgradeChatTranscriptLogs,
       upgradeAgentRunHistory, upgradeChatHistorySegments, upgradeChatHistoryRevisions, moveSessionSecretValues: async () => {},
-      upgradePlanReviewOnly: async () => {}, upgradeRequestsNeverWait: async () => {}, upgradePlanOnFlag: async () => {}, upgradePassLedgerMove: async () => {}, upgradePassRuns: async () => {}, moveColleagueArchivedChats: async () => {}, report: (_level, message) => messages.push(message) }),
+      upgradeRequestsNeverWait: async () => {}, upgradePlanOnFlag: async () => {}, upgradePassAndCheckRecords: async () => {}, moveColleagueArchivedChats: async () => {}, report: (_level, message) => messages.push(message) }),
     // How many times this upgrade read every chat of a project since the last call.
     preparations() {
       const count = messages.filter((message) => message.startsWith(`${chatUpgradeId}: `) && / chat\(s\) to convert /u.test(message)).length;

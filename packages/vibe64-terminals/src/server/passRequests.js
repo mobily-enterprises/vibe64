@@ -9,9 +9,10 @@ import { GENESIS_PASS_HOST_ENV } from "@local/vibe64-genesis/server/passHost";
 
 // The AI's way to a pass's state, which Genesis's prompts and refusals name (GENESIS_PASS_HOST_ENV).
 const PASS_COMMAND = GENESIS_PASS_HOST_ENV.GENESIS_PASS_COMMAND;
-// Who Vibe64's own ticks, fix results and Verification are recorded as.
+// Who Vibe64's own ticks and Verification are recorded as.
 const PASS_BY = "host:vibe64";
-const PASS_STEPS = 6;
+// Genesis 1.12.1's steps: started, read, reviewed, finished.
+const PASS_STEPS = 4;
 
 /**
  * The run a request drives, or null for a request that runs no pass: `{ pass, title, runId, startCommit, queueId,
@@ -43,25 +44,8 @@ function passRunFrom(answer, { master = false } = {}) {
   };
 }
 
-// The six steps' markers, in their order (pass-contract.md section 3).
-const PASS_MARKERS = Object.freeze(["started", "read", "fixed", "reviewed", "verified", "finished"]);
-
 /**
- * The markers that hold now, as a set of names, from the step Genesis's status names (`step.n`: the first that doesn't
- * hold; none once every one does). Genesis derives them on read (a marker holds only once every one before it does,
- * `reviewed` and `verified` only while their commit is HEAD, `fixed` only while no finding is open), so its `steps`,
- * the markers ever written, never say which hold.
- * @param {{ run?: object | null, step?: { n: number } | null } | null} status
- * @returns {Set<string>}
- */
-function passMarkers(status) {
-  if (!status?.run) return new Set();
-  const n = Number.isSafeInteger(status.step?.n) ? status.step.n : PASS_MARKERS.length + 1;
-  return new Set(PASS_MARKERS.slice(0, n - 1));
-}
-
-/**
- * The line a pass's turn resumes with: "Continue Security pass: step 3 of 6 (vibe64-helper pass status)".
+ * The line a pass's turn resumes with: "Continue Security pass: step 3 of 4 (vibe64-helper pass status)".
  * @param {{ run?: { title?: string, pass?: string }, step?: { n: number } } | null} status
  * @param {{ title?: string, pass?: string } | null} [passRun] the request's run, when the status names none
  */
@@ -79,8 +63,8 @@ const refuseNoPassRuns = async () => {
  * is refused, saying so, so no pass request starts there.
  */
 const NO_PASS_RUNS = Object.freeze(Object.fromEntries([
-  "stateDir", "start", "status", "tick", "add", "leaveOut", "fixAdd", "fixCheck", "fixDismiss", "step", "finish", "abandon",
+  "stateDir", "start", "status", "tick", "add", "leaveOut", "finding", "step", "review", "finish", "abandon",
   "queueAdd", "queueNext", "queue"
 ].map((name) => [name, refuseNoPassRuns])));
 
-export { NO_PASS_RUNS, PASS_BY, PASS_COMMAND, PASS_STEPS, isPassRequest, passContinueLine, passMarkers, passRunFrom, passRunOf };
+export { NO_PASS_RUNS, PASS_BY, PASS_COMMAND, isPassRequest, passContinueLine, passRunFrom, passRunOf };

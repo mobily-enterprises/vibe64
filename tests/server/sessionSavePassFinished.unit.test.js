@@ -272,6 +272,56 @@ test("a saved pass record names the saved commit that holds its done tree, in it
   assert.equal(await git(f.source, ["status", "--porcelain"]), "");
 });
 
+// Genesis 1.12.1: a pass entry is `{ commit, lastRun, verified }`, `verified` the done commit when the whole
+// Verification held, else null, and its record commit's message ends "(focused tests only)" or "(verified at <short>)".
+// Save names the saved commit in both, and keeps the ending.
+test("a 1.12.1 pass record names the saved commit in its verified field and its message's ending, focused or verified", async (t) => {
+  for (const verified of [false, true]) {
+    const f = await sessionOnGithub(t);
+    await commitFile(f.source, "src/guard.js", "guarded\n", "Guard the admin page");
+    await commitFile(f.source, "src/roles.js", "roles\n", "Check roles");
+    const done = await git(f.source, ["rev-parse", "HEAD"]);
+    const short = await git(f.source, ["rev-parse", "--short", done]);
+    await finishPass(f.source, { entries: { "security-pass": { commit: done, lastRun: LAST_RUN, verified: verified ? done : null } },
+      title: "Security pass" });
+    await git(f.source, ["commit", "-q", "--amend", "-m",
+      `Pass finished: Security pass at ${short} ${verified ? `(verified at ${short})` : "(focused tests only)"}`]);
+
+    const saved = await f.save();
+
+    const [workCommit, recordCommit] = saved.savedCommits;
+    assert.notEqual(workCommit, done, "Save folds the work into a commit of its own");
+    const savedShort = await git(f.remote, ["rev-parse", "--short", workCommit]);
+    assert.deepEqual(await savedRecord(f.remote, recordCommit),
+      { "security-pass": { commit: workCommit, lastRun: LAST_RUN, verified: verified ? workCommit : null } });
+    assert.equal(await git(f.remote, ["log", "-1", "--format=%B", recordCommit]),
+      `Pass finished: Security pass at ${savedShort} ${verified ? `(verified at ${savedShort})` : "(focused tests only)"}`);
+  }
+});
+
+// Genesis 1.12.1's first record in a project converts its older record: the record commit writes genesis/passes.json
+// and removes genesis/passes-added.json. It is a record commit all the same: the pass's work is saved before it, and the
+// removal goes with the record, never with the work.
+test("a record commit that also removes genesis/passes-added.json is the record, the work saved before it", async (t) => {
+  const f = await sessionOnGithub(t);
+  await commitFile(f.source, "genesis/passes-added.json", recordText({ review: { lastRun: LAST_RUN } }), "An older record");
+  await commitFile(f.source, "src/guard.js", "guarded\n", "Guard the admin page");
+  await commitFile(f.source, "src/roles.js", "roles\n", "Check roles");
+  const done = await git(f.source, ["rev-parse", "HEAD"]);
+  await git(f.source, ["rm", "-q", "genesis/passes-added.json"]);
+  await finishPass(f.source, { entries: { review: { lastRun: LAST_RUN, commit: done }, "security-pass": { commit: done, lastRun: LAST_RUN, verified: null } },
+    title: "Security pass" });
+
+  const saved = await f.save();
+
+  const [workCommit] = saved.savedCommits;
+  assert.equal(saved.savedCommits.length, 2, "the work, then the record");
+  assert.deepEqual(await savedCommits(f.remote, "main", workCommit), [
+    { subject: `Pass finished: Security pass at ${await git(f.remote, ["rev-parse", "--short", workCommit])}`,
+      files: ["genesis/passes-added.json", "genesis/passes.json"] }
+  ]);
+});
+
 test("a Save with only a pass's record names the commit main already had as the record's parent", async (t) => {
   const f = await sessionOnGithub(t);
   await commitFile(f.source, "src/guard.js", "guarded\n", "Guard the admin page");
@@ -309,21 +359,16 @@ test("a pass record Update rebuilt on newer saved work names the saved commit of
 test("a Master pass's records name each pass's own saved work commit, and the Master pass the last pass's", async (t) => {
   const f = await sessionOnGithub(t);
   await commitFile(f.source, "src/guard.js", "guarded\n", "Guard the admin page");
-  const security = await finishPass(f.source, { pass: "security-pass", title: "Security pass" });
+  await finishPass(f.source, { pass: "security-pass", title: "Security pass" });
   await commitFile(f.source, "src/labels.js", "labels\n", "Clearer labels");
   const ux = await finishPass(f.source, { pass: "ux-pass", title: "User experience pass" });
-  // Genesis records the Master pass with each pass at its done commit, its own entry at the last pass's, in one commit
-  // of both record files, at HEAD (the last pass's record).
+  // Genesis 1.12.0 records the Master pass alone at the queue's end, its entry at the last pass's done commit, in the one
+  // record file, at HEAD (the last pass's record).
   const masterRun = "2026-12-27T20:00:00Z";
-  await writeFile(path.join(f.source, "genesis/passes.json"), recordText({
-    "security-pass": { commit: security.done, lastRun: masterRun },
-    "ux-pass": { commit: ux.done, lastRun: masterRun }
-  }));
-  await commitFile(f.source, "genesis/passes-added.json", recordText({
-    "master-pass": { commit: ux.done, lastRun: masterRun, passes: ["security-pass", "ux-pass"] }
-  }), "Pass finished: Master pass, Security pass, User experience pass at placeholder");
-  await git(f.source, ["commit", "-q", "--amend", "-a", "-m",
-    `Pass finished: Master pass, Security pass, User experience pass at ${await git(f.source, ["rev-parse", "--short", ux.record])}`]);
+  await finishPass(f.source, { entries: { "master-pass": { commit: ux.done, lastRun: masterRun, passes: ["security-pass", "ux-pass"] } },
+    title: "Master pass" });
+  await git(f.source, ["commit", "-q", "--amend", "-m",
+    `Pass finished: Master pass at ${await git(f.source, ["rev-parse", "--short", ux.record])}`]);
 
   const saved = await f.save();
 
@@ -332,14 +377,13 @@ test("a Master pass's records name each pass's own saved work commit, and the Ma
   assert.equal(saved.saveCommit, masterRecord);
   assert.deepEqual(await savedRecord(f.remote, securityRecord), { "security-pass": { commit: securityWork, lastRun: LAST_RUN } });
   assert.deepEqual(await savedRecord(f.remote, "main"), {
-    "security-pass": { commit: securityWork, lastRun: masterRun },
-    "ux-pass": { commit: uxWork, lastRun: masterRun }
+    "security-pass": { commit: securityWork, lastRun: LAST_RUN },
+    "ux-pass": { commit: uxWork, lastRun: LAST_RUN },
+    "master-pass": { commit: uxWork, lastRun: masterRun, passes: ["security-pass", "ux-pass"] }
   });
-  assert.deepEqual(await savedRecord(f.remote, "main", "genesis/passes-added.json"),
-    { "master-pass": { commit: uxWork, lastRun: masterRun, passes: ["security-pass", "ux-pass"] } });
   // The Master record follows the last pass's record with no work between: its "at" names that record's saved commit.
   assert.equal(await git(f.remote, ["log", "-1", "--format=%s", masterRecord]),
-    `Pass finished: Master pass, Security pass, User experience pass at ${await git(f.remote, ["rev-parse", "--short", uxRecord])}`);
+    `Pass finished: Master pass at ${await git(f.remote, ["rev-parse", "--short", uxRecord])}`);
   // The UX pass's work commit is its done tree, but for the security pass's entry, which names its saved commit now.
   const differs = await git(f.source, ["diff", "--name-only", ux.done, uxWork]);
   assert.ok(["", "genesis/passes.json"].includes(differs), differs);

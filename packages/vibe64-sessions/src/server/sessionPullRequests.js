@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { createHeldRequests } from "@local/vibe64-core/server/heldRequests";
-import { refuseUnprovenPassFindings, sessionResult } from "./sessionResults.js";
+import { sessionResult } from "./sessionResults.js";
 import { trustedAssistantUser } from "./trustedAssistantUser.js";
 
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
@@ -24,18 +24,14 @@ const PULL_REQUEST_NOT_FOLLOWED = Object.freeze({
  * @param {ProjectService} dependencies.project
  * @param {PublishSessionChanged} dependencies.publishSessionChanged
  * @param {TerminalsService} dependencies.terminals
- * @param {(runtime: object, session: object) => Promise<object | null>} dependencies.passUnproven the open pass run's
- *   findings not yet proven or dismissed: creating a pull request saves the session's work, so it waits for them as
- *   Save does (refuseUnprovenPassFindings)
  * @param {number} [dependencies.answerMs] the dialog's held answer window (`createHeldRequests`), by default two seconds
  */
-function createSessionPullRequests({ answerMs, logger, passUnproven, project, publishSessionChanged, terminals }) {
+function createSessionPullRequests({ answerMs, logger, project, publishSessionChanged, terminals }) {
   async function createSessionPullRequest(sessionId, input) {
     return sessionResult(async () => {
       const vibe64User = trustedAssistantUser(input);
       const runtime = await project.createRuntimeWithoutSource();
       const session = await runtime.getSessionWithoutSource(sessionId);
-      await refuseUnprovenPassFindings(passUnproven, runtime, session);
       try {
         return await terminals.createSessionPullRequest(sessionId, {
           destinationReview: input.destinationReview,

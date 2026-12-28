@@ -1239,7 +1239,9 @@ test("a UI pass from Custom runs Genesis's ui-pass task on the Custom model", as
   assert.equal(f.sends[0].input.turnMetadata.assistantRouting.resolvedMode, "custom");
   assert.ok(f.sends[0].input.message.endsWith("Run the UI pass on this section of the app: the bookings pages."), f.sends[0].input.message);
   await f.service.afterTurn("session-1", completion(), f.context);
-  assert.equal(f.sends.length, 1);
+  // Its run's ledger is unread: the turn's end tells the AI so in one more turn of the pass, and starts nothing else.
+  assert.equal(f.sends.length, 2);
+  assert.match(f.sends.at(-1).input.message, /can't move on yet: /u);
   assert.equal(f.notices.size, 0);
 });
 
@@ -1279,10 +1281,11 @@ test("a UI pass sent as genesisTask goes to Genesis verbatim with the configured
     assert.equal(sent.input.genesisTask, "ui-pass");
     assert.ok(sent.input.message.endsWith(`\n\n${message}`), sent.input.message);
     await f.service.afterTurn("session-1", completion(`turn-${f.sends.length}`), f.context);
-    // Each run is Genesis's pass run, open until it ends: the person abandons this one before the next.
+    // Each run is Genesis's pass run, open until it ends: the person abandons this one before the next. Its ledger was
+    // unread, so its turn's end told the AI so in one more turn.
     await f.passRun.abandon(f.context, { pass: "ui-pass", reason: "The next run." });
   }
-  assert.equal(f.sends.length, 2);
+  assert.equal(f.sends.length, 4);
   assert.equal(f.helperCalls(), 0);
 });
 
@@ -1319,21 +1322,15 @@ test("in a lesson, Run in the Passes list sends Genesis's pass in its own Senior
   assert.match(f.sends[0].input.message, /^\[Vibe64 role: Senior\.[^]*\nPerform the pass this request names directly/u);
   assert.ok(f.sends[0].input.message.endsWith(`\n\n${message}`), f.sends[0].input.message);
   await f.service.afterTurn("session-1", completion(), f.context);
-  assert.equal(f.sends.length, 1);
+  // Its run's ledger is unread: the turn's end tells the AI so in one more turn of the pass, and starts nothing else.
+  assert.equal(f.sends.length, 2);
+  assert.match(f.sends.at(-1).input.message, /can't move on yet: /u);
   assert.equal(f.notices.size, 0, "no pass starts after a pass");
 });
 
-test("in a lesson, Genesis's Master pass request runs in its own Senior turn, or Genesis's reason when it cannot run", async (t) => {
+test("in a lesson, Genesis's Master pass request runs in its own Senior turn", async (t) => {
   const f = await lessonFixture(t, { mode: "junior", ...AUTO_SAVE_ON });
-  const reason = "This Genesis source (genesis-compiler 1.10.21) has no Master pass.";
-  const master = f.genesis.master;
-  f.genesis.master = { ...master, unavailable: reason, passes: [], runs: [] };
   const message = "Master pass (Security pass, Deslop) the whole app.";
-  await assert.rejects(f.service.send("session-1", { ...request, genesisTask: "master-pass", message }, f.context), {
-    code: "vibe64_assistant_routing_pass_unavailable", delivery: "not-sent", message: reason
-  });
-  assert.equal(f.sends.length, 0);
-  f.genesis.master = master;
   await f.service.send("session-1", { ...request, genesisTask: "master-pass", message }, f.context);
   // Genesis's queue of the passes it names; its first pass is the request (passes out of plans, 26 Dec 2026).
   assert.equal(f.state().task, "security-pass");
@@ -1386,13 +1383,6 @@ test("Passes' Master pass and a typed Master pass are both Genesis's Master pass
     assert.equal(f.sends[0].input.displayMessage, message, message);
     assert.ok(f.sends[0].input.message.endsWith(`\n\n${expected}`), f.sends[0].input.message);
   }
-  // A typed Master pass the Genesis serving the project can't run is refused with Genesis's reason, unsent.
-  const reason = "This Genesis source (genesis-compiler 1.10.21) has no Master pass.";
-  const unavailable = await fixture(t, { mode: "senior" });
-  unavailable.genesis.master = { ...unavailable.genesis.master, unavailable: reason, passes: [], runs: [] };
-  await assert.rejects(unavailable.service.send("session-1", { ...request, message: "Master pass" }, unavailable.context), {
-    code: "vibe64_assistant_routing_pass_unavailable", delivery: "not-sent", message: reason
-  });
   // Other words about master are an ordinary request.
   for (const message of ["Is the master branch up to date?", "Explain the Master pass", "What does a master pass do?",
     "Merge master pass fixes into the docs", "Master pass ideas for later: speed first"]) {
@@ -1454,7 +1444,7 @@ test("several passes run over the whole app or since each last completed, in Gen
   await f.service.send("session-1", { ...several, passRun: "since-last" }, f.context);
   assert.equal(f.sends.length, 1);
   assert.deepEqual(f.passRun.calls.find(([name]) => name === "queueAdd")[1],
-    { passes: ["security-pass", "deslop"], scope: "since-last", verify: "end", request: several.message });
+    { passes: ["security-pass", "deslop"], scope: "since-last", request: several.message });
   assert.equal(f.state().task, "security-pass");
   assert.doesNotMatch(f.sends[0].input.message, /one after another/u);
 });
@@ -1479,21 +1469,6 @@ test("Read every file again starts Genesis's whole run, one pass or several; Sin
   runs(since);
   await since.service.send("session-1", { ...request, genesisTask: "deslop", passRun: "since-last", message: "Deslop the whole app." }, since.context);
   assert.deepEqual(scopes(since), [{ kind: "since-last" }]);
-});
-
-test("a pass the Genesis serving the project cannot run is refused by name with Genesis's reason, a typed Deslop too", async (t) => {
-  const f = await fixture(t, { mode: "senior" });
-  const reason = "This Genesis source (genesis-compiler 1.10.15) cannot run passes.";
-  f.genesis.unavailable = reason;
-  f.genesis.passes = f.genesis.passes.map((pass) => ({ ...pass, unavailable: reason, runs: [] }));
-  await assert.rejects(f.service.send("session-1", { ...request, genesisTask: "deslop", message: "Deslop the whole app." }, f.context), {
-    code: "vibe64_assistant_routing_pass_unavailable", delivery: "not-sent", message: reason
-  });
-  // A typed Deslop starts Genesis's pass run too (passes out of plans, 26 Dec 2026), so it is refused the same way.
-  await assert.rejects(f.service.send("session-1", { ...request, message: "Deslop" }, f.context), {
-    code: "vibe64_assistant_routing_pass_unavailable", delivery: "not-sent", message: reason
-  });
-  assert.equal(f.sends.length, 0);
 });
 
 test("a question about the UI pass is ordinary chat, not a UI pass", async (t) => {
@@ -1614,7 +1589,8 @@ for (const message of ["Explain the current design.", "deslop", "UI pass"]) {
     assert.equal(f.sends[0].input.turnMetadata.assistantRouting.resolvedMode, "custom");
     assert.equal(f.state().review, false);
     await f.service.afterTurn("session-1", completion(), f.context);
-    assert.equal(f.sends.length, 1);
+    // A pass's run whose ledger is unread is told so in one more turn; any other request ends with its turn.
+    assert.equal(f.sends.length, f.state().passRun ? 2 : 1);
   });
 }
 

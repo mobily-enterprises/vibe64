@@ -104,3 +104,48 @@ test("whole runs that end at once, as checks run in parallel do, lose no record:
   assert.deepEqual(kept, verification.map(({ label }) => `chk_${label}`), "every entry's run is recorded");
   assert.ok(await readFullTestSuitePass(stateRoot), "and the suite passed");
 });
+
+// Genesis 1.12.1: a pass finishes once reviewed, and its record says whether the whole Verification held. The whole
+// Verification runs only when the person asks for it (`vibe64-helper check whole`, or Passes' full test suite run): once
+// it passed on the session's tree while a pass's review holds at HEAD, Vibe64 records it as the pass's `verified`, so its
+// record shows "(verified at <short>)". Nothing else starts a full run.
+test("the person's whole Verification passing while a pass's review holds is recorded as the pass's verified", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
+  const stateRoot = f.context.runtime.stateRoot;
+  f.context.runtime.store.readSessionSourceDescriptor = async () => ({ sessionId: "session-1", metadata: f.source.metadata });
+  const verification = [{ label: "lint", argv: ["npm", "run", "lint"] }, { label: "unit", argv: ["npm", "test"] }];
+  const head = await f.source.head();
+  // Genesis's status of the open run: at Finish (step 4 of 4, its review holding at HEAD), not verified yet.
+  let status = { run: { pass: "security-pass", runId: "security-pass-1" }, step: { n: 4, of: 4, name: "Finish" }, verified: false,
+    head, tree: "genesis-tree-hash" };
+  const steps = [];
+  const passRun = {
+    stateDir: () => stateRoot,
+    status: async (context, input) => {
+      assert.equal(context.sourceRoot, f.source.source, "Genesis is asked in the session's source");
+      assert.deepEqual(input, {});
+      return status;
+    },
+    step: async (context, input) => { steps.push(input); return {}; }
+  };
+  const policy = createCheckPolicy({
+    project: { createSessionStore: async () => f.context.runtime.store, createRuntimeWithoutSource: async () => ({ stateRoot }) },
+    stack: async () => ({ verification }),
+    passRun
+  });
+  const run = (argv, exit, runId) => policy.recordWholeRun("session-1", { check: argv, command: argv.join(" "), exit, runId });
+
+  await run(["npm", "run", "lint"], 0, "chk_1");
+  assert.deepEqual(steps, [], "one entry is not the whole Verification");
+  await run(["npm", "test"], 0, "chk_2");
+  assert.deepEqual(steps, [{ step: "verified", head, tree: "genesis-tree-hash", exit: 0, ref: "chk_2" }],
+    "the whole Verification passed: recorded as the pass's verified, by host:vibe64 (the adapter's), on HEAD and Genesis's tree");
+
+  // A pass whose review doesn't hold at HEAD yet, or one already verified, records nothing; nor does no open run.
+  for (const later of [{ ...status, step: { n: 3, of: 4, name: "Review" } }, { ...status, verified: true }, { run: null, queue: null }]) {
+    status = later;
+    steps.length = 0;
+    await run(["npm", "test"], 0, "chk_3");
+    assert.deepEqual(steps, [], JSON.stringify(later));
+  }
+});

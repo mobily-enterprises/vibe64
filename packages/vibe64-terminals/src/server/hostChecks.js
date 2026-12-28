@@ -7,14 +7,17 @@
 // records, checkRecords.js, one key for what a check checks). The policy works out the tree itself, from the session's
 // source and connected copies, as `vibe64-helper plan check` does, so both agree on "the same tree". A person's whole
 // run of one Verification entry is recorded too (recordWholeRun), and once every entry passed on the same tree the
-// project's full test suite passed (fullTestSuiteRecord.js).
+// project's full test suite passed (fullTestSuiteRecord.js), and a pass whose review holds at HEAD is verified
+// (verifyOpenPass): the whole Verification runs only when the person asks for it.
 //
 // A host that gives the policy a check as it asked it (`argv`, its folder `cwd` and checkout `treeRoot`) gets the
 // rules for every check it runs, its answers richer (`answer`, `narrow` or `run`, with the check's `key`); one that
 // gives only a named check (`check` and `files`) gets that check's passed record, as before.
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
+import { commitNamed } from "./afterPlanBase.js";
 import { createCheckRecords } from "./checkRecords.js";
 import { recordFullTestSuitePass } from "./fullTestSuiteRecord.js";
+import { createGenesisPassRun } from "./genesisPassRun.js";
 import {
   NO_CHECK_RUNNER, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, connectedCopiesOf, namedCheckRecord, namedChecksPassed, readStackChecks,
   recordNamedCheck, wholeCheckRefusal
@@ -61,6 +64,22 @@ const runOf = (input) => ({
 });
 
 /**
+ * The whole Verification the person asked for passed on the session's tree (its run `ref`, the check's id): the
+ * session's open pass run whose review holds at HEAD (Genesis 1.12.1's step 4 of 4, Finish) and isn't verified yet is
+ * recorded verified, on HEAD and Genesis's tree, so its record shows "(verified at <short>)". Nothing else starts a
+ * full run, and a status or step Genesis refuses leaves the pass as it is.
+ * @param {object} passRun Genesis's pass runs (genesisPassRun.js)
+ * @param {object} context the session's pass context, with its source
+ * @param {string} ref the run's id
+ */
+async function verifyOpenPass(passRun, context, ref) {
+  const status = await passRun.status(context, {});
+  if (!status?.run || status.step?.n !== 4 || status.verified === true) return;
+  const head = await commitNamed(context.sourceRoot, "HEAD");
+  await passRun.step(context, { step: "verified", head, tree: status.tree, exit: 0, ref });
+}
+
+/**
  * The check policy, keyed by session id. Call it inside the session's project, as a host's vibe64-helper group runs
  * (its `run`): the project's session store opens the session by id there.
  * @param {{ project: { createSessionStore: (options: { sessionId: string }) => Promise<object>,
@@ -68,8 +87,10 @@ const runOf = (input) => ({
  *   projectInspectionEnvironment?: (input: { sessionId: string }) => Promise<Record<string, string>> },
  *   stack?: (sourceRoot: string) => Promise<{ verification: { label: string, argv: string[] }[] }> }} dependencies stack:
  *   the Stack's checks in the session's source (readStackChecks)
+ * @param {object} [dependencies.passRun] Genesis's pass runs (genesisPassRun.js), which a passing whole Verification
+ *   verifies (verifyOpenPass)
  */
-function createCheckPolicy({ project, stack = readStackChecks }) {
+function createCheckPolicy({ project, stack = readStackChecks, passRun = createGenesisPassRun() }) {
   const records = projectCheckRecords(project);
 
   /** The session's plan context and the session with its metadata (its source and connected copies). */
@@ -134,6 +155,12 @@ function createCheckPolicy({ project, stack = readStackChecks }) {
     return records.record({ ...checkOf(session, run), key: run.key }, runOf(run));
   }
 
+  /** The full test suite passed on the session's tree: its record, and the open pass's verified (verifyOpenPass). */
+  async function suitePassed(context, session, ref) {
+    await recordFullTestSuitePass(context.runtime.stateRoot, new Date());
+    await verifyOpenPass(passRun, { ...context, sourceRoot: sessionSourcePath(session) }, ref).catch(() => null);
+  }
+
   /**
    * Records a person's whole run of one Verification entry (a named check of no files), on the session's tree as it is
    * now; once every entry the Stack declares has passed on that tree, the project's full test suite passed. One entry's
@@ -151,7 +178,7 @@ function createCheckPolicy({ project, stack = readStackChecks }) {
       const entry = { argv: run.check, files: [], command: run.command, exit: run.exit, runId: run.runId };
       const record = await recordNamedCheck(context, session, entry);
       if (entries.length > 0 && await namedChecksPassed(context, record.tree, entries.map((argv) => ({ argv, files: [] })))) {
-        await recordFullTestSuitePass(context.runtime.stateRoot, new Date());
+        await suitePassed(context, session, run.runId);
       }
       return record;
     }
@@ -159,7 +186,7 @@ function createCheckPolicy({ project, stack = readStackChecks }) {
     const record = await records.record({ ...check, key: run.key }, runOf({ ...run, entry: run.check }));
     const { tree, values } = await records.inputsOf(check);
     if (record.key && entries.length > 0 && await records.entriesPassed(tree, values, entries, check.toolset)) {
-      await recordFullTestSuitePass(context.runtime.stateRoot, new Date());
+      await suitePassed(context, session, run.runId);
     }
     return record;
   }

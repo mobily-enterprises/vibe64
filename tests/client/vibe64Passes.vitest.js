@@ -622,11 +622,10 @@ it("a suggestion left open counts its days on as they pass, without a new read",
 it("the running pass's files the AI left out wait in Passes for the person's own Leave out or Add", async () => {
   mocks.resource.data.value = { ...mocks.resource.data.value, ledger: {
     pass: "security-pass",
-    // The server's ledger as Genesis's pass status gives it (26 Dec 2026): counts, the step, findings, and each waiting
+    // The server's ledger as Genesis's pass status gives it (26 Dec 2026): counts, the step, and each waiting
     // file with the reason it was asked out for.
     counts: { total: 6, ticked: 3, leftOut: 1, waiting: 2, unread: 0 },
     step: { n: 1, of: 6, name: "started" },
-    findings: { total: 0, open: 0, proven: 0, dismissed: 0 },
     waiting: [{ path: "vendor/big.js", reason: "vendored (the AI)" }, { path: "notes.md", reason: "notes (the AI, at the person's word)" }]
   } };
   const { state, send } = passes();
@@ -666,8 +665,7 @@ it("the running pass's files the AI left out wait in Passes for the person's own
 // Passes out of plans, 26 Dec 2026: a running pass's progress is Genesis's own step, which the server sends from Genesis's
 // pass status (Step N of 6, named by its marker); no plan or plan item count says where it is.
 it("the running pass shows Genesis's step from the server's status: Step N of 6 and the marker's name", () => {
-  const running = (step) => ({ pass: "data-pass", counts: { total: 4, ticked: 4, leftOut: 0, waiting: 0, unread: 0 }, step,
-    findings: { total: 1, open: 0, proven: 1, dismissed: 0 }, waiting: [] });
+  const running = (step) => ({ pass: "data-pass", counts: { total: 4, ticked: 4, leftOut: 0, waiting: 0, unread: 0 }, step, waiting: [] });
   mocks.resource.data.value = { ...mocks.resource.data.value, ledger: running({ n: 3, of: 6, name: "fixed" }) };
   const { state } = passes();
   const menu = mount(Vibe64PassesMenu, { passes: state });
@@ -691,7 +689,7 @@ it("the running pass shows Genesis's step from the server's status: Step N of 6 
 it("the running pass's Abandon asks first, then sends the person's own Abandon of that pass and reads Passes again", async () => {
   mocks.resource.data.value = { ...mocks.resource.data.value, ledger: {
     pass: "security-pass", counts: { total: 6, ticked: 3, leftOut: 0, waiting: 0, unread: 3 },
-    step: { n: 2, of: 6, name: "read" }, findings: { total: 0, open: 0, proven: 0, dismissed: 0 }, waiting: []
+    step: { n: 2, of: 6, name: "read" }, waiting: []
   } };
   const { state, send } = passes();
   const menu = renderedMenu(state);

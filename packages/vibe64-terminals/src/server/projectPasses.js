@@ -14,6 +14,7 @@ import { readFullTestSuitePass } from "./fullTestSuiteRecord.js";
 import { createGenesisPassRun } from "./genesisPassRun.js";
 import { abandonPassRun as abandonLedgerRun, decidePassFiles as decideLedgerFiles, openPassFiles } from "./passLedgerPerson.js";
 import { listSessionPasses } from "./planPasses.js";
+import { openLaterItems } from "./passLater.js";
 import { genesisInstallStamp, notRegularFile, PASS_RECORD_FILES, passRecordState } from "./passRunPage.js";
 import { sourceHeadCommit } from "./sourceHead.js";
 import { sessionConnectedRoots } from "@local/vibe64-core/server/projectRepository";
@@ -206,7 +207,7 @@ async function updateProjectPassRecord(projectRuntimeRoot, passId, change, logge
 function passRecommendation(passes, now = Date.now(), order = []) {
   const overdue = (pass) => pass.lastRun ? (now - Date.parse(pass.lastRun)) / DAY_MS / passInterval(pass).days : Infinity;
   const place = (pass) => order.includes(pass.id) ? order.indexOf(pass.id) : order.length;
-  const due = passes.filter((pass) => !pass.unavailable && !passRunsOnlyWhenNamed(pass) && Number.isSafeInteger(pass.changes) &&
+  const due = passes.filter((pass) => !passRunsOnlyWhenNamed(pass) && Number.isSafeInteger(pass.changes) &&
     !pass.dismissed && !(Date.parse(pass.snoozedUntil) > now) && pass.changes >= passInterval(pass).changes && overdue(pass) >= 1);
   const next = due.filter(({ id }) => id !== FULL_TEST_SUITE_ID).reduce((chosen, pass) => !chosen || place(pass) < place(chosen) ||
     (place(pass) === place(chosen) && overdue(pass) > overdue(chosen)) ? pass : chosen, null);
@@ -404,13 +405,15 @@ function createProjectPasses({
   async function readPasses(sessionId) {
     const { runtime, session } = await sessionContext(sessionId);
     const sourceRoot = sessionSourcePath(session);
-    const [{ unavailable, passes: genesisPasses, master }, records, suitePass, ledger, count] = await Promise.all([
+    const [{ passes: genesisPasses, master }, records, suitePass, ledger, count, laterItems] = await Promise.all([
       sessionListing(session),
       readUsableProjectPassRecords(runtime.stateRoot),
       readFullTestSuitePass(runtime.stateRoot),
       // A pass run Genesis can't answer for leaves Passes without it, never unlisted.
       (async () => openPassFiles({ status: sessionStatus }, passContext(runtime, session, sessionId)))().catch(() => null),
-      sourceCounts(sourceRoot)
+      sourceCounts(sourceRoot),
+      // The open later items the project's passes left (passLater.js), which Passes counts.
+      openLaterItems(sourceRoot)
     ]);
     // A pass's files changed since the commit its last completed run started from: Genesis's since-last run carries
     // it, while it is in HEAD's history. A pass that never completed counts every file in HEAD. One whose record names
@@ -448,7 +451,7 @@ function createProjectPasses({
     return {
       ok: true,
       sessionId,
-      unavailable,
+      laterItems,
       passes,
       master: { ...master, passes: master?.passes || [] },
       fullTestSuite,

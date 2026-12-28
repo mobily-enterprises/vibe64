@@ -1,9 +1,9 @@
-// A stand-in for Genesis's pass runs (genesisPassRun.js's adapter), in memory, keyed by session: the contract's six
-// steps and their refusals (pass-contract.md, with the Genesis side's amendments), so routing tests drive a pass with no
-// Genesis installed. `head` is the session source's HEAD as the test moves it (a commit, a record commit); `reviewed`
+// A stand-in for Genesis's pass runs (genesisPassRun.js's adapter), in memory, keyed by session: Genesis 1.12.1's four
+// steps (started, read, reviewed, finished, with `verified` a record a host's Verification writes beside them) and their
+// refusals, so routing tests drive a pass with no Genesis installed. `head` is the session source's HEAD as the test moves it (a commit, a record commit); `reviewed`
 // and `verified` count only while their commit is HEAD, as Genesis derives them on read.
-const MARKERS = Object.freeze(["started", "read", "fixed", "reviewed", "verified", "finished"]);
-const NAMES = Object.freeze({ started: "Start", read: "Read", fixed: "Fix", reviewed: "Review", verified: "Verify", finished: "Finish" });
+const MARKERS = Object.freeze(["started", "read", "reviewed", "finished"]);
+const NAMES = Object.freeze({ started: "Start", read: "Read every file", reviewed: "Review", finished: "Finish" });
 
 const refusal = (code, message, details = {}) => Object.assign(new Error(message), { code, statusCode: 409, ...details });
 
@@ -26,7 +26,7 @@ function createFakeGenesisPassRun({ head = "a".repeat(40), files = ["src/a.js"],
 
   function markers(run) {
     if (!run) return [];
-    return run.steps.filter(({ step, evidence }) => step === "started" || step === "read" || step === "fixed" ||
+    return run.steps.filter(({ step, evidence }) => step === "started" || step === "read" ||
       (step === "reviewed" && evidence.through === fake.head) || (step === "verified" && evidence.head === fake.head));
   }
   const has = (run, step) => markers(run).some((entry) => entry.step === step);
@@ -42,7 +42,8 @@ function createFakeGenesisPassRun({ head = "a".repeat(40), files = ["src/a.js"],
     const n = MARKERS.indexOf(missing) + 1;
     return {
       run: { ...run.record },
-      step: { n, of: 6, name: NAMES[missing] },
+      step: { n, of: 4, name: NAMES[missing] },
+      verified: has(run, "verified"),
       steps: markers(run).map((entry) => ({ ...entry })),
       ledger: {
         total: run.ledger.size,
@@ -60,7 +61,7 @@ function createFakeGenesisPassRun({ head = "a".repeat(40), files = ["src/a.js"],
     if (state.run) throw refusal("PASS_RUN_OPEN", `${title(state.run.record.pass)} is open: vibe64-helper pass status, or abandon it.`);
     const kind = scope?.kind === "since-last" && !state.records.has(pass) ? "whole" : scope?.kind || "whole";
     const record = {
-      schema: "genesis.pass.v1", runId: `${pass}-2026122${clock}`, pass, title: title(pass), scope: { ...scope, kind },
+      schema: "genesis.pass.v2", runId: `${pass}-2026122${clock}`, pass, title: title(pass), scope: { ...scope, kind },
       startCommit: fake.head, startedAt: at(), request, queueId
     };
     state.run = { record, ledger: new Map(files.map((file) => [file, { state: "unread", info: "", ticked: false }])), findings: [],
@@ -104,39 +105,34 @@ function createFakeGenesisPassRun({ head = "a".repeat(40), files = ["src/a.js"],
       settleRead(run);
       return { leftOut: named };
     }),
-    fixAdd: call("fixAdd", (state, { summary, tests = [], files: named = [] }) => {
+    finding: call("finding", (state, { summary, commit, reason }) => {
       const run = open(state);
-      const n = run.findings.length + 1;
-      run.findings.push({ n, summary, files: named, tests, state: "open" });
-      return { n };
-    }),
-    fixCheck: call("fixCheck", (state, { n, commit, red, green }) => {
-      const finding = open(state).findings.find((entry) => entry.n === n);
-      if (red?.exit === 0) throw refusal("PASS_FIX_NOT_RED", "The test passed before the fix.");
-      if (green?.exit !== 0) throw refusal("PASS_FIX_NOT_GREEN", "The test fails after the fix.");
-      Object.assign(finding, { state: "proven", proof: { commit, red, green, by: "host:vibe64" } });
-      return { n, state: "proven" };
-    }),
-    fixDismiss: call("fixDismiss", (state, { n, reason }) => {
-      Object.assign(open(state).findings.find((entry) => entry.n === n), { state: "dismissed", reason });
-      return { n, state: "dismissed" };
+      const finding = { n: run.findings.length + 1, summary, ...(commit ? { state: "fixed", commit } : { state: "not-fixed", reason }) };
+      run.findings.push(finding);
+      return { finding: { ...finding } };
     }),
     step: call("step", (state, input) => {
       const run = open(state);
-      const before = MARKERS[MARKERS.indexOf(input.step) - 1];
+      const before = input.step === "verified" ? "reviewed" : MARKERS[MARKERS.indexOf(input.step) - 1];
       if (!has(run, before)) throw refusal("PASS_STEP_OUT_OF_ORDER", `${input.step} needs ${before} first.`, { missing: [before] });
-      const unproven = run.findings.filter((finding) => finding.state === "open").map(({ n }) => n);
-      if (input.step === "fixed" && unproven.length) {
-        throw refusal("PASS_STEP_UNPROVEN", `Finding ${unproven.join(", ")} is open: prove or dismiss it.`, { open: unproven });
-      }
       const { step, ...evidence } = input;
       run.steps.push({ step, at: at(), by: "host:vibe64", evidence: { findings: run.findings.length, ...evidence } });
       return status(run, state.queue);
     }),
+    // Genesis's `pass review`: the review and deslop prompts over the run's changes, the review's with its PASS REVIEW.
+    review: call("review", (state) => {
+      const run = open(state);
+      const from = run.record.startCommit;
+      return { from, through: fake.head, prompts: [
+        { task: "review", request: `Review: the changes since base commit ${from}.`,
+          prompt: `Review prompt over the run's changes since ${from}.\n\nPASS REVIEW\nThe run's diff and its findings.` },
+        { task: "deslop", request: `Deslop: the changes since base commit ${from}.`, prompt: `Deslop prompt over the run's changes since ${from}.` }
+      ] };
+    }),
     finish: call("finish", (state) => {
       const run = open(state);
-      const missing = MARKERS.slice(0, 5).filter((step) => !has(run, step));
-      if (missing.length || run.findings.some((finding) => finding.state === "open")) {
+      const missing = MARKERS.slice(0, 3).filter((step) => !has(run, step));
+      if (missing.length) {
         throw refusal("PASS_STEPS_MISSING", `The run can't finish: missing ${missing.join(", ")}.`, { missing });
       }
       const records = run.record.scope.kind !== "since";
@@ -161,12 +157,12 @@ function createFakeGenesisPassRun({ head = "a".repeat(40), files = ["src/a.js"],
       state.run = null;
       return { abandoned: run.record.runId };
     }),
-    queueAdd: call("queueAdd", (state, { passes, scope = "whole", verify = "each", request = "" }) => {
+    queueAdd: call("queueAdd", (state, { passes, scope = "whole", request = "" }) => {
       const order = (pass) => (masterOrder.indexOf(pass) + 1) || Infinity;
       const known = state.queue?.items || [];
       const items = [...known, ...passes.filter((pass) => !known.some((item) => item.pass === pass))
         .map((pass) => ({ pass, state: "queued", runId: null }))].sort((one, other) => order(one.pass) - order(other.pass));
-      state.queue = { schema: "genesis.pass-queue.v1", id: state.queue?.id || "queue-1", request, scope, verify, items };
+      state.queue = { schema: "genesis.pass-queue.v1", id: state.queue?.id || "queue-1", request, scope, items };
       return { queue: state.queue };
     }),
     queueNext: call("queueNext", (state) => {

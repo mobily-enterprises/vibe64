@@ -5,11 +5,12 @@ import vm from "node:vm";
 import { passRunPageData } from "../../packages/vibe64-terminals/src/server/passRunPage.js";
 
 // The Master pass page, simple (the owner's request, 24 Dec 2026): which pass runs (N of M, by name), each pass's state
-// (done with its done commit and date, running, not started), and for the running pass its step (N of 6), one bar of
-// files ticked of those to read, its findings found and fixed, and the time since it started while no file is read,
+// (done with its done commit and date, running, not started), and for the running pass its step (N of M), one bar of
+// files ticked of those to read, each finding fixed in its commit or not fixed with its reason, and the time since it
+// started while no file is read,
 // flagged after 3 hours; nothing else. The data comes straight from Genesis's pass status of the session's open run
-// (genesisPassRun.js `status`: its run, step, ledger counts, waiting files and findings), Genesis's pass record (its
-// listing's last completed run and done commit) and Genesis's run status (a Master pass's passes); the view
+// (genesisPassRun.js `status`: its run, step, ledger counts, waiting files, findings and queue, the Master pass's
+// passes) and Genesis's pass record (its listing's last completed run and done commit); the view
 // (passRunPage/view.js) runs here as the page runs it, in a sandbox.
 const SOURCE = readFileSync(new URL("../../packages/vibe64-terminals/src/server/passRunPage/view.js", import.meta.url), "utf8");
 const passRunView = (() => {
@@ -19,31 +20,20 @@ const passRunView = (() => {
   return (...input) => JSON.parse(JSON.stringify(sandbox.passRunView(...input)));
 })();
 
-const RUN_START = "2026-12-24T08:00:00.000Z";
 const SECURITY_START = "2026-12-24T10:00:00.000Z";
 const GENERATED = "2026-12-24T12:00:00.000Z";
 const MINUTE = 60_000;
 const at = (iso, minutes) => new Date(Date.parse(iso) + minutes * MINUTE).toISOString();
 
-// Genesis's run status of a Master pass of three passes, with what the page must never show: a catch-up round, the
-// request, a plan check's words, and the run log's own finding and fix counts, which Genesis's pass status replaces.
-const STATUS = {
-  schema: "genesis.pass-run.v1",
-  run: "master-pass",
-  request: "Master pass the whole app (plan check 39123e75).",
-  state: "running",
-  startedAt: RUN_START,
-  startCommit: { id: "1".repeat(40), short: "1111111" },
-  step: { pass: "security-pass", kind: "full", round: null },
-  passes: [
-    { id: "review", title: "Review", state: "settled", runs: [{ kind: "full", endedAt: at(RUN_START, 90), findings: 2, fixes: 2 }], questions: [] },
-    { id: "security-pass", title: "Security pass", state: "running",
-      runs: [{ kind: "full", endedAt: null, findings: 50, fixes: 30, itemsDone: 1, itemsTotal: 4 }], questions: [] },
-    { id: "speed-pass", title: "Speed pass", state: "to-do", runs: [], questions: [] }
-  ],
-  catchUps: [{ after: "review", round: 1, passes: ["review"], startedAt: at(RUN_START, 95), endedAt: null }],
-  changes: [{ commit: { short: "c0ffee1" }, subject: "Catch-up round 1 fix", pass: "review" }]
-};
+// Genesis's pass queue, the Master pass (Genesis 1.12.0), of three passes: Review finished, Security running.
+const QUEUE = { schema: "genesis.pass-queue.v1", id: "queue-1", request: "Master pass the whole app (plan check 39123e75).",
+  scope: "whole", items: [
+    { pass: "review", state: "finished", runId: "review-1" },
+    { pass: "security-pass", state: "running", runId: "security-pass-20261224T100000Z" },
+    { pass: "speed-pass", state: "queued", runId: null }
+  ] };
+const BETWEEN = { ...QUEUE, items: QUEUE.items.map((item) => (item.state === "running" ? { ...item, state: "queued", runId: null } : item)) };
+const FINISHED = { ...QUEUE, items: QUEUE.items.map((item) => ({ ...item, state: "finished" })) };
 
 // Genesis's pass listing: Review done in this run at its done commit, Speed done in an earlier run only.
 const LISTING = {
@@ -57,23 +47,30 @@ const LISTING = {
 };
 
 // Genesis's pass status of the session's open Security pass run, with what the page must never show: the request, the
-// unread and waiting files' names, a waiting file's reason, and a finding's summary, files and tests.
-const finding = (n, state) => ({ n, summary: `Finding ${n} in src/a.js`, files: ["src/a.js"], tests: ["tests/a.test.js"], state });
-const FINDINGS = [finding(1, "proven"), finding(2, "proven"), finding(3, "proven"), finding(4, "open"), finding(5, "dismissed")];
+// unread and waiting files' names, a waiting file's reason, and a finding's files and tests. Each finding is a record
+// (Genesis 1.12.0's `pass finding`): fixed in its commit, or not fixed with its reason.
+const FINDINGS = [
+  { n: 1, summary: "Sign-in accepted an expired session", files: ["src/a.js"], tests: ["tests/a.test.js"], commit: "e".repeat(40) },
+  { n: 2, summary: "Uploads kept no size limit", files: ["src/a.js"], tests: ["tests/a.test.js"], reason: "the proxy already limits uploads" }
+];
+const FINDINGS_DATA = [
+  { summary: "Sign-in accepted an expired session", commit: "eeeeeee", reason: null },
+  { summary: "Uploads kept no size limit", commit: null, reason: "the proxy already limits uploads" }
+];
 function passStatusOf({ ticked = 2, unread = ["src/b.js", "src/d.js"], waiting = [], findings = FINDINGS,
-  step = { n: 3, of: 6, name: "fixed" }, startedAt = SECURITY_START, pass = "security-pass" } = {}) {
+  step = { n: 3, of: 5, name: "Review" }, startedAt = SECURITY_START, pass = "security-pass", queue = QUEUE } = {}) {
   return {
-    run: { schema: "genesis.pass.v1", runId: `${pass}-20261224T100000Z`, pass, title: "Security pass", scope: { kind: "whole" },
-      startCommit: "b".repeat(40), startedAt, request: "Security pass the whole app.", queueId: null },
+    run: { schema: "genesis.pass.v2", runId: `${pass}-20261224T100000Z`, pass, title: "Security pass", scope: { kind: "whole" },
+      startCommit: "b".repeat(40), startedAt, request: "Security pass the whole app.", queueId: "queue-1" },
     step,
     steps: [{ step: "started", at: startedAt, by: "host:vibe64", evidence: {} }],
     ledger: { total: ticked + unread.length + waiting.length + 1, ticked, leftOut: [{ path: "package-lock.json", reason: "lockfile" }], waiting, unread, unreadCount: unread.length },
     findings,
-    queue: null
+    queue
   };
 }
 
-const dataOf = (passStatus, fields = {}) => passRunPageData({ run: "master-pass", status: STATUS, listing: LISTING, passStatus,
+const dataOf = (passStatus, fields = {}) => passRunPageData({ run: "master-pass", listing: LISTING, passStatus,
   now: new Date(GENERATED), ...fields });
 const view = (data, minutesAfterGenerated = 0) => passRunView(data, { now: Date.parse(GENERATED) + minutesAfterGenerated * MINUTE });
 
@@ -88,25 +85,25 @@ test("a Master pass's data: pass N of M by name, each pass's state, and the runn
       // Done in an earlier run only: this run hasn't started it.
       { id: "speed-pass", title: "Speed pass", state: "not-started", commit: null, doneAt: null }
     ],
-    // Files to read are those ticked and those still unread; findings found are Genesis's, fixed its proven ones.
-    running: { id: "security-pass", title: "Security pass", number: 2, of: 3, step: { n: 3, of: 6, name: "fixed" },
-      ticked: 2, total: 4, waiting: 0, findings: 5, fixes: 3, start: SECURITY_START },
+    // Files to read are those ticked and those still unread; each finding is Genesis's record, fixed or not.
+    running: { id: "security-pass", title: "Security pass", number: 2, of: 3, step: { n: 3, of: 5, name: "Review" },
+      ticked: 2, total: 4, waiting: 0, findings: FINDINGS_DATA, start: SECURITY_START },
     generatedAt: GENERATED
   });
   const shown = view(data);
   assert.equal(shown.headline, "Pass 2 of 3: Security pass");
-  assert.equal(shown.step, "Step 3 of 6: Fixed");
+  assert.equal(shown.step, "Step 3 of 5: Review");
   assert.deepEqual(shown.passes.map((pass) => [pass.title, pass.pill.label, pass.pill.status, pass.meta]), [
     ["1. Review", "Done", "done", "abc1234 · 2026-12-24T09:40:00Z"],
     ["2. Security pass", "Running", "running", ""],
     ["3. Speed pass", "Not started", "neutral", ""]
   ]);
   assert.deepEqual(shown.progress, { percent: 50, label: "2 of 4 files read" });
-  // The share read is the bar's alone: no tile repeats it.
-  assert.deepEqual(shown.tiles, [
-    { status: "done", value: "1 / 3", label: "Passes done" },
-    { status: "neutral", value: "5", label: "Findings found" },
-    { status: "done", value: "3", label: "Fixed" }
+  // The share read is the bar's alone, and the findings are listed: no tile repeats either.
+  assert.deepEqual(shown.tiles, [{ status: "done", value: "1 / 3", label: "Passes done" }]);
+  assert.deepEqual(shown.findings, [
+    { summary: "Sign-in accepted an expired session", outcome: "Fixed in eeeeeee" },
+    { summary: "Uploads kept no size limit", outcome: "Not fixed: the proxy already limits uploads" }
   ]);
   // A step Genesis doesn't name shows none.
   assert.equal(view(dataOf(passStatusOf({ step: null }))).step, null);
@@ -137,37 +134,34 @@ test("files waiting for the person: the page counts them and sends the person to
   assert.equal(view(dataOf(passStatusOf())).waiting, null, "a rule's leave-out waits for no one");
 });
 
-test("the data holds no round, catch-up, plan-check, request, file, finding or run-log text", () => {
+test("the data holds no round, catch-up, plan-check, request, file or run-log text", () => {
   const data = dataOf(passStatusOf({ waiting: [{ path: "vendor/big.js", reason: "vendored" }] }));
   const text = JSON.stringify([data, view(data)]);
   for (const word of [/round/iu, /catch-up/iu, /plan check/iu, /39123e75/u, /request/iu, /c0ffee1/u, /src\//u, /tests\//u,
-    /Finding \d/u, /vendored/u, /20261224T/u]) {
+    /vendored/u, /20261224T/u]) {
     assert.equal(word.test(text), false, `${word} in ${text}`);
   }
 });
 
-test("a single pass's page shows the same for that pass alone; a status without findings shows no finding counts", () => {
+test("a single pass's page shows the same for that pass alone; a status without findings lists none", () => {
   const passStatus = passStatusOf({ findings: null });
-  // A pass run on its own logs no Master pass run with Genesis: its run status says none.
-  const data = passRunPageData({ run: "security-pass", status: { run: "security-pass", state: "none" }, listing: LISTING, passStatus,
-    now: new Date(GENERATED) });
+  const data = passRunPageData({ run: "security-pass", listing: LISTING, passStatus, now: new Date(GENERATED) });
   assert.deepEqual(data.passes, [{ id: "security-pass", title: "Security pass", state: "running", commit: null, doneAt: null }]);
-  assert.deepEqual([data.title, data.running.number, data.running.step, data.running.findings, data.running.fixes],
-    ["Security pass", 1, { n: 3, of: 6, name: "fixed" }, null, null]);
+  assert.deepEqual([data.title, data.running.number, data.running.step, data.running.findings],
+    ["Security pass", 1, { n: 3, of: 5, name: "Review" }, null]);
   const shown = view(data);
   assert.equal(shown.headline, "Security pass");
-  assert.deepEqual(shown.tiles, []);
+  assert.deepEqual([shown.tiles, shown.findings], [[], []]);
   // Once Genesis records it done after its open run started, it is done with its commit and date, and nothing runs.
   const doneListing = { passes: [{ ...LISTING.passes[1], lastRun: "2026-12-24T11:30:00Z", runs: [{ id: "since-last", commit: "d".repeat(40) }] }] };
-  const done = passRunPageData({ run: "security-pass", status: { state: "none" }, listing: doneListing, passStatus, now: new Date(GENERATED) });
+  const done = passRunPageData({ run: "security-pass", listing: doneListing, passStatus, now: new Date(GENERATED) });
   assert.deepEqual([done.passes[0].state, done.passes[0].commit, done.running], ["done", "ddddddd", null]);
   assert.equal(view(done).headline, "Security pass is done");
 });
 
-test("between passes, after the last pass and with no Master pass run logged", () => {
-  // The open run started before this Master pass did: an earlier run's, so nothing runs now.
-  const earlier = passStatusOf({ startedAt: "2026-12-23T08:00:00.000Z" });
-  const between = dataOf(earlier);
+test("between passes, after the last pass and with no Master pass queue", () => {
+  // Review finished, the next pass not started yet: nothing runs now.
+  const between = dataOf({ run: null, queue: BETWEEN });
   assert.equal(between.running, null);
   assert.deepEqual(between.passes.map((pass) => pass.state), ["done", "not-started", "not-started"]);
   assert.equal(view(between).headline, "1 of 3 passes done");
@@ -175,16 +169,17 @@ test("between passes, after the last pass and with no Master pass run logged", (
   // An open run of a pass this Master pass doesn't name runs nothing here.
   assert.equal(dataOf(passStatusOf({ pass: "data-pass" })).running, null);
   const allDone = { passes: LISTING.passes.map((pass) => ({ ...pass, lastRun: "2026-12-24T11:00:00Z", runs: [] })) };
-  const finished = dataOf(earlier, { status: { ...STATUS, state: "finished" }, listing: allDone });
+  const finished = dataOf({ run: null, queue: FINISHED }, { listing: allDone });
   assert.deepEqual(finished.passes.map((pass) => [pass.state, pass.commit]), [["done", null], ["done", null], ["done", null]]);
   assert.equal(view(finished).headline, "All 3 passes done");
   assert.equal(view(finished).passes[0].meta, "2026-12-24T11:00:00Z", "a done record with no commit shows its date");
-  // No Master pass logged: nothing to show yet, and a listing Genesis can't give leaves every pass not done.
-  const none = passRunPageData({ run: "master-pass", status: { state: "none" }, listing: null, passStatus: null, now: new Date(GENERATED) });
+  // No Master pass queue: nothing to show yet; a listing Genesis can't give leaves the done passes without their commit.
+  const none = passRunPageData({ run: "master-pass", listing: null, passStatus: null, now: new Date(GENERATED) });
   assert.deepEqual(none, { run: "master-pass", title: "Master pass", empty: true, generatedAt: GENERATED });
   assert.deepEqual(view(none), { empty: true, title: "Master pass", subtitle: `Updated ${GENERATED}` });
   assert.equal(passRunView(null).empty, true);
-  assert.deepEqual(dataOf(null, { listing: null }).passes.map((pass) => pass.state), ["not-started", "not-started", "not-started"]);
+  assert.deepEqual(dataOf({ run: null, queue: BETWEEN }, { listing: null }).passes.map((pass) => [pass.state, pass.commit]),
+    [["done", null], ["not-started", null], ["not-started", null]]);
 });
 
 // Passes out of plans, 26 Dec 2026: the running pass's place is Genesis's own step (its pass status's
@@ -192,7 +187,7 @@ test("between passes, after the last pass and with no Master pass run logged", (
 // status's ledger counts.
 test("the running pass shows Genesis's step: Step N of 6 and its marker's name, beside the files read", () => {
   const running = { id: "security-pass", title: "Security pass", number: 1, of: 1, unit: "files", ticked: 4, total: 4, waiting: 0,
-    findings: 2, fixes: 1, start: SECURITY_START, lastTickAt: at(SECURITY_START, 30) };
+    findings: [], start: SECURITY_START, lastTickAt: at(SECURITY_START, 30) };
   const data = (step) => ({ run: "security-pass", title: "Security pass", generatedAt: GENERATED,
     passes: [{ id: "security-pass", title: "Security pass", state: "running", commit: null, doneAt: null }], running: { ...running, step } });
   assert.equal(view(data({ n: 3, of: 6, name: "fixed" })).step, "Step 3 of 6: Fixed");
@@ -203,4 +198,21 @@ test("the running pass shows Genesis's step: Step N of 6 and its marker's name, 
   assert.equal(view(data(undefined)).step, null);
   assert.equal(view(data({ n: 9, of: 6, name: "read" })).step, null);
   assert.equal(view(data({ n: 2, of: 6, name: "" })).step, null);
+});
+
+// The simplification, 28 Dec 2026: a finding is only a record, fixed in a commit or not fixed with a reason; the page
+// lists each so, and never counts proven or dismissed findings.
+test("each finding reads as fixed in its commit or not fixed with its reason, and nothing counts proven findings", () => {
+  const data = dataOf(passStatusOf({ findings: [
+    { n: 1, summary: "Sign-in accepted an expired session", commit: "abcdef0123456789" },
+    { n: 2, summary: "Uploads kept no size limit", reason: "the proxy already limits uploads" }
+  ] }));
+  assert.deepEqual(data.running.findings, [
+    { summary: "Sign-in accepted an expired session", commit: "abcdef0", reason: null },
+    { summary: "Uploads kept no size limit", commit: null, reason: "the proxy already limits uploads" }
+  ]);
+  assert.equal("fixes" in data.running, false);
+  const shown = view(data);
+  assert.deepEqual(shown.findings.map(({ outcome }) => outcome), ["Fixed in abcdef0", "Not fixed: the proxy already limits uploads"]);
+  assert.doesNotMatch(JSON.stringify(shown), /Findings found|"Fixed"|proven|dismissed/u);
 });

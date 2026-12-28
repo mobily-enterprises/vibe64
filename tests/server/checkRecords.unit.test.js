@@ -268,7 +268,7 @@ test("the check policy answers a check the host gave as it asked it, records its
   assert.ok(await readFullTestSuitePass(stateRoot));
 });
 
-test("Vibe64's own plan runs answer passes and are recorded: an item's run reruns only its failed files, the final check gets its passed parts", async (t) => {
+test("Vibe64's own plan runs answer passes and are recorded: an item's run runs all its files every time, the final check gets its passed parts", async (t) => {
   const root = await scratch(t);
   // A session's own clone, as Vibe64 manages it.
   const source = path.join(root, "sessions", "active", "session-1", "source");
@@ -276,12 +276,10 @@ test("Vibe64's own plan runs answer passes and are recorded: an item's run rerun
   const session = { sessionId: "session-1", metadata: { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: source } };
   const records = createCheckRecords({ stateRoot: async () => path.join(root, "state"), environment: async () => ({}), copiesOf: () => [] });
   const calls = [];
-  const planned = [];
   let exit = 1;
   const host = {
-    async runNamedFiles({ files, runArgv }) {
+    async runNamedFiles({ files }) {
       calls.push(["named", files]);
-      planned.push(runArgv);
       const output = exit ? B_FAILS.replace("test at b.test.js", "test at tests/b.test.js") : "ℹ pass 2\n";
       return { command: `vibe64-helper check -- node --test -- ${files.join(" ")}`, counts: null, exit, runId: `run_${calls.length}`, failedFiles: [], output };
     },
@@ -303,14 +301,13 @@ test("Vibe64's own plan runs answer passes and are recorded: an item's run rerun
 
   await runner.runNamedFiles(item);
   exit = 0;
-  await runner.runNamedFiles(item);
-  assert.deepEqual(calls.at(-1), ["named", ["tests/b.test.js"]], "the item's failed file alone");
-  assert.deepEqual(planned.at(-1), ["node", "--test", "tests/b.test.js"], "planned for that file alone");
-  await runner.runNamedFiles(item);
-  assert.deepEqual(calls.at(-1), ["named", item.files], "after a pass of only what failed, every file once");
+  // An item's check is one run of all its named files: never only the files that failed last time (the owner's rule).
+  const again = await runner.runNamedFiles(item);
+  assert.deepEqual(calls.at(-1), ["named", item.files], "every file, though only b failed before");
+  assert.equal(again.vouched, undefined, "no file is counted from a stored pass");
   const answered = await runner.runNamedFiles(item);
-  assert.equal(calls.length, 3, "that pass answers the next");
-  assert.deepEqual([answered.exit, answered.runId], [0, "run_3"]);
+  assert.equal(calls.length, 2, "a pass on the same tree answers the next");
+  assert.deepEqual([answered.exit, answered.runId], [0, "run_2"]);
 
   await runner.runWhole({ session });
   await runner.runWhole({ session });

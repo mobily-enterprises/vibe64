@@ -1217,7 +1217,8 @@ test("the plan's Review and Deslop verifies every item, deslops the plan's chang
   assert.equal(paragraphs.at(-2), "Review: the changes since base commit abc, judged against the whole app.");
   assert.equal(paragraphs.at(-1), "Deslop: the changes since base commit abc, judged against the whole app.");
   assert.match(message, /Verify EVERY checklist item against the code as it is now, not only the open ones/);
-  assert.match(message, /each fix proven by a test that failed first/);
+  assert.match(message, /read the whole diff, tests included, and refuse a weakened assertion, a deleted check or a behaviour fix with no test; fix what you find within the plan's scope, each fix with its test/);
+  assert.doesNotMatch(message, /failed first/u);
   assert.match(message, /Deslop: then simplify the same changes without changing what they do/);
   assert.match(message, /Run no whole-project checks, such as one whole run of the test suite, even where a pass's guidance asks for one/);
   assert.match(message, /about them yourself\. This plan's Review and Deslop never count as those passes\./);

@@ -13,11 +13,12 @@ import process from "node:process";
 import test from "node:test";
 import { promisify } from "node:util";
 
-import { createGenesisPassRun } from "../../packages/vibe64-terminals/src/server/genesisPassRun.js";
+import { createGenesisPassRun, runGenesisInEditor } from "../../packages/vibe64-terminals/src/server/genesisPassRun.js";
+import { initializeGenesisProject } from "@local/vibe64-genesis/server";
 import { passRecordState } from "../../packages/vibe64-terminals/src/server/passRunPage.js";
 import { createProjectPasses } from "../../packages/vibe64-terminals/src/server/projectPasses.js";
 import { sourceHeadCommit } from "../../packages/vibe64-terminals/src/server/sourceHead.js";
-import { standInRunGenesis } from "../fixtures/genesisPassStandIn.js";
+import { startCommandSpawner } from "../../packages/vibe64-execution/src/server/engines/commandSpawner.js";
 import { recordChildProcessStarts } from "./childProcessStarts.js";
 
 const execFileAsync = promisify(execFile);
@@ -42,6 +43,12 @@ async function session(t, passCount, { passRun = NO_PASS_RUN } = {}) {
   await git("init", "-q", "--initial-branch=main");
   await git("config", "user.name", "Vibe64 Test");
   await git("config", "user.email", "vibe64@example.test");
+  // A session that runs passes through the real Genesis holds a Genesis project.
+  if (passRun !== NO_PASS_RUN) {
+    startCommandSpawner();
+    await initializeGenesisProject({ projectRoot: source });
+    await writeFile(path.join(source, "genesis", "blueprint.md"), "# Blueprint\n\nA tiny app.\n");
+  }
   const commit = async (files) => {
     for (const file of files) await writeFile(path.join(source, "src", file), `export default "${file}";\n`);
     await git("add", "-A");
@@ -69,7 +76,6 @@ async function session(t, passCount, { passRun = NO_PASS_RUN } = {}) {
       const recorded = await readRecord(source);
       const head = await git("rev-parse", "HEAD");
       return {
-        unavailable: null,
         master: { passes: [] },
         passes: Array.from({ length: passCount }, (_, index) => {
           const id = `pass-${index + 1}`;
@@ -230,7 +236,7 @@ test("a read of the Passes list asks Genesis's pass status once while HEAD and t
     const statuses = [];
     const passRun = createGenesisPassRun({ runGenesis: (input) => {
       if (input.args[1] === "status") statuses.push(input.args);
-      return standInRunGenesis(input);
+      return runGenesisInEditor(input);
     } });
     const { commit, read, context } = await session(t, 1, { passRun });
     await commit(Array.from({ length: fileCount }, (_, index) => `n${index}.js`));
@@ -286,7 +292,7 @@ test("a pass status whose verification of HEAD rests on the code as it is now is
   const passes = createProjectPasses({
     passRun,
     sessionContext: async () => ({ runtime: context.runtime, session: sessionOf(source) }),
-    listPasses: async () => ({ unavailable: null, master: { passes: [] }, passes: [] }),
+    listPasses: async () => ({ master: { passes: [] }, passes: [] }),
     now: () => START
   });
   const poll = async () => (await passes.readSessionPasses("s1")).ledger;

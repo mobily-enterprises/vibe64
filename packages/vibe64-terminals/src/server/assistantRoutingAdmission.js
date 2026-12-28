@@ -3,6 +3,7 @@ import { currentPlanStep, manageWorkPlan, planChecking, readPlanState, readWorkP
 import { workPlanWork } from "../shared/assistantWorkPlan.js";
 import { planRunState, workPlanState } from "../shared/planState.js";
 import { carriedPassInput, carriedPassRun, requestedPasses, resumesPassRun, startPassRequest } from "./passRequestAdmission.js";
+import { laterPlanFor } from "./passLater.js";
 import {
   VIBE64_ASSISTANT_SELECTION_METADATA,
   sameVibe64AssistantSelection,
@@ -511,6 +512,18 @@ async function withSessionSelection(resolveSessionStart, sessionId, context) {
 }
 
 /**
+ * What a person's message sends when it is a pass's: the open pass it carries on (carriedPassInput), or, as a plain
+ * message, the answer "Make a plan for these" to a finished pass's question, which asks for a plan of its later items
+ * (passLater.js); otherwise nothing changes.
+ * @param {object | null} carried the pass it carries on (carriedPassRun)
+ * @param {boolean} plain the message starts no pass and runs no suite
+ */
+async function passMessageInput(context, input, carried, plain) {
+  if (carried) return carriedPassInput(carried, input);
+  return (plain && await laterPlanFor(context, input)) || {};
+}
+
+/**
  * Sending: a message's admission into a new or resumed request, its routing and delivery, and the
  * shutdown that closes the requests still being prepared.
  * @param {object} dependencies
@@ -965,7 +978,7 @@ function createAssistantRoutingAdmission({
           state.input.message = `[Vibe64: ${PERSONS_MESSAGE_FIRST}]\n\n${input.message}`;
         }
         if (answersFirst) state.input.message = `[Vibe64: ${PERSONS_MESSAGE_BEFORE_CHECK}]\n\n${input.message}`;
-        if (carried) Object.assign(state.input, carriedPassInput(carried, input));
+        Object.assign(state.input, await passMessageInput(context, input, carried, !explicit && !suiteRun));
         // Run the full test suite asks its own words, and the request keeps what it is.
         if (suiteRun) {
           Object.assign(state.input, { message: suiteRun, displayMessage: input.displayMessage || input.message, fullTestSuite: true });

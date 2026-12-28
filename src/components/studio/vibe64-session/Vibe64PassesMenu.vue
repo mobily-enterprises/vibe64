@@ -31,6 +31,9 @@
         <p v-if="blockedReason" class="text-body-small vibe64-passes__muted vibe64-passes__note" role="status">{{ blockedReason }}</p>
         <v-alert v-if="passes.unavailable.value" class="mb-1" density="compact" type="warning" variant="tonal">{{ passes.unavailable.value }}</v-alert>
         <v-alert v-if="passes.error.value" class="mb-1" density="compact" type="error" variant="tonal">{{ passes.error.value }}</v-alert>
+        <p v-if="passes.laterItems?.value" class="text-body-small vibe64-passes__muted vibe64-passes__note" role="status">
+          {{ counted(passes.laterItems.value, "item") }} left for later in later.md
+        </p>
         <!-- The one pass suggested now, or the full test suite: its usual run, Later and Dismiss. -->
         <div v-if="suggested" class="vibe64-passes__suggestion" role="status">
           <span class="text-body-small vibe64-passes__name">{{ suggested.title }} is due</span>

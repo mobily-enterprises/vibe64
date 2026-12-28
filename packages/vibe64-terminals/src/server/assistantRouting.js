@@ -12,7 +12,6 @@ import { createAssistantRoutingOutcomes } from "./assistantRoutingOutcomes.js";
 import { createAssistantRoutingInterruptions } from "./assistantRoutingInterruptions.js";
 import { createAssistantRoutingPlanQueue, pauseQueueForPlan } from "./assistantRoutingPlanQueue.js";
 import { createMasterPassNextPass } from "./masterPassNextPass.js";
-import { STALE_TIMING, createPassCheckWake } from "./passCheckWake.js";
 import { NO_CONVERSATION_LIMIT, createPassConversationZap } from "./passConversationZap.js";
 import { NO_TURN_SHELL_RUNS } from "./wholeSuiteRuns.js";
 import { NO_CHECK_RUNNER } from "./planItemChecks.js";
@@ -25,7 +24,6 @@ import { withSteerReplyRequest } from "./steerReplies.js";
 import { readHelperConcurrency } from "./sessionGuidanceInput.js";
 import { MASTER_PASS_TASK } from "./masterPassRecord.js";
 import { NO_PASS_RUNS, passRunOf } from "./passRequests.js";
-import { checkFix } from "./passLedgerCommands.js";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
@@ -163,11 +161,6 @@ function createRequestDispatch({ dispatch, keyFor, checkRunner }) {
  * @param {(change: { sessionId: string, sourceRoot: string, request: object }) => Promise<object | null>}
  *   [dependencies.passRunChanged] the session's pass-run pages after a pass run's step (passRunPage.js's
  *   passPlanChanged), answering a Master pass's page when it is new to the chat; none by default
- * @param {{ quietMs?: number, boundMs?: number }} [dependencies.passStaleTiming] how long a pass's stale final check
- *   waits for a quiet tree (passCheckWake.js's STALE_TIMING by default)
- * @param {(context: object, check: { n: number, commit: string }) => Promise<object>} [dependencies.resumeFixCheck] a
- *   pass's fix check an earlier editor left unended, run again from the start (passCheckWake.js): checkFix on this
- *   routing's pass runs and check runner by default
  * @param {{ measure: Function, messageWaiting: Function, zap: Function }} [dependencies.conversationLimit] the
  *   conversation's size as the host measures it, whether a person's message waits at the size gate, and Zap context,
  *   with which a pass's full conversation is zapped and the pass carried on (passConversationZap.js); none: nothing is
@@ -200,11 +193,9 @@ function createAssistantRouting({
   noteQueuedPlanSender = doNothing,
   passRun = NO_PASS_RUNS,
   passRunChanged = followNoPassRun,
-  passStaleTiming = STALE_TIMING,
   conversationLimit = NO_CONVERSATION_LIMIT,
   limitResume,
-  now = Date.now,
-  resumeFixCheck = null
+  now = Date.now
 }) {
   const routingState = createAssistantRoutingState({ systemRoot, allowAuto });
   const dispatchRequest = createRequestDispatch({
@@ -232,7 +223,8 @@ function createAssistantRouting({
     routingState,
     agent,
     publish,
-    listPasses
+    listPasses,
+    passRun
   });
   const decisions = createAssistantRoutingDecisions({
     records,
@@ -345,13 +337,6 @@ function createAssistantRouting({
     checkRunner,
     continueQueuedStart: (...args) => planQueue.continueQueuedStart(...args),
     masterPassOwedAtTurnEnd: (context) => masterPassNext.owedAtTurnEnd(context),
-    passCheckWake: {
-      waitAtTurnEnd: (context, state) => passCheckWake.waitAtTurnEnd(context, state),
-      owedAtTurnEnd: (context) => passCheckWake.owedAtTurnEnd(context),
-      staleAtCheckEnd: (context, stale) => passCheckWake.staleAtCheckEnd(context, stale),
-      followStale: (sessionId) => passCheckWake.followStale(sessionId),
-      waiting: (store, sessionId) => passCheckWake.waiting(store, sessionId)
-    },
     passConversationZap: {
       dueBeforeNextStep: (context) => passConversationZap.dueBeforeNextStep(context),
       claimAtTurnEnd: (context) => passConversationZap.claimAtTurnEnd(context),
@@ -386,32 +371,6 @@ function createAssistantRouting({
     ownRequest: planQueue.ownRequest,
     refusedStep: (...args) => outcomes.refusedStep(...args),
     logger
-  });
-  // A pass whose turn waited for fix checks Vibe64 runs is carried on once they have all ended, as the person's message
-  // carries an open pass on (passCheckWake.js).
-  const passCheckWake = createPassCheckWake({
-    records,
-    delivery,
-    routingState,
-    passRun: passRuns,
-    exclusiveAtTurnEnd: outcomes.exclusiveAtTurnEnd,
-    requestUnderWay: planQueue.requestUnderWay,
-    ownRequest: planQueue.ownRequest,
-    refusedStep: (...args) => outcomes.refusedStep(...args),
-    serverRun,
-    logger,
-    // A pass's final check that went stale runs again on the plan checks' own path (passCheckWake.js).
-    recheckStale: (...args) => outcomes.recheckStalePass(...args),
-    startCheck: (...args) => outcomes.startPlanCheck(...args),
-    isClosing: () => admission.isClosing(),
-    staleTiming: passStaleTiming,
-    // A fix check an earlier editor left unended runs again here, as `vibe64-helper pass fix check` runs it.
-    resumeFixCheck: resumeFixCheck || ((context, check) => checkFix({
-      passRun: passRuns,
-      context: { ...context, sourceRoot: sessionSourcePath(context.session) },
-      session: context.session,
-      checks: { runner: checkRunner }
-    }, check))
   });
   // A pass whose conversation reaches the zap's size is zapped at a turn's end and carried on in a fresh conversation
   // with one brief, as the person's message carries an open pass on (passConversationZap.js).
@@ -468,8 +427,6 @@ function createAssistantRouting({
     queuePlan: planQueue.queuePlan,
     queueingTurn: planQueue.queueingTurn,
     queueFrom: planQueue.queueFrom,
-    passFixCheckStarted: passCheckWake.started,
-    passFixCheckEnded: passCheckWake.ended,
     close: admission.close
   });
 }

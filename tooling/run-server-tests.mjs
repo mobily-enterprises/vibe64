@@ -53,20 +53,8 @@ const { STOPS_VARIABLE } = await import(FILE_STOP);
 // test files, with the same setup: a check of named files (the Stack's
 // `## Test files` entry). `npm run test:full -- --list [<file>...]` prints
 // the files such a run would take, one per line, then `Total: N file(s)`,
-// running nothing, as `jskit test --list` does. A run of named files may
-// also take node's reporters before them, each `--test-reporter=<name>`
-// then its `--test-reporter-destination=<stdout|stderr>` (`npm run test:full
-// -- --test-reporter=junit --test-reporter-destination=stderr <file>...`),
-// which a check gives it to read which tests ran: the run adds each one it
-// does not already have to its own (`reporters`).
-export function serverTestRun(env = process.env, budgets = loadTimeBudgets("server"), { shard = "", files = [], stopsFile = "", reporters = [] } = {}) {
-  const own = [
-    ["--test-reporter=spec", "--test-reporter-destination=stdout"],
-    ["--test-reporter=./tooling/test-time-budget-reporter.mjs", "--test-reporter-destination=stderr"]
-  ];
-  const added = reporters
-    .map(([name, destination]) => [`--test-reporter=${name}`, `--test-reporter-destination=${destination}`])
-    .filter(([reporter, destination]) => !own.some(([ownReporter, ownDestination]) => ownReporter === reporter && ownDestination === destination));
+// running nothing, as `jskit test --list` does.
+export function serverTestRun(env = process.env, budgets = loadTimeBudgets("server"), { shard = "", files = [], stopsFile = "" } = {}) {
   return {
     args: [
       `--import=${FILE_STOP}`,
@@ -75,7 +63,10 @@ export function serverTestRun(env = process.env, budgets = loadTimeBudgets("serv
       `--test-timeout=${budgets.testMs}`,
       "--test-force-exit",
       ...(shard ? [`--test-shard=${shard}`] : []),
-      ...[...own, ...added].flat(),
+      "--test-reporter=spec",
+      "--test-reporter-destination=stdout",
+      "--test-reporter=./tooling/test-time-budget-reporter.mjs",
+      "--test-reporter-destination=stderr",
       ...(files.length ? files : [SERVER_TEST_FILES])
     ],
     deadlineMs: budgets.wallMs,
@@ -99,28 +90,16 @@ export function writeServerFileStops(files, budgets, directory) {
   return stopsFile;
 }
 
-// Node's own reporters a run of named files takes (node:test/reporters), each
-// to a stream, never a file.
-const REPORTER = /^--test-reporter=(spec|tap|dot|junit)$/u;
-const DESTINATION = /^--test-reporter-destination=(stdout|stderr)$/u;
-
 // The command line takes nothing, one --shard=I/N with 1 <= I <= N, server
-// test files, those files after reporters (serverTestRun's `reporters`), or
-// --list and any files; anything else answers null.
+// test files, or --list and any files; anything else answers null.
 export function serverTestOptions(argv = []) {
   if (argv.length === 0) return {};
   const shard = argv.length === 1 ? /^--shard=([1-9]\d*)\/([1-9]\d*)$/u.exec(argv[0]) : null;
   if (shard) return Number(shard[1]) <= Number(shard[2]) ? { shard: `${shard[1]}/${shard[2]}` } : null;
   const list = argv[0] === "--list";
-  const reporters = [];
-  let at = list ? 1 : 0;
-  for (; !list && REPORTER.test(argv[at] || "") && DESTINATION.test(argv[at + 1] || ""); at += 2) {
-    reporters.push([REPORTER.exec(argv[at])[1], DESTINATION.exec(argv[at + 1])[1]]);
-  }
-  const files = argv.slice(at);
-  if (files.some((word) => word.startsWith("-")) || (reporters.length && files.length === 0)) return null;
-  if (list) return { list, files };
-  return reporters.length ? { files, reporters } : { files };
+  const files = argv.slice(list ? 1 : 0);
+  if (files.some((word) => word.startsWith("-"))) return null;
+  return list ? { list, files } : { files };
 }
 
 // A file as the project names it: `./tests/server/a.test.js` is `tests/server/a.test.js`.
@@ -212,8 +191,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } else {
     console.error(untaken.length ? `npm run test:full runs server test files (tests/server/*.test.js): ${untaken.join(", ")} is none.`
       : "npm run test:full runs every server test file, one part of them (npm run test:full -- --shard=2/4), or the server "
-        + "test files named after it (npm run test:full -- tests/server/<name>.test.js), node's reporters before them "
-        + "(--test-reporter=junit --test-reporter-destination=stderr); --list first lists them, running nothing.");
+        + "test files named after it (npm run test:full -- tests/server/<name>.test.js); --list first lists them, running nothing.");
     process.exitCode = 1;
   }
 }

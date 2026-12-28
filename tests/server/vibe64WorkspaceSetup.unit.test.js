@@ -1479,6 +1479,64 @@ test("workspace preparation retry migrates a recognized legacy Genesis project b
   });
 });
 
+// Genesis 1.12.0 refuses a pass record in the shape earlier Genesis wrote until `genesis migrate` converts it once: the
+// session's preparation runs it in the session's source on any start, and the converted record goes with the session's
+// next Save. Vibe64 commits nothing of it.
+test("workspace preparation converts a pass record Genesis refuses, once, in the session's source, committing nothing", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const { runtime, session, sourceRoot } = await workspaceSession(targetRoot);
+    const calls = [];
+    const probes = [];
+    let converted = false;
+    const runner = createWorkspaceSetupRunner({
+      async listPasses(options) {
+        probes.push(options.projectRoot);
+        if (!converted) {
+          throw Object.assign(new Error("The pass record is in the shape Genesis wrote before 1.12.0; run `genesis migrate` once."),
+            { code: "PASS_RECORD_CONVERSION_REQUIRED" });
+        }
+        return { unavailable: null, passes: [], master: null };
+      },
+      project: { ...readyProject(), inspectWorkspaceSetup: () => readySetup() },
+      async runCommand(request) {
+        calls.push(request);
+        if (request.command === "genesis") converted = true;
+        return { exitCode: 0, ok: true, output: request.command === "genesis" ? "Converted the pass record." : "Dependencies are current." };
+      }
+    });
+
+    const started = await runner.start({ runtime, session });
+    const succeeded = await started.completion;
+    assert.equal(succeeded.status, "succeeded");
+    assert.deepEqual(probes, [sourceRoot]);
+    assert.deepEqual(calls.map(({ args, command, cwd }) => ({ args, command, cwd })), [
+      { args: ["migrate"], command: "genesis", cwd: sourceRoot },
+      { args: ["install"], command: "npm", cwd: sourceRoot }
+    ], "genesis migrate, then the setup's own steps; no Git command commits the record");
+    assert.match(succeeded.transcript, /converts the project's pass record once, in this session's source; the session's next Save carries it/u);
+    assert.match(succeeded.transcript, /\[Migrate Genesis project\] Succeeded\./u);
+    assert.match(succeeded.transcript, /Converted the pass record\./u);
+  });
+});
+
+test("workspace preparation leaves a pass record Genesis reads, or refuses otherwise, to the Passes page", async () => {
+  for (const answer of [async () => ({ unavailable: null, passes: [], master: null }),
+    async () => { throw Object.assign(new Error("genesis/passes.json is not JSON."), { code: "PASS_RECORD_INVALID" }); }]) {
+    await withTemporaryRoot(async (targetRoot) => {
+      const { runtime, session } = await workspaceSession(targetRoot);
+      const calls = [];
+      const runner = createWorkspaceSetupRunner({
+        listPasses: answer,
+        project: { ...readyProject(), inspectWorkspaceSetup: () => readySetup() },
+        async runCommand(request) { calls.push(request); return { exitCode: 0, ok: true, output: "" }; }
+      });
+      const succeeded = await (await runner.start({ runtime, session })).completion;
+      assert.equal(succeeded.status, "succeeded");
+      assert.deepEqual(calls.map(({ command }) => command), ["npm"], "no migration runs");
+    });
+  }
+});
+
 test("workspace preparation never migrates a current project after an inspection failure", async () => {
   await withTemporaryRoot(async (targetRoot) => {
     const { runtime, session } = await workspaceSession(targetRoot);

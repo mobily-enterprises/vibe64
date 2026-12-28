@@ -6,16 +6,15 @@ import test from "node:test";
 import { fixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { finish } from "../fixtures/assistantPlanFlow.js";
 import { writeFile } from "node:fs/promises";
-import { readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
-import { createServerRun } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
+import { readPlanState, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { NO_SERVER_RUN, createServerRun } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
 import { createFakeGenesisPassRun } from "./fakeGenesisPassRun.js";
 
-// Passes out of plans (the owner, 26 Dec 2026): a pass request runs with no plan, and Vibe64 drives its run's six steps
-// from Genesis's status (passRunSteps.js): the AI's report of the run finished is refused while a file is unread or a
-// finding open, naming the missing marker; then Vibe64 writes `fixed`, sends the run's own Review and Deslop of
-// startCommit..HEAD, writes `reviewed` through HEAD when it completes, then `verified` on the focused tests (the owner,
-// 28 Dec 2026: no final check), finishes the run (Genesis's record commit) and saves the work. 25 Dec 2026: a small "Since it last ran"
-// Data pass made no plan, so it got no check, no review, no save and no record, and its ledger stayed open.
+// Passes out of plans (the owner, 26 Dec 2026): a pass request runs with no plan, and Vibe64 drives its run's five steps
+// (Genesis 1.12.1) from Genesis's facts at every turn end (passRunSteps.js): once read holds on a clean tree, it sends
+// the run's own Review and Deslop of startCommit..HEAD, writes `reviewed` through HEAD when that turn ends, finishes the
+// run (Genesis's record commit) and saves the work, with no final check (the owner, 28 Dec 2026). 25 Dec 2026: a small
+// "Since it last ran" Data pass made no plan, so it got no review, no save and no record.
 
 const PASS_REQUEST = { messageId: "pass-1", message: "Security pass the whole app.", genesisTask: "security-pass", submissionKind: "send" };
 const FILES = ["src/a.js", "src/b.js"];
@@ -43,64 +42,31 @@ async function sendPass(f) {
   return run;
 }
 
-/** The AI's own pass work: every ledger file read and ticked, and one finding fixed in a commit and proven. */
+/** The AI's own pass work: every ledger file read and ticked, and one finding fixed in a commit and recorded. */
 async function readAndFix(f, genesis) {
   await genesis.tick(f.context, { files: FILES, by: "host:vibe64" });
-  const { n } = await genesis.fixAdd(f.context, { summary: "Check the owner on delete", tests: ["tests/a.test.js"], files: ["src/a.js"] });
   const commit = await f.source.commit("Check the owner on delete");
   genesis.head = commit;
-  await genesis.fixCheck(f.context, { n, commit, red: { exit: 1, ref: "red-1" }, green: { exit: 0, ref: "green-1" } });
+  await genesis.finding(f.context, { summary: "Check the owner on delete", commit });
 }
 
 const stepsWritten = (genesis) => genesis.calls.filter(([name]) => name === "step").map(([, input]) => input.step);
 
-test("a pass request's report of its run finished is refused while a file is unread, naming the missing marker", async (t) => {
-  const { f } = await passFixture(t);
-  await sendPass(f);
-  assert.match(f.sends[0].input.message, /This request runs a Genesis pass, with no plan: its run's steps are Genesis's/u,
-    "the pass's turn hears how its run finishes");
-  assert.match(f.sends[0].input.message, /never run vibe64-helper session save during the pass/u);
-  await assert.rejects(reportOutcome(f, "complete"), (error) => {
-    assert.equal(error.code, "vibe64_assistant_workflow_pass_unread");
-    assert.match(error.message, /marker read is missing, with 2 files unread on its ledger: src\/a\.js, src\/b\.js/u);
-    assert.match(error.message, /vibe64-helper pass tick/u);
-    return true;
-  });
-  await assert.rejects(reportOutcome(f, "handoff"), { code: "vibe64_assistant_workflow_pass_unread" }, "handoff reports it finished too");
-  await reportOutcome(f, "continue");
-  assert.equal(f.state().outcome.decision, "continue", "a report that the run goes on goes through");
-  assert.equal(await readWorkPlan(f.context), null, "the pass made no plan");
-});
-
-test("a pass request's report is refused while a file the AI left out waits for the person, and while a finding is open", async (t) => {
-  const { f, genesis } = await passFixture(t);
-  await sendPass(f);
-  await genesis.tick(f.context, { files: ["src/a.js"] });
-  await genesis.leaveOut(f.context, { files: ["src/b.js"], reason: "generated", by: "agent" });
-  await assert.rejects(reportOutcome(f, "complete"), (error) => {
-    assert.equal(error.code, "vibe64_assistant_workflow_pass_waiting");
-    assert.match(error.message, /1 file you left out wait for the person: src\/b\.js\. Only the person leaves a file out/u);
-    return true;
-  });
-  await genesis.add(f.context, { files: ["src/b.js"] });
-  await genesis.tick(f.context, { files: ["src/b.js"] });
-  await genesis.fixAdd(f.context, { summary: "Check the owner on delete", tests: ["tests/a.test.js"] });
-  await assert.rejects(reportOutcome(f, "complete"), (error) => {
-    assert.equal(error.code, "vibe64_assistant_workflow_pass_findings_open");
-    assert.match(error.message, /marker fixed is missing while a finding is open: 1, “Check the owner on delete”/u);
-    assert.match(error.message, /vibe64-helper pass fix check <n> --commit <sha>/u);
-    return true;
-  });
-});
-
-test("a pass run read and proven gets fixed, then Vibe64's own Review and Deslop of the run's changes, with no plan", async (t) => {
+test("a pass run read gets Vibe64's own Review and Deslop of the run's changes at its turn's end, with no plan", async (t) => {
   const pages = [];
   const { f, genesis } = await passFixture(t, { passRunChanged: async (change) => { pages.push(change); return null; } });
   const run = await sendPass(f);
   await readAndFix(f, genesis);
   const sent = f.sends.length;
   await finish(f, "complete");
-  assert.deepEqual(stepsWritten(genesis), ["fixed"], "Vibe64 wrote fixed once the AI reported the run finished");
+  assert.deepEqual(stepsWritten(genesis), [], "Genesis wrote read itself; Vibe64 writes nothing before the review");
+  assert.match(f.sends[0].input.message, /This request runs a Genesis pass, with no plan: its run's steps are Genesis's/u,
+    "the pass's turn hears how its run finishes");
+  assert.match(f.sends[0].input.message, /never run vibe64-helper session save during the pass/u);
+  // The owner, 28 Dec 2026: the turn moves nothing by its report, runs its focused tests, and a pass has no final check.
+  assert.match(f.sends[0].input.message, /run the focused tests of what you changed together, commit everything and end your turn: at every turn's end Vibe64 reads the run's state and moves it on once those hold, whatever you report/u);
+  assert.match(f.sends[0].input.message, /a pass has no final check, and the whole Verification runs only when the person asks/u);
+  assert.doesNotMatch(f.sends[0].input.message, /final check on a test machine|refuses it before/u);
   assert.ok(pages.some((change) => change.request?.passRun?.runId === run.runId && change.sourceRoot === f.source.source),
     "the session's pass-run pages follow the step");
   assert.equal(f.sends.length, sent + 1, "the review went as Vibe64's own turn");
@@ -117,28 +83,19 @@ test("a pass run read and proven gets fixed, then Vibe64's own Review and Deslop
   assert.equal(await readWorkPlan(f.context), null);
 });
 
-test("the run's Review and Deslop can't report complete with a finding of its own open; its handoff is rework", async (t) => {
-  const { f, genesis } = await passFixture(t);
-  await sendPass(f);
-  await readAndFix(f, genesis);
-  await finish(f, "complete");
-  await genesis.fixAdd(f.context, { summary: "The deslop's own defect", tests: ["tests/b.test.js"] });
-  await assert.rejects(reportOutcome(f, "complete"), { code: "vibe64_assistant_workflow_pass_findings_open" });
-  await finish(f, "handoff");
-  assert.equal(f.state().stage, "implementation", "the rework goes back to the pass's implementation");
-  assert.deepEqual(stepsWritten(genesis), ["fixed"], "no review was recorded");
-});
-
-test("a small pass runs start, read, fix, review, verify, finish and save with its record, with no plan at all", async (t) => {
+test("a small pass runs start, read, fix, review, finish and save with its record, with no final check and no plan", async (t) => {
   const saves = [];
-  const { f, genesis } = await passFixture(t, { onPlanCompleted: async () => { saves.push("saved"); return "Saved."; } },
+  const wholeRuns = [];
+  const checkRunner = { runWhole: async (request) => { wholeRuns.push(request); return { exit: 0, runId: "whole", command: "verify" }; } };
+  const { f, genesis } = await passFixture(t, { checkRunner, onPlanCompleted: async () => { saves.push("saved"); return "Saved."; } },
     { mode: "senior", autoSave: true });
   await sendPass(f);
   await readAndFix(f, genesis);
   await finish(f, "complete");
   await finish(f, "complete");
   await until(() => genesis.sessions.get("session-1").done.length === 1, "the run finished");
-  assert.deepEqual(stepsWritten(genesis), ["fixed", "reviewed", "verified"]);
+  assert.deepEqual(stepsWritten(genesis), ["reviewed"], "no verified: the pass is finished on its focused tests");
+  assert.equal(wholeRuns.length, 0, "the whole Verification runs only when the person asks");
   const reviewed = genesis.calls.find(([name, input]) => name === "step" && input.step === "reviewed")[1];
   assert.equal(reviewed.through, await f.source.head(), "the review is recorded through HEAD");
   assert.ok(genesis.calls.some(([name, input]) => name === "finish" && input.next === false), "Vibe64 finished it, starting no next pass itself");
@@ -174,8 +131,7 @@ test("a person's message during a pass's turn joins that turn: same request and 
     await genesis.add(f.context, { files: ["src/export.js"], by: "host:vibe64" });
     await genesis.tick(f.context, { files: [...FILES, "src/export.js"], by: "host:vibe64" });
     await finish(f, "complete");
-    assert.deepEqual(stepsWritten(genesis), ["fixed"], `${submissionKind}: the run went on to fixed`);
-    assert.equal(f.state().stage, "review", `${submissionKind}: and its Review and Deslop`);
+    assert.equal(f.state().stage, "review", `${submissionKind}: the run went on to its Review and Deslop`);
   }
 });
 
@@ -203,72 +159,8 @@ test("a pass's turn an orderly restart cut off resumes with its run's step from 
   await next.started;
   await f.restart({ serverRun: next }).reconcile("session-1", f.context);
   assert.equal(f.sends.length, 2, "the turn is resumed once");
-  assert.ok(f.sends[1].input.message.includes("[Vibe64: Continue Security pass: step 3 of 6 (vibe64-helper pass status).]"),
+  assert.ok(f.sends[1].input.message.includes("[Vibe64: Continue Security pass: step 3 of 4 (vibe64-helper pass status).]"),
     f.sends[1].input.message);
-});
-
-// 26 Dec 2026 (review H1): a run Genesis never moved past `read` (its ledger empty under Genesis before 1.11.1, which
-// wrote no `read` for it) passed the report, `step fixed` was refused (PASS_STEP_OUT_OF_ORDER), and every refusal sent
-// one more automatic implementation turn, forever.
-test("a pass request's report is refused while Genesis never wrote read, with nothing unread or waiting", async (t) => {
-  const { f, genesis } = await passFixture(t);
-  await sendPass(f);
-  await genesis.tick(f.context, { files: FILES });
-  const run = genesis.sessions.get("session-1").run;
-  run.steps = run.steps.filter(({ step }) => step !== "read");
-  await assert.rejects(reportOutcome(f, "complete"), (error) => {
-    assert.equal(error.code, "vibe64_assistant_workflow_pass_not_read");
-    assert.match(error.message, /\(step 2 of 6\): Genesis never wrote its marker read/u);
-    assert.match(error.message, /report wait/u);
-    return true;
-  });
-  await assert.rejects(reportOutcome(f, "handoff"), { code: "vibe64_assistant_workflow_pass_not_read" });
-  assert.deepEqual(stepsWritten(genesis), [], "nothing was written");
-});
-
-test("a step Genesis keeps refusing gets one automatic implementation turn, then the request waits for the person", async (t) => {
-  const { f, genesis } = await passFixture(t);
-  await sendPass(f);
-  await readAndFix(f, genesis);
-  const refused = [];
-  genesis.refuseStep = async (_context, input) => {
-    refused.push(input.step);
-    throw Object.assign(new Error("fixed needs read first."), { code: "PASS_STEP_OUT_OF_ORDER", statusCode: 409 });
-  };
-  const sent = f.sends.length;
-  await finish(f, "complete");
-  assert.equal(f.sends.length, sent + 1, "the refusal's one automatic turn of the implementation");
-  assert.match(f.sends.at(-1).input.message, /Genesis refused the next step: fixed needs read first\./u);
-  assert.equal(f.state().status, "working");
-  await finish(f, "complete");
-  assert.deepEqual(refused, ["fixed", "fixed"]);
-  assert.equal(f.sends.length, sent + 1, "the same refusal at the same step sends no second turn");
-  const state = f.state();
-  assert.deepEqual([state.status, state.awaitingAnswer], ["complete", true], "the request waits for the person");
-  const waits = /Security pass waits for you: Genesis refused its next step again: fixed needs read first\./u;
-  assert.ok([...f.notices.values()].some((turn) => waits.test(turn.system.text)), "in Genesis's words");
-});
-
-// 26 Dec 2026 (review M8): uncommitted tracked changes passed the report, the Review and Deslop and the whole
-// Verification ran, and Genesis's finish then refused the tree (clean-tree), so both ran again.
-test("a pass request's report is refused while a tracked file holds uncommitted changes, before fixed or reviewed", async (t) => {
-  const { f, genesis } = await passFixture(t);
-  await sendPass(f);
-  await readAndFix(f, genesis);
-  await writeFile(`${f.source.source}/form.js`, "export const form = { uncommitted: true };\n");
-  await assert.rejects(reportOutcome(f, "complete"), (error) => {
-    assert.equal(error.code, "vibe64_assistant_workflow_pass_uncommitted");
-    assert.match(error.message, /uncommitted changes to a tracked file: form\.js\. Genesis finishes a pass only on a clean tree/u);
-    return true;
-  });
-  assert.deepEqual(stepsWritten(genesis), [], "no fixed was written");
-  genesis.head = await f.source.commit("The pass's last change");
-  await finish(f, "complete");
-  assert.deepEqual(stepsWritten(genesis), ["fixed"]);
-  await writeFile(`${f.source.source}/form.js`, "export const form = { deslop: true };\n");
-  await assert.rejects(reportOutcome(f, "complete"), { code: "vibe64_assistant_workflow_pass_uncommitted" },
-    "the Review and Deslop's report too");
-  assert.deepEqual(stepsWritten(genesis), ["fixed"], "no reviewed was written");
 });
 
 /** Waits for what the routing does after its lock, failing with `what` after `ms`. */
@@ -280,78 +172,11 @@ async function until(condition, what, { ms = 5000 } = {}) {
   }
 }
 
-// F30 (live, 26 Dec 2026): an ordinary request ran beside an open pass run (its message was taken for no run open), and
-// its AI's complete, the pass's work all proven, took the plain path: no fixed, no Review and Deslop. Such a request was
-// the pass's: its complete with the run read and fixed-pending is the pass's report, checked and driven as one.
-test("an ordinary request's complete beside an open run read and fixed-pending drives the run, as the pass's report", async (t) => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "v64-pass-stray-"));
-  t.after(() => rm(dir, { force: true, recursive: true }));
-  const { f, genesis } = await passFixture(t, { genesisSetup: (fake) => { fake.stateDir = () => dir; } });
-  await f.service.send("session-1", { messageId: "plain-1", message: "Carry on, please.", submissionKind: "send" }, f.context);
-  assert.equal(f.state().passRun, undefined, "an ordinary request: no run was open");
-  const started = await genesis.start(f.context, { pass: "security-pass", scope: { kind: "whole" }, request: "Security pass the whole app." });
-  await readAndFix(f, genesis);
-  await finish(f, "complete");
-  assert.deepEqual(stepsWritten(genesis), ["fixed"], "Vibe64 wrote fixed for the run");
-  const state = f.state();
-  assert.equal(state.passRun?.runId, started.run.runId, "the request now drives the run");
-  assert.equal(state.task, "security-pass");
-  assert.deepEqual([state.stage, state.planReview], ["review", true], "the run's Review and Deslop went next");
-  assert.match(f.sends.at(-1).input.message, /Security pass's Review and Deslop/u);
-});
-
-test("an ordinary request's complete beside a run not yet read stays the request's own", async (t) => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "v64-pass-stray-"));
-  t.after(() => rm(dir, { force: true, recursive: true }));
-  const { f, genesis } = await passFixture(t, { genesisSetup: (fake) => { fake.stateDir = () => dir; } });
-  await f.service.send("session-1", { messageId: "plain-1", message: "What changed?", submissionKind: "send" }, f.context);
-  await genesis.start(f.context, { pass: "security-pass", scope: { kind: "whole" }, request: "Security pass the whole app." });
-  await finish(f, "complete");
-  assert.deepEqual(stepsWritten(genesis), [], "nothing written to the run");
-  assert.equal(f.state().passRun, undefined);
-  assert.equal(f.state().status, "complete", "the request finished as its own");
-});
-
-// F30 (live, 26 Dec 2026): a pass's outcome took 17.8 s and 26 s in the editor under load. Its answer reads Genesis's
-// status once, beside Git's status of tracked files rather than after it, and no plan: Genesis's status held open until
-// the test lets it answer, so a second read, before or after it, is counted while the outcome waits.
-test("a pass's outcome reads Genesis's status once, and answers once that one read answers", async (t) => {
-  let slow = false;
-  let reads = 0;
-  let entered;
-  const inStatus = new Promise((resolve) => { entered = resolve; });
-  let answer;
-  const answered = new Promise((resolve) => { answer = resolve; });
-  const { f, genesis } = await passFixture(t, { genesisSetup: (fake) => {
-    const status = fake.status;
-    fake.status = async (...args) => {
-      if (slow) {
-        reads += 1;
-        entered();
-        await answered;
-      }
-      return status(...args);
-    };
-  } });
-  await sendPass(f);
-  await readAndFix(f, genesis);
-  slow = true;
-  let done = false;
-  const outcome = reportOutcome(f, "complete").finally(() => { done = true; });
-  await inStatus;
-  assert.equal(done, false, "the outcome waits for Genesis's status");
-  assert.equal(reads, 1, "one status read while the outcome waits");
-  answer();
-  await outcome;
-  assert.equal(reads, 1, "one status read per outcome");
-});
-
-// F95 and F74 (live, 27 Dec 2026): a pass's turn ended with every finding proven or dismissed and its ledger read, its
-// final reply saying Vibe64 runs Review and Deslop next, but no report of the run finished reached Vibe64 (the turn
-// started from the person's answer to the pass's numbered question; two UX passes never reported at all): a pass
-// request asks for no plan's report, so its turn's end took the reply as the request's end, and nothing drove the run.
-// At a pass's implementation turn's end Vibe64 reads Genesis's status itself and moves the run on.
-const FINISHED_WORDS = "The fix step is finished: every finding is proven or dismissed, and Vibe64 runs Review and Deslop next.";
+// F95 and F74 (live, 27 Dec 2026): a pass's turn ended with its ledger read, its final reply saying Vibe64 runs Review
+// and Deslop next, but no report of the run finished reached Vibe64 (the turn started from the person's answer to the
+// pass's numbered question; two UX passes never reported at all), and nothing drove the run. At a pass's turn's end
+// Vibe64 reads Genesis's status itself and moves the run on.
+const FINISHED_WORDS = "The fix step is finished: every finding is recorded, and Vibe64 runs Review and Deslop next.";
 
 /** The turn ends with `text` as its final reply and nothing reported for it. */
 async function endUnreported(f, text = FINISHED_WORDS) {
@@ -362,93 +187,135 @@ async function endUnreported(f, text = FINISHED_WORDS) {
     f.context);
 }
 
-/** The pass's turn ends asking the person a numbered question, and Colleague answers it as its answer_question sends it. */
-async function askAndAnswer(f) {
-  await endUnreported(f, "I need one thing from you.\n\n[1] Shall I dismiss the generated files' finding?");
-  assert.deepEqual([f.state().status, f.state().awaitingAnswer], ["complete", true], "the question ended the request");
-  await f.service.send("session-1", { messageId: "mcp-answer-1", message: "Shall I dismiss the generated files' finding?\nyes",
-    submissionKind: "send", turnMetadata: { orchestrator: true } }, f.context);
+/**
+ * The pass's turn ends asking the person a numbered question while files are unread: the question holds nothing, and
+ * the run goes on in one more turn of the request, told what holds it.
+ */
+async function askAndGoOn(f) {
+  const before = f.sends.length;
+  await endUnreported(f, "I need one thing from you.\n\n[1] Shall I leave the generated files out?");
+  assert.deepEqual([f.state().status, f.state().awaitingAnswer], ["working", undefined], "the question holds nothing");
+  assert.equal(f.sends.length, before + 1, "the run goes on, told what holds it");
 }
 
-test("a pass turn started by answering its numbered question that ends with every finding settled goes on to Review", async (t) => {
+test("a pass turn that ends on a numbered question with files unread goes on, and its next turn's end goes on to Review", async (t) => {
   const { f, genesis } = await passFixture(t);
   const run = await sendPass(f);
-  await askAndAnswer(f);
-  assert.deepEqual([f.state().messageId, f.state().passRun?.runId], ["mcp-answer-1", run.runId], "the answer carries the run on");
+  await askAndGoOn(f);
+  assert.equal(f.state().passRun?.runId, run.runId, "the same run");
   await readAndFix(f, genesis);
   const sent = f.sends.length;
   await endUnreported(f);
-  assert.deepEqual(stepsWritten(genesis), ["fixed"], "Vibe64 wrote fixed itself");
   assert.deepEqual([f.state().stage, f.state().planReview, f.state().status], ["review", true, "working"]);
   assert.equal(f.sends.length, sent + 1, "the run's Review and Deslop went as Vibe64's own turn");
   assert.match(f.sends.at(-1).input.message, /Security pass's Review and Deslop/u);
 });
 
-test("a pass turn that ends unreported with every finding settled and reading done is recorded fixed and moves on", async (t) => {
+test("a pass turn that ends unreported with its ledger read moves on, whatever its findings record", async (t) => {
   const { f, genesis } = await passFixture(t);
   await sendPass(f);
   await genesis.tick(f.context, { files: FILES, by: "host:vibe64" });
-  const proven = await genesis.fixAdd(f.context, { summary: "Check the owner on delete", tests: ["tests/a.test.js"], files: ["src/a.js"] });
   genesis.head = await f.source.commit("Check the owner on delete");
-  await genesis.fixCheck(f.context, { n: proven.n, commit: genesis.head, red: { exit: 1, ref: "red-1" }, green: { exit: 0, ref: "green-1" } });
-  const dismissed = await genesis.fixAdd(f.context, { summary: "Rename a helper", tests: ["tests/b.test.js"] });
-  await genesis.fixDismiss(f.context, { n: dismissed.n, reason: "Not a defect." });
+  await genesis.finding(f.context, { summary: "Check the owner on delete", commit: genesis.head });
+  await genesis.finding(f.context, { summary: "Rename a helper", reason: "Not a defect." });
   await endUnreported(f);
-  assert.deepEqual(stepsWritten(genesis), ["fixed"]);
   assert.equal(f.state().stage, "review", "the Review and Deslop started");
 });
 
-test("a pass turn that ends unreported with a finding open, a file unread or uncommitted changes does not move on", async (t) => {
-  for (const unsettled of ["unread", "open", "uncommitted"]) {
+// Review of the simplified set, 28 Dec 2026: a pass turn whose run's facts don't hold ended its request silently. Its end
+// now tells the AI exactly what holds the run (the files unread or waiting, the paths uncommitted) in one more turn, and
+// the same facts at that turn's end leave the pass waiting for the person, in those words, never in a loop of turns.
+test("a pass turn that ends with a file unread, a file waiting for the person or uncommitted changes is told why, once", async (t) => {
+  for (const [unsettled, why] of [["unread", /1 file unread on its ledger: src\/b\.js/u],
+    ["waiting", /1 file you left out waits? for the person: src\/b\.js/u], ["uncommitted", /uncommitted changes to a tracked file: form\.js/u]]) {
     const { f, genesis } = await passFixture(t);
     await sendPass(f);
-    await genesis.tick(f.context, { files: unsettled === "unread" ? ["src/a.js"] : FILES, by: "host:vibe64" });
-    if (unsettled === "open") await genesis.fixAdd(f.context, { summary: "Check the owner on delete", tests: ["tests/a.test.js"] });
+    await genesis.tick(f.context, { files: unsettled === "uncommitted" ? FILES : ["src/a.js"], by: "host:vibe64" });
+    if (unsettled === "waiting") await genesis.leaveOut(f.context, { files: ["src/b.js"], reason: "generated", by: "agent" });
     if (unsettled === "uncommitted") await writeFile(`${f.source.source}/form.js`, "export const form = { uncommitted: true };\n");
     const sent = f.sends.length;
     await endUnreported(f);
     assert.deepEqual(stepsWritten(genesis), [], `${unsettled}: nothing written`);
-    assert.equal(f.sends.length, sent, `${unsettled}: no turn sent`);
-    assert.equal(f.state().status, "complete", `${unsettled}: the turn's reply ends the request, as before`);
-    assert.equal(f.state().stage, "implementation", `${unsettled}: no review`);
+    assert.equal(f.sends.length, sent + 1, `${unsettled}: one more turn, told why`);
+    assert.match(f.sends.at(-1).input.message, why, unsettled);
+    assert.deepEqual([f.state().status, f.state().stage], ["working", "implementation"], `${unsettled}: the request goes on`);
+    await endUnreported(f);
+    assert.equal(f.sends.length, sent + 1, `${unsettled}: the same facts send no second turn`);
+    assert.deepEqual([f.state().status, f.state().awaitingAnswer], ["complete", true], `${unsettled}: the pass waits for the person`);
+    assert.ok([...f.notices.values()].some((turn) => why.test(turn.system.text)), `${unsettled}: in those words`);
   }
 });
 
-test("a pass turn's end moves its settled run on once: its Review and Deslop's own end writes no second fixed", async (t) => {
+// Review of the simplified set, 28 Dec 2026: a turn that reports continue still has work to do, so its run's facts move
+// nothing at its end; any other end moves the step on the facts.
+test("a pass turn that reports continue holds the step, though its run's facts hold", async (t) => {
+  const { f, genesis } = await passFixture(t);
+  await sendPass(f);
+  await genesis.tick(f.context, { files: FILES, by: "host:vibe64" });
+  const sent = f.sends.length;
+  await finish(f, "continue");
+  assert.equal(f.state().stage, "implementation", "no review yet");
+  assert.equal(f.sends.length, sent + 1, "the implementation goes on");
+  assert.equal(f.sends.at(-1).input.displayMessage, "Continue implementation.");
+  await finish(f, "complete");
+  assert.equal(f.state().stage, "review", "its next end, reported complete, moves the step");
+});
+
+// Review of the simplified set, 28 Dec 2026: a pass request an earlier release left in its final check (planVerification
+// running) went down the plan's check path at the restart. It never does: its check is no longer the pass's, and the
+// pass goes on from Genesis's facts, here reviewed at HEAD, so it finishes; no plan record is written.
+test("a pass request an earlier release left in its final check goes on from its facts at the restart, never a plan check", async (t) => {
+  const { f, genesis } = await passFixture(t, { serverRun: { ...NO_SERVER_RUN, id: "run-1" } });
+  await sendPass(f);
+  await readAndFix(f, genesis);
+  await endUnreported(f);
+  await genesis.step(f.context, { step: "reviewed", through: genesis.head });
+  f.metadata.assistant_routing_request = JSON.stringify({ ...f.state(), planReview: false, serverRunId: "run-1",
+    planVerification: { status: "running", startedAt: "2026-12-27T09:00:00.000Z" } });
+  const next = f.restart({ serverRun: { ...NO_SERVER_RUN, id: "run-2", endOf: async () => ({ cause: "update", at: "2026-12-28T09:00:00.000Z" }) } });
+  await next.reconcile("session-1", f.context);
+  await until(() => genesis.sessions.get("session-1").done.length === 1, "the run finished");
+  assert.equal(await readPlanState(f.context), null, "no plan record is written");
+  assert.equal(f.state().planVerification, undefined);
+  assert.equal(f.state().status, "complete");
+});
+
+test("a pass turn's end moves its run on once, and its Review and Deslop's own end records the review, reported or not", async (t) => {
   const { f, genesis } = await passFixture(t);
   await sendPass(f);
   await readAndFix(f, genesis);
   await endUnreported(f);
   const sent = f.sends.length;
-  // The same turn's end, heard twice (a reconnect), and the review's turn ending without its report.
+  // The same turn's end, heard twice (a reconnect).
   await f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "completed", providerTurnId: "turn-1" } } },
     f.context);
-  await endUnreported(f, "Reviewed.");
-  assert.deepEqual(stepsWritten(genesis), ["fixed"], "fixed once, and no reviewed without the review's report");
   assert.equal(f.sends.length, sent, "no second Review and Deslop");
+  assert.deepEqual(stepsWritten(genesis), []);
+  // The review's turn ends without a report, asking the person something: its end records it all the same.
+  await endUnreported(f, "Reviewed.\n\n[1] Shall I also rename the helper?");
+  assert.equal(stepsWritten(genesis)[0], "reviewed", "the review is recorded through HEAD at its turn's end");
 });
 
-// F95 (live, 27 Dec 2026): the turn started from the answer first reported complete with the question's turn's identity,
-// read there and still in its conversation, and was refused with nothing naming the identity that counts; its report
-// with the current identity went through. The refusal names it, and the accepted report goes on at the turn's end.
-test("a pass turn started from an answer that reports with the question's turn's identity hears this turn's, then goes on", async (t) => {
+// F95 (live, 27 Dec 2026): a turn after the question's first reported complete with the question's turn's identity, read
+// there and still in its conversation, and was refused with nothing naming the identity that counts; its report with the
+// current identity went through. The refusal names it, and the accepted report goes on at the turn's end.
+test("a pass turn after its question's turn that reports with that turn's identity hears its own, then goes on", async (t) => {
   const { f, genesis } = await passFixture(t);
   await sendPass(f);
   const asked = { messageId: f.state().messageId, turnId: f.state().turnId };
-  await askAndAnswer(f);
+  await askAndGoOn(f);
   await readAndFix(f, genesis);
   const current = f.state();
-  assert.notEqual(current.turnId, asked.turnId, "the answer's own turn");
+  assert.notEqual(current.turnId, asked.turnId, "the next turn's own");
   await assert.rejects(reportOutcome(f, "complete", { messageId: asked.messageId, turnId: asked.turnId }), (error) => {
     assert.equal(error.code, "vibe64_assistant_workflow_outcome_mismatch");
-    assert.ok(error.message.includes(`This turn's workflow identity is ${JSON.stringify({ messageId: "mcp-answer-1",
+    assert.ok(error.message.includes(`This turn's workflow identity is ${JSON.stringify({ messageId: current.messageId,
       turnId: current.turnId, stage: "implementation" })}`), error.message);
     return true;
   });
   assert.deepEqual(stepsWritten(genesis), [], "the refused report wrote nothing");
   const sent = f.sends.length;
   await finish(f, "complete");
-  assert.deepEqual(stepsWritten(genesis), ["fixed"]);
   assert.equal(f.sends.length, sent + 1, "the Review and Deslop started at the turn's end");
   assert.equal(f.state().stage, "review");
 });
@@ -478,4 +345,53 @@ test("a pass turn that reports wait moves on at once when the run's facts hold",
   assert.equal(f.state().stage, "review", "the run's Review and Deslop started");
   assert.equal(f.sends.length, sent + 1, "the review went as Vibe64's own turn");
   assert.match(f.sends.at(-1).input.message, /Security pass's Review and Deslop/u);
+});
+
+// Genesis 1.12.1's `pass review` composes the run's review and deslop prompts over its own changes, the review's ending
+// with a PASS REVIEW section (the run's whole diff, tests included, and its findings), the pass's honesty check: the
+// run's review turn carries them as Genesis wrote them, never a request for Genesis to compose again.
+test("a pass's review turn carries Genesis's pass review prompts, PASS REVIEW section and all", async (t) => {
+  const { f, genesis } = await passFixture(t);
+  await sendPass(f);
+  await readAndFix(f, genesis);
+  await endUnreported(f);
+  assert.ok(genesis.calls.some(([name]) => name === "review"), "Vibe64 asked Genesis for the run's review");
+  const sent = f.sends.at(-1).input;
+  assert.match(sent.message, /PASS REVIEW/u, "the honesty check reaches the review turn");
+  assert.match(sent.message, /Deslop prompt over the run's changes/u, "and the deslop prompt");
+  assert.equal(sent.genesisTask, undefined, "the prompts are Genesis's own: nothing renders them again");
+});
+
+// The owner, 28 Dec 2026: "The user must be told as soon as the pass is over and be given the chance to make a plan for
+// it." Genesis 1.12.2's finish answers the run's later.md lines (`later`, word for word); the pass's finish says them,
+// one line each, with the decisions its report took, and asks one numbered question; answering "Make a plan for these"
+// asks the AI for a plan naming each item, which the person reviews and starts like any plan.
+const LATER = [
+  "- Rotate the payments key — deferred because only the person holds it — src/pay.js:12 (security pass, 2026-12-28)",
+  "- Confirm the new email sender domain — deferred because it needs the person's DNS — src/mail.js:40 (security pass, 2026-12-28)"
+];
+
+test("a finished pass lists the later items it added and asks to plan them; the answer asks for a plan naming each", async (t) => {
+  const { f, genesis } = await passFixture(t, { genesisSetup: (fake) => {
+    const finished = fake.finish;
+    fake.finish = async (...args) => ({ ...await finished(...args), later: LATER });
+  } }, { mode: "senior", autoSave: true });
+  await sendPass(f);
+  await readAndFix(f, genesis);
+  await endUnreported(f);
+  await endUnreported(f, "Reviewed and deslopped.\n\nDecisions taken:\n- Kept the old export format for now.\n\nLater:\n- none new\n");
+  await until(() => genesis.sessions.get("session-1").done.length === 1, "the run finished");
+  const finished = [...f.notices.values()].map((turn) => turn.system.text).find((text) => /later items/u.test(text));
+  assert.ok(finished, "the finish names the later items");
+  for (const line of LATER) assert.ok(finished.includes(line), `word for word: ${line}`);
+  assert.match(finished, /Decisions taken:\n- Kept the old export format for now\./u, "and the decisions taken, but no Later list's");
+  assert.doesNotMatch(finished, /none new/u);
+  assert.match(finished, /\[1\] Make a plan for these later items\?\nPossible answers:\n- Make a plan for these\n- Not now/u);
+
+  // The person answers with the chat's answer controls: the AI is asked for a plan naming each item.
+  f.context.runtime.store.readConversationTail = async () => [{ system: { messageId: "finish", text: finished } }];
+  await f.service.send("session-1", { messageId: "answer-1", message: "[1] Make a plan for these", submissionKind: "send" }, f.context);
+  const asked = f.sends.at(-1).input.message;
+  for (const line of LATER) assert.ok(asked.includes(line), `the plan request names ${line}`);
+  assert.match(asked, /vibe64-helper plan new/u, "as a plan for the person to review and start");
 });

@@ -240,4 +240,4 @@ async function upgradePlanOnFlag(context) {
 
 const __testables = Object.freeze({ failedVerificationRecord, planFolderChanges, recordV2 });
 
-export { upgradePlanOnFlag, __testables };
+export { projectPlanFolders, upgradePlanOnFlag, __testables };

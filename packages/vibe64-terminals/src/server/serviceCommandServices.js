@@ -5,7 +5,7 @@ import { listProjectSessions, readProjectPreview, sendProjectMessage } from "./p
 import { queueProjectPlan } from "./projectPlanQueue.js";
 import { createAgentEnvCommandService } from "./agentEnvCommand.js";
 import { createAgentDatabaseCommandService } from "./agentDatabaseCommand.js";
-import { inspectGenesisPassRun, listGenesisPasses } from "@local/vibe64-genesis/server";
+import { listGenesisPasses } from "@local/vibe64-genesis/server";
 import { createAgentPagesCommandService, pageAuthor } from "./agentPagesCommand.js";
 import { createPassesCommandGroup, createPassRunPages } from "./passRunPage.js";
 import { createAgentPreviewCommandService } from "./agentPreviewCommand.js";
@@ -81,10 +81,9 @@ function createRoutedTurnWakes({ logger, sessionAccess, authorize, noteMainChat,
  * @param {PublishAgentSessionChanged} dependencies.publishAgentSessionChanged
  * @param {TerminalSessionChangedPublishers} dependencies.publishSessionChanged
  * @param {AssistantRouting["recordOutcome"]} dependencies.recordWorkflowOutcome
- * @param {() => Pick<AssistantRouting, "startPlan" | "queuePlan" | "queueingTurn" | "queueFrom" | "passFixCheckStarted" |
- *   "passFixCheckEnded">} dependencies.routingHandoffs routing's plan start and plan queue (here and in another
- *   session), and its record of a pass's fix checks, read when the plan and pass commands use them:
- *   routing is built after the command services
+ * @param {() => Pick<AssistantRouting, "startPlan" | "queuePlan" | "queueingTurn" | "queueFrom">} dependencies.routingHandoffs
+ *   routing's plan start and plan queue (here and in another session), read when the plan commands use them: routing is
+ *   built after the command services
  * @param {RunVibe64Command} dependencies.runCodexGitGatewayCommand
  * @param {SavedEnvValueLinks} dependencies.savedEnvValueLinks
  * @param {import("./types.js").HelperCommandGroup[]} dependencies.helperCommandGroups a host's own vibe64-helper groups, or none
@@ -231,7 +230,6 @@ function createServiceCommandServices({
   // vibe64-helper passes: the session's pass-run page, which a pass's plan change also updates.
   const passRunPages = createPassRunPages({
     readPages: () => state.slots.pagesProvider,
-    inspectRun: inspectGenesisPassRun,
     listPasses: listGenesisPasses,
     storeFor: (sessionId) => project.createSessionStore({ sessionId }),
     pageAuthor,
@@ -306,11 +304,6 @@ function createServiceCommandServices({
       return noteMainChat(sessionId, { message, nextTurn }, vibe64User ? { vibe64User } : {});
     },
     startPlan: (sessionId, input, options) => routingHandoffs().startPlan(sessionId, input, options),
-    // Each pass fix check's start and end, which routing records and carries a pass that waited for them on.
-    passFixChecks: {
-      started: (...args) => routingHandoffs().passFixCheckStarted(...args),
-      ended: (...args) => routingHandoffs().passFixCheckEnded(...args)
-    },
     queuePlan: (sessionId, input, options) => routingHandoffs().queuePlan(sessionId, input, options),
     // A plan queued in another session of the project: with the same access checks as messaging it (projectPlanQueue.js).
     queuePlanInSession: input => queueProjectPlan(input, {

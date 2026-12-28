@@ -2485,63 +2485,11 @@ no-op. No application files change, so this boundary needs no backup.
 
 ## Passes after a completed plan (`20261114-after-plan-passes`)
 
-Passes now run automatically only when a plan is completed, never when a turn
-ends and never on Save. Each chat saves the passes ticked to run after a
-completed plan (Passes: After a plan) instead of the review, Deslop and UI pass
-switches, so `assistant_routing` saves `afterPlan` (the ticked pass ids, in
-Genesis's Master pass order), `afterPlanDeep` (those run deeply) and `autoSave`.
-The owner is Terminals' `afterPlanPassesUpgrade.js`, supplied by the candidate
-CLI; the script refuses to run without it.
-
-Through the stopped session store, the same inventory and verified backup
-publisher as `20261107-chat-finishing-steps`, it converts every active, closing
-and archived session's main chat preferences, each temporary chat's, and a
-pending renewal's successor:
-
-- Every main-chat mode: `review` (Review stays ticked; it is mandatory now) and
-  `security-pass` (also mandatory), `data-pass` and `quality-pass` ticked,
-  `ui-pass` ticked exactly when `uiPass` was on (absent read as on), `deslop`
-  ticked exactly when `deslop` was on; `speed-pass`, `ux-pass` and
-  `identity-pass` unticked; `afterPlanDeep` empty; `autoSave` kept (absent
-  read as on). The old `review` switch is dropped: Review can no longer be
-  turned off.
-- Temporary chats, Fix it with AI and lessons (a session with
-  `learning_session` metadata, main chat and a pending successor alike): only
-  the mandatory pair, which never runs there, and `autoSave` off.
-
-It also moves every saved routing request (`assistant_routing_request`, main
-chat's and each temporary chat's) from schema version 5 to 6: `finishing`,
-`reviewMessage` and `unreviewed` are dropped and `afterPlan` is null, so a
-request admitted before the upgrade never starts after-plan passes and nothing
-is replayed. An unfinished request whose finishing turn had not reached the AI
-(a direct chat's review stage, or Auto's prepared review follow-up that was
-never delivered) is stopped with the reason and its follow-up removed, so a
-Resume can never send the old finishing instructions; an uncertain or sending
-delivery keeps its follow-up for its receipt check.
-
-A chat mode that already lists `afterPlan`, and a request already at version 6,
-are current and left alone, so a retry changes nothing. An unreadable or
-unknown chat mode, one without the 20261107 `deslop` field, or a request at any
-other version stops the upgrade before anything is written. New writes always
-save `afterPlan`, so a saved chat mode without it missed this upgrade: reading
-it refuses with `vibe64_assistant_routing_upgrade_required` instead of reading
-it as the defaults, and a request at another version refuses with
-`vibe64_assistant_workflow_upgrade_required`. There is no lazy backfill. The
-session's `after_plan_base` metadata (the commit the next after-plan passes
-start from) is new and optional: without it, passes start from the merge base
-of the session's HEAD with the canonical commit it last saw, so no upgrade
-writes one. Focused evidence: `afterPlanPassesUpgrade.unit.test.js` and
-`stateUpgrades.unit.test.js`.
-
-Cost: as `20261107-chat-finishing-steps`'s (above); its saved routing requests
-are among the metadata it reads there. It names no inputs, so an apply prepares
-twice. Its time therefore grows with the archives' bytes, about twice what
-extracting every archive once takes, and never with chat history. It was
-published before the size rule and, like every published script, is never
-changed, so it has no test at size. A new installation records it in its
-baseline and a workspace recorded past it never runs it again; one that still
-has it pending with GBs of archives shows its time with `--check` before the
-start.
+Retired on 28 Dec 2026 with the old pass and plan-check data it converted (the
+owner: no readers of old data). It turned each chat's finishing switches into the passes ticked to run after a completed plan, and moved saved routing requests from schema version 5 to 6. Its id keeps its place in the registry,
+which every ledger that holds it names, and pending it changes nothing: its
+owner, its script and its tests are gone. What this release reads is brought up
+to date by [`20261228-pass-and-check-records`](#pass-and-plan-check-records-20261228-pass-and-check-records).
 
 ## Staging Env scope (`20261114-staging-env-scope`)
 
@@ -2596,49 +2544,11 @@ Focused evidence: `stagingFoldersUpgrade.unit.test.js` and
 
 ## Passes in plans (`20261123-passes-in-plans`)
 
-A plan's passes now live in the plan: its last section, `## Passes`, lists one
-checklist item per pass (`- [ ] Security pass: the plan's changes`), written
-when the plan is made from the chat's After a plan ticks, and passes the person
-starts join it (or a small plan of their own). The plan's next pass is its
-first unticked Passes item, read from the plan each time, so the routing
-request no longer carries a list of passes: a pass turn's request holds only
-`pass: {id, title, item, request}`. The owner is Terminals'
-`passesInPlansUpgrade.js`, supplied by the candidate CLI; the script refuses to
-run without it.
-
-Through the stopped session store and the same verified backup publisher as
-`20261114-after-plan-passes`, it moves every active, closing and archived
-session's saved routing request (`assistant_routing_request`, main chat's and
-each temporary chat's) from schema version 6 to 7: `passChain` is dropped, and
-an Auto plan handoff's `draft` is dropped (Senior now writes the plan from the
-request and the conversation). A request still at one of its after-plan passes
-(`stage: "pass"`) is marked complete and stopped, with its follow-up and error
-removed: its plan was completed before its passes ran, so it has no Passes
-section to continue from, and nothing is replayed. The person can run any of
-those passes from Passes. Plans are not changed: an active plan made before the
-upgrade has no Passes section, so completing it runs no passes; the next plan
-gets one.
-
-A request already at version 7 is current and left alone, so a retry changes
-nothing. An unreadable request, or one at any other version, stops the upgrade
-before anything is written. A request at another version refuses with
-`vibe64_assistant_workflow_upgrade_required`; there is no lazy backfill.
-Focused evidence: `passesInPlansUpgrade.unit.test.js` and
-`stateUpgrades.unit.test.js`.
-
-Cost: per project, per open or closing session, its manifest, metadata and each
-temporary chat's record, read once; per pending renewal, its record; and every
-archived session's archive is validated, extracted to the temporary folder and
-those records read, then repacked only when one of them changes. It reads no
-chat history, transcript or plan of an open session. It names no inputs, so an
-apply prepares twice: its check reads all of this, and its apply reads it
-again. Its time therefore grows with the archives' bytes, about twice what
-extracting every archive once takes, each tar run bounded by its size
-(`archiveProgress.js`, above) rather than by the start limit. It was published
-before the size rule and is never changed, so it has no test at size. A new
-installation records it in its baseline and a workspace recorded past it never
-runs it again; one that still has it pending with GBs of archives shows its
-time with `--check` before the start.
+Retired on 28 Dec 2026 with the old pass and plan-check data it converted (the
+owner: no readers of old data). It moved saved routing requests from schema version 6 to 7 without their list of after-plan passes. Its id keeps its place in the registry,
+which every ledger that holds it names, and pending it changes nothing: its
+owner, its script and its tests are gone. What this release reads is brought up
+to date by [`20261228-pass-and-check-records`](#pass-and-plan-check-records-20261228-pass-and-check-records).
 
 ## Session temporary folders (`20261124-session-temp-folders`)
 
@@ -3562,106 +3472,11 @@ ledger is newer, or records this upgrade begun).
 
 ## A plan's one automatic step (`20261205-plan-review-only`)
 
-Nothing runs by itself at the end of a turn now, and no pass ever does. A
-plan's steps are Implementation, Review and Deslop, and Completed: once the
-implementing turn reports every item built, Vibe64 starts the plan's Review and
-Deslop, one Senior turn, and that is the only step it starts by itself. Chats
-have no After a plan passes, plans have no `## Passes` section, and the plan
-check and the `pass` stage are gone. The owner is Terminals'
-`planReviewOnlyUpgrade.js`, supplied by the candidate CLI; the script refuses
-to run without it.
-
-Through the stopped session store and the same verified backup publisher as
-`20261123-passes-in-plans`, it converts main chat's and each temporary chat's
-saved preferences and routing request, and a pending renewal's successor. A
-temporary chat's record is read where the store keeps it: with the session's
-trusted records in the editor's private state once `20261203-trusted-records`
-moved them, in the chat's own folder before (an archive from an earlier
-release); its plan folder stays in the chat's own folder.
-
-A session archived after that move keeps its trusted records (Main chat's
-routing request and goal, each temporary chat's record) in the private state,
-outside its archive. The session store stages only what lies inside an
-archive's extracted copy there; a change to one of those records is returned
-like an open session's, and the publisher backs it up and publishes it. Until
-23 Dec 2026 the store wrote it in place while preparing, in the check as in
-the apply, with no backup, and repacked the archive for it: the published
-result was the same, but its earlier bytes were kept nowhere, and a check that
-no apply followed had already converted it
-(`archivedSessionRecordsUpgrade.unit.test.js`). The archive is now repacked
-only when something inside it changes.
-
-- Saved chat preferences (`assistant_routing`) lose `afterPlan` and
-  `afterPlanDeep`; the mode, `autoSave` and a Custom model stay.
-- Every saved routing request (`assistant_routing_request`) moves from schema
-  version 7 to 8: `pass`, `reviewPass`, `passReply`, `planPassNote` and
-  `planCheck` are dropped, and `afterPlan` becomes `reviewsPlan` (whether the
-  request's turn may report its plan finished). Senior's review of a plan
-  becomes the plan's Review and Deslop (`planReview: true`). A request at a
-  plan's pass (`stage: "pass"`) is marked complete and stopped, its follow-up
-  removed; any other unsent step that no longer exists (the plan check, a
-  review prepared with its Review pass) is removed and the request waits for
-  the person's Continue, which prepares the step anew. Outside a plan's pass,
-  an uncertain or sending delivery keeps its follow-up for its receipt check. Nothing is replayed.
-- The current plan, when active, loses its `## Passes` section (fenced code
-  aside): the new plan document is written beside the old one and
-  `current.json` points at it, Progress unchanged. Completed and archived plans
-  stay exactly as they are. The new document has a new revision (its SHA-256),
-  so the same chat's saved routing request follows it: every value in that
-  request naming the old revision (`input.planRevision`, `workPlan.revision`,
-  `followup.planRevision`, `outcome.planRevision`,
-  `planAwaitsApproval.revision`) names the new one, written in the same
-  backed-up change as the plan. Otherwise Continue on a waiting step would find
-  the plan changed and refuse with "The retained plan changed". The session
-  store runs the plan-folder transform before the routing transform and hands
-  it each changed folder's changes (`planProgress`), from which the upgrade
-  reads the old and new `current.json`. A revision of any other plan is left
-  as saved. The request's `workPlan.text` is left as saved too, the plan as
-  its turn found it with its `## Passes` section: a plan's Review and Deslop
-  under way at the upgrade that then reports complete is refused once with
-  `vibe64_assistant_workflow_plan_changed_in_review` (the plan's scope keeps
-  every line that is not an item, so the removed section reads as a change),
-  and its next report, continue, reviews the plan as it now stands. The
-  upgrade is published, so this stays: no later upgrade rewrites that text.
-
-A chat mode without the two fields, a request already at version 8 and a plan
-without the section are current and left alone, so a retry changes nothing. An
-unreadable or unknown chat mode, a request at any other version, or a current
-plan whose document is missing, changed or over 256 KiB stops the upgrade
-before anything is written. Without the upgrade, a saved chat mode still
-holding `afterPlan` or `afterPlanDeep` refuses with
-`vibe64_assistant_routing_upgrade_required` (a chat mode sent with them, with
-`vibe64_assistant_after_plan_retired`), and a request at another version with
-`vibe64_assistant_workflow_upgrade_required`; there is no lazy backfill. The session metadata `plan_review_coverage` (the
-commit the plan's Review and Deslop started from, the clean commit it left or,
-left unsaved, the tree of the files it left, and
-which of Review and Deslop were already recorded from it, from which Vibe64
-proves it may record Review and Deslop in Genesis; cleared once both are) is
-new and optional: without it nothing is recorded, so no upgrade writes one.
-Since 13 Dec 2026 Vibe64 neither writes nor reads it (a plan's Review and
-Deslop never count as a pass); a value an earlier release left in a session's
-metadata is ignored, and no upgrade removes it. Focused
-evidence: `planReviewOnlyUpgrade.unit.test.js` and `stateUpgrades.unit.test.js`.
-
-Cost: per open or closing session, its manifest, metadata and each chat's saved
-preferences and routing request and, when active, its current plan document,
-read once; per pending renewal, its record; and every archived session's archive
-(`sessions/archived/`, an archive from an earlier release included) is
-validated, extracted to the temporary folder and its records read, then repacked
-only when one of them changes. It names no inputs, so an apply prepares twice:
-its check reads all of this, and its apply reads it again. Its time therefore
-grows with the archives' bytes, about twice what extracting every archive once
-takes, each tar run bounded by its size (`archiveProgress.js`, above) rather
-than by the start limit. It reads every archive because stored data is converted
-on every receiver, archives included. Measured at size, with its real owner and the next routing upgrade, by
-`privateStoresBounds.unit.test.js` ("the routing upgrades of 5 and 11 Dec"): beside two sessions
-that change, GBs of other archives and backups, thousands of private records and 30 open
-sessions that need no change add about 30 KB to the check's reads and 60 KB to the apply's
-(about 0.7 and 1.3 MB in all, 90 and 250 ms on a test machine), and the test fails past 2 MB
-more read, 96 MB more memory or 5 s. It does not bound what this section says grows: the
-bytes of each archived session's own archive, opened by design. A workspace recorded past it
-never runs it again, and one that still has it pending with GBs of archives shows its time
-with `--check` before the start.
+Retired on 28 Dec 2026 with the old pass and plan-check data it converted (the
+owner: no readers of old data). It removed the after-plan passes from saved chat preferences and the `## Passes` section from current plans, and moved saved routing requests from schema version 7 to 8. State still at version 7 is refused by `20261211-requests-never-wait`: a release before 28 Dec 2026 converts it first. Its id keeps its place in the registry,
+which every ledger that holds it names, and pending it changes nothing: its
+owner, its script and its tests are gone. What this release reads is brought up
+to date by [`20261228-pass-and-check-records`](#pass-and-plan-check-records-20261228-pass-and-check-records).
 
 ## A request never waits (`20261211-requests-never-wait`)
 
@@ -3675,8 +3490,7 @@ request ends with the plan stopped. The owner is Terminals'
 `requestsNeverWaitUpgrade.js`, supplied by the candidate CLI; the script
 refuses to run without it.
 
-Through the stopped session store and the same verified backup publisher as
-`20261205-plan-review-only`, every saved routing request
+Through the stopped session store and the verified backup publisher, every saved routing request
 (`assistant_routing_request`, main chat's and each temporary chat's) still at
 `status: "waiting"` becomes `status: "complete"`, everything else kept: its
 error says why it stopped, a question it asked stays `awaitingAnswer` (the
@@ -3688,13 +3502,11 @@ the upgrade, a waiting request refuses at runtime with
 `vibe64_assistant_workflow_invalid`; there is no lazy backfill. Earlier
 upgrades that wrote `waiting` (`20261010-assistant-workflow`,
 `20261114-after-plan-passes`, `20261205-plan-review-only`) stay as published;
-this one ends what they left. Its check, while `20261205-plan-review-only`
-is still to run in the same apply, leaves a version 7 request to that
-upgrade, whose own check reads it, and the apply finds it at version 8; until
-23 Dec 2026 that check refused any open session's version 7 request, so state
-with both upgrades pending could not be applied. Focused evidence:
+this one ends what they left. A request at schema version 7, which the retired
+`20261205-plan-review-only` converted, is refused at the check as at the apply:
+a release before 28 Dec 2026 converts it first. Focused evidence:
 `requestsNeverWaitUpgrade.unit.test.js`, `archivedSessionRecordsUpgrade.unit.test.js`
-(both upgrades run in order by the runner on an open and an archived session)
+(run by the runner on an open and an archived session)
 and `stateUpgrades.unit.test.js`.
 
 Cost: per open or closing session, its manifest, metadata and each chat's saved
@@ -3706,8 +3518,8 @@ prepares twice: its check reads all of this, and its apply reads it again. Its
 time therefore grows with the archives' bytes, about twice what extracting every
 archive once takes, each tar run bounded by its size (`archiveProgress.js`,
 above) rather than by the start limit. It reads every archive because stored
-data is converted on every receiver, archives included. Measured at size, with its real owner and the next routing upgrade, by
-`privateStoresBounds.unit.test.js` ("the routing upgrades of 5 and 11 Dec"): beside two sessions
+data is converted on every receiver, archives included. Measured at size, with its real owner, by
+`privateStoresBounds.unit.test.js` ("the routing upgrade of 11 Dec"): beside two sessions
 that change, GBs of other archives and backups, thousands of private records and 30 open
 sessions that need no change add about 30 KB to the check's reads and 60 KB to the apply's
 (about 0.7 and 1.3 MB in all, 90 and 250 ms on a test machine), and the test fails past 2 MB
@@ -3785,84 +3597,11 @@ and `stateUpgrades.unit.test.js`.
 
 ## Pass ledgers (`20261224-pass-ledgers`)
 
-A pass keeps its files in a ledger beside its plan (`plans/passes/<pass>/`:
-`ledger.tsv`, `ticks.tsv`, `pass.json`, Terminals' `passLedger.js`), and its
-plan holds only the work: no `Deep run:` line, no parts with `Files:` lines,
-and no `deep-run.json`, the gate's record that every plan command rechecked.
-The owner is Terminals' `passLedgerMoveUpgrade.js`, supplied by the candidate
-CLI; the script refuses to run without it.
-
-It visits every project's active sessions, Main chat's `plans/` and each
-temporary chat's, and publishes through the same verified backup publisher as
-`20261215-plan-on-flag`. A current plan that is active and has a `Deep run:`
-line moves:
-
-- The pass is the one the request names, in the words Genesis 1.10.66 gives
-  each pass's runs (frozen in the owner), "deeply" and "since base commit"
-  included; a run since a commit keeps that commit as its ledger's `since`.
-- Its ledger lists the files of the ledger the session kept by hand in its
-  source's `.git/genesis/passes/ledger/<pass>.tsv`, in either layout those
-  sessions used: `# path\tstatus\ttime\tagent` (read or unread) with
-  `<pass>.leftout.tsv` (`path\treason`) and `<pass>.json`
-  (`{ pass, start, base }`), or `path\tstate\ttime\tagent_or_reason` (read,
-  unread or left-out) with the start in `<pass>.start`. Each read file is
-  ticked with its time and agent, each left-out file is left out with its
-  reason, and a line in neither layout is reported and skipped. The hand files
-  are only read. Without a hand ledger, the ledger lists the deep run's own
-  inventory (`deep-run.json`'s `inventory`: whole files, or a run since a
-  commit's `path:start-end` ranges as each line's ranges; a connected copy's
-  entries are out of scope), with no ticks: `vibe64-helper pass tick` then
-  counts the reads its agents made since the run started. Either way a file to
-  read that the source no longer has is left out as `deleted`, so it never
-  holds the pass open, and a file to read of a part the person accepted as it
-  was (`deep-run.json`'s `accepted`: the part's title and the key of its files,
-  which the plan's parts give again by the gate's own Files: matching, frozen
-  in the owner) is left out as `accepted as it was: <their reason> (<who>)`;
-  a file of a run since a commit only when every range of it was accepted. An
-  acceptance no part of the plan matches any more is named in a warning, and
-  its files stay to read. The upgrade runs no Genesis and no Git listing: the
-  standalone command is bundled without Genesis, and both lists are what the
-  run already worked from.
-- `pass.json` takes its start and base from the hand ledger, else from
-  `deep-run.json` (`startedAt`, `startCommit`), the base else the source's
-  HEAD.
-- The plan is written as a new document, without its `Deep run:` line and its
-  parts' `Files:` lines: a part whose only lines are `Files:`, `Checked:` and
-  `State:` (it only read) goes, one with other work (a finding, a fix, a nested
-  item) stays a plain item; fenced code is left as it is. `current.json` names
-  the new document with its Progress unchanged, and `deep-run.json` is
-  removed. The ledger's files are published before `current.json`, its
-  `pass.json` last of them.
-
-A plan with no `Deep run:` line, a completed plan, and a closing or archived
-session's plan (which never runs again) are left byte for byte, so a retry
-changes nothing. A deep run it can't move (a request no pass's run, no source,
-neither a hand ledger nor `deep-run.json`'s inventory, no start, a ledger
-already there for the pass, or no item left once the reading parts go) is left
-as it is with a warning naming the session. A current plan record or document
-it can't read (not a regular file, over its size, not a pair record, a
-document missing or changed) stops the upgrade before anything is written,
-naming the path. A
-saved routing request that names the plan's old revision (a follow-up
-prepared before the release) finds the plan changed, as after any plan write,
-and the person's next message carries the plan on. Without the upgrade, a
-deep run's plan reads as an ordinary plan with lines nothing checks any more;
-there is no lazy backfill.
-
-Cost: per active session, its `conversations` listing and each chat's
-`current.json` and current plan document (at most 256 KiB), read once; never
-another plan, its Progress, a transcript or an archive. Per moved plan, the
-session's metadata, its hand ledger (about 600 KB for 6,123 files) or its
-`deep-run.json`, and one `lstat` of each file still to read (at most a few
-thousand); it lists nothing in the source. It names no inputs (a move also
-reads the session's source, outside the state), so an apply prepares twice:
-its check, then its apply, each the same small reads. Measured (`passLedgerMove.unit.test.js`): 300 sessions with 14 GiB
-of sparse plans and transcripts and a 4 GiB archive read under 1 MiB more than
-a small workspace, well inside the host's start limit.
-
-Run it as the OS user that owns the session state, with Vibe64 and every
-session process stopped. Focused evidence: `passLedgerMove.unit.test.js` and
-`stateUpgrades.unit.test.js`.
+Retired on 28 Dec 2026 with the old pass and plan-check data it converted (the
+owner: no readers of old data). It moved a running deep run out of its plan into a pass ledger beside it. A plan it did not move reads as an ordinary plan. Its id keeps its place in the registry,
+which every ledger that holds it names, and pending it changes nothing: its
+owner, its script and its tests are gone. What this release reads is brought up
+to date by [`20261228-pass-and-check-records`](#pass-and-plan-check-records-20261228-pass-and-check-records).
 
 ## Session-renewal records in the private state (`20261224-session-renewal-records`)
 
@@ -4307,139 +4046,19 @@ and `stateUpgrades.unit.test.js`.
 
 ## Pass ledgers in the private state (`20261225-pass-ledgers-private`)
 
-A pass's ledger (Terminals' `passLedger.js`: the files a pass reads, the ticks
-of the reads the editor saw, and who left a file out) decides when a pass's
-plan may complete. `20261224-pass-ledgers` made them beside the session's plan,
-`<session>/plans/passes/<pass>/` (and a routed conversation's
-`<session>/conversations/<id>/plans/passes/<pass>/`), which the session's AI
-writes as the editor's own account, so it could append the person's Leave out
-or a tick by hand and complete its pass. Since this release they are kept with
-the session's trusted records,
-`editor-private/projects/<key>/sessions/<id>/plans/passes/` (a conversation's
-in `conversations/<conversation id>/plans/passes/` there, removed with it), and
-the session reads them only through `vibe64-helper pass` and the chat's
-Passes; a ledger line beside the plan is never read.
-
-This upgrade, after `20261225-helper-owners-other-kinds`, moves each open or
-closing session's (and each of its conversations') `passes/` folder there whole,
-as it is, by one rename, with the checks of the other private moves: a folder
-that is a link or holds a link, a special file or a file with a second name
-stays, unread, with a warning; another filesystem or mount, or a place already
-taken, refuses the move, in the check as in the apply, before anything moves.
-Nothing is read or changed in place, so it keeps no backup; an apply stopped
-part way leaves each folder in one place or the other, and the next apply moves
-the rest. A session archived before it keeps its ledgers inside its archive,
-which nothing reads.
-
-Cost: per project a listing of its active and closing sessions, then per session
-an `lstat` of its `plans/passes/` and a listing of its `conversations/`, and
-per ledger folder a walk of its few files and one `rename`; it reads no file.
-Measured with the other moves (`trustedStateMoves.unit.test.js`): the same
-ledgers move on a workspace with GBs of session files and 5,000 sessions that
-stay as on a small one, reading under 2 MiB more. Run it as the OS user that
-owns the state, with Vibe64 and every session process stopped. Putting the
-release before back after it: it does not start (the ledger is newer, or
-records the upgrade begun). Focused evidence: `trustedStateMoves.unit.test.js`,
-`passLedgerPersonDecisions.unit.test.js` and `stateUpgrades.unit.test.js`.
+Retired on 28 Dec 2026 with the old pass and plan-check data it converted (the
+owner: no readers of old data). It renamed each session's pass ledgers into the editor's private state. A ledger left beside a plan is never read. Its id keeps its place in the registry,
+which every ledger that holds it names, and pending it changes nothing: its
+owner, its script and its tests are gone. What this release reads is brought up
+to date by [`20261228-pass-and-check-records`](#pass-and-plan-check-records-20261228-pass-and-check-records).
 
 ## Pass runs out of plans (`20261226-pass-runs`)
 
-Passes come out of plans: Genesis owns a pass's procedure and its state, one
-run in the folder Vibe64 names (the Genesis-Vibe64 pass contract), and Vibe64
-names its ledgers' folder in the editor's private state, `passes/` of
-Terminals' `passLedgerDirectory` (the Genesis adapter's `stateDir`). Genesis
-keeps a pass's open run in `<state dir>/<pass>/run/` and each ended run in
-`<state dir>/<pass>/done/<runId>/`, so the ledgers `passLedger.js` kept
-directly in `<state dir>/<pass>/` until this release move one level down. The
-owner is Terminals' `passRunUpgrade.js`, supplied by the candidate CLI; the
-script refuses to run without it.
-
-For each active and closing session, its Main chat's and each routed
-conversation's ledgers (as `20261225-pass-ledgers-private` left them):
-
-- An open ledger (`pass.json`, no `ended.json`) of a pass this Vibe64's
-  Genesis has (Genesis's own answer, `genesisHasPass`: a run of any other
-  pass is one no Genesis command could end) becomes its open run in `run/`.
-  Its ledger is written again from each path's state, never copied: Genesis
-  reads every line, so a line a crash cut short or one in no state it knows
-  would stay a path nothing settles, and a cut tail would glue Genesis's next
-  line to it. One line per path, its last whole line winning; each left-out
-  line that neither a declared rule nor the person settled (the AI's own
-  leave-out, which waited for the person) is `waiting`, the contract's state
-  for it. Each tick becomes `path\tat\thost:vibe64\t<blob>`: every tick was
-  the editor's, from its read tracker, and the blob is the file's as the
-  session's source has it now (`git hash-object --stdin-paths`, which writes
-  nothing), so no file the run read counts as changed; a closing session's
-  source is not read and its ticks keep no blob. `steps.jsonl` gets
-  `started`, and `read` (at the last tick) when every line is ticked or left
-  out and none waits. No `findings.jsonl` is written: the contract reads none
-  as zero findings. `run.json` (schema `genesis.pass.v1`, Terminals'
-  `genesisPassSchemas.js`) is written last, from `pass.json`: runId
-  `<pass>-<UTC start>`, Genesis 1.10.67's title (the pass id for a pass it
-  doesn't name), scope whole, or since the ledger's `since`, which is the
-  pass's own since-last commit (`passLedgerStart.js`), so its finish still
-  records; `startCommit` the ledger's base, its start and request, `queueId`
-  null unless its Master pass becomes a queue (below). The ledger's old
-  files, `pass.json` and `plan.json` are removed.
-- The chat's pass started last (counting every ledger: one converted by an
-  earlier apply, one left alone, one converted now) is the one its plan and
-  its routing request were working. When that is a ledger converted now:
-  - the chat's routing request (Main chat's `assistant_routing_request`, a
-    routed chat's in its record's `routingMetadata`, schema 8) drives its run:
-    its `passRun` is `{ pass, title, runId, startCommit, queueId, master }` and
-    its task the pass, so the person's next message carries the run on
-    (Terminals' `carriedPassRun`), as a pass request's does; its plan's part
-    goes (`workPlan` null, `planInvolved` and `reviewsPlan` false, no
-    `planReview`, `checkAfterAnswer` or `planVerification`), and a request
-    still open ends as its plan does (`planEnd`). A chat with no request, or
-    one this release can't read, is warned about: its run stays open;
-  - a request that was a Master pass's (task `master-pass`) whose run-log
-    status (`genesis.pass-run.v1`, which Genesis writes whole in the session
-    source's Git folder, `genesis/passes/master-pass.json`) is still running
-    this pass becomes Genesis's queue, `queue.json` in the
-    chat's ledgers' folder (`genesis.pass-queue.v1`): the log's request, scope
-    `since-last` when a pass ran since a commit and else `whole`, verify
-    `end`, and an item per pass in the log's order: a settled one finished,
-    its `recordCommit` the commit it had seen through, a skipped one
-    abandoned, the converted one running with its runId, the rest queued;
-    the run's `queueId` and the request's `passRun.queueId` name it, and
-    `master` is true. A Master pass whose log can't be read (a closing
-    session's, none logged, not running this pass, or a queue already there)
-    is carried as the pass alone, with a warning naming the session;
-  - the plan bound to it (the current plan its `plan.json` names, or any
-    current plan without one) is archived: its pair is kept in the archive,
-    and its current record and the current plan's records (mark, item checks,
-    state, queued origin, first page) are removed, so nothing asks Genesis to
-    record the pass. The plan's items are not converted to findings: the plan
-    stays readable in Plan history.
-- An ended ledger (`ended.json`) moves whole to `done/<runId>/`, by rename:
-  first set aside beside it as `.moving-<runId>`, then into place.
-
-Every changed file is backed up and published by the verified backup
-publisher, `run.json` last. The upgrade names its inputs (each converting
-chat's records, ledgers and plans), so an apply publishes what its check
-prepared while nothing it read has changed; the sources it reads (the ticked
-files' blobs, a Master pass's run log) are outside the state, and every writer
-is stopped. The moves to `done/` are renames after the publication. A ledger
-in a state it can't take (a link, a special file or a file with a second name,
-a `pass.json` that is no pass's record, a pass Genesis has none such of, a
-missing ledger file) stays as it is, with a warning naming the session; a
-current plan record or document it can't read stops the upgrade before
-anything is written. A converted run (its `run.json` in `run/`) is never
-touched again, so a retry finishes the rest and a second run changes nothing.
-It changes no file of a session's source and makes no record commit.
-
-Cost: per session a listing of its ledgers' folder and its conversations';
-per open ledger its `pass.json` (read once), `ledger.tsv` and `ticks.tsv`
-(about 1 MB for 6,000 files), one `lstat` and one `git hash-object` read of
-each ticked file, and for the chat's bound ledger its plan's pair record and
-document, its routing request and, for a Master pass, its run log; never
-another plan, a transcript or an archive. Measured
-(`passRunsUpgrade.unit.test.js`): 300 sessions with 9 GiB of plans and
-transcripts and a 4 GiB archive read under 1 MiB more than a small workspace.
-Run it as the OS user that owns the state, with Vibe64 and every session
-process stopped. Focused evidence: `passRunsUpgrade.unit.test.js` and
-`stateUpgrades.unit.test.js`.
+Retired on 28 Dec 2026 with the old pass and plan-check data it converted (the
+owner: no readers of old data). It turned each open pass ledger into Genesis's open run. A ledger it did not convert is never read: Genesis keeps its own runs, and converts them itself (Genesis 1.12.0). Its id keeps its place in the registry,
+which every ledger that holds it names, and pending it changes nothing: its
+owner, its script and its tests are gone. What this release reads is brought up
+to date by [`20261228-pass-and-check-records`](#pass-and-plan-check-records-20261228-pass-and-check-records).
 
 ## Kept Colleague chats in files of their own (`20261227-colleague-archived-chats`)
 
@@ -4506,6 +4125,65 @@ Start fresh's files), `vibe64TrainingLearningSpace.unit.test.js` and
 
 Putting the release before back after this upgrade: it does not start (the
 ledger is newer, or records this upgrade begun).
+
+## Pass and plan-check records (`20261228-pass-and-check-records`)
+
+One data fix for the pass and plan-check records Vibe64 itself keeps, in place
+of the six retired upgrades of the old pass and plan-check data (the owner, 28
+Dec 2026: no readers of old data, and a one-time data fix where one is needed).
+The owner is Terminals' `passAndCheckRecordsUpgrade.js`, supplied by the
+candidate CLI; the script refuses to run without it.
+
+A plan item's check is one run of its named tests on the session's tree, with
+no run before the plan's change, and the run's exit is its result. Through the
+verified backup publisher, each open and closing session's current plans (Main
+chat's `plans/` and each temporary chat's) keep their item check records
+(`item-checks.json`, `{ schemaVersion: 1, records }`) as one run each:
+
+- every record loses the run before the change and what reused it (`red`,
+  `redReusedFrom`), the digests that decided the reuse (`fileDigests`) and the
+  notes of a verdict read from the tests' results (`notes`);
+- a record that failed though its run on the session's tree exited 0 (on its
+  run before the change, or on such a verdict) passes, without that reason and
+  its fix;
+- a record of a run that exited otherwise, or of a refusal before any run,
+  keeps its reason; a record already in this shape is left as it is.
+
+It also removes what the removed fix checks and pass checks left: each open and
+closing session's `pass_fix_checks` trusted record and each chat's
+`plans/pass-check.json` beside its pass ledgers, in the editor's private state,
+backed up and removed by the same publisher, and each open session's plan check
+copies, `check-copies/` beside its managed source (throwaway worktrees of
+earlier commits), removed unread with no backup, as
+`20261124-session-temp-folders` removes a session's old temporary folder;
+anything else by that name stays, with a warning. Genesis's own runs beside the
+ledgers are left.
+
+The shapes it converts are those of 16 Dec 2026 (`red` with its command,
+counts, exit, run and base), 24 Dec 2026 (with `fileDigests` and
+`redReusedFrom`) and 27 Dec 2026 (`red.judged`, `ranWith`, `notes`). A file it
+can't read (not JSON, another schema, a link, a folder, over 1 MiB) is named in
+a warning and left as it is: the plan reads it as no record, and since the
+session's AI writes its plan folder, such a file never stops the start. A
+second apply finds nothing to change. A pass request keeps only which run it
+drives, and Genesis keeps the run itself (its findings and steps), which
+Genesis 1.12.0 converts: nothing of a pass's is changed here, and nothing of
+Genesis's. An archived session's plan never runs again and is left in its
+archive.
+
+Cost: per open or closing session, a listing of its `conversations` folders
+(in the session and in its trusted records), an `lstat` of each plan folder,
+its `item-checks.json` and each removed record, each such file read once (at
+most 1 MiB), and its `source_kind` and metadata read once; never a plan, a
+transcript or an archive. A plan check copy is removed unread, its cost the
+removal of what it holds. It names no inputs,
+so an apply prepares twice, each the same small reads. Measured
+(`passAndCheckRecordsUpgrade.unit.test.js`): 300 sessions with 9 GiB of plans
+and transcripts and a 4 GiB archive read under 1 MiB more than a small
+workspace, well inside the host's start limit. Run it as the OS user that owns
+the state, with Vibe64 and every session process stopped. Focused evidence:
+`passAndCheckRecordsUpgrade.unit.test.js` (each shape, check and apply, the
+ledger with the retired upgrades) and `stateUpgrades.unit.test.js`.
 
 ## Auto plan handoff (no upgrade; no longer written or read since 22 Dec 2026)
 

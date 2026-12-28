@@ -6,17 +6,16 @@ import test from "node:test";
 import { createVibe64SessionStore, VIBE64_SESSION_STATUS } from "@local/vibe64-runtime/server/sessionStore";
 import * as stateUpgrades from "../../packages/vibe64-core/src/server/stateUpgrades.js";
 import { upgradePlanOnFlag } from "../../packages/vibe64-terminals/src/server/planOnFlagUpgrade.js";
-import { upgradePassLedgerMove } from "../../packages/vibe64-terminals/src/server/passLedgerMoveUpgrade.js";
-import { upgradePassRuns } from "../../packages/vibe64-terminals/src/server/passRunUpgrade.js";
+import { upgradePassAndCheckRecords } from "../../packages/vibe64-terminals/src/server/passAndCheckRecordsUpgrade.js";
 import { moveColleagueArchivedChats } from "../../packages/vibe64-colleague/src/server/archivedChatsUpgrade.js";
-import { upgradePlanReviewOnly } from "../../packages/vibe64-terminals/src/server/planReviewOnlyUpgrade.js";
 import { upgradeRequestsNeverWait } from "../../packages/vibe64-terminals/src/server/requestsNeverWaitUpgrade.js";
 import { IO_COUNTED, bytesRead, rssGrowthDuring } from "./processIo.js";
 
 // Since 20261203-trusted-records a session's routing request and each temporary chat's record live with its trusted
 // records in the editor's private state, and stay there when the session is archived: outside its archive. The routing
-// upgrades after that move (20261205-plan-review-only, 20261211-requests-never-wait) rewrite them, run here in order
-// by the runner, with their real owners, on a state whose ledger records everything up to the move.
+// upgrade after that move (20261211-requests-never-wait; 20261205-plan-review-only before it is retired and changes
+// nothing) rewrites them, run here in order by the runner, with the real owners, on a state whose ledger records
+// everything up to the move.
 const RECORDS_ID = "20261203-trusted-records";
 const REVIEW_ONLY_ID = "20261205-plan-review-only";
 const NEVER_WAIT_ID = "20261211-requests-never-wait";
@@ -39,15 +38,16 @@ const HELPER_OWNERS_OTHER_KINDS_ID = "20261225-helper-owners-other-kinds";
 const PASS_LEDGERS_PRIVATE_ID = "20261225-pass-ledgers-private";
 const PASS_RUNS_ID = "20261226-pass-runs";
 const COLLEAGUE_ARCHIVED_CHATS_ID = "20261227-colleague-archived-chats";
-const owners = { upgradePlanReviewOnly, upgradeRequestsNeverWait, upgradePlanOnFlag, upgradePassLedgerMove, upgradePassRuns, moveColleagueArchivedChats };
+const PASS_AND_CHECK_RECORDS_ID = "20261228-pass-and-check-records";
+const owners = { upgradeRequestsNeverWait, upgradePlanOnFlag, upgradePassAndCheckRecords, moveColleagueArchivedChats };
 const MiB = 1024 * 1024;
 const GiB = 1024 * MiB;
 
-// A request a release between 23 Nov and 5 Dec 2026 saved: schema version 7, waiting for the person's Continue.
-const request = (fields) => JSON.stringify({ schemaVersion: 7, messageId: "m1", status: "waiting", delivery: "accepted",
-  mode: "senior", stage: "implementation", workflow: true, input: { message: "Add validation." }, ...fields });
-// The same request as both upgrades leave it.
-const current = (fields) => JSON.stringify({ ...JSON.parse(request(fields)), schemaVersion: 8, reviewsPlan: false, status: "complete" });
+// A request a release between 5 and 11 Dec 2026 saved: schema version 8, waiting for the person's Continue.
+const request = (fields) => JSON.stringify({ schemaVersion: 8, messageId: "m1", status: "waiting", delivery: "accepted",
+  mode: "senior", stage: "implementation", workflow: true, reviewsPlan: false, input: { message: "Add validation." }, ...fields });
+// The same request as the upgrade leaves it.
+const current = (fields) => JSON.stringify({ ...JSON.parse(request(fields)), status: "complete" });
 
 async function snapshot(root, prefix = "") {
   const result = {};
@@ -103,14 +103,14 @@ test("an archived session's private chat records are only read by the routing up
 
   const before = await snapshot(systemRoot);
   const check = await run(systemRoot, false);
-  assert.deepEqual(check.pending, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID, SESSION_RENEWAL_RECORDS_ID, SESSION_REPOSITORY_RECORDS_ID, HELPER_OWNERS_ID, SESSION_REPOSITORY_AUTHORITY_ID, REPOSITORY_WORKFLOW_PRIVATE_ID, PLANNED_RESTARTS_PRIVATE_ID, LEARNER_RECORDS_PRIVATE_ID, ASSISTANT_SETTINGS_PRIVATE_ID, SESSION_CREATORS_ID, PROJECT_RECORDS_PRIVATE_ID, CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID, PASS_RUNS_ID, COLLEAGUE_ARCHIVED_CHATS_ID]);
+  assert.deepEqual(check.pending, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID, SESSION_RENEWAL_RECORDS_ID, SESSION_REPOSITORY_RECORDS_ID, HELPER_OWNERS_ID, SESSION_REPOSITORY_AUTHORITY_ID, REPOSITORY_WORKFLOW_PRIVATE_ID, PLANNED_RESTARTS_PRIVATE_ID, LEARNER_RECORDS_PRIVATE_ID, ASSISTANT_SETTINGS_PRIVATE_ID, SESSION_CREATORS_ID, PROJECT_RECORDS_PRIVATE_ID, CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID, PASS_RUNS_ID, COLLEAGUE_ARCHIVED_CHATS_ID, PASS_AND_CHECK_RECORDS_ID]);
   assert.deepEqual(await snapshot(systemRoot), before, "the check writes nothing, the archived session's private records included");
 
   const applied = await run(systemRoot, true);
-  assert.deepEqual(applied.applied, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID, SESSION_RENEWAL_RECORDS_ID, SESSION_REPOSITORY_RECORDS_ID, HELPER_OWNERS_ID, SESSION_REPOSITORY_AUTHORITY_ID, REPOSITORY_WORKFLOW_PRIVATE_ID, PLANNED_RESTARTS_PRIVATE_ID, LEARNER_RECORDS_PRIVATE_ID, ASSISTANT_SETTINGS_PRIVATE_ID, SESSION_CREATORS_ID, PROJECT_RECORDS_PRIVATE_ID, CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID, PASS_RUNS_ID, COLLEAGUE_ARCHIVED_CHATS_ID]);
+  assert.deepEqual(applied.applied, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID, SESSION_RENEWAL_RECORDS_ID, SESSION_REPOSITORY_RECORDS_ID, HELPER_OWNERS_ID, SESSION_REPOSITORY_AUTHORITY_ID, REPOSITORY_WORKFLOW_PRIVATE_ID, PLANNED_RESTARTS_PRIVATE_ID, LEARNER_RECORDS_PRIVATE_ID, ASSISTANT_SETTINGS_PRIVATE_ID, SESSION_CREATORS_ID, PROJECT_RECORDS_PRIVATE_ID, CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID, PASS_RUNS_ID, COLLEAGUE_ARCHIVED_CHATS_ID, PASS_AND_CHECK_RECORDS_ID]);
   assert.deepEqual(await savedRequest(records.main), JSON.parse(current({ messageId: "kept-main" })));
   assert.deepEqual(await savedRequest(records.helper), JSON.parse(current({ messageId: "kept-helper" })));
-  const backups = path.join(stateUpgrades.upgradeBackupsRoot(systemRoot), REVIEW_ONLY_ID);
+  const backups = path.join(stateUpgrades.upgradeBackupsRoot(systemRoot), NEVER_WAIT_ID);
   for (const [filePath, original] of Object.entries(originals)) {
     const relative = path.relative(systemRoot, filePath);
     assert.equal(await readFile(path.join(backups, "before", relative), "utf8").catch(() => null), original,
@@ -118,17 +118,16 @@ test("an archived session's private chat records are only read by the routing up
   }
 });
 
-test("a session still open beside an archived one, both saved at schema version 7, take the routing upgrades in one apply", async (t) => {
+test("a session still open beside an archived one take the routing upgrade in one apply", async (t) => {
   const { systemRoot, store } = await workspace(t);
   const records = await archivedSession(store, "kept");
   await store.createSession({ sessionId: "open", runtimeKind: "genesis" });
   await store.writeMetadataValue("open", "assistant_routing_request", request({ messageId: "open-main" }));
 
   const check = await run(systemRoot, false);
-  assert.deepEqual(check.pending, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID, SESSION_RENEWAL_RECORDS_ID, SESSION_REPOSITORY_RECORDS_ID, HELPER_OWNERS_ID, SESSION_REPOSITORY_AUTHORITY_ID, REPOSITORY_WORKFLOW_PRIVATE_ID, PLANNED_RESTARTS_PRIVATE_ID, LEARNER_RECORDS_PRIVATE_ID, ASSISTANT_SETTINGS_PRIVATE_ID, SESSION_CREATORS_ID, PROJECT_RECORDS_PRIVATE_ID, CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID, PASS_RUNS_ID, COLLEAGUE_ARCHIVED_CHATS_ID],
-    "a check leaves a version 7 request to plan-review-only, still to run before requests-never-wait");
+  assert.deepEqual(check.pending, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID, SESSION_RENEWAL_RECORDS_ID, SESSION_REPOSITORY_RECORDS_ID, HELPER_OWNERS_ID, SESSION_REPOSITORY_AUTHORITY_ID, REPOSITORY_WORKFLOW_PRIVATE_ID, PLANNED_RESTARTS_PRIVATE_ID, LEARNER_RECORDS_PRIVATE_ID, ASSISTANT_SETTINGS_PRIVATE_ID, SESSION_CREATORS_ID, PROJECT_RECORDS_PRIVATE_ID, CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID, PASS_RUNS_ID, COLLEAGUE_ARCHIVED_CHATS_ID, PASS_AND_CHECK_RECORDS_ID]);
   const applied = await run(systemRoot, true);
-  assert.deepEqual(applied.applied, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID, SESSION_RENEWAL_RECORDS_ID, SESSION_REPOSITORY_RECORDS_ID, HELPER_OWNERS_ID, SESSION_REPOSITORY_AUTHORITY_ID, REPOSITORY_WORKFLOW_PRIVATE_ID, PLANNED_RESTARTS_PRIVATE_ID, LEARNER_RECORDS_PRIVATE_ID, ASSISTANT_SETTINGS_PRIVATE_ID, SESSION_CREATORS_ID, PROJECT_RECORDS_PRIVATE_ID, CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID, PASS_RUNS_ID, COLLEAGUE_ARCHIVED_CHATS_ID]);
+  assert.deepEqual(applied.applied, [REVIEW_ONLY_ID, NEVER_WAIT_ID, PLAN_ON_FLAG_ID, PASS_LEDGERS_ID, SESSION_RENEWAL_RECORDS_ID, SESSION_REPOSITORY_RECORDS_ID, HELPER_OWNERS_ID, SESSION_REPOSITORY_AUTHORITY_ID, REPOSITORY_WORKFLOW_PRIVATE_ID, PLANNED_RESTARTS_PRIVATE_ID, LEARNER_RECORDS_PRIVATE_ID, ASSISTANT_SETTINGS_PRIVATE_ID, SESSION_CREATORS_ID, PROJECT_RECORDS_PRIVATE_ID, CRASH_RECORDS_PRIVATE_ID, PERSONAL_PROFILE_PRIVATE_ID, PROMPT_HINTS_PRIVATE_ID, HELPER_OWNERS_OTHER_KINDS_ID, PASS_LEDGERS_PRIVATE_ID, PASS_RUNS_ID, COLLEAGUE_ARCHIVED_CHATS_ID, PASS_AND_CHECK_RECORDS_ID]);
   assert.deepEqual(JSON.parse(await store.readMetadataValue("open", "assistant_routing_request")), JSON.parse(current({ messageId: "open-main" })));
   assert.deepEqual(await savedRequest(records.main), JSON.parse(current({ messageId: "kept-main" })));
   assert.deepEqual(await savedRequest(records.helper), JSON.parse(current({ messageId: "kept-helper" })));
@@ -144,8 +143,8 @@ test("the routing upgrades read, hold and take the same for one archived session
   for (const [name, large] of [["small", false], ["large", true]]) {
     const { systemRoot, store } = await workspace(t);
     const records = await archivedSession(store, "kept");
-    // An archived session already current, which the upgrades open and leave (they open every archive by design, so
-    // their time grows with the archives, as their guide says: the same number here), and GBs of other projects'
+    // An archived session already current, which the upgrade opens and leaves (it opens every archive by design, so
+    // its time grows with the archives, as its guide says: the same number here), and GBs of other projects'
     // archives and thousands of private records beside, which they never read.
     await archivedSession(store, "current-0", { saved: current });
     for (let index = 0; index < (large ? 3000 : 3); index += 1) {
@@ -164,7 +163,7 @@ test("the routing upgrades read, hold and take the same for one archived session
     });
     runs[name] = { read: bytesRead() - readBefore, ms: Math.round(performance.now() - started), rssGrowth };
     assert.deepEqual(await savedRequest(records.helper), JSON.parse(current({ messageId: "kept-helper" })));
-    const manifest = JSON.parse(await readFile(path.join(stateUpgrades.upgradeBackupsRoot(systemRoot), REVIEW_ONLY_ID, "manifest.json"), "utf8"));
+    const manifest = JSON.parse(await readFile(path.join(stateUpgrades.upgradeBackupsRoot(systemRoot), NEVER_WAIT_ID, "manifest.json"), "utf8"));
     assert.deepEqual(manifest.files.map((file) => file.path).sort(),
       Object.values(records).map((file) => path.relative(systemRoot, file)).sort(),
       "the apply publishes the changed archived session's private records, and nothing it leaves: no archive is repacked");

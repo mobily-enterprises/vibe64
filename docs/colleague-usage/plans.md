@@ -262,15 +262,14 @@ legend above the items says what each status shown means.
 | **Working on** | `- [ ]` with `  State: working` under it | Being worked on now; several items can be, when they are independent |
 | **Needs you** · and the reason | `- [ ]` with `  State: blocked: <why>` under it | Waits for your answer or action (binding a storage bucket, say). It holds back only the items that depend on it |
 | **Built** | `- [~]` | Built: implemented, and its own focused checks pass. The AI sets it as soon as the item is implemented |
-| **Built, tests pass** · and the command | `- [~]` | Built, and Vibe64 itself ran the item's tests: they failed on the code before the plan's changes and pass now. Nothing the AI writes shows it |
+| **Built, tests pass** · and the command | `- [~]` | Built, and Vibe64 itself ran the item's tests on the session's code, where they pass. Nothing the AI writes shows it |
 | **Proven** · and the command | `- [x]` | Proven by its tests, in a run Vibe64 recorded (green, like **Built, tests pass**) |
-| **Proven by hand** · and how | `- [x]` with `  Checked: by hand — <the fixer's red-then-green check ids and counts, or why no automated check can cover it and how it was proven>` under it | The line names the AI's own recorded test runs that failed before the change and pass after it, or, where no automated check can cover the item (a real phone, a refactor, a suite only CI runs), how the AI proved it instead. It is never green, so you tell it from a test-proven item at a glance |
+| **Proven by hand** · and how | `- [x]` with `  Checked: by hand — <why no automated check can cover it, and how it was proven>` under it | Where no automated check can cover the item (a real phone, a refactor, a suite only CI runs), the line says why and how the AI proved it instead. It is never green, so you tell it from a test-proven item at a glance |
 
 The AI full-ticks an item only once it is proven: Vibe64 refuses a `- [x]`
 unless it recorded the item's check passing, or the item's Checked line starts
-`Checked: by hand —` and names the fixer's red-then-green run (its check ids and
-counts) or, where no automated check can cover the item, how it was proven. The
-refusal names the item and both fixes, and changes nothing.
+`Checked: by hand —` and says why no automated check can cover the item and how
+it was proven. The refusal names the item and both fixes, and changes nothing.
 
 Each item also names the items it depends on, on a line Senior writes under
 it when making the plan: `  Depends on: none` or `  Depends on: 1, 3` (by
@@ -284,20 +283,11 @@ making the plan, so you see them before you approve it: ``  Tests:
 for an item that changes no behaviour. Once an item is built, the AI asks
 Vibe64 to check it (`vibe64-helper plan check --item N`). Vibe64 runs exactly
 those files with the project's own test runner (in a project of several test
-parts, each file with the part whose runner lists it, each part once), first
-on the session's code, where they must pass, then on the code as it was
-before the plan's changes, where they must fail. That code includes each
-connected repository as it was when the plan began, the commit Vibe64 noted
-for it then (for a plan begun before it noted them, the commit the project's
-`vibe64.connections.lock.json` pinned then), so tests that live in a connected
-repository prove their change too. Only that run shows the item
-as **Built, tests pass**, with the command that ran (and, when the run before
-the change used the session's installed dependencies though the base's
-lockfile differs, a note saying so). When it can't prove the
+parts, each file with the part whose runner lists it, each part once), once,
+on the session's code, where they must pass. Only that run shows the item as
+**Built, tests pass**, with the command that ran. When it can't prove the
 item, the item stays **Built** and says why and how to fix it, for example:
 
-- the tests pass before the change too, so they prove nothing: make them fail
-  without the change;
 - a run proves nothing: its runner ran none of the item's tests ("runner
   <runner> ran none of <files>"), or Vibe64 can't read its results. Vibe64
   reads each run's result from the tests it ran, never from its exit alone:
@@ -311,7 +301,7 @@ item, the item stays **Built** and says why and how to fix it, for example:
 - a test is a browser spec of one of the Stack's `## Browser suites`, and
   either no part of the Verification runs that suite or the host can't run
   browser checks (on a host with test machines, it can): run the spec with
-  `vibe64-helper playwright`, see it fail without the change, and full-tick the
+  `vibe64-helper playwright`, see it pass, and full-tick the
   item with a Checked line saying how it was proven. Where both hold, the spec
   runs like any other test, through the part that runs its suite, and an item
   of specs and other tests runs each through its own part.
@@ -323,48 +313,26 @@ line by hand is its proof whatever its records say: no item is checked again
 before the plan is taken as finished or completed. Vibe64 refuses to take the
 plan as finished, or to complete it, only while a ticked item has neither,
 naming it and why (**Item 5 failed its last check: run vibe64-helper plan
-check --item N for each, or write its Checked line by hand naming the fixer's
-red-then-green run (its check ids and counts), then report again.**); it also
+check --item N for each, or, where no automated check can cover it, write its
+Checked line by hand saying how it was proven, then report again.**); it also
 names an item whose title or Tests line changed since its check. Their ticks
-stay as they are. Checking an item
-again on changed code runs only the run on the current code while the plan's starting commit,
-the item's test files, the Stack, the dependencies (each `package.json` and
-lockfile) and the connected copies' starting commits are as they were: the
-earlier run before the change still counts. An item's check that failed
+stay as they are. An item's check that failed
 runs only the files that failed when it runs again, saying so; once those pass,
 the next check of the item runs all its files once, and the plan's final check
 runs everything. A refactor item needs no tests of its own; the plan's full run
 at its end covers it.
 
-An item's check runs its tests twice (on the session's code, then on the code
-before the plan). Checks of different items run at once, each on a free place
-the host gives it (a test-machine slot), so the AI checks every built item
-together rather than one after another. The check goes on by itself whatever
-happens to the AI's command. When it takes longer than 25 minutes (it may wait
-for a free place to run), the AI's command answers that it goes on, naming the
-checks it runs, and the AI asks again: that waits for the same check and gives
-its result, never starting a second one.
+An item's check runs its tests once, on the session's code. Checks of different
+items run at once, each on a free place the host gives it (a test-machine
+slot), so the AI checks every built item together rather than one after
+another. The check goes on by itself whatever happens to the AI's command. When
+it takes longer than 25 minutes (it may wait for a free place to run), the AI's
+command answers that it goes on, naming the checks it runs, and the AI asks
+again: that waits for the same check and gives its result, never starting a
+second one.
 
 What an item's check guarantees:
 
-- **"Before" is where the plan began.** The run before the plan's changes
-  uses the commit the session was at when the plan was made (after an
-  Update, the updated code, never where an earlier plan began), even after a
-  Save has moved the plan's work onto main. Its copy of that code is made in
-  the session's own folder, beside the project, and removed after, so your
-  project's lint and tests never see it.
-- **Both runs go by today's Stack.** The run on the code before the plan uses
-  the session's `## Test files` and Verification commands, even when the plan
-  added them, so a plan that sets up its own test parts can still prove its
-  items.
-- **A test file the plan adds counts as failing before it.** It isn't run
-  there: the behaviour it tests didn't exist either. A test file that already
-  existed runs there and must fail.
-- **A test file of a part the plan adds counts as failing before it.** When
-  the part that ran the file isn't in the Stack the code before the plan had
-  (by its label or its command), the file isn't run there either: its runner
-  didn't exist. Vibe64's own records prove it: the run on the plan's code
-  shows the part, and the earlier Stack shows it missing.
 - **Every file runs with the part that takes it.** In a project of several
   test parts, each file goes to the part whose runner lists it (or, for go and
   cargo, the part whose runner takes that kind of file), and each part runs
@@ -376,14 +344,7 @@ What an item's check guarantees:
   each built item (proven or not) whose recorded check passed. An item with no
   tests of its own (a refactor) is built but never tested.
 
-What it can't prove: a part the earlier Stack already had but that can't run
-on the code before the plan (a runner script the plan changed, say) can't run
-a test file that already existed there, and its item says so. The run before the plan reuses the session's installed
-dependencies without changing them, in each of its npm roots (each folder with
-a `package.json` and an installed `node_modules`); when a root's lockfile on
-the base differs from the session's, the item says "base dependencies differ
-from the session's" and names that lockfile. The
-AI never runs the whole test suite while the plan is being implemented: a turn
+The AI never runs the whole test suite while the plan is being implemented: a turn
 that does has its report refused, naming the command.
 
 No item is the full test suite: Vibe64 runs it once, as the plan's final check,

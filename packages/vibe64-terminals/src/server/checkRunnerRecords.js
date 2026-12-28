@@ -1,8 +1,7 @@
 // Vibe64's own plan checks meet the project's check records (checkRecords.js) as a host's agent checks do through the
 // check policy: an item's run, the plan's final check and its quick check each answer a pass of exactly what they check
-// and run nothing (never a run before a change, which always runs), and each run is recorded. An item's run on the
-// session's tree whose last run failed runs only the files that failed, through the host's runner as ever
-// (runNamedFiles takes files); a run before an item's change (in check-copies/) never runs only what failed. The plan's
+// and run nothing (never a run before a change, which always runs), and each run is recorded. An item's run is one run
+// of all its named files, never only those that failed last time (the owner's rule, 28 Dec 2026). The plan's
 // final check gives the host the parts to run only what failed (`narrowed`, by label: the failing files and the line
 // that says so, consultWhole) beside the parts it answers, passed or carried over (`answered`); a pass of a part's
 // failing files completes the part. A failed part keeps its failures for the agent's next check of it, and the tree's
@@ -10,10 +9,9 @@
 // failed from it with its own runner knowledge (testFileFailures.js), never a guess. The host's runner is wrapped once,
 // where Vibe64 receives it, so a plan's code asks it as before. A record that can't be read or written never stops a
 // check: the check runs, as it would with no records.
-import path from "node:path";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
-import { failedOnly, namedFilesPlan } from "@local/vibe64-genesis/server";
-import { keyOf, sameFile } from "./checkRecords.js";
+import { failedOnly } from "@local/vibe64-genesis/server";
+import { keyOf } from "./checkRecords.js";
 import { readStackChecks } from "./planItemChecks.js";
 
 // The final check's failure limit, as the host check runner contract has it: each part's runner gets it, and no part
@@ -61,29 +59,10 @@ function createRecordedCheckRunner(runner, { records, stack = readStackChecks })
     const command = testFiles?.argv || entry.argv;
     const scripts = declared.scripts || {};
     const check = { session, argv: [...entry.argv, "--", ...files], cwd, treeRoot: cwd };
-    // An item's run on the session's tree may run only what failed; its run before the change never does.
-    const narrowable = path.resolve(cwd) === path.resolve(source);
-    const before = await quiet(records.consult({ ...check, narrowable, command, files }));
-    // A run before the change (`red`: an item's, or a pass's fix check's) is never answered by a stored pass: its pass is
-    // the failure its check refuses, and only a run of it now says whether it still passes (F18b, 26 Dec 2026: a red run
-    // on a fix's parent that once passed answered every retry of the fix check at once, and no run of it showed). Nor is
-    // a fix proof's run (`proof`, passProof.js): only a run now, read test by test, proves a fix (F44). A pass that
-    // answers says its files are the records' to vouch for (`vouched`), so its verdict reads no output (runVerdict.js).
-    if (before?.answer && request.red !== true && request.proof !== true) return { ...passAnswer(before.answer), vouched: [...files] };
-    const failed = before?.narrow ? files.filter((file) => before.narrow.files.some((name) => sameFile(file, name))) : [];
-    const narrowed = failed.length > 0 && failed.length < files.length ? before.narrow : null;
-    // The failed files alone, planned as the plan plans a run of files (planItemChecks.js's plannedRuns).
-    const replanned = narrowed && namedFilesPlan({
-      argv: command, files: failed, scripts, listWith: testFiles?.listWith || null, resultsLike: testFiles?.resultsLike || null
-    });
-    const resultsArgv = replanned?.resultsArgv ? { resultsArgv: replanned.resultsArgv } : {};
-    const asked = replanned && !replanned.refusal
-      ? { ...request, files: failed, runArgv: replanned.runArgv, listArgv: replanned.listArgv, ...resultsArgv }
-      : request;
-    const ran = withFailedFiles(await runner.runNamedFiles(asked), { runnerCommand: command, scripts, cwd, asked: check.argv });
-    // The files only what failed left out: their pass is the records', vouched for as a stored pass's are.
-    const narrowedAway = asked !== request && ran && !ran.refusal;
-    const answer = narrowedAway ? { ...ran, vouched: files.filter((file) => !asked.files.includes(file)) } : ran;
+    const before = await quiet(records.consult({ ...check, command, files }));
+    // A pass that answers says its files are the records' to vouch for (`vouched`), so its verdict reads no output.
+    if (before?.answer) return { ...passAnswer(before.answer), vouched: [...files] };
+    const answer = withFailedFiles(await runner.runNamedFiles(request), { runnerCommand: command, scripts, cwd, asked: check.argv });
     if (!answer?.refusal && Number.isInteger(answer?.exit)) {
       await quiet(records.record({ ...check, key: before?.key }, {
         command: answer.command,
@@ -92,7 +71,7 @@ function createRecordedCheckRunner(runner, { records, stack = readStackChecks })
         runId: answer.runId,
         output: answer.output,
         runnerCommand: command,
-        narrowed: asked === request ? null : narrowed
+        narrowed: null
       }));
     }
     return answer;

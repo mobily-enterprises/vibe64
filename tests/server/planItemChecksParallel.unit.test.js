@@ -22,7 +22,7 @@ const OTHER_RUN_BOUND_MS = 5_000;
 
 /**
  * A host's runner whose runs each wait, up to OTHER_RUN_BOUND_MS, until runs of two items have started, then pass; it
- * notes how many ran at once at most, each run's item and files, and each end.
+ * notes how many ran at once at most, and each run's files.
  */
 function runner() {
   const calls = [];
@@ -36,10 +36,10 @@ function runner() {
     calls,
     mostAtOnce: () => mostAtOnce,
     async runNamedFiles(request) {
-      calls.push({ call: "run", item: request.item, files: request.files, itemCheck: request.itemCheck });
+      calls.push({ files: request.files });
       running += 1;
       mostAtOnce = Math.max(mostAtOnce, running);
-      if (new Set(calls.filter(({ call }) => call === "run").map(({ files }) => files.join())).size === 2) bothStarted();
+      if (new Set(calls.map(({ files }) => files.join())).size === 2) bothStarted();
       let timer;
       await Promise.race([both, new Promise((resolve) => {
         timer = setTimeout(resolve, OTHER_RUN_BOUND_MS);
@@ -51,17 +51,13 @@ function runner() {
     },
     async runWhole() {
       return { command: "npm run verify", counts: null, exit: 0, runId: "whole-1" };
-    },
-    async endPlanCheck({ session, item }) {
-      calls.push({ call: "end", sessionId: session.sessionId, item });
     }
   };
 }
 
-test("two items' checks run at once, a second check of one item joins its running check, and each names its item", async (t) => {
+test("two items' checks run at once, and a second check of one item joins its running check", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
   await publishPlanFixture(f.context, PLAN);
-  // Both test files are new in the plan: each fails on the base without a run, so each item's check is one run.
   await mkdir(path.join(f.source.source, "tests"), { recursive: true });
   await writeFile(path.join(f.source.source, "tests", "first.test.js"), "// the first form refuses a blank name\n");
   await writeFile(path.join(f.source.source, "tests", "second.test.js"), "// the second form refuses a blank name\n");
@@ -75,13 +71,8 @@ test("two items' checks run at once, a second check of one item joins its runnin
   assert.equal(host.mostAtOnce(), 2, "the second item's run started before the first item's ended");
   assert.deepEqual([first.check.passed, second.check.passed], [true, true], JSON.stringify([first, second]));
   assert.deepEqual(again, first, "the same item's second call answers its running check's result");
-  const runs = host.calls.filter(({ call }) => call === "run").sort((left, right) => left.item - right.item);
-  assert.deepEqual(runs, [
-    { call: "run", item: 1, files: ["tests/first.test.js"], itemCheck: true },
-    { call: "run", item: 2, files: ["tests/second.test.js"], itemCheck: true }
-  ], "one run for each item, item 1's second call starting none");
-  const ends = host.calls.filter(({ call }) => call === "end").sort((left, right) => left.item - right.item);
-  assert.deepEqual(ends, [{ call: "end", sessionId: "session-1", item: 1 }, { call: "end", sessionId: "session-1", item: 2 }]);
+  const runs = host.calls.map(({ files }) => files.join()).sort();
+  assert.deepEqual(runs, ["tests/first.test.js", "tests/second.test.js"], "one run for each item, item 1's second call starting none");
 });
 
 test("the plan guidance says different items' checks run at once, each on a free place the host gives", () => {

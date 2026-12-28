@@ -565,12 +565,6 @@ async function readWorkPlanPageUnlocked(context, options = {}) {
       counts: record.counts || null,
       exit: record.exit ?? null,
       runId: record.runId || "",
-      // The run before the plan's changes may note that it reused the session's dependencies though the base's differ.
-      red: record.red ? {
-        exit: record.red.exit,
-        command: record.red.command,
-        ...(record.red.dependencies ? { dependencies: record.red.dependencies } : {})
-      } : null,
       at: record.at || ""
     })) : undefined;
   // The page's text comes after everything else, so an engine that shows only an answer's start still has its revisions

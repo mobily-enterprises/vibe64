@@ -35,15 +35,18 @@ function createWorkspaceSetupMigration({
   runnerState
 }) {
   /**
-   * Runs `genesis migrate` for a retried outdated project, then reinspects it.
-   * Returns { state } when the migration or reinspection failed.
+   * Runs `genesis migrate` for a retried outdated project, or a project whose
+   * pass record Genesis converts once (`why`, the transcript's first line), then
+   * reinspects it. Returns { state } when the migration or reinspection failed.
    */
-  async function runGenesisMigration({ runtime, session, sessionId, sourcePath, previous, renewal }) {
+  async function runGenesisMigration({
+    runtime, session, sessionId, sourcePath, previous, renewal, why = "Workspace preparation retry started."
+  }) {
     const currentLabel = "Migrate Genesis project";
     const migrationStartedAt = new Date().toISOString();
     let migrationTranscript = appendWorkspaceSetupTranscript(
       previous.transcript,
-      "Workspace preparation retry started.",
+      why,
       stepStatus(currentLabel, "Running")
     );
     await persist(runtime, sessionId, {

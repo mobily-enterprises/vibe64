@@ -24,15 +24,14 @@ const FILES_SHOWN = 200;
 const count = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : 0);
 
 /**
- * The session's open pass run as Passes shows it, from Genesis's status: its pass id and title, its step (N of 6), its
- * ledger's counts, its findings' counts, and up to 200 of the files waiting for the person, each with the reason given
+ * The session's open pass run as Passes shows it, from Genesis's status: its pass id and title, its step (N of M), its
+ * ledger's counts, and up to 200 of the files waiting for the person, each with the reason given
  * for leaving it out; null with no open run, or a session without a source (Genesis runs the pass in the source).
  * @param {{ status: Function }} passRun the session's pass runs (genesisPassRun.js)
  * @param {{ runtime: object, session: object, sourceRoot: string }} context the session's pass context
  * @returns {Promise<null | {
  *   pass: string, title: string, step: { n: number, of: number, name: string },
  *   counts: { total: number, ticked: number, leftOut: number, waiting: number, unread: number },
- *   findings: { total: number, open: number, proven: number, dismissed: number },
  *   waiting: Array<{ path: string, reason: string }>
  * }>}
  */
@@ -42,8 +41,6 @@ async function openPassFiles(passRun, context) {
   if (!status?.run) return null;
   const { run, step, ledger = {} } = status;
   const waiting = Array.isArray(ledger.waiting) ? ledger.waiting : [];
-  const findings = Array.isArray(status.findings) ? status.findings : [];
-  const inState = (state) => findings.filter((finding) => finding?.state === state).length;
   return {
     pass: run.pass,
     title: run.title || run.pass,
@@ -55,7 +52,6 @@ async function openPassFiles(passRun, context) {
       waiting: waiting.length,
       unread: count(ledger.unreadCount)
     },
-    findings: { total: findings.length, open: inState("open"), proven: inState("proven"), dismissed: inState("dismissed") },
     waiting: waiting.slice(0, FILES_SHOWN).map((file) => ({ path: String(file.path), reason: String(file.reason || "") }))
   };
 }

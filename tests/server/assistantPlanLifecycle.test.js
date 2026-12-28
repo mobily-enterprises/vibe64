@@ -217,8 +217,7 @@ test("Junior changes the ticks and the scope, Passes heading or not; only the pl
 
 test("plan guidance asks for a half tick once an item is built and a full tick once it is proven, by its check or by hand, and no item for the whole-project checks", () => {
   const guidance = workPlanInstructions();
-  // The owner's decision, 24 Dec 2026: a Checked line by hand may name the fixer's own red-then-green run.
-  assert.match(guidance, /- \[ \] not done yet, - \[~\] built \(implemented, and its own focused checks pass\) and - \[x\] proven: its check Vibe64 recorded passed, or its Checked line by hand names the fixer's red-then-green run \(its check ids and counts\) or, where no automated check can cover it, how it was proven\./);
+  assert.match(guidance, /- \[ \] not done yet, - \[~\] built \(implemented, and its own focused checks pass\) and - \[x\] proven: its check Vibe64 recorded passed, or, where no automated check can cover it, its Checked line by hand says why and how it was proven\./);
   assert.match(guidance, /Half-tick each item \(- \[~\]\) as soon as it is implemented and its own focused checks pass/);
   // The owner's decision, 24 Dec 2026: either proof, the rule stated once above.
   assert.match(guidance, /full-tick it \(- \[x\]\) as soon as it is proven: once its plan check passes or its Checked line by hand says how it was proven\. Vibe64 refuses a full tick without either, naming the item\./);
@@ -237,8 +236,7 @@ test("plan guidance asks for a half tick once an item is built and a full tick o
   assert.match(guidance, /' {2}State: working' the moment it starts the item/);
   assert.match(guidance, /Under EVERY item also write an indented Tests line naming the test files that prove it/);
   assert.match(guidance, /' {2}Tests: refactor' for an item that changes no behaviour/);
-  // The owner's decision, 24 Dec 2026: the form names the fixer's red-then-green run too.
-  assert.match(guidance, /and, for an item proven by hand, ' {2}Checked: by hand — <the fixer's red-then-green check ids and counts, or why no automated check can cover it and how it was proven>'; Vibe64 refuses any other Checked line\. Once an item is built and its named tests are written, run vibe64-helper plan check --item N/);
+  assert.match(guidance, /and, for an item proven by hand, ' {2}Checked: by hand — <why no automated check can cover it, and how it was proven>'; Vibe64 refuses any other Checked line\. Once an item is built and its named tests are written, run vibe64-helper plan check --item N/);
   assert.match(guidance, /Never run the whole suite \(the Stack's Verification, or a runner given no files\) during Implementation/);
   assert.match(guidance, /Implementing a plan starts every ready item together in the same turn/);
   assert.ok(guidance.includes(PLAN_ITEMS_TOGETHER), "planning and implementing split the plan finely, in the one owner's words");

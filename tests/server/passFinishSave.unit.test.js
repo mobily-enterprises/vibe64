@@ -103,19 +103,15 @@ async function world(t, { autoSave = true, save = () => "Saved automatically.", 
   return { root, context, metadata, notices, events, warnings, fake, records, next, planFinish, under, delivered, refused, own };
 }
 
-/** Drives Genesis's open run through its steps to `upTo` (read, fixed, reviewed, verified), as the pass driver does. */
-async function stepTo(w, upTo = "verified") {
+/** Drives Genesis's open run through its steps to Finish (read, reviewed), as the pass driver does. */
+async function stepTo(w) {
   await w.fake.tick(w.context, { files: ["src/a.js"], by: "host:vibe64" });
-  for (const step of ["fixed", "reviewed", "verified"]) {
-    await w.fake.step(w.context, step === "reviewed" ? { step, through: w.fake.head } : step === "verified"
-      ? { step, head: w.fake.head, tree: "tree", exit: 0, ref: "check-1" } : { step });
-    if (step === upTo) return;
-  }
+  await w.fake.step(w.context, { step: "reviewed", through: w.fake.head });
 }
 
 /** The pass request a Master pass's first pass runs in (PB-1's admission makes it), saved as the chat's request. */
 async function masterPassRequest(w) {
-  await w.fake.queueAdd(w.context, { passes: ["data-pass", "security-pass"], scope: "whole", verify: "end", request: REQUEST });
+  await w.fake.queueAdd(w.context, { passes: ["data-pass", "security-pass"], scope: "whole", request: REQUEST });
   const answer = await w.fake.queueNext(w.context);
   const state = { schemaVersion: ASSISTANT_ROUTING_REQUEST_SCHEMA, messageId: "pass-1", turnId: "turn-1", task: answer.run.pass, status: "working", delivery: "accepted",
     input: { message: answer.run.request, genesisTask: answer.run.pass }, submittedBy: PERSON, planInvolved: false, workPlan: null,
@@ -262,12 +258,12 @@ test("Genesis refusing the finish leaves the pass waiting for the person, with G
   const w = await world(t);
   const { planFinish } = w;
   const state = await masterPassRequest(w);
-  await stepTo(w, "reviewed");
+  await w.fake.tick(w.context, { files: ["src/a.js"], by: "host:vibe64" });
   const finished = await planFinish.finishPass(w.context, state);
   assert.equal(finished, null);
   assert.deepEqual([state.status, state.awaitingAnswer], ["complete", true], "the request ends waiting for the person");
   assert.equal(JSON.parse(w.metadata.assistant_routing_request).awaitingAnswer, true, "and is saved so");
-  assert.equal(w.notices.at(-1), "Security pass isn't finished: Genesis refused to finish it: The run can't finish: missing verified. " +
+  assert.equal(w.notices.at(-1), "Security pass isn't finished: Genesis refused to finish it: The run can't finish: missing reviewed. " +
     "Its state: vibe64-helper pass status. Your next message carries it on.");
   await planFinish.saveFinished("session-1", finished);
   assert.deepEqual(w.events, ["finish"], "nothing saves or starts");

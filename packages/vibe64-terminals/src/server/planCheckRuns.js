@@ -3,12 +3,11 @@
 // come back to, and the agent started the same checks again beside the first, which clashed on the test databases).
 // The item's check (checkPlanItem) is Vibe64's own task, never its caller's: it goes on and records its result when the
 // call answers or is stopped. A call for an item whose check is still going waits for that one, never starting another,
-// and a check that ended with no call waiting gives its result to the item's next call. Checks of different items run
+// and a check that ended with no call waiting gives its result to the item's next call; only while the item's check is
+// the same (`identity`: the session's tree, the item's title and its files), else a new check starts. Checks of different items run
 // at once, each its own entry (keyed by the session and the item), its runs going to the host's check runner, which
 // places each (a free test-machine slot) (24 Dec 2026, the owner: "never one at a time per session").
 import { setTimeout as delay } from "node:timers/promises";
-import { workPlanItems } from "../shared/assistantWorkPlan.js";
-import { readWorkPlan } from "./assistantWorkPlan.js";
 import { AGENT_SESSION_COMMAND_TIMEOUT_MS } from "./agentSessionCommandRun.js";
 
 // The exit of a host's `vibe64-helper check` whose call ends before its check, which goes on: a plan check whose item's
@@ -34,14 +33,6 @@ function goesOnAnswer(item, checks) {
   };
 }
 
-/** Whether a kept result is still item `item`'s check: the active plan's item has the title and files it checked. */
-async function stillTheItems(context, item, result) {
-  const plan = await readWorkPlan(context).catch(() => null);
-  const entry = plan?.status === "active" ? workPlanItems(plan.text).items[item - 1] : null;
-  return Boolean(entry) && entry.title === result.check.title &&
-    JSON.stringify(entry.tests?.files || []) === JSON.stringify(result.check.files || []);
-}
-
 /**
  * Each session's item checks while they run, by `key` (the session and the item).
  * @param {{ answerBy?: (signal: AbortSignal) => Promise<unknown> }} [options] when a call answers that its check goes
@@ -51,8 +42,8 @@ function createPlanCheckRuns({ answerBy = answerTime } = {}) {
   const runs = new Map();
 
   /** Starts an item's check; its runner tells the host's id of each run it starts (`onStarted`) while it runs. */
-  function begin(key, runner, start) {
-    const run = { checks: [], waiting: 0, kept: null };
+  function begin(key, identity, runner, start) {
+    const run = { identity, checks: [], waiting: 0, kept: null };
     const tracked = runner && {
       ...runner,
       async runNamedFiles(request) {
@@ -70,27 +61,31 @@ function createPlanCheckRuns({ answerBy = answerTime } = {}) {
     };
     run.done = Promise.resolve().then(() => start(tracked));
     // Its result goes to the calls waiting for it; with none waiting, to the item's next call.
+    const forget = () => {
+      if (runs.get(key) === run) runs.delete(key);
+    };
     run.done.then((result) => {
       if (run.waiting === 0 && result?.check) run.kept = result;
-      else runs.delete(key);
-    }, () => runs.delete(key));
+      else forget();
+    }, forget);
     runs.set(key, run);
     return run;
   }
 
   /**
-   * Item `item`'s check: the one running, else one `start(runner)` begins. Answers its result, or, once `answerBy`
-   * resolves first, that it goes on.
-   * @param {{ key: string, context: object, item: number, runner: object | null, start: (runner: object | null) => Promise<object> }} request
+   * Item `item`'s check: the one running or ended unheard of the same `identity` (the session's tree, the item's title
+   * and files), else one `start(runner)` begins. Answers its result, or, once `answerBy` resolves first, that it goes on.
+   * @param {{ key: string, identity: string, item: number, runner: object | null,
+   *   start: (runner: object | null) => Promise<object> }} request
    */
-  async function check({ key, context, item, runner, start }) {
+  async function check({ key, identity, item, runner, start }) {
     let run = runs.get(key);
     if (run?.kept) {
       runs.delete(key);
-      if (await stillTheItems(context, item, run.kept)) return run.kept;
+      if (run.identity === identity) return run.kept;
       run = null;
     }
-    run ||= begin(key, runner, start);
+    if (run?.identity !== identity) run = begin(key, identity, runner, start);
     run.waiting += 1;
     const answered = new AbortController();
     try {

@@ -4,7 +4,7 @@
 // and only it, comes before the record.
 //
 // The record names the commit the pass finished at, its done commit (genesis-compiler 1.11.3's `pass finish` writes
-// `genesis passes done <pass> --at <HEAD>`): `"commit": "<full id>"` in genesis/passes.json or genesis/passes-added.json,
+// `genesis passes done <pass> --at <HEAD>`): `"commit": "<full id>"` in genesis/passes.json,
 // and "at <short id>" in the record commit's message. Save rebuilds the session's commits with new ids, so Save makes
 // the record name the saved commit that carries the done tree instead (passRecordIds), and corrects a saved branch
 // whose records still name a commit it never had, as Saves before 27 Dec 2026 left them.
@@ -12,12 +12,15 @@ import { changedPathsBetween, commitIsAncestor, git, gitOutput, optionalGitOutpu
 
 // The line Genesis's record commit names the pass with: "Pass finished: <titles> at <commit>".
 const PASS_FINISHED_LINE = "Pass finished: ";
-// The files Genesis records passes in (genesis-compiler's PASS_RECORD_PATH and ADDED_PASS_RECORD_PATH).
+// The files a record commit changes, as Save's list of record files: genesis/passes.json, Genesis's record
+// (genesis-compiler's PASS_RECORD_PATH), and genesis/passes-added.json, the older record file that Genesis 1.12.1's
+// first record in a project converts and removes in the same commit.
 const PASS_RECORD_PATHS = Object.freeze(["genesis/passes-added.json", "genesis/passes.json"]);
 // A full SHA-1 or SHA-256 commit id, as a record entry's `commit` holds it.
 const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
-// The "at <short id>" ending Genesis's line.
-const FINISHED_AT = /^(Pass finished: .+ at )([0-9a-f]{4,64})$/u;
+// The "at <short id>" ending Genesis's line, and Genesis 1.12.1's "(focused tests only)" or "(verified at <short id>)"
+// after it, the verified commit being the done commit.
+const FINISHED_AT = /^(Pass finished: .+ at )([0-9a-f]{4,64})( \((?:focused tests only|verified at [0-9a-f]{4,64})\))?$/u;
 
 /** A pass record's message in two: what the work is, when the message says (all but its last paragraph), and Genesis's line. */
 function passRecordParts(message) {
@@ -189,7 +192,8 @@ function passRecordIds(runCommand, context, { canonicalCommit, commandOptions, p
       || await optionalGitOutput(runCommand, context, ["rev-parse", "--verify", "--quiet", `${match[2]}^{commit}`], options);
     const target = ids.get(named) || (named && await onSavedBranch(named) ? "" : done);
     if (!target) return message;
-    lines[lines.length - 1] = `${match[1]}${await short(target)}`;
+    const saved = await short(target);
+    lines[lines.length - 1] = `${match[1]}${saved}${(match[3] || "").replace(/verified at [0-9a-f]+/u, `verified at ${saved}`)}`;
     return lines.join("\n");
   }
 

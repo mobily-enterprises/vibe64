@@ -20,6 +20,7 @@ import {
   assistantRunsPlanReview
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantTaskPurpose, uiPassRequest } from "@local/vibe64-runtime/shared/assistantExplicitTask";
+import { isPassRequest } from "./passRequests.js";
 import {
   assistantRunsWholeChecks,
   assistantWholeChecksInstructions
@@ -255,8 +256,8 @@ function createAssistantRoutingDelivery({
     const includePlanInstructions = !taskPurpose && (state.mode === "auto" || ["senior", "junior"].includes(state.mode));
     // A typed UI pass message names its scope as the request its Genesis task
     // receives, as a commit range in the message is Deslop's. A run sent by
-    // name, as Run in Passes sends Genesis's own request, goes verbatim.
-    let request = state.task === "ui-pass" && !state.input.genesisTask ? uiPassRequest(input.message) : input.message;
+    // name, as Run in Passes sends Genesis's own request, goes verbatim, and so does a later turn's own message.
+    let request = state.task === "ui-pass" && !state.input.genesisTask && !followup ? uiPassRequest(input.message) : input.message;
     // The plan's Review and Deslop that the person's message or Resume starts, which adds no words of its own: its request,
     // with Genesis's requests last. One the person's message carries on (admission joins it) leads with that message.
     if (planReview && !followup) {
@@ -329,9 +330,10 @@ function createAssistantRoutingDelivery({
       message = `[${restartWarning}]\n\n${message}`;
       plannedRestart().noteTold({ sessionId, conversationId: context.routingConversationId || "", sessionName: context.session.sessionName });
     }
-    // A pass renders its own Genesis task, a review and the plan's Review and Deslop Genesis's review task.
+    // A pass renders its own Genesis task, a review and the plan's Review and Deslop Genesis's review task; a pass run's
+    // Review and Deslop carries the prompts Genesis's `pass review` composed, which nothing renders again.
     let genesisTask = taskPurpose && !planReview ? state.task : "";
-    if (!genesisTask && state.stage === "review") genesisTask = "review";
+    if (!genesisTask && state.stage === "review" && !isPassRequest(state)) genesisTask = "review";
     if (outcomeInstructions && !planReview && !taskPurpose) message += "\n\n" + outcomeInstructions;
     await prepareSelection(sessionId, selection, context);
     records.mark(state.messageId, "selection-prepared");

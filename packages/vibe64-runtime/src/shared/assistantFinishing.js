@@ -172,7 +172,7 @@ const PLAN_STEP_ENDINGS = "Never end with partial, for later, not run here or wo
 
 // What every plan review reads, checks, keeps ticked, records and asks.
 const PLAN_REVIEW_READS = "Read the whole Plan and Progress (vibe64-helper plan read --all and both its files), including the complete technical implementation plan, and follow the rules and choices recorded there.";
-const PLAN_REVIEW_VERIFIES = "Verify EVERY checklist item against the code as it is now, not only the open ones: marks and earlier records do not establish completion. Check each against my request, accepted steering and the evidence, inspect the implementation, fix what you find within the plan's scope, each fix proven by a test that failed first, and run the focused tests for what changed.";
+const PLAN_REVIEW_VERIFIES = "Verify EVERY checklist item against the code as it is now, not only the open ones: marks and earlier records do not establish completion. Check each against my request, accepted steering and the evidence, inspect the implementation, read the whole diff, tests included, and refuse a weakened assertion, a deleted check or a behaviour fix with no test; fix what you find within the plan's scope, each fix with its test, and run the focused tests for what changed.";
 const PLAN_REVIEW_TICKS = "Every item reached this turn proven (- [x]): its recorded check passed, or its Checked line says how it was proven by hand. Keep a full tick only where your review confirms it, and move unsupported or regressed ones back to - [~] or - [ ]; a full tick you give again needs that same proof, which Vibe64 checks.";
 const PLAN_REVIEW_COVERAGE = `In Progress, under ## Item coverage, write for every item one line: ${PLAN_ITEM_COVERAGE}. A part no test or proof checks is a defect: fix it (write the test, run the item's check) before completing; Vibe64 refuses to complete the plan while an item has no line.`;
 const PLAN_REVIEW_UNPROVABLE = "Each item whose proof can't run in this session (a real phone, a suite only CI runs) ends as Needs you: a numbered question with a recommended answer. A question the implementing turn's last reply asked the person is yours now: settle it from Plan and Progress, or ask it as a Needs you question.";
@@ -180,7 +180,7 @@ const PLAN_REVIEW_UNPROVABLE = "Each item whose proof can't run in this session 
 /**
  * What the plan's Review and Deslop tells its agent: the one Senior turn that follows a plan its implementing turn
  * reported finished. It reviews the plan's changes against Plan, Progress and the code, fixes what is wrong (each fix
- * proven by a test that failed first), deslops the same changes without changing behaviour, verifies every item, each
+ * with its test), deslops the same changes without changing behaviour, verifies every item, each
  * already proven, and completes the plan. Genesis's requests for Review and Deslop over those changes are the message's last
  * paragraphs, where Genesis recognises each run; they never count as those passes, so the turn never takes their PASS
  * RECORD step and nothing records them. With the chat's
@@ -210,19 +210,21 @@ const planReviewInstructions = (fullTestSuite) => [
 
 /**
  * What a pass run's Review and Deslop tells its agent (passes out of plans, 26 Dec 2026): the one Senior turn Vibe64
- * sends once the run is read and its findings proven, over the run's own changes (every commit since it started), as
- * Genesis's two requests at the end of the message ask. A defect it finds is a finding like any other, proven on a
- * test machine; its report of complete is the run's `reviewed` step, after which Vibe64 runs the Stack's whole
- * Verification on a test machine as the run's final check, has Genesis record the pass and saves the work.
+ * sends once the run is read and its findings recorded, over the run's own changes (every commit since it started), as
+ * Genesis's two requests at the end of the message ask. 28 Dec 2026, the owner: the review reads the whole diff, tests
+ * included; a defect it finds is a finding like any other, fixed and recorded with `pass finding`, never checked on its
+ * own; a question is answered with the turn's own recommended option, never asked. The turn's end writes the run's
+ * `reviewed` step, and Vibe64 has Genesis record the pass and saves the work: a pass has no final check, and the whole
+ * Verification runs only when the person asks.
  * @param {string} title the pass's title
  */
 const passReviewInstructions = (title) => [
-  `${title}'s Review and Deslop: the run read every file on its ledger and proved or dismissed each finding, and this one Senior turn is its step 4 of 6. It reviews the run's own changes, every commit since the run started, and then deslops them, as Genesis's two requests at the end of this message ask.`,
-  "Review: check that each change makes sense, does what its finding says, and is proven by its test. Each defect you find is a finding like any other: record it with vibe64-helper pass fix add, write its test and see it fail, fix it in a commit of its own, and have it proven with vibe64-helper pass fix check.",
+  `${title}'s Review and Deslop: the run read every file on its ledger and recorded each finding, and this one Senior turn reviews the run's own changes, every commit since the run started, and then deslops them, as Genesis's two requests at the end of this message ask.`,
+  "Review: read the whole diff, tests included, and check that each change makes sense and does what its finding says; refuse a weakened assertion, a deleted check or a behaviour fix with no test. Each defect you find is a finding like any other: fix it in a commit of its own and record it with vibe64-helper pass finding \"<what and why>\" --commit <sha>, or, left unfixed, with --reason \"<why not>\".",
   "Deslop: then simplify the same changes without changing what they do (repeated helpers, unclear code, code that ignores the project's patterns), keeping every test's assertions as they are; a real defect you find is a finding of its own.",
-  "Commit your own changes in small commits and leave none uncommitted; never push or deploy. Run no whole-project checks, such as one whole run of the test suite: run the focused tests for what you changed. Vibe64 runs the Stack's whole Verification on a test machine after this turn, as the run's final check, so never run or ask about it yourself.",
-  "End one of three ways. Done: every finding is proven or dismissed (vibe64-helper pass status); report complete, and your final reply says what the review and the deslop fixed and proved. Vibe64 then records the review, runs the final check, has Genesis record the pass and saves the work. Needs you: numbered questions, each with a recommended answer, in your final reply; report wait. Rework: report handoff; the pass's implementation goes on, and its next finished report starts a fresh Review and Deslop.",
-  "This turn reviews this run's changes only: run no other pass, and make no plan. Do not ask for permission merely to verify or complete verified work."
+  "Commit your own changes in small commits and leave none uncommitted; never push or deploy. Run the focused tests of what you changed together, in one check naming every file, never a check per finding and never the whole test suite: a pass has no final check, and the whole Verification runs only when the person asks for it.",
+  "Where you would ask the person, take your recommended option, say which in your final reply, and go on. End one of two ways. Done: every finding is recorded (vibe64-helper pass status), your focused tests pass and nothing is uncommitted; report complete, and your final reply says what the review and the deslop fixed. Vibe64 then records the review, has Genesis record the pass and saves the work. Rework: report handoff; the pass's implementation goes on, and its next finished report starts a fresh Review and Deslop.",
+  "This turn reviews this run's changes only: run no other pass, and make no plan."
 ].join(" ");
 
 /**

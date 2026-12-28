@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
+import * as stateUpgrades from "../../packages/vibe64-core/src/server/stateUpgrades.js";
 import requestsNeverWait from "../../packages/vibe64-core/src/server/stateUpgrades/20261211-requests-never-wait.js";
 import { assistantRoutingRequestForMessage } from "../../packages/vibe64-terminals/src/server/assistantRoutingRequests.js";
 import { __testables, upgradeRequestsNeverWait } from "../../packages/vibe64-terminals/src/server/requestsNeverWaitUpgrade.js";
@@ -99,4 +100,27 @@ test("the numbered upgrade refuses without its owner, checks without writing, en
   const after = await snapshot(systemRoot);
   await requestsNeverWait.run({ ...context, apply: true });
   assert.deepEqual(await snapshot(systemRoot), after, "a retry changes nothing");
+});
+
+// 20261205-plan-review-only, which converted a version 7 request, is retired (28 Dec 2026): a check through the runner,
+// with it pending, refuses a version 7 request as the apply does, naming the session, and records nothing.
+test("a check through the runner refuses a version 7 request though the retired upgrade before it is pending, and records nothing", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-requests-never-wait-v7-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const systemRoot = path.join(root, "state");
+  await stateUpgrades.recordStateUpgradeBaseline({ systemRoot, report() {} });
+  const ledgerPath = path.join(systemRoot, "editor-private/upgrades/applied.json");
+  const ledger = JSON.parse(await readFile(ledgerPath, "utf8"));
+  ledger.applied = ledger.applied.slice(0, ledger.applied.findIndex((entry) => entry.id === "20261203-trusted-records") + 1);
+  await writeFile(ledgerPath, JSON.stringify(ledger));
+  const store = createVibe64SessionStore({ projectContextRoot: systemRoot, projectRuntimeRoot: path.join(systemRoot, "projects/project-one") });
+  await store.createSession({ sessionId: "open", runtimeKind: "genesis" });
+  await store.writeMetadataValue("open", "assistant_routing_request", request({ schemaVersion: 7, reviewsPlan: undefined }));
+  const stub = async () => {};
+  const owners = { upgradeRequestsNeverWait, upgradePlanOnFlag: stub,
+    upgradePassAndCheckRecords: stub, moveColleagueArchivedChats: stub };
+  const before = await snapshot(systemRoot);
+  await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot, report() {}, ...owners }),
+    /Finish earlier routing upgrades first\. It is in session open, Main chat\./u);
+  assert.deepEqual(await snapshot(systemRoot), before, "the check writes and records nothing");
 });

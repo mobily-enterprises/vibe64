@@ -6,7 +6,7 @@ import { planWaitingLine, workPlanState } from "./planState.js";
  * Keep checklist recognition identical in stored progress and the plan viewer.
  * A checklist item carries one of three marks: `[ ]` not done yet, `[~]` built
  * (implemented) and `[x]` proven: its check Vibe64 recorded passed, or its Checked
- * line by hand names the fixer's red-then-green run or how it was proven
+ * line by hand says why no automated check covers it and how it was proven
  * (workPlanItems, MANUAL_PROOF_FORM). `built` is true for a built or proven item,
  * `checked` only for a proven one.
  */
@@ -24,7 +24,7 @@ function parseWorkPlanLines(text, options = {}) {
 /** Each line of Markdown text and whether it is fenced code (``` or ~~~), the fence's own marker lines included. */
 function markdownLines(text) {
   let fence = "";
-  return String(text).split("\n").map((line) => {
+  return String(text).split(/\r?\n/u).map((line) => {
     const marker = /^\s*(`{3,}|~{3,})/u.exec(line)?.[1];
     if (!marker) return { line, fenced: Boolean(fence) };
     if (!fence) fence = marker;
@@ -42,10 +42,10 @@ const TESTS_LINE = /^\s+Tests:\s*(.*?)\s*$/iu;
 const STATE_LINE = /^\s+State:\s*(.*?)\s*$/iu;
 const CHECKED_LINE = /^\s+Checked:\s*(.*?)\s*$/iu;
 // The one Checked line an agent writes: an item proven by hand (the owner, 9 Dec 2026: only proven, or not provable /
-// otherwise proved, things go to Review and Deslop). It names the fixer's own recorded red-then-green run (the owner's
-// decision, 24 Dec 2026: that run is the item's proof) or, where no automated check can cover the item, why and how it
-// was proven, after "by hand" and a dash or colon (stored lines keep that prefix); the plan view shows it on the item.
-const MANUAL_PROOF_FORM = "Checked: by hand — <the fixer's red-then-green check ids and counts, or why no automated check can cover it and how it was proven>";
+// otherwise proved, things go to Review and Deslop), where no automated check can cover it: why, and how it was proven,
+// after "by hand" and a dash or colon (stored lines keep that prefix); the plan view shows it on the item. 28 Dec 2026,
+// the owner: an item's check is one run of its named tests, so no fixer's red-then-green run stands in for it.
+const MANUAL_PROOF_FORM = "Checked: by hand — <why no automated check can cover it, and how it was proven>";
 const MANUAL_PROOF = /^by hand\s*[—–:-]+\s*(\S.*)$/iu;
 /** What a Checked line says of an item proven by hand (MANUAL_PROOF_FORM), or "" for any other line. */
 const manualProof = (checkedBy) => MANUAL_PROOF.exec(String(checkedBy || ""))?.[1] || "";
@@ -67,7 +67,7 @@ const WORK_PLAN_ITEM_STATUS = Object.freeze({
 
 /**
  * An item's status, from its mark, its own lines and the item checks Vibe64 recorded (`passed`, the items whose named
- * tests a recorded run passed, red before the change and green after): proven by hand (- [x] with a manual Checked
+ * tests a recorded run passed on the session's tree): proven by hand (- [x] with a manual Checked
  * line and no passed check), proven (- [x]), built with its tests passing (- [~] and a passed check), built (- [~]),
  * and, while not built, blocked or working (its State line), ready (every item it depends on is built) or waiting.
  * Nothing in the plan's text makes an item "Built, tests pass": a Checked line is the agent's word, not a run Vibe64
@@ -97,7 +97,7 @@ function itemStatus(entry, items, passed) {
  *   status: keyof typeof WORK_PLAN_ITEM_STATUS }[], progressLines: Set<number> }}
  */
 function workPlanItems(text, { passed = [] } = {}) {
-  const lines = text.split("\n");
+  const lines = text.split(/\r?\n/u);
   const items = [];
   const progressLines = new Set();
   let current = null;
@@ -185,7 +185,7 @@ function workPlanScope(text) {
  * @returns {(string | null)[]}
  */
 function workPlanScopeLines(text) {
-  const lines = text.replace(/^Status: completed\r?$/mu, "Status: active").split("\n");
+  const lines = text.replace(/^Status: completed\r?$/mu, "Status: active").split(/\r?\n/u);
   const { progressLines } = workPlanItems(lines.join("\n"));
   return parseWorkPlanLines(lines.join("\n")).map((item, index) => {
     if (progressLines.has(index)) return null;
@@ -271,7 +271,7 @@ const workPlanCurrent = (step) => (step.working.length ? step.working : step.rea
 
 /**
  * How the implementing turn proves an item before the plan's Review and Deslop: its recorded check, or a Checked line
- * by hand (MANUAL_PROOF_FORM: the fixer's red-then-green run, or a proof no automated check can give). The plan
+ * by hand (MANUAL_PROOF_FORM: a proof no automated check can give). The plan
  * command's refusal of a tick and the turn's own message say it alike.
  */
 const PLAN_PROOF_HOW = "run vibe64-helper plan check --item N and full-tick it (- [x]) once its check passes, or write " +

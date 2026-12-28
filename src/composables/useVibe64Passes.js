@@ -24,11 +24,10 @@ import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 
 /**
  * The session's running pass as Passes shows it, from Genesis's pass status: its id, its counts, Genesis's step (Step n
- * of 6, named by its marker: started, read, fixed, reviewed, verified, finished), its findings, and the files its AI
- * left out on its own, which wait for the person's Leave out or Add (each with the AI's reason); null while no pass runs.
+ * of m, named by its marker: started, read, reviewed, verified, finished), and the files its AI left out on its own,
+ * which wait for the person's Leave out or Add (each with the AI's reason); null while no pass runs.
  * @typedef {{ pass: string, counts: { total: number, ticked: number, leftOut: number, waiting: number, unread: number },
- *   step?: { n: number, of: number, name: string }, findings?: { total: number, open: number, proven: number,
- *   dismissed: number }, waiting: { path: string, reason: string }[] }} Vibe64PassLedger
+ *   step?: { n: number, of: number, name: string }, waiting: { path: string, reason: string }[] }} Vibe64PassLedger
  */
 
 /**
@@ -67,7 +66,7 @@ const titleList = (titles) => titles.length < 2 ? titles.join("") : `${titles.sl
 const counted = (count, noun) => `${count.toLocaleString()} ${count === 1 ? noun : `${noun}s`}`;
 
 /**
- * Genesis's step of a running pass in words, "Step 2 of 6: Read" (26 Dec 2026, Genesis's pass status): the marker's name
+ * Genesis's step of a running pass in words, "Step 2 of 5: Read" (26 Dec 2026, Genesis's pass status): the marker's name
  * as Genesis gives it, so one this release doesn't know still reads; empty without a whole step.
  * @param {{ n?: number, of?: number, name?: string } | null | undefined} step
  */
@@ -134,6 +133,8 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   const fullTestSuite = computed(() => resource.data.value?.fullTestSuite || null);
   /** @type {import("vue").ComputedRef<Vibe64PassLedger | null>} */
   const ledger = computed(() => resource.data.value?.ledger || null);
+  // The open items the project's passes left in later.md: the server counts its non-empty lines but headings.
+  const laterItems = computed(() => Number(resource.data.value?.laterItems) || 0);
   // The one suggestion: a pass, or the full test suite as a pass-shaped suggestion of its own, which has no runs.
   const recommendation = computed(() => {
     const id = resource.data.value?.recommendation;
@@ -293,6 +294,7 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
     master,
     fullTestSuite,
     ledger,
+    laterItems,
     decideFiles,
     abandon,
     loading: resource.isLoading,

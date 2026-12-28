@@ -69,9 +69,6 @@ const SESSION_GIT_COMMAND_ACTOR_RECORDS = Object.freeze([
  * - plan_queue_queuers: who queued each plan of the session's queue and the session it came from, as Vibe64 queued it,
  *   whom that plan starts and builds as and whose session its notes go to (Terminals' planQueueQueuers.js); a queued
  *   plan with none never starts, and asks to be queued again, so it needs no upgrade;
- * - pass_fix_checks: the fix checks Vibe64 runs for a pass and a pass's wait for them, on whose end Vibe64 carries the
- *   pass on as the person whose request waited, and a pass's final check that went stale, which Vibe64 runs again or
- *   carries the pass on after (Terminals' passCheckWake.js); new, so it needs no upgrade;
  * - pass_conversation_zap: Vibe64's own zap of a pass's full AI conversation, once per conversation, after which it
  *   carries the pass on as the person whose request it follows (Terminals' passConversationZap.js); new, so it needs no
  *   upgrade;
@@ -103,7 +100,6 @@ const TRUSTED_SESSION_RECORDS = Object.freeze([
   "main_chat_approvals",
   "opencode_turn_people",
   "pass_conversation_zap",
-  "pass_fix_checks",
   "plan_queue_queuers",
   "problem_consents",
   "repository_mode",

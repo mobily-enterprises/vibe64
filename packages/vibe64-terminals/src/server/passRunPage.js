@@ -1,11 +1,12 @@
 // `vibe64-helper passes page`: a page everyone on the project can open, showing a pass or Master pass while it runs,
 // simply (the owner's request, 24 Dec 2026): which pass runs (pass N of M, by name), each pass's state (done with its
-// done commit and date, running, not started), and for the running pass its step (N of 6), one bar of files ticked of
-// those to read, its findings found and fixed, and how many files wait for the person, who decides each in the session
-// chat's Passes (passLedgerPerson.js): a published page runs sandboxed with its own files only and an AI may change it,
-// so it never has a button. Everything else the page showed before (catch-up rounds, the plan's count, the run log's
-// fixes, changes, file lists) is gone: each is read from one source here.
-// - The passes of a Master pass from Genesis's run status (`inspect run`: the run's passes in order).
+// done commit and date, running, not started), and for the running pass its step (N of M), one bar of files ticked of
+// those to read, each finding fixed in its commit or not fixed with its reason, and how many files wait for the person,
+// who decides each in the session chat's Passes (passLedgerPerson.js): a published page runs sandboxed with its own
+// files only and an AI may change it, so it never has a button. Everything else the page showed before (catch-up
+// rounds, the plan's count, the run log's fixes, changes, file lists) is gone: each is read from one source here.
+// - The passes of a Master pass from Genesis's pass queue (`pass status`'s `queue`: its passes in order, each with its
+//   state), the queue being the Master pass (Genesis 1.12.0).
 // - Each pass's done commit and date from Genesis's pass record (`listGenesisPasses`: its last completed run's time and
 //   the commit its next run counts from), done in this run when recorded since the run started. The listing also sizes
 //   every pass's runs by walking the source and its connected copies (listSessionPasses, as every listing of a
@@ -49,7 +50,7 @@ const LAYOUT_FILES = Object.freeze(["index.html", "view.js"]);
 const LAYOUT_FOLDER = new URL("./passRunPage/", import.meta.url);
 const SHORT_COMMIT = 7;
 // Genesis's pass record (genesis-compiler's pass-record.js): what each pass's done date and commit are read from.
-const PASS_RECORD_FILES = Object.freeze(["genesis/passes.json", "genesis/passes-added.json"]);
+const PASS_RECORD_FILES = Object.freeze(["genesis/passes.json"]);
 // What else Genesis's listing reads in the source, besides HEAD: the record and the Stack, each at most this long.
 const LISTING_FILES = Object.freeze([...PASS_RECORD_FILES, "genesis/stack.md"]);
 const LISTING_FILE_BYTES = 16 * 1024 * 1024;
@@ -60,7 +61,7 @@ const PASSES_GROUP_HELP = `Usage: vibe64-helper passes page [--run <master-pass|
 
 Publishes a page everyone on the project can open that shows this session's pass or Master pass as it runs: which pass
 runs (pass N of M), each pass's state (done with its commit and date, running, not started), and for the running pass
-its step (N of 6), its files read of those to read, and its findings found and fixed. The Master pass's page
+its step (N of M), its files read of those to read, and each finding, fixed or not. The Master pass's page
 unless --run names a pass; each run has a page of its own. The first call for a run publishes its page and prints its
 link; later calls update its data. Once a page exists, Vibe64 also updates it after each change to a pass run's state
 (a start, tick, add or leave-out, a finding or a step), at most every 30 seconds.
@@ -89,9 +90,10 @@ function doneRecords(listing) {
 }
 
 /**
- * The running pass's counts, from Genesis's status of its open run: its step (N of 6), its files ticked of those to
+ * The running pass's counts, from Genesis's status of its open run: its step (N of M), its files ticked of those to
  * read (ticked and still unread; what is left out, or waits for the person, is not to read), how many wait for the
- * person (a count only: the page lists no file), and its findings found and proven fixed.
+ * person (a count only: the page lists no file), and its findings, each a record of Genesis's `pass finding`: what it
+ * is, and the commit that fixed it or the reason it was not fixed (null without a list).
  * @param {{ step?: { n: number, of: number, name: string }, ledger?: object, findings?: object[] }} passStatus
  */
 function runCounts(passStatus) {
@@ -104,41 +106,42 @@ function runCounts(passStatus) {
     ticked,
     total: ticked + countOf(ledger.unreadCount),
     waiting: Array.isArray(ledger.waiting) ? ledger.waiting.length : 0,
-    findings: findings ? findings.length : null,
-    fixes: findings ? findings.filter((finding) => finding?.state === "proven").length : null
+    findings: findings && findings.map(({ summary, commit, reason }) => ({
+      summary: String(summary || ""),
+      commit: commit ? String(commit).slice(0, SHORT_COMMIT) : null,
+      reason: commit ? null : String(reason || "")
+    }))
   };
 }
 
 /**
- * The page's data (data.json), and nothing else: the run's passes in order, each done (recorded by Genesis since this
- * run started, with its done commit and date), running (the pass whose open run started in this run and Genesis has
- * not recorded done) or not started; and the running pass's place (N of M) with its counts (runCounts). A Master
- * pass's passes are its run status's, and with none logged the page is empty; a single pass's page shows that pass
- * alone, its run starting with its open run.
- * @param {{ run: string, status: object | null, listing: object | null, passStatus: object | null, now: Date }} input
- *   run: master-pass or a pass id; status: Genesis's run status of that run; listing: Genesis's pass listing (its
- *   record of done passes), or null when it couldn't be read; passStatus: Genesis's pass status of the session's open
- *   pass run (genesisPassRun.js), for a single pass's page that pass's, or null with none
+ * The page's data (data.json), and nothing else: the run's passes in order, each done (recorded by Genesis, with its
+ * done commit and date), running or not started; and the running pass's place (N of M) with its counts (runCounts). A
+ * Master pass's passes are its queue's (Genesis's `queue` in the status), each in the state the queue gives it, and
+ * with no queue the page is empty; a single pass's page shows that pass alone, its run starting with its open run.
+ * @param {{ run: string, listing: object | null, passStatus: object | null, now: Date }} input run: master-pass or a pass
+ *   id; listing: Genesis's pass listing (its record of done passes), or null when it couldn't be read; passStatus:
+ *   Genesis's pass status (genesisPassRun.js), the session's open run and queue for a Master pass's page, that pass's
+ *   for a single pass's, or null with none
  */
-function passRunPageData({ run, status, listing, passStatus, now }) {
+function passRunPageData({ run, listing, passStatus, now }) {
   const master = run === MASTER_PASS;
   const generatedAt = now.toISOString();
-  const statusPasses = Array.isArray(status?.passes) ? status.passes : [];
-  if (master && (!status?.state || status.state === "none")) return { run, title: "Master pass", empty: true, generatedAt };
+  const items = master && Array.isArray(passStatus?.queue?.items) ? passStatus.queue.items : [];
+  if (master && !items.length) return { run, title: "Master pass", empty: true, generatedAt };
   const records = doneRecords(listing);
-  const ids = master ? statusPasses.map((pass) => pass.id) : [run];
+  const ids = master ? items.map((item) => item.pass) : [run];
   const open = passStatus?.run || null;
-  const titleOf = (id) => statusPasses.find((pass) => pass.id === id)?.title ||
-    (open?.pass === id ? open.title : "") || records.get(id)?.title || id;
-  // This run's start: the Master pass's logged start, or a single pass's open run's; without one, any record counts.
-  const from = Date.parse(master ? status.startedAt : open?.startedAt);
-  const inRun = (iso) => Number.isNaN(from) || Date.parse(iso) >= from;
+  const titleOf = (id) => (open?.pass === id ? open.title : "") || records.get(id)?.title || id;
+  // A single pass's run starts with its open run; without one, its record counts.
+  const from = Date.parse(open?.startedAt);
   const done = (id) => {
     const record = records.get(id);
-    return record?.at && inRun(record.at) ? record : null;
+    if (master) return items.find((item) => item.pass === id)?.state === "finished" ? record || { at: null, commit: null } : null;
+    return record?.at && (Number.isNaN(from) || Date.parse(record.at) >= from) ? record : null;
   };
-  const runningId = open && ids.includes(open.pass) && inRun(open.startedAt) && !done(open.pass) &&
-    !(master && ["finished", "stopped"].includes(status.state)) ? open.pass : null;
+  const runningId = open && ids.includes(open.pass) && !done(open.pass) &&
+    (!master || items.find((item) => item.pass === open.pass)?.state === "running") ? open.pass : null;
   const running = runningId ? {
     id: runningId,
     title: titleOf(runningId),
@@ -199,13 +202,14 @@ async function passRecordState(sourceRoot) {
 const notRegularFile = (error) => error?.code === NOT_REGULAR_FILE;
 
 /**
- * Genesis's status of the open pass run a run's page reads: a Master pass's, the session's open run (the queue's
- * running item); a single pass's, that pass's own; null with none.
+ * Genesis's status a run's page reads: a Master pass's, the session's open run (the queue's running item) and its
+ * queue; a single pass's, that pass's own run, null with none.
  * @param {{ status: Function }} passRun @param {object} context the session's pass context @param {string} run
  */
 async function runStatus(passRun, context, run) {
-  const answer = await passRun.status(context, run === MASTER_PASS ? {} : { pass: run });
-  return answer?.run && (run === MASTER_PASS || answer.run.pass === run) ? answer : null;
+  if (run === MASTER_PASS) return passRun.status(context, {});
+  const answer = await passRun.status(context, { pass: run });
+  return answer?.run?.pass === run ? answer : null;
 }
 
 const encoded = (value) => Buffer.from(JSON.stringify(value)).toString("base64");
@@ -223,7 +227,6 @@ async function readPageIds(store, sessionId) {
  * The session's pass-run pages: publish one or update its data, and update the existing ones at most every 30 seconds.
  * @param {object} dependencies
  * @param {() => object | null} dependencies.readPages the installed pages service, or null
- * @param {(input: { projectRoot: string, run: string }) => Promise<object>} dependencies.inspectRun Genesis's run status
  * @param {(input: { projectRoot: string, connectedRoots: string[], rootMode: string }) => Promise<object>} dependencies.listPasses
  *   Genesis's pass listing (listGenesisPasses), its record of each pass's last completed run, asked as every listing of
  *   a session's passes is (planPasses.js listSessionPasses)
@@ -238,7 +241,6 @@ async function readPageIds(store, sessionId) {
  */
 function createPassRunPages({
   readPages,
-  inspectRun,
   listPasses,
   passRun = createGenesisPassRun(),
   storeFor,
@@ -292,12 +294,11 @@ function createPassRunPages({
     if (!pages) throw vibe64Error("Vibe64 pages are unavailable here.", "vibe64_passes_pages_unavailable");
     // A pass status or a listing that can't be read leaves the page without that part, never unsent.
     const context = { runtime: { store }, session: { sessionId }, sourceRoot };
-    const [status, listing, passStatus] = await Promise.all([
-      inspectRun({ projectRoot: sourceRoot, run }),
+    const [listing, passStatus] = await Promise.all([
       passListing({ sessionId, sourceRoot, store }).catch(() => null),
       runStatus(passRun, context, run).catch(() => null)
     ]);
-    const data = encoded(passRunPageData({ run, status, listing, passStatus, now: new Date(now()) }));
+    const data = encoded(passRunPageData({ run, listing, passStatus, now: new Date(now()) }));
     const by = await pageAuthor(store, sessionId);
     const readLayout = async (name) => ({ path: name, content: await readFile(new URL(name, LAYOUT_FOLDER)) });
     const layoutFiles = await Promise.all(LAYOUT_FILES.map(readLayout));

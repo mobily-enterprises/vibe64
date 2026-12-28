@@ -16,7 +16,6 @@ import assistantSettingsMove from "../../packages/vibe64-core/src/server/stateUp
 import crashRecordsMove from "../../packages/vibe64-core/src/server/stateUpgrades/20261224-crash-records-private.js";
 import personalProfileMove from "../../packages/vibe64-core/src/server/stateUpgrades/20261224-personal-profile-private.js";
 import learnerRecordsMove from "../../packages/vibe64-core/src/server/stateUpgrades/20261224-learner-records-private.js";
-import passLedgersMove from "../../packages/vibe64-core/src/server/stateUpgrades/20261225-pass-ledgers-private.js";
 import plannedRestartsMove from "../../packages/vibe64-core/src/server/stateUpgrades/20261224-planned-restarts-private.js";
 import promptHintsMove from "../../packages/vibe64-core/src/server/stateUpgrades/20261224-prompt-hints-private.js";
 import projectRecordsMove from "../../packages/vibe64-core/src/server/stateUpgrades/20261224-project-records-private.js";
@@ -27,7 +26,7 @@ import { IO_COUNTED, bytesRead, rssGrowthDuring } from "./processIo.js";
 
 // Records the editor trusts that were kept below the state root, which every session's AI, its commands and its Preview
 // write as the editor's own account, and are kept since 24 Dec 2026 in the editor's private state, which each of them
-// has hidden: a project's "require pull requests" setting, the planned restarts' records, each learner's records and teacher notes, the workspace's assistant settings with each person's preferences, each project's record (project.json: its repository and who may open it), the editor server's crash records, a local installation's personal AI profile (the preferred name its person's messages carry), each project's prompt-suggestion setting, and each session's pass ledgers (passLedgerPersonDecisions.unit.test.js shows a line planted beside the plan is never read). Each moved once, by rename (one numbered upgrade each); a file left or planted
+// has hidden: a project's "require pull requests" setting, the planned restarts' records, each learner's records and teacher notes, the workspace's assistant settings with each person's preferences, each project's record (project.json: its repository and who may open it), the editor server's crash records, a local installation's personal AI profile (the preferred name its person's messages carry), and each project's prompt-suggestion setting. Each moved once, by rename (one numbered upgrade each); a file left or planted
 // in the old place after the move is never read.
 
 const MiB = 1024 * 1024;
@@ -297,22 +296,6 @@ const MOVES = [
       for (let index = 0; index < 20; index += 1) await f.put(`assistant-preferences/u${index}/colleague.json`, "{}\n");
     },
     moved: async (f) => (await readdir(f.kept("assistant-preferences"))).length
-  },
-  {
-    upgrade: passLedgersMove,
-    moves: [
-      ["projects/shop/sessions/active/s1/plans/passes/review/ledger.tsv", "projects/shop/sessions/s1/plans/passes/review/ledger.tsv"],
-      ["projects/shop/sessions/closing/s2/plans/passes/data-pass/ticks.tsv", "projects/shop/sessions/s2/plans/passes/data-pass/ticks.tsv"],
-      ["projects/shop/sessions/active/s1/conversations/chat-1/plans/passes/review/pass.json",
-        "projects/shop/sessions/s1/conversations/chat-1/plans/passes/review/pass.json"]
-    ],
-    async sized(f) {
-      for (let index = 0; index < 3; index += 1) {
-        await f.put(`projects/p0/sessions/active/s${index}/plans/passes/review/ledger.tsv`, "src/a.js\tunread\t\n");
-        await f.put(`projects/p0/sessions/active/s${index}/plans/current.md`, "stays\n");
-      }
-    },
-    moved: async (f) => (await readdir(f.kept("projects", "p0", "sessions"))).length
   }
 ];
 
@@ -366,7 +349,7 @@ test("a move whose place in the private state is taken refuses before anything m
 });
 
 /**
- * A workspace with what the nine moves take (the same few records, small or large alike) and, when large, GBs of sparse
+ * A workspace with what the eight moves take (the same few records, small or large alike) and, when large, GBs of sparse
  * session files and thousands of files beside them that never move.
  */
 async function sizedWorkspace(t, large) {
@@ -382,7 +365,7 @@ async function sizedWorkspace(t, large) {
 // An upgrade's cost follows what it changes, never what is stored (docs/state-upgrades.md, the size rule): each move
 // lists the folders above its records, lstats each record and renames it, and reads no file's contents, so a workspace
 // with GBs of session files and thousands of files that stay costs it what a small one does.
-test("the nine moves read, hold and take the same on a workspace with GBs of files and thousands beside them as on a small one", IO_COUNTED, async (t) => {
+test("the eight moves read, hold and take the same on a workspace with GBs of files and thousands beside them as on a small one", IO_COUNTED, async (t) => {
   const runs = {};
   for (const [name, large] of [["small", false], ["large", true]]) {
     const f = await sizedWorkspace(t, large);

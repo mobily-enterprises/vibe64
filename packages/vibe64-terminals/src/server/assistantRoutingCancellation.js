@@ -20,7 +20,6 @@ import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { conversationStopFields } from "./conversationStop.js";
 import { planWaiting } from "../shared/planState.js";
 import { stoppedPlanDoing } from "./assistantRoutingPlanQueue.js";
-import { createCheckOwners } from "./passFinalCheck.js";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("./types.js").AssistantRoutingState} AssistantRoutingState */
@@ -37,9 +36,6 @@ const STOPPED_TURN = planWaiting({
 });
 const STOPPED_CHECK = planWaiting({
   kind: "check-stopped", message: "The plan's final check was stopped at your request: your next message runs it again."
-});
-const STOPPED_PASS_CHECK = planWaiting({
-  kind: "check-stopped", message: "The pass's final check was stopped at your request: your next message runs it again."
 });
 /**
  * What the person's Stop leaves the plan waiting with: its final check stopped, when the host runs one now, else its
@@ -126,18 +122,12 @@ function createAssistantRoutingCancellation({
   logger,
   pausePlanQueue = doNothing
 }) {
-  // Whose final check Stop stops: the one Checking now, a pass's first while it is (a paused plan may sit beside a pass
-  // request), as a restart's reconcile finds it (passFinalCheck.js).
-  const checkOwners = createCheckOwners(records);
   /**
-   * The person's Stop leaves the plan, or the final check running now, waiting for them: the check's owner when the
-   * host runs one now, else the plan whose turn it stopped (records.waitForPerson).
+   * The person's Stop leaves the plan, or its final check running now, waiting for them (records.waitForPerson).
    * @returns {Promise<boolean>} whether this recorded it
    */
   async function stopWaits(context, checkRuns) {
-    if (!checkRuns) return records.waitForPerson(context, stoppedWaiting(false));
-    const owner = await checkOwners.ownerNow(context);
-    return owner.waitForPerson(context, owner === checkOwners.passOwner ? STOPPED_PASS_CHECK : stoppedWaiting(true));
+    return records.waitForPerson(context, stoppedWaiting(checkRuns));
   }
   /**
    * Whether the only work running for the request is the plan's final check on the host's runner, which no AI turn

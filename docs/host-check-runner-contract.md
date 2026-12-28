@@ -52,7 +52,6 @@ Its `request` holds:
 | `argv` | string[] | The check's command for named files: its `## Test files` entry, or else its Verification command. |
 | `files` | string[] | The test files, relative to the session source's root, sorted as the item names them. A name the session's source doesn't hold may still be a file of the check: a runner's own name for a file of another checkout (a connected repository's tests, say). A check whose runner lists its files decides by its listing; one whose runner takes its operands as they are refuses it as missing. |
 | `runArgv` | string[] | The command that runs exactly those files (`namedFilesPlan` in `@local/vibe64-genesis/server`): `argv` with the files after it (after `--` for an npm script). |
-| `resultsArgv` | string[], optional | `runArgv` with the options its runner's per-test report needs (node's JUnit report on stderr, vitest's verbose report, Playwright's list report; `namedFilesPlan`'s `resultsArgv`). Run it in place of `runArgv` where given, and answer its whole `output`: Vibe64 reads the run's verdict from that report. |
 | `listArgv` | string[] \| null | The runner's own listing, which runs no test: run it first, and run `runArgv` only when it lists exactly `files`. Null: the runner takes exactly the operands it is given (`node --test`), so they are its listing. |
 | `cwd` | string | The absolute folder to run in: the session source's root, or the before-change worktree beside it, in the session's `check-copies` (below). |
 | `red` | boolean | True for the before-change run: Vibe64 expects it to fail. |
@@ -77,17 +76,10 @@ It answers one of:
     it named none. Never a guess: a run that failed before naming a file (a
     setup step, a crash, a time limit) answers `[]`. When the answer carries
     `output`, Vibe64 reads the failed files from it itself and this is not read.
-  - `output` (string): the run's whole output, passed or failed: its
-    runner's per-test report begins with the run, so an end of it reads only
-    its last tests.
-    Vibe64 reads the run's verdict from the tests it names, never from `exit`
-    alone: red holds only when a named test ran and failed, green only when
-    every named file ran a test and all passed, and a run that ran none of the
-    named tests ("runner <runner> ran none of <files>"), or whose results can't
-    be read (no `output`), proves nothing, so the item stays **Built** and a
-    fix check is refused. Vibe64 also reads what failed from it with the
-    runner's own knowledge (below), so an item's run on the session's tree
-    whose last run failed runs only the files that failed.
+  - `output` (string): the run's output, passed or failed. Vibe64 reads
+    what failed from it with the runner's own knowledge (below), so an item's
+    run on the session's tree whose last run failed runs only the files that
+    failed.
 - `{ refusal: { reason, fix, listed } }`, nothing ran: the listing did not list
   exactly `files`, a file is missing, or the host can't run the check. When the
   listing names only some of `files`, `listed` (optional, string[]) names those
@@ -105,13 +97,7 @@ It answers one of:
   `reason` and `fix`, which the item shows, staying **Built**.
   A listing that ran and exited otherwise than 0 adds `listing` (optional,
   `{ exit, output, runId }`: its exit code, its output's end and the refused
-  check's id). On a red run only, Vibe64 reads it with the runner's own
-  knowledge (Genesis's `listingLoadFailures`, for a runner whose listing loads
-  the files): when every error it printed names a named file, a module that
-  file imports or a name it imports from one, the files that couldn't load
-  failed there, and the red run holds with the listing's exit, its check id and
-  each file's error lines. Any other failed listing, and every green one, stays
-  a refusal.
+  check's id). A failed listing stays a refusal.
 
 The host runs only the Stack's declared check, planned and listed as above,
 never `argv` as it is: a request whose check the Stack in `cwd` doesn't declare
@@ -189,7 +175,6 @@ does, and:
 | `workdir` | string | The suite's Workdir, relative to `cwd`, where its command runs. |
 | `files` | string[] | The test files, relative to `workdir`, as the suite's command takes them after it. |
 | `runArgv` | string[] | The suite's command with the files after it (`namedFilesPlan`). |
-| `resultsArgv` | string[], optional | `runArgv` with its runner's per-test report options (Playwright's `--reporter=list`): run it in place of `runArgv` and answer its whole `output`. |
 | `listArgv` | string[] \| null | The runner's own listing (Playwright's `--list`), run first in `workdir`: run the files only when it lists exactly them. |
 
 It runs on the host's test machine, never where the session's own commands

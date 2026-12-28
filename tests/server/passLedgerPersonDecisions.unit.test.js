@@ -16,7 +16,7 @@ import { abandonPassRun, decidePassFiles, openPassFiles } from "../../packages/v
 import { createProjectPasses } from "../../packages/vibe64-terminals/src/server/projectPasses.js";
 import { registerRoutes } from "../../packages/vibe64-terminals/src/server/registerRoutes.js";
 import { ACTION_ABANDON_PASS_RUN, ACTION_DECIDE_PASS_FILES, createTerminalActions } from "../../packages/vibe64-terminals/src/server/terminalActions.js";
-import { makePassRepo, standInRunGenesis } from "../fixtures/genesisPassStandIn.js";
+import { makePassRepo } from "../fixtures/genesisPassProject.js";
 import { findRegisteredRoute, routeProjectParams, testReply, testRouteApp, withRouteProject } from "./vibe64RouteTestHelpers.js";
 
 const PASS = "security-pass";
@@ -144,14 +144,13 @@ test("Passes' route sends the person's decision to the action, and Passes shows 
   });
 
   const waiting = Array.from({ length: 250 }, (_, index) => ({ path: `vendor/file-${index}.js`, reason: "vendored" }));
-  const f = fixture({ status: statusOf({ waiting, findings: [{ n: 1, state: "proven" }, { n: 2, state: "open" }, { n: 3, state: "dismissed" }] }) });
+  const f = fixture({ status: statusOf({ waiting, findings: [{ n: 1, summary: "Expired sessions signed in", commit: "a".repeat(40) }] }) });
   const listed = await f.passes.readSessionPasses(SESSION);
   assert.deepEqual({ ...listed.ledger, waiting: listed.ledger.waiting.slice(0, 2) }, {
     pass: PASS,
     title: "Security pass",
     step: { n: 2, of: 6, name: "Read every file" },
     counts: { total: 260, ticked: 3, leftOut: 2, waiting: 250, unread: 5 },
-    findings: { total: 3, open: 1, proven: 1, dismissed: 1 },
     waiting: [{ path: "vendor/file-0.js", reason: "vendored" }, { path: "vendor/file-1.js", reason: "vendored" }]
   });
   assert.equal(listed.ledger.waiting.length, 200, "Passes lists up to 200 of the waiting files");
@@ -293,8 +292,8 @@ test("the person's Abandon ends the open run through Genesis with their reason, 
   assert.deepEqual([refused.ok, refused.code, refusing.changes], [false, "PASS_REASON_REQUIRED", []]);
 });
 
-// The same through the adapter, over the `genesis pass` stand-in (the real Genesis is never run here): what the AI asks
-// to leave out waits, Passes shows it with the run's step, and the person's Leave out settles it.
+// The same through the adapter and the real Genesis: what the AI asks to leave out waits, Passes shows it with the run's
+// step, and the person's Leave out settles it.
 test("through the adapter, a leave-out the AI asks for waits in Passes until the person's Leave out settles it", async (t) => {
   const repo = await makePassRepo({ "src/a.js": "a();\n", "lib/big.js": "big();\n", "lib/other.js": "other();\n" });
   const sessionRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-pass-person-session-"));
@@ -304,12 +303,14 @@ test("through the adapter, a leave-out the AI asks for waits in Passes until the
   });
   const store = { paths: () => ({ sessionRoot, conversationsRoot: path.join(sessionRoot, "conversations") }) };
   const context = { runtime: { store }, session: { sessionId: SESSION }, sourceRoot: repo.root };
-  const passRun = createGenesisPassRun({ runGenesis: standInRunGenesis });
+  const passRun = createGenesisPassRun();
   await passRun.start(context, { pass: PASS, scope: { kind: "whole" }, request: "Security pass the whole app." });
   await passRun.leaveOut(context, { files: ["lib/big.js", "lib/other.js"], reason: "vendored", by: "host:vibe64" });
 
   const shown = await openPassFiles(passRun, context);
-  assert.deepEqual([shown.pass, shown.step.n, shown.step.of, shown.counts.waiting, shown.counts.unread, shown.waiting], [PASS, 2, 6, 2, 1, [
+  // Genesis's ledger lists every file of the project's own source, its Genesis files too: the unread count is its.
+  const { unreadCount } = (await passRun.status(context, { pass: PASS })).ledger;
+  assert.deepEqual([shown.pass, shown.step.n, shown.step.of, shown.counts.waiting, shown.counts.unread, shown.waiting], [PASS, 2, 4, 2, unreadCount, [
     { path: "lib/big.js", reason: "vendored" }, { path: "lib/other.js", reason: "vendored" }
   ]]);
   const decided = await decidePassFiles(passRun, context, { pass: PASS, decision: "leave-out", files: ["lib/big.js"] });

@@ -75,12 +75,13 @@ function refuseUnreadLinesDropped(operation, input, current, written, printed = 
   if (!current || input.readThrough !== undefined || !["write", "progress-write"].includes(operation)) return;
   const plan = operation === "write";
   const text = String((plan ? current.text : current.progressText) || "");
+  // Each line as it is, for where it ends, and as it compares: without the "\r" of a CRLF ending.
   const raw = text.split("\n");
-  const compared = plan ? workPlanScopeLines(text) : raw;
+  const compared = plan ? workPlanScopeLines(text) : raw.map((line) => line.replace(/\r$/u, ""));
   const count = (lines) => lines.reduce((counts, line) => line?.trim() ? counts.set(line, (counts.get(line) || 0) + 1) : counts, new Map());
   // What the write has fewer of than the current document: each is dropped, a later page's occurrences first.
   const missing = count(compared);
-  for (const [line, times] of count(plan ? workPlanScopeLines(written) : String(written).split("\n"))) {
+  for (const [line, times] of count(plan ? workPlanScopeLines(written) : String(written).split(/\r?\n/u))) {
     if (missing.has(line)) missing.set(line, missing.get(line) - times);
   }
   // How many of the document's characters a first page holds: the pair's first PAGE_LIMIT, or what the plan command

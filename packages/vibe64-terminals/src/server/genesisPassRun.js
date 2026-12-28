@@ -22,15 +22,10 @@ const PASS_STATE_FOLDER = "passes";
 // Who Vibe64's own submissions are recorded as, and the person's own decisions on the Passes page.
 const BY_VIBE64 = "host:vibe64";
 const BY = Object.freeze([BY_VIBE64, "person"]);
-// Who reports a pass's `verified` when it finished on its focused tests, with no whole Verification (passFinalCheck.js).
-const BY_FOCUSED_TESTS = "host:focused-tests-only";
-const VERIFIED_BY = Object.freeze([BY_VIBE64, BY_FOCUSED_TESTS]);
-const STEPS = Object.freeze(["fixed", "reviewed", "verified"]);
+// The steps Vibe64 writes (Genesis 1.12.1: started, read, reviewed, finished, with `verified` a record of its own that
+// only a Verification the person asked for writes; read, started and finished are Genesis's own).
+const STEPS = Object.freeze(["reviewed", "verified"]);
 const QUEUE_SCOPES = Object.freeze(["whole", "since-last"]);
-const VERIFY = Object.freeze(["each", "end"]);
-// A finding's kinds of fix (the pass contract's addendum 1, Genesis 1.11.2): a coverage fix names its break, a patch.
-const FIX_KINDS = Object.freeze(["behaviour", "coverage", "harness"]);
-const DEFAULT_FIX_KIND = "behaviour";
 const REFUSED_EXIT = 2;
 // A pass's id as Genesis names its passes (security-pass, deslop): a pass goes to Genesis as an operand before `--`, so
 // one that could start with a dash (`--project-root=/`) would be read as an option (security pass, 26 Dec 2026).
@@ -89,15 +84,6 @@ function passOf(pass) {
   return id;
 }
 
-/** A finding's number, the other operand that goes before `--`: a positive whole number. */
-function findingOf(n) {
-  const number = Number(n);
-  if (!Number.isSafeInteger(number) || number < 1) {
-    throw inputError(`A finding is named by its number, not ${JSON.stringify(n)}.`);
-  }
-  return String(number);
-}
-
 function byOf(by) {
   if (!BY.includes(by)) throw inputError(`A pass change is recorded as ${BY.join(" or ")}, not ${JSON.stringify(by)}.`);
   return ["--by", by];
@@ -115,33 +101,13 @@ function scopeFlags(scope) {
 const textOption = (name, value) => `--${name}=${String(value ?? "")}`;
 const requestFlags = (request) => request ? [textOption("request", request)] : [];
 
-/**
- * A fix's kind and break as Genesis's `fix add` takes them: none for a fix of no kind named (Genesis reads it as
- * behaviour), `--kind=<kind>`, and for a coverage fix `--break=<patch>`, an absolute path Vibe64 gives, never one
- * read against wherever the editor runs.
- */
-function fixKindFlags(kind, breakPatch) {
-  if (kind === undefined || kind === "") {
-    if (breakPatch) throw inputError("A break goes only with a coverage fix.");
-    return [];
-  }
-  if (!FIX_KINDS.includes(kind)) throw inputError(`A fix is ${FIX_KINDS.join(", ").replace(/, (?=[^,]*$)/u, " or ")}, not ${JSON.stringify(kind)}.`);
-  if ((kind === "coverage") !== Boolean(breakPatch)) throw inputError("A coverage fix, and only a coverage fix, names its break.");
-  if (breakPatch && !path.isAbsolute(String(breakPatch))) throw inputError("A coverage fix's break goes to Genesis as an absolute path.");
-  return [textOption("kind", kind), ...(breakPatch ? [textOption("break", breakPatch)] : [])];
-}
-
-function stepFlags({ step, through, head, tree, exit, ref, checkpoint, by = BY_VIBE64 }) {
-  if (!STEPS.includes(step)) throw inputError(`Vibe64 writes the steps ${STEPS.join(", ").replace(/, (?=[^,]*$)/u, " or ")}.`);
+function stepFlags({ step, through, head, tree, exit, ref }) {
+  if (!STEPS.includes(step)) throw inputError(`Vibe64 writes the steps ${STEPS.join(" and ")}.`);
   if (step === "reviewed") {
     if (!through) throw inputError("A review is written through a commit: the session's HEAD.");
     return [step, "--through", String(through)];
   }
-  if (step !== "verified") return [step];
-  // A checkpoint is a mark of its own, which Genesis takes with none of a verification's evidence.
-  if (checkpoint) return [step, "--checkpoint"];
-  if (!VERIFIED_BY.includes(by)) throw inputError(`A verification is reported as ${VERIFIED_BY.join(" or ")}, not ${JSON.stringify(by)}.`);
-  return [step, "--head", String(head), "--tree", String(tree), "--exit", String(exit), "--ref", String(ref), "--by", by];
+  return [step, "--head", String(head), "--tree", String(tree), "--exit", String(exit), "--ref", String(ref), "--by", BY_VIBE64];
 }
 
 /**
@@ -181,7 +147,7 @@ function createGenesisPassRun({ runGenesis = runGenesisInEditor } = {}) {
     const result = await withSessionSpeaker(context.session, () =>
       runGenesis({ sourceRoot, args, env: { ...GENESIS_PASS_HOST_ENV }, stateDir: dir, commits }));
     const answer = parsedObject(result?.stdout);
-    const shown = [...GENESIS_PASS_WORDS, ...words.slice(0, words[0] === "fix" || words[0] === "queue" ? 2 : 1)];
+    const shown = [...GENESIS_PASS_WORDS, ...words.slice(0, words[0] === "queue" ? 2 : 1)];
     if (result?.exitCode === REFUSED_EXIT && answer?.code) throw genesisPassRefusal(answer);
     if (result?.exitCode !== 0) throw new GenesisPassFailure(shown, result || {}, `exit ${result?.exitCode ?? "unknown"}`);
     if (!answer) throw new GenesisPassFailure(shown, result, "its answer was no JSON object");
@@ -196,26 +162,23 @@ function createGenesisPassRun({ runGenesis = runGenesisInEditor } = {}) {
     add: (context, { files, by } = {}) => run(context, ["add", ...byOf(by)], filesOf(files)),
     leaveOut: (context, { files, reason, by } = {}) =>
       run(context, ["leave-out", textOption("reason", reason), ...byOf(by)], filesOf(files)),
-    // The summary is the command's one operand, after `--` as files are, so one that starts with a dash is the summary.
-    fixAdd: (context, { summary, tests, files = [], kind, breakPatch } = {}) => run(context, [
-      "fix", "add", ...filesOf(tests).map((file) => textOption("test", file)),
-      ...(files.length ? filesOf(files).map((file) => textOption("file", file)) : []),
-      ...fixKindFlags(kind, breakPatch)
-    ], [String(summary || "")]),
-    // `results`: the runs' per-test results (the contract's addendum 1), which a coverage or harness fix needs.
-    fixCheck: (context, { n, commit, red, green, results } = {}) => run(context, [
-      "fix", "check", findingOf(n), "--commit", String(commit), "--red-exit", String(red?.exit), "--red-ref", String(red?.ref),
-      "--green-exit", String(green?.exit), "--green-ref", String(green?.ref), "--by", BY_VIBE64,
-      ...(results ? [textOption("results", JSON.stringify(results))] : [])
-    ]),
-    fixDismiss: (context, { n, reason } = {}) => run(context, ["fix", "dismiss", findingOf(n), textOption("reason", reason)]),
+    // A finding is a record (Genesis 1.12.0): what was found and why, fixed in a commit or not fixed with the reason. Its
+    // summary is the command's one operand, after `--` as files are, so one that starts with a dash is the summary.
+    finding: (context, { summary, commit, reason } = {}) => {
+      if (!String(summary || "").trim() || (commit === undefined) === (reason === undefined)) {
+        throw inputError("A finding says what was found and why, with the commit that fixed it or the reason it isn't fixed.");
+      }
+      const recorded = commit === undefined ? textOption("reason", reason) : textOption("commit", commit);
+      return run(context, ["finding", recorded], [String(summary)]);
+    },
     step: (context, input = {}) => run(context, ["step", ...stepFlags(input)]),
+    // The run's Review and Deslop prompts over its own changes, the review's ending with its PASS REVIEW section.
+    review: (context) => run(context, ["review"]),
     finish: (context, { next = true } = {}) => run(context, ["finish", ...(next ? [] : ["--no-next"])], [], { commits: true }),
     abandon: (context, { pass, reason } = {}) => run(context, ["abandon", passOf(pass), textOption("reason", reason)]),
-    queueAdd: (context, { passes, scope, verify = "each", request } = {}) => {
+    queueAdd: (context, { passes, scope, request } = {}) => {
       if (!QUEUE_SCOPES.includes(scope)) throw inputError("A queue runs its passes over the whole source or since-last.");
-      if (!VERIFY.includes(verify)) throw inputError("A queue verifies after each pass or at its end.");
-      return run(context, ["queue", "add", ...listOf(passes, "passes").map(passOf), `--${scope}`, "--verify", verify, ...requestFlags(request)]);
+      return run(context, ["queue", "add", ...listOf(passes, "passes").map(passOf), `--${scope}`, ...requestFlags(request)]);
     },
     queueNext: (context) => run(context, ["queue", "next"]),
     queue: (context) => run(context, ["queue"])
@@ -230,10 +193,7 @@ function createGenesisPassRun({ runGenesis = runGenesisInEditor } = {}) {
 }
 
 export {
-  BY_FOCUSED_TESTS,
   BY_VIBE64,
-  DEFAULT_FIX_KIND,
-  FIX_KINDS,
   GENESIS_PASS_WORDS,
   GenesisPassFailure,
   PASS_STATE_FOLDER,

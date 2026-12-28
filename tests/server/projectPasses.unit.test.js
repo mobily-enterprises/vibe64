@@ -49,12 +49,11 @@ async function temporaryDirectory(t, prefix) {
 
 // A project whose Genesis list reports lastRuns[id] for each pass, with the runs of the Genesis where every pass reads
 // every file: a completed pass's since-last run starts from sinceCommits[id], or commitOf(its lastRun), and a pass whose
-// sinceCommits[id] is null has none (a record with only a time, or a commit no longer in HEAD's history). When its own
-// Genesis runs no pass, unavailable is the reason. Its session source answers every file count with files(commit) ("" for
+// sinceCommits[id] is null has none (a record with only a time, or a commit no longer in HEAD's history). Its session source answers every file count with files(commit) ("" for
 // every file in HEAD) and every commit count with commits(since); Main chat's saved routing request is request. The
 // project's full test suite last passed at fullTestSuitePassedAt, or never.
 async function project(t, {
-  lastRuns = {}, sinceCommits = {}, files = () => 60, commits = () => 60, unavailable = null, request = null, connected = [],
+  lastRuns = {}, sinceCommits = {}, files = () => 60, commits = () => 60, request = null, connected = [],
   fullTestSuitePassedAt = ""
 } = {}) {
   const stateRoot = await temporaryDirectory(t, "v64-passes-");
@@ -76,14 +75,12 @@ async function project(t, {
     listPasses: async (options) => {
       listed.push(options);
       return {
-        unavailable,
         passes: GENESIS_PASSES.map((pass) => {
           const lastRun = lastRuns[pass.id] ?? null;
           const commit = Object.hasOwn(sinceCommits, pass.id) ? sinceCommits[pass.id] : lastRun && commitOf(lastRun);
-          return { ...pass, lastRun, runs: unavailable ? [] : deepPassRuns(pass, commit ? { commit, commitsSince: 3 } : null),
-            ...(unavailable ? { unavailable } : {}) };
+          return { ...pass, lastRun, runs: deepPassRuns(pass, commit ? { commit, commitsSince: 3 } : null) };
         }),
-        master: { ...GENESIS_MASTER_PASS, ...(unavailable ? { unavailable, passes: [], runs: [] } : {}) }
+        master: GENESIS_MASTER_PASS
       };
     },
     countCommits: async (_sourceRoot, since) => {
@@ -124,7 +121,6 @@ test("the Passes list is Genesis's passes, each with its last completed run from
   assert.deepEqual(shared.counted, [ago(3)]);
   // A session's source is its clone's own root, so Genesis takes it as the project root without asking Git.
   assert.deepEqual(f.listed, [{ projectRoot: "", connectedRoots: [], rootMode: "directory" }], "Genesis lists the passes for the session's source, which has no connected copies");
-  assert.equal(result.unavailable, null, "the Genesis serving the project runs passes");
   assert.deepEqual(result.byId.deslop.runs, deepPassRuns(GENESIS_PASSES[0]), "each pass carries the runs Genesis offers");
   assert.deepEqual(result.byId["quality-pass"].runs.map(({ id }) => id), ["whole", "since-last"]);
   // Genesis's Master pass gives the order several passes run in, and its runs, which Run sends when every pass is
@@ -150,16 +146,6 @@ test("the Passes list and a suggestion's Later give Genesis the session's connec
   assert.equal((await f.passes.changePassRecommendation("session-1", { passId: "deslop", action: "snooze" })).ok, true);
   // The list lists once; Later lists to check the pass, then for the list it answers with.
   assert.deepEqual(f.listed, [1, 2, 3].map(() => ({ projectRoot: "", connectedRoots: connected, rootMode: "directory" })));
-});
-
-test("a project whose own Genesis runs no pass lists its passes with Genesis's reason and suggests none of them", async (t) => {
-  const reason = "This Genesis source (genesis-compiler 1.10.15) cannot run passes.";
-  const f = await project(t, { unavailable: reason, files: () => 500, commits: () => 500 });
-  const result = await f.read();
-  assert.equal(result.unavailable, reason);
-  assert.ok(result.passes.every((pass) => pass.unavailable === reason && pass.runs.length === 0));
-  assert.equal(result.recommendation, "full-test-suite",
-    "every pass is due by its files, but none can run; the full test suite, which needs no Genesis, is suggested");
 });
 
 // The owner, 13 Dec 2026: every Save folds a session's work into one commit, so a pass that changed 2,150 files counted
@@ -193,7 +179,7 @@ function sourcePasses({ root, source }, passes) {
       runtime: { stateRoot: path.join(root, "state") },
       session: { sessionId, metadata: { source_path: source, source_path_authority: "managed_session_source", source_kind: "session_clone" } }
     }),
-    listPasses: async () => ({ unavailable: null, passes, master: GENESIS_MASTER_PASS }),
+    listPasses: async () => ({ passes, master: GENESIS_MASTER_PASS }),
     now: () => START
   });
 }
@@ -261,8 +247,6 @@ test("the suggestion rule: a never-run or overdue pass, never-run first, then th
   assert.equal(suggested({ dismissed: true }), "");
   assert.equal(suggested({ snoozedUntil: ago(-1) }), "");
   assert.equal(suggested({ snoozedUntil: ago(1) }), "quality-pass", "a snooze that ended no longer hides it");
-  assert.equal(suggested({ unavailable: "This Genesis source (genesis-compiler 1.10.21) has no Quality pass.", runs: [] }), "",
-    "a pass the Genesis serving the project cannot run is never suggested");
   assert.equal(passRecommendation([{ ...pass("data-pass"), recommend: { when: "someday", hint: "" }, lastRun: ago(21) }], START)?.id,
     "data-pass", "a hint Vibe64 does not know is periodic");
 
@@ -474,10 +458,9 @@ test("files are counted in the session source: those changed since a commit, or 
 test("Genesis's pass record files are no change: a pass recorded just now has 0 files changed since, not 1", async (t) => {
   const { source, head } = await changedSource(t);
   const git = async (args) => (await runGit(args, source)).stdout.trim();
-  // Genesis commits the record after the commit the pass saw through, in both of its record files.
+  // Genesis commits the record after the commit the pass saw through, in its record file.
   await mkdir(path.join(source, "genesis"));
   await writeFile(path.join(source, "genesis", "passes.json"), `${JSON.stringify({ "quality-pass": { lastRun: START } })}\n`);
-  await writeFile(path.join(source, "genesis", "passes-added.json"), `${JSON.stringify({ "ux-pass": { lastRun: START } })}\n`);
   await git(["add", "-A"]);
   await git(["commit", "-q", "-m", "Pass finished: Quality pass"]);
   assert.equal(await countChangedFiles(source, head), 0, "only the record changed since the commit the pass saw through");

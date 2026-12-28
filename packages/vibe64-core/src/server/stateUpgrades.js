@@ -71,10 +71,8 @@ import chatFinishingSteps from "./stateUpgrades/20261107-chat-finishing-steps.js
 import archivedClosingChats from "./stateUpgrades/20261110-archived-closing-chats.js";
 import workspacePreparedTree from "./stateUpgrades/20261112-workspace-prepared-tree.js";
 import workspacePreparedSteps from "./stateUpgrades/20261113-workspace-prepared-steps.js";
-import afterPlanPasses from "./stateUpgrades/20261114-after-plan-passes.js";
 import stagingEnvScope from "./stateUpgrades/20261114-staging-env-scope.js";
 import stagingFolders from "./stateUpgrades/20261119-staging-folders.js";
-import passesInPlans from "./stateUpgrades/20261123-passes-in-plans.js";
 import sessionTempFolders from "./stateUpgrades/20261124-session-temp-folders.js";
 import chatTranscriptLog from "./stateUpgrades/20261124-chat-transcript-log.js";
 import agentRunHistory from "./stateUpgrades/20261125-agent-run-history.js";
@@ -86,10 +84,8 @@ import archivedLearnTranscripts from "./stateUpgrades/20261203-archived-learn-tr
 import sessionSecretValues from "./stateUpgrades/20261203-session-secret-values.js";
 import publishingPrivateStore from "./stateUpgrades/20261203-publishing-private-store.js";
 import trustedSessionRecords from "./stateUpgrades/20261203-trusted-records.js";
-import planReviewOnly from "./stateUpgrades/20261205-plan-review-only.js";
 import requestsNeverWait from "./stateUpgrades/20261211-requests-never-wait.js";
 import planOnFlag from "./stateUpgrades/20261215-plan-on-flag.js";
-import passLedgers from "./stateUpgrades/20261224-pass-ledgers.js";
 import sessionRenewalRecords from "./stateUpgrades/20261224-session-renewal-records.js";
 import sessionRepositoryRecords from "./stateUpgrades/20261224-session-repository-records.js";
 import helperOwners from "./stateUpgrades/20261224-helper-owners.js";
@@ -104,11 +100,29 @@ import crashRecordsPrivate from "./stateUpgrades/20261224-crash-records-private.
 import personalProfilePrivate from "./stateUpgrades/20261224-personal-profile-private.js";
 import promptHintsPrivate from "./stateUpgrades/20261224-prompt-hints-private.js";
 import helperOwnersOtherKinds from "./stateUpgrades/20261225-helper-owners-other-kinds.js";
-import passLedgersPrivate from "./stateUpgrades/20261225-pass-ledgers-private.js";
-import passRuns from "./stateUpgrades/20261226-pass-runs.js";
 import colleagueArchivedChats from "./stateUpgrades/20261227-colleague-archived-chats.js";
+import passAndCheckRecords from "./stateUpgrades/20261228-pass-and-check-records.js";
 import { inTrustedRecordsFormerPlace, inTrustedRecordsPlacesBefore, LATER_RECORD_MOVES } from "./trustedSessionRecords.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
+
+/**
+ * An upgrade retired on 28 Dec 2026 with the old pass and plan-check data it converted, which nothing reads any more
+ * (the owner: no readers of old data). Its id keeps its place, which every ledger that holds it names; pending, it
+ * changes nothing, and 20261228-pass-and-check-records brings what this release reads up to date.
+ * @param {string} id
+ */
+const retiredUpgrade = (id) => Object.freeze({
+  id,
+  async run({ report }) {
+    report("info", `${id} was retired on 28 Dec 2026: it changes nothing.`);
+  }
+});
+const afterPlanPasses = retiredUpgrade("20261114-after-plan-passes");
+const passesInPlans = retiredUpgrade("20261123-passes-in-plans");
+const planReviewOnly = retiredUpgrade("20261205-plan-review-only");
+const passLedgers = retiredUpgrade("20261224-pass-ledgers");
+const passLedgersPrivate = retiredUpgrade("20261225-pass-ledgers-private");
+const passRuns = retiredUpgrade("20261226-pass-runs");
 
 const upgrades = [
   codexLoginId,
@@ -200,7 +214,8 @@ const upgrades = [
   helperOwnersOtherKinds,
   passLedgersPrivate,
   passRuns,
-  colleagueArchivedChats
+  colleagueArchivedChats,
+  passAndCheckRecords
 ];
 
 /** A valid ISO time, as the ledger records one. */

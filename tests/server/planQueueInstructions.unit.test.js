@@ -105,8 +105,11 @@ test("plan --help lists queue and its session", async (t) => {
   assert.match(stdout, /With session \(another session's ID or name, in this project; never your own\), the plan goes in that session's queue instead/u);
   assert.match(stdout, /^If a current plan exists that is not building, checking or waiting, ask whether to update it or archive and replace it unless the user already chose; a plan asked for while it is building, checking or waiting goes in the queue with queue instead, never replacing it\./mu);
   assert.match(stdout, /The answer's line is what Vibe64 wrote in the chat about it: say only that about the queue\./u);
-  // The owner's decision, 24 Dec 2026: the help gives the Checked line's whole form, its quote intact, and names the
-  // fixer's red-then-green run as a proof by hand, as the guidance and the stale-check refusal do.
-  assert.ok(stdout.includes(`The one Checked line you write is a proof by hand: ${MANUAL_PROOF_FORM}, naming the fixer's ` +
-    "red-then-green run (its check ids and counts) or, where no automated check can cover the item"), "the help says one proof rule");
+  // The help gives the Checked line's whole form, intact, for an item no automated check can cover (28 Dec 2026, the
+  // owner: an item's check is one run of its named tests on the session's tree, with no red run before the change).
+  assert.ok(stdout.includes("The one Checked line you write is a proof by hand, where no automated check can cover the item " +
+    `(a real phone, a suite only CI runs): ${MANUAL_PROOF_FORM}; it lets you full-tick that item`), "the help says one proof rule");
+  assert.ok(stdout.includes("Vibe64 runs the test files item N names on its Tests line once, on the session's tree, with the " +
+    "runner the Stack declares for them, and records the run; they must pass."), "an item's check is one run");
+  assert.doesNotMatch(stdout, /red-then-green|where they must fail|before and after the change/u);
 });

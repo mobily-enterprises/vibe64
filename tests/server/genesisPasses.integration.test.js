@@ -82,12 +82,11 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
   // but for the passes that run only when named, its requests since a base commit, and the Master pass, which leaves
   // those out when no passes are named; the fixture the other tests use is the same list. From Genesis 1.11.0 a whole
   // run is unsized, so a listing costs the same whatever the project's size: Vibe64 counts a pass's files itself.
-  const shape = ({ id, title, description, recommend, request, lastRun, unavailable, runs, sinceBase }) =>
-    ({ id, title, description, recommend, request, lastRun, unavailable, runs, sinceBase });
-  const masterShape = ({ id, title, description, request, lastRun, lastPasses, unavailable, passes, onlyWhenNamed, runs }) =>
-    ({ id, title, description, request, lastRun, lastPasses, unavailable, passes, onlyWhenNamed, runs });
+  const shape = ({ id, title, description, recommend, request, lastRun, runs }) =>
+    ({ id, title, description, recommend, request, lastRun, runs });
+  const masterShape = ({ id, title, description, request, lastRun, lastPasses, passes, onlyWhenNamed, runs }) =>
+    ({ id, title, description, request, lastRun, lastPasses, passes, onlyWhenNamed, runs });
   const listed = await listGenesisPasses({ projectRoot: source });
-  assert.equal(listed.unavailable, null, "the Genesis Vibe64 runs runs every pass");
   const genesis = installedGenesis(listed, listed.master.passes);
   assert.deepEqual(listed.passes.map(shape), genesis.passes.map(shape));
   assert.deepEqual(masterShape(listed.master), masterShape(genesis.master));
@@ -110,15 +109,14 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
   assert.deepEqual(fresh.passes.map(({ lastRun }) => lastRun), LISTED.map(() => null), "the list shows Never completed for each");
   assert.equal(fresh.recommendation, "", "an app with one commit is too new for any suggestion");
 
-  // Archiving a pass's plan records it from the plan's request (passes done --request --commit), which commits the
-  // record alone; that commit marks the record, so the list shows when and offers its since-last run from it.
+  // Genesis records a pass done (passes done <pass> --commit), which commits the record alone; that commit marks the
+  // record, so the list shows when and offers its since-last run from it.
   const before = Math.floor(Date.now() / 1000) * 1000;
   const genesisCli = path.join(genesisPackageBinDirectory(), "genesis");
-  await run(genesisCli, ["passes", "done", "--request", "Quality pass the whole app deeply.", "--commit"], { cwd: source });
-  // A request that is not a pass's records nothing, and says so with exit 3.
-  await assert.rejects(run(genesisCli, ["passes", "done", "--request", "Tidy the README.", "--commit"], { cwd: source }), { code: 3 });
+  const doneCommit = (await git(["rev-parse", "HEAD"])).stdout.trim();
+  await run(genesisCli, ["passes", "done", "quality-pass", "--commit"], { cwd: source });
   const recordCommit = (await git(["rev-parse", "HEAD"])).stdout.trim();
-  assert.match((await git(["log", "-1", "--format=%s"])).stdout, /^Pass finished: Quality pass at [0-9a-f]+\n$/u);
+  assert.match((await git(["log", "-1", "--format=%s"])).stdout, /^Pass finished: Quality pass at [0-9a-f]+ \(focused tests only\)\n$/u);
   assert.equal((await git(["status", "--porcelain"])).stdout, "", "the record is committed on its own");
   const recorded = await read();
   const { lastRun } = recorded.byId["quality-pass"];
@@ -141,34 +139,34 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
   assert.equal(due.byId["quality-pass"].filesSince, 30, "the files changed since the commit its since-last run names");
   // Genesis's pass record files never count as changes (projectPasses.js countChangedFiles).
   const headFiles = (await git(["ls-tree", "-r", "--name-only", "HEAD"])).stdout.trim().split("\n")
-    .filter((file) => !["genesis/passes.json", "genesis/passes-added.json"].includes(file)).length;
+    .filter((file) => file !== "genesis/passes.json").length;
   assert.equal(due.byId.deslop.filesSince, headFiles, "a pass never completed counts every file in HEAD but the record files");
   const [whole, since] = due.byId["quality-pass"].runs;
   assert.deepEqual({ id: whole.id, request: whole.request }, { id: "whole", request: "Quality pass the whole app." });
-  assert.ok(recordCommit.startsWith(since.commit), `${since.commit} is the commit that carries the record`);
+  // Genesis 1.12: the record names the commit the pass was done at, its record commit's parent, which its run counts from.
+  assert.ok(doneCommit.startsWith(since.commit), `${since.commit} is the commit the pass was done at`);
+  assert.equal((await git(["rev-parse", `${recordCommit}^`])).stdout.trim(), doneCommit);
+  // Its 30 changes and the record commit itself: Genesis counts the commits since the done commit.
   assert.deepEqual(since, {
     id: "since-last",
-    label: `Since last completed (${since.commit}, 30 commits)`,
+    label: `Since last completed (${since.commit}, 31 commits)`,
     request: `Quality pass: the changes since commit ${since.commit}, judged against the whole app.`,
     commit: since.commit,
-    commitsSince: 30
+    commitsSince: 31
   });
   assert.ok(due.passes.filter(({ id }) => id !== "quality-pass").every(({ runs }) => runs.map(({ id }) => id).join() === "whole"),
     "a pass never completed has only its whole-app run");
 
-  // The plan's Review and Deslop sends only Genesis's requests since a base, framed as Vibe64 sends a pass's turn: Genesis
-  // scopes each to that base and never asks the AI to record it, so they leave every pass's last completed run, and
-  // the runs offered from it, as they were.
-  // Genesis keeps its pass record in genesis/passes.json, and the entries an older Genesis would refuse (Review, the
-  // Master pass) in genesis/passes-added.json.
-  // Genesis composes a prompt only for a described product; its own files never count in a run's size.
+  // The plan's Review and Deslop sends only Genesis's requests since a base (Genesis 1.12.0: review and deslop alone take
+  // one), framed as Vibe64 sends a pass's turn: Genesis scopes each to that base and never asks the AI to record it, so
+  // they leave every pass's last completed run, and the runs offered from it, as they were. Genesis keeps its pass
+  // record in genesis/passes.json. Genesis composes a prompt only for a described product; its own files never count in
+  // a run's size.
   await writeFile(path.join(source, "genesis", "blueprint.md"), "# Blueprint\n\nA small app whose people keep a list of contacts.\n");
-  const ledgerFiles = () => Promise.all(["passes.json", "passes-added.json"]
-    .map((name) => readFile(path.join(source, "genesis", name), "utf8").catch(() => null)));
+  const ledgerFiles = () => readFile(path.join(source, "genesis", "passes.json"), "utf8").catch(() => null);
   const ledger = await ledgerFiles();
-  for (const [id, deep] of [["quality-pass", false], ["quality-pass", true], ["deslop", false], ["review", true]]) {
-    const { sinceBase } = due.byId[id];
-    const request = (deep ? sinceBase.deep : sinceBase.request).replace("{base}", recordCommit);
+  for (const id of ["deslop", "review"]) {
+    const request = `${due.byId[id].title}: the changes since base commit ${recordCommit}, judged against the whole app.`;
     const intent = id === "deslop" ? "deslop" : "pass";
     const rendered = await renderGenesisPrompt({
       environment: process.env,
@@ -179,16 +177,8 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
       projectRoot: source
     });
     assert.equal(rendered.context.task, id);
-    // Genesis 1.10.63: the full run since a commit (sinceBase.deep) is a run since the commit its request names, read
-    // range by range; the lighter run (sinceBase.request) starts from the diff of the base it names. From Genesis 1.11
-    // the full run since the commit of the pass's own record is its since-last run, which Genesis reads as that run,
-    // named by the run's short commit (and which the host's finish records, contract amendment 3).
-    const ownSince = deep ? due.byId[id].runs.find((run) => run.id === "since-last" && recordCommit.startsWith(run.commit)) : null;
-    if (deep) assert.equal(Boolean(ownSince), id === "quality-pass", `${id}: only the recorded pass's run since its record is its since-last run`);
-    const [commit, from] = ownSince ? [ownSince.commit, "the commit of its last completed run"]
-      : [recordCommit, deep ? "the commit its request names" : "the base its request names"];
-    assert.match(rendered.prompt, new RegExp(`run over the changes since commit ${commit}, ${from}`, "u"), `${id} ${deep}`);
-    assert.doesNotMatch(rendered.prompt, /PASS RECORD|passes done/u, `${id} ${deep}: never recorded as the pass's own run`);
+    assert.match(rendered.prompt, new RegExp(`run over the changes since commit ${recordCommit}`, "u"), id);
+    assert.doesNotMatch(rendered.prompt, /PASS RECORD|passes done/u, `${id}: never recorded as the pass's own run`);
   }
   // From Genesis 1.10.51 a pass's own whole-app run has no record step either: archiving its plan records it.
   const wholeRun = await renderGenesisPrompt({
@@ -205,7 +195,6 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
   for (const { id } of listed.passes) {
     assert.equal(after.byId[id].lastRun, due.byId[id].lastRun, id);
     assert.deepEqual(after.byId[id].runs, due.byId[id].runs, `${id}: its runs, Since last completed among them, are unchanged`);
-    assert.deepEqual(after.byId[id].sinceBase, due.byId[id].sinceBase, id);
   }
   // Due passes come in Genesis's Master pass order (review, test, security, data, speed, quality, ux, …, deslop), so the
   // suggestion is the pass a Master pass would run next; the full test suite, which that order doesn't name, never
@@ -269,15 +258,11 @@ test("a project that declares an older genesis-compiler is served the Genesis Vi
   });
   const result = await passes.readSessionPasses("session-1");
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.equal(result.unavailable, null, "the Genesis Vibe64 runs runs every pass, whatever the project declares");
   assert.deepEqual(result.passes.map(({ id }) => id), LISTED.map(({ id }) => id));
   // Genesis's own order, as the installed Genesis lists it for this project.
   const genesis = installedGenesis(result, (await listGenesisPasses({ projectRoot: source })).master.passes);
   for (const pass of result.passes) {
-    assert.equal(pass.unavailable, null, pass.id);
     assert.deepEqual(pass.runs.map(({ id }) => id), ["whole"], `${pass.id}, never completed, offers only its whole-app run`);
-    if (!genesis.passes.find(({ id }) => id === pass.id).sinceBase) assert.equal(pass.sinceBase, null, `${pass.id} runs only when named, never over a base`);
-    else assert.ok(pass.sinceBase?.request, pass.id);
   }
   assert.ok(result.passes.every(({ filesSince }) => filesSince >= 40), "every pass, never completed, is due by the app's files");
   assert.notEqual(result.recommendation, "", "so one is suggested");

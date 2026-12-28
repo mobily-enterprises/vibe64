@@ -1,7 +1,6 @@
 // Where a project's test files are, by its Stack: the files a Verification part's runner owns by its own conventions
-// (ownedFiles), the folders a Browser suite runs (suiteRoots), and every test file and helper under them or under a named
-// test's conventional test folder (testLocation), which a fix's proof lays on with its tests (passProof.js). An item's
-// check routes its files with the same knowledge (planItemChecks.js plannedRuns, browserSuiteFiles).
+// (ownedFiles) and the folders a Browser suite runs (suiteRoots). An item's check routes its files with them
+// (planItemChecks.js plannedRuns, browserSuiteFiles).
 import path from "node:path";
 import { runnerOf } from "@local/vibe64-genesis/server";
 
@@ -41,36 +40,4 @@ function suiteRoots(suite) {
   return { runner, roots: named.map((operand) => path.posix.join(suite.workdir || ".", operand)) };
 }
 
-// The folder names that hold a project's tests by convention: a test file under one has its helpers beside it there.
-const TEST_FOLDERS = new Set(["test", "tests", "__tests__", "spec", "specs", "e2e"]);
-
-/** The outermost conventional test folder above `file` (tests/e2e/a.spec.ts: tests), or "" when none is. */
-function testFolderOf(file) {
-  const parts = plainPath(file).split("/");
-  const at = parts.slice(0, -1).findIndex((part) => TEST_FOLDERS.has(part));
-  return at < 0 ? "" : parts.slice(0, at + 1).join("/");
-}
-
-/**
- * Whether a file of the source is one of the project's test files, a test's helper included (F67, 27 Dec 2026: a fix's
- * spec imported a helper the fix changed beside it, tests/e2e/chunks.js, which its proof never laid on the fix's parent,
- * so its listing failed there): a file a Verification part's runner owns (ownedFiles: under a Playwright part's folders,
- * or a Vitest part's include), one under a Browser suite's folders, or one under the conventional test folder of one of
- * the named test files (testFolderOf). Never a whole tree: a folder that is the source's root counts for nothing, so no
- * source file is ever taken for a test's.
- * @param {object} stack the Stack's checks (readStackChecks)
- * @param {string[]} files the named test files
- * @returns {(file: string) => boolean}
- */
-function testLocation(stack, files = []) {
-  const scripts = stack.scripts || {};
-  const owners = (stack.verification || []).map((part) => {
-    const command = (stack.testFiles || []).find((entry) => entry.label === part.label)?.argv || part.argv;
-    return ownedFiles(part, command, scripts);
-  }).filter((owns) => owns && !owns.roots?.some((root) => plainPath(root) === "."));
-  const roots = [...(stack.browserSuites || []).flatMap((suite) => suiteRoots(suite).roots), ...files.map(testFolderOf)]
-    .map(plainPath).filter((root) => root && root !== ".");
-  return (file) => owners.some((owns) => owns(file)) || roots.some((root) => isUnder(plainPath(file), root));
-}
-
-export { ownedFiles, suiteRoots, testLocation };
+export { ownedFiles, suiteRoots };

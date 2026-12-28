@@ -1,7 +1,6 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { linesOf } from "./testFileResults.js";
 import { namedFilesPlan, runnerOf } from "./testFileRunners.js";
 
 /**
@@ -23,6 +22,11 @@ const escapeRegExp = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/gu, "\\$
 // PCRE (PHPUnit's --filter): every character but a word's escaped, the delimiter included.
 const escapePcre = (text) => String(text).replace(/[^A-Za-z0-9_]/gu, "\\$&");
 const unique = (values) => [...new Set(values)];
+// Terminal colours, which runners put around their reports.
+// eslint-disable-next-line no-control-regex
+const COLOURS = /\u001b\[[0-9;]*m/gu;
+/** A runner's output as lines, without its colours. */
+const linesOf = (output) => String(output ?? "").replace(COLOURS, "").split(/\r?\n/u);
 
 /** A path a runner printed, as the check's own: relative to its folder, POSIX, without `./`, `file://` or `:line:col`. */
 function ownFile(printed, cwd) {

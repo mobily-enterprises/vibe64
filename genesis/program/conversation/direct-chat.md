@@ -2034,15 +2034,11 @@ shown and its queue read, whichever host showed the snackbar.
 - `packages/vibe64-terminals/src/server/assistantRoutingInterruptions.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingHandoffs.js`
 - `packages/vibe64-terminals/src/server/planSourceChanges.js`
-- `packages/vibe64-terminals/src/server/planReviewOnlyUpgrade.js`
-- `packages/vibe64-core/src/server/stateUpgrades/20261205-plan-review-only.js`
 - `packages/vibe64-terminals/src/server/requestsNeverWaitUpgrade.js`
 - `packages/vibe64-core/src/server/stateUpgrades/20261211-requests-never-wait.js`
 - `packages/vibe64-terminals/src/server/planOnFlagUpgrade.js`
 - `packages/vibe64-core/src/server/stateUpgrades/20261215-plan-on-flag.js`
 - `packages/vibe64-terminals/src/server/afterPlanBase.js`
-- `packages/vibe64-terminals/src/server/afterPlanPassesUpgrade.js`
-- `packages/vibe64-core/src/server/stateUpgrades/20261114-after-plan-passes.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingGoals.js`
 - `packages/vibe64-terminals/src/server/serviceAgentConversations.js`
 - `tests/server/conversationReplacementLock.unit.test.js`
@@ -2063,8 +2059,6 @@ shown and its queue read, whichever host showed the snackbar.
 - `packages/vibe64-terminals/src/server/readCoverage/agentCoverageCommand.js`
 - `packages/vibe64-terminals/src/server/passLedgerCommands.js`
 - `packages/vibe64-terminals/src/server/passLedgerDone.js`
-- `packages/vibe64-terminals/src/server/passLedgerMoveUpgrade.js`
-- `packages/vibe64-core/src/server/stateUpgrades/20261224-pass-ledgers.js`
 - `packages/vibe64-terminals/src/server/readCoverage/sourceGit.js`
 - `packages/vibe64-terminals/src/server/passLedgerStart.js`
 - `packages/vibe64-terminals/src/server/passLedgerRules.js`
@@ -2089,11 +2083,8 @@ shown and its queue read, whichever host showed the snackbar.
 - `packages/vibe64-terminals/src/server/mainTurnAuthority.js`
 - `packages/vibe64-terminals/src/server/registerRoutes.js`
 - `packages/vibe64-terminals/src/server/planPasses.js`
-- `packages/vibe64-terminals/src/server/passesInPlansUpgrade.js`
-- `packages/vibe64-core/src/server/stateUpgrades/20261123-passes-in-plans.js`
 - `tests/server/assistantPlanLifecycle.test.js`
 - `tests/server/assistantPlanReviewOnly.test.js`
-- `tests/server/planReviewOnlyUpgrade.unit.test.js`
 
 - `tests/server/assistantPlanImplementation.test.js`
 - `tests/server/assistantPlanWholeChecks.test.js`
@@ -2105,8 +2096,6 @@ shown and its queue read, whichever host showed the snackbar.
 - `tests/server/assistantPlanMachine.test.js`
 - `tests/server/planStatusLine.unit.test.js`
 - `tests/server/assistantNextStep.unit.test.js`
-- `tests/server/afterPlanPassesUpgrade.unit.test.js`
-- `tests/server/passesInPlansUpgrade.unit.test.js`
 - `tests/client/vibe64WorkPlan.vitest.js`
 - `tests/server/vibe64PromptHintsApi.unit.test.js`
 - `packages/vibe64-runtime/src/shared/assistantRouting.js`
@@ -2630,22 +2619,24 @@ menu shows a lesson no Chat settings. A mode change that omits a choice keeps
 the chat's own, and choosing a Custom model keeps them too. The numbered
 `20261107-chat-finishing-steps` upgrade converted the earliest shape, and
 `20261114-after-plan-passes` replaced its review, Deslop and UI pass switches
-with after-plan ticks and made persisted routing requests schema six
-(`afterPlanPassesUpgrade.js`); `20261123-passes-in-plans`
-(`passesInPlansUpgrade.js`) made them schema seven. `20261205-plan-review-only`
-(`planReviewOnlyUpgrade.js`, behind the same read-only preflight and backups,
-never a lazy repair) removes `afterPlan` and `afterPlanDeep` from main chat,
-temporary chat and renewal preferences, moves routing requests to schema eight
+with after-plan ticks and made persisted routing requests schema six;
+`20261123-passes-in-plans` made them schema seven. `20261205-plan-review-only`
+(behind the same read-only preflight and backups, never a lazy repair) removed `afterPlan` and `afterPlanDeep` from main chat,
+temporary chat and renewal preferences, moved routing requests to schema eight
 without their pass, Review pass, plan check or after-plan fields (a request that
 reviewed its plan becomes `reviewsPlan`, Senior's review of a plan the plan's
 Review and Deslop, `planReview`; a step that no longer exists is never sent: a
-pass ends and any other waits for the person's Continue), and strips the
+pass ends and any other waits for the person's Continue), and stripped the
 `## Passes` section from current active plans, leaving completed and archived
-plans as they are; schema seven is refused at runtime until it runs. `20261211-requests-never-wait` (`requestsNeverWaitUpgrade.js`) ends every saved
+plans as they are; schema seven is refused at runtime. These three, with the
+pass ledger and pass run upgrades of 24 to 26 Dec, were retired on 28 Dec 2026
+with the old data they converted: their ids keep their places in every ledger
+and change nothing, and `20261228-pass-and-check-records`
+(`passAndCheckRecordsUpgrade.js`) keeps each current plan's item checks as one
+run each. `20261211-requests-never-wait` (`requestsNeverWaitUpgrade.js`) ends every saved
 request still waiting, complete, everything else kept: a request never waits,
-and one left waiting is refused at runtime until it runs; its check leaves a
-schema seven request to `20261205-plan-review-only` while that is still to run
-in the same apply. The
+and one left waiting is refused at runtime until it runs; it refuses a schema
+seven request, which a release before 28 Dec 2026 converts first. The
 chat-mode menu shows Automatically save changes under Chat settings, then Work
 in parallel, then Run full test suite after plan, each a comfortable switch on a
 48px row its label toggles; turning save or the full test
@@ -3296,7 +3287,7 @@ as a request's pass (`recordSessionPasses`). A pass plan archived before it
 completes leaves the ledger open for the plan of the same title that goes on
 with the pass; any other plan, and a plan with no open ledger, completes as any
 plan does and records no pass, since a plan's own words no longer name one.
-The state upgrade `20261224-pass-ledgers` (`passLedgerMoveUpgrade.js`) moved
+The state upgrade `20261224-pass-ledgers` moved
 each active session's (and routed chat's) running deep run to its ledger: the
 current plan with a `Deep run:` line got its pass's ledger (the pass named by
 Genesis 1.10.66's words for its runs), listing the files of the hand ledger the
@@ -3763,11 +3754,11 @@ updating only Progress retains expansion of the same Plan.
 Progress shows actual work, evidence and blockers. Checklist marks update as the
 work goes: the guidance half-ticks an item (`[~]`) as soon as it is implemented
 and its own focused checks pass, full-ticks it (`[x]`) as soon as it is
-proven: once its plan check passes, or once its Checked line by hand names the
-fixer's red-then-green run (its check ids and counts) or, where no automated
-check can cover it, how it was proven (`MANUAL_PROOF_FORM`, `Checked: by hand —
-<the fixer's red-then-green check ids and counts, or why no automated check can
-cover it and how it was proven>`; the owner's decision, 24 Dec 2026).
+proven: once its plan check passes, or, where no automated check can cover it,
+once its Checked line by hand says why and how it was proven
+(`MANUAL_PROOF_FORM`, `Checked: by hand — <why no automated check can cover it,
+and how it was proven>`; the owner, 28 Dec 2026: no fixer's red-then-green run
+stands in for an item's check).
 An agent's write that full-ticks an item with neither is refused, naming it
 (`refuseUnprovenTicks`, `vibe64_work_plan_tick_unproven`, `details.items`); an
 item already ticked before the write keeps its tick. It
@@ -3838,16 +3829,16 @@ base, with the connected copies at the same start commits (`red.connected`) and
 the same digests, reuses that red run (`redReusedFrom`, the earlier record's
 time) and runs green only. A passed record stays the item's proof after later
 changes, and a Checked line by hand is the item's proof whatever its records
-say (the owner, 24 Dec 2026: the fixer's own recorded red-then-green run proves
-the item, and no plan check per item is demanded again before handoff):
+say (the owner, 24 Dec 2026: no plan check per item is demanded again before
+handoff):
 `staleItems` lists the full-ticked items that name test files (not `Tests:
 refactor`, nor an item with a Checked line by hand) that nothing proves:
 `failed` (its last check failed) or `unchecked` (no record of its current title
 and Tests line). `refuseStaleChecks` refuses with
 `vibe64_work_plan_checks_stale` (409, `params.items`, `failed`, `unchecked`:
 "Item 5 failed its last check: run vibe64-helper plan check --item N for each,
-or write its Checked line by hand naming the fixer's red-then-green run (its
-check ids and counts), then report again.") the implementing turn's
+or, where no automated check can cover it, write its Checked line by hand saying
+how it was proven, then report again.") the implementing turn's
 report that the plan is finished (`assistantRoutingOutcomes.js`, `plan
 outcome`) and the review's `complete` (`agentSessionCommand.js`); ticks are
 never taken back. Files a Stack `## Browser

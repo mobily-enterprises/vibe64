@@ -240,7 +240,7 @@ test("a pass request's turn the usage limit cut resumes as its pass run's step",
   connection.identity = "claude:anthropic:2";
   assert.equal((await routing.resumeAfterLimit("s1", {})).resumed, true);
   assert.deepEqual(delivered, ["s1"]);
-  assert.match(resumeNotes[0], /\[Vibe64: Continue Security pass: step 3 of 6 \(vibe64-helper pass status\)\.\]$/u, "as its pass run's step");
+  assert.match(resumeNotes[0], /\[Vibe64: Continue Security pass: step 3 of 4 \(vibe64-helper pass status\)\.\]$/u, "as its pass run's step");
   assert.equal((await routing.resumeAfterLimit("s1", {})).reason, "not-waiting");
   assert.deepEqual(delivered, ["s1"]);
 });

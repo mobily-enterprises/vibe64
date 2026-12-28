@@ -48,7 +48,6 @@ import { VIBE64_PROJECT_SERVICES_SECTION, parseVibe64ProjectServicesLines, vibe6
 import { VIBE64_BROWSER_SUITES_SECTION, vibe64BrowserSuitesInspection } from "./browserSuites.js";
 import { VIBE64_STAGING_DATA_SECTION, vibe64StagingDataInspection } from "./stagingData.js";
 import { failedOnly, failedOnlyRun } from "./testFileFailures.js";
-import { RESULTS_READERS, fixResults, fixVerdict, listingLoadFailures, readTestResults, resultsReader } from "./testFileResults.js";
 import { expandShards, namedFilesPlan, runnerOf, runsWholeSuite } from "./testFileRunners.js";
 import {
   VIBE64_TEST_FILES_SECTION, parseVibe64TestFilesLines, shardedVerification, verificationLints, vibe64TestFilesInspection
@@ -105,7 +104,6 @@ const {
   inspectDerivedArtifacts,
   inspectEngineering,
   inspectEnvironment,
-  inspectPassRun,
   inspectPasses,
   inspectProject,
   inspectProjectFormat,
@@ -811,16 +809,16 @@ function inspectGenesisCollaboration(options = {}) {
 }
 
 /**
- * The passes Genesis offers for a project, in its order, each with its last completed run there and its runs, the
- * Master pass that runs them deeply in turn, and why the Genesis serving the project runs no pass (null when it runs them).
+ * The passes Genesis offers for a project, in its order, each with its last completed run there and its runs, and the
+ * Master pass that runs them in turn.
  * This is Vibe64's one reader of Genesis's pass list and its record of runs; a malformed record
  * fails it with Genesis's PASS_RECORD_INVALID, whose message names the file and the fix.
  * @param {{ projectRoot: string, connectedRoots?: string[] }} options connectedRoots: the session's connected copies
- * @returns {Promise<{ unavailable: string | null, passes: GenesisPass[], master: GenesisMasterPass }>}
+ * @returns {Promise<{ passes: GenesisPass[], master: GenesisMasterPass }>}
  */
 async function listGenesisPasses(options) {
-  const { unavailable, passes, master } = await exactGenesisInspection(inspectPasses, GENESIS_CONTRACTS.passes, options);
-  return { unavailable, passes, master };
+  const { passes, master } = await exactGenesisInspection(inspectPasses, GENESIS_CONTRACTS.passes, options);
+  return { passes, master };
 }
 
 /**
@@ -865,17 +863,6 @@ async function listGenesisProjectChanges({ projectRoot, since, pass = null }) {
     fallback: result.fallback,
     share: result.share
   };
-}
-
-/**
- * A pass or Master pass's run status, as Genesis folds it from the run's log in the project's Git directory
- * (`inspect run`, schema genesis.pass-run.v1): `{ state: "none" }` while nothing is logged.
- * @param {{ projectRoot: string, run?: string }} options run: master-pass (the default) or a pass id
- */
-async function inspectGenesisPassRun({ projectRoot, run = "master-pass" }) {
-  const result = await inspectGenesis(inspectPassRun, { projectRoot, rootMode: "directory", run });
-  if (typeof result?.state !== "string") throw new Error("Genesis did not say how the pass run stands.");
-  return result;
 }
 
 async function inspectGenesisProjectFormat(options = {}) {
@@ -1100,12 +1087,6 @@ export {
   runnerOf,
   failedOnly,
   failedOnlyRun,
-  readTestResults,
-  resultsReader,
-  fixVerdict,
-  listingLoadFailures,
-  fixResults,
-  RESULTS_READERS,
   runsWholeSuite,
   parseVibe64TestFilesLines,
   inspectVibe64IntegrationSetup,
@@ -1138,7 +1119,6 @@ export {
   inspectGenesisAgentIntegrations,
   inspectGenesisSkills,
   listGenesisPasses,
-  inspectGenesisPassRun,
   listGenesisProjectChanges,
   listGenesisProjectTests,
   listGenesisStackPieces,

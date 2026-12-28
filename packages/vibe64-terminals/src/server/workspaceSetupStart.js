@@ -30,13 +30,19 @@ import { refuseDuringPlannedRestart } from "@local/vibe64-core/server/plannedRes
 /** @typedef {import("./types.js").WorkspaceSetupExecution} WorkspaceSetupExecution */
 /** @typedef {ReturnType<typeof import("./workspaceSetupMigration.js").createWorkspaceSetupMigration>} WorkspaceSetupMigration */
 
+// Genesis 1.12.0 refuses a pass record in the shape earlier Genesis wrote (genesis/passes-added.json, or an entry
+// without its commit) until `genesis migrate` converts it once in the repository that holds it.
+const PASS_RECORD_CONVERSION_REQUIRED = "PASS_RECORD_CONVERSION_REQUIRED";
+
 /**
  * Starts a session's workspace setup: inspects its recipe, migrates a retried
- * outdated project, prepares connected repositories, reuses a run that still
+ * outdated project, and any project whose pass record Genesis refuses as one to
+ * convert, prepares connected repositories, reuses a run that still
  * matches, and otherwise records the new run and starts it.
  * @param {object} dependencies
  * @param {(request: object) => Promise<object>} dependencies.connectedPreparation
  * @param {typeof import("@local/vibe64-genesis/server").inspectGenesisProjectFormat} dependencies.inspectProjectFormat
+ * @param {typeof import("@local/vibe64-genesis/server").listGenesisPasses} dependencies.listPasses
  * @param {ProjectService} dependencies.project
  * @param {WorkspaceSetupRunnerState} dependencies.runnerState
  * @param {WorkspaceSetupExecution} dependencies.setupExecution
@@ -45,11 +51,21 @@ import { refuseDuringPlannedRestart } from "@local/vibe64-core/server/plannedRes
 function createWorkspaceSetupStart({
   connectedPreparation,
   inspectProjectFormat,
+  listPasses,
   project,
   runnerState,
   setupExecution,
   setupMigration
 }) {
+  /**
+   * Whether Genesis refuses the session's pass record until `genesis migrate` converts it. Any other answer, a refusal
+   * included, is the Passes page's to show, never the preparation's.
+   */
+  async function passRecordToConvert(sourcePath) {
+    const refusal = await listPasses({ projectRoot: sourcePath }).then(() => null, (error) => error);
+    return toText(refusal?.code) === PASS_RECORD_CONVERSION_REQUIRED;
+  }
+
   /**
    * `rerunFailed` is an explicit start (Preview Start, ensure or restart): it
    * runs a failed recipe again instead of reporting the stored failure.
@@ -141,6 +157,21 @@ function createWorkspaceSetupStart({
       }
 
       const migration = await setupMigration.runGenesisMigration({ runtime, session, sessionId, sourcePath, previous, renewal });
+      if (Object.hasOwn(migration, "state")) return { completion: null, state: migration.state };
+      ({ migrationStartedAt, migrationTranscript, setup, stateBase } = migration);
+    }
+    // The pass record converts once, in the session's tree: its change goes with the session's next Save, as any
+    // change of the session's, and Vibe64 commits nothing of it.
+    if (!migrationStartedAt && await passRecordToConvert(sourcePath)) {
+      const migration = await setupMigration.runGenesisMigration({
+        runtime,
+        session,
+        sessionId,
+        sourcePath,
+        previous,
+        renewal,
+        why: "Genesis converts the project's pass record once, in this session's source; the session's next Save carries it."
+      });
       if (Object.hasOwn(migration, "state")) return { completion: null, state: migration.state };
       ({ migrationStartedAt, migrationTranscript, setup, stateBase } = migration);
     }

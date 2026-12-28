@@ -33,6 +33,10 @@
     <h2 class="v64-section-title">Running now</h2>
     <div class="v64-card" id="running-card"></div>
   </section>
+  <section class="v64-section" id="findings" hidden>
+    <h2 class="v64-section-title">Findings</h2>
+    <ul class="v64-cards" id="findings-list"></ul>
+  </section>
   <section class="v64-section">
     <h2 class="v64-section-title">Passes</h2>
     <ul class="v64-cards" id="passes"></ul>
@@ -76,6 +80,11 @@
       view.lastRead ? element("p", { class: "last-read" }, view.lastRead.stalled ? pill({ status: "error", label: view.lastRead.text }) : view.lastRead.text) : null,
       view.waiting ? element("p", { class: "last-read" }, pill({ status: "error", label: view.waiting })) : null
     ].filter(Boolean) : []));
+    // Each finding of the running pass: fixed in its commit, or not fixed with its reason.
+    document.querySelector("#findings").hidden = !view.findings.length;
+    document.querySelector("#findings-list").replaceChildren(...view.findings.map((finding) => element("li", {},
+      element("span", { class: "v64-card-title" }, finding.summary),
+      element("p", { class: "v64-card-meta" }, finding.outcome))));
     document.querySelector("#passes").replaceChildren(...view.passes.map((pass) => element("li", {},
       element("div", { class: "v64-card-head" }, element("span", { class: "v64-card-title" }, pass.title), pill(pass.pill)),
       pass.meta ? element("p", { class: "v64-card-meta v64-num" }, pass.meta) : null)));

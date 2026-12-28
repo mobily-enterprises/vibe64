@@ -2,16 +2,11 @@
 // has completed and whose own Genesis runs them all, for the server, client and browser tests that
 // stand in for Genesis: each pass offers one run, the whole app (read in full: since 1.10.63 its request is the pass's own, with no
 // "deeply"), unsized (from 1.11.0 a listing costs the same whatever the project's size; Vibe64 counts a pass's files
-// itself, projectPasses.js), with its requests over the changes since a base commit (sinceBase), but for the passes that run only
-// when a person names them: the Visual identity and the UI masterclass pass; and the Master pass, which runs
-// the others in its order. Once a pass has completed, Genesis also offers its since-last run (passRuns below).
+// itself, projectPasses.js); and the Master pass, which runs the others in its order, but for the passes that run only
+// when a person names them: the Visual identity and the UI masterclass pass. Once a pass has completed, Genesis also offers its since-last run (passRuns below).
 // genesisPasses.integration.test.js checks them against the installed Genesis, or, for a Genesis
 // up to 1.10.41, against EARLIER_GENESIS_IDENTITY_PASS and EARLIER_GENESIS_MASTER_PASS; the Master pass's order is
 // the installed Genesis's own there, and here only a stand-in's.
-const sinceBase = (title) => Object.freeze({
-  request: `${title}: the changes since base commit {base}, judged against the whole app.`,
-  deep: `${title}: the changes since commit {base}, judged against the whole app.`
-});
 /**
  * A pass's runs as Genesis lists them from 1.10.50 (passRuns in its src/index/prompt.js), every run reading every file:
  * the whole app deeply, unsized, and, given `since`, the changes since the commit that marks the pass's last record (from
@@ -112,23 +107,18 @@ const GENESIS_PASSES = Object.freeze([
   skill: `genesis-${pass.id}`,
   stackGuidance: false,
   lastRun: null,
-  unavailable: null,
-  runs: deepPassRuns(pass),
-  // The runs over the changes since a base commit a host chooses ({base}), which Genesis never records; none for a pass
-  // that runs only when a person names it.
-  sinceBase: pass.recommend.when === "on-request" ? null : sinceBase(pass.title)
+  runs: deepPassRuns(pass)
 })));
 
 // The Visual identity as Genesis up to 1.10.41 lists it: recommended once a first working version exists, with runs over
 // a base, which a Master pass that names no passes runs. Vibe64 runs it only when a person names it there too.
 const EARLIER_GENESIS_IDENTITY_PASS = Object.freeze({
   ...GENESIS_PASSES.find(({ id }) => id === "identity-pass"),
-  recommend: Object.freeze({ when: "first-version", hint: "once a first working version exists" }),
-  sinceBase: sinceBase("Visual identity")
+  recommend: Object.freeze({ when: "first-version", hint: "once a first working version exists" })
 });
 
-// Genesis's UI masterclass pass, which runs only when a person names it: Genesis recommends it on request, offers no
-// run over a base commit (sinceBase), and a Master pass that names no passes leaves it out (onlyWhenNamed).
+// Genesis's UI masterclass pass, which runs only when a person names it: Genesis recommends it on request, and a Master
+// pass that names no passes leaves it out (onlyWhenNamed).
 const GENESIS_UI_MASTERCLASS_PASS = Object.freeze({
   id: "ui-masterclass-pass",
   title: "UI masterclass pass",
@@ -138,20 +128,17 @@ const GENESIS_UI_MASTERCLASS_PASS = Object.freeze({
   skill: "genesis-ui-masterclass-pass",
   stackGuidance: false,
   lastRun: null,
-  unavailable: null,
-  runs: deepPassRuns({ title: "UI masterclass pass", request: "UI masterclass pass the whole app." }),
-  sinceBase: null
+  runs: deepPassRuns({ title: "UI masterclass pass", request: "UI masterclass pass the whole app." })
 });
 
 const GENESIS_MASTER_PASS = Object.freeze({
   id: "master-pass",
   title: "Master pass",
-  description: "Runs every pass, one after another, but those that run only when named, or the passes you choose, committing each, and asks you before one whole test suite run at the end.",
+  description: "Runs every pass, one after another, but those that run only when named, or the passes you choose, committing each; each finishes once lint and the tests covering its changes pass.",
   request: "Master pass the whole app.",
   skill: "genesis-master-pass",
   lastRun: null,
   lastPasses: null,
-  unavailable: null,
   passes: Object.freeze(["review", "test-pass", "security-pass", "data-pass", "quality-pass", "speed-pass", "ux-pass", "ui-pass", "deslop"]),
   onlyWhenNamed: Object.freeze(["identity-pass", "ui-masterclass-pass"]),
   runs: Object.freeze([Object.freeze({

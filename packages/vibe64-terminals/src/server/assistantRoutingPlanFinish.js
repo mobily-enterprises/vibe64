@@ -8,6 +8,7 @@ import { endWithPlan, noticeKey, read, savesAutomatically, wasPlanStep } from ".
 import { masterPassPageNote } from "./masterPassRecord.js";
 import { pauseQueue } from "./assistantRoutingPlanQueue.js";
 import { PASS_COMMAND, passRunOf } from "./passRequests.js";
+import { passFinishReport } from "./passLater.js";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
@@ -120,20 +121,21 @@ function createAssistantRoutingPlanFinish({
   }
 
   /**
-   * A pass request's run passed its final check (assistantRoutingPlanChecks.js, once `verified` is written): Genesis
-   * finishes it with no next start (`finish --no-next`), which writes the pass's record commit, or none for a run Genesis
-   * records nothing for; the chat says which, and the request ends. Its save and its queue's next pass follow after the
-   * lock (saveFinished), so the next pass starts after the save. Genesis's refusal (a step missing, a run that changed
-   * since its check) or failure finishes nothing: the request ends waiting for the person, with Genesis's words, and the
+   * A pass request's run is reviewed (passRunSteps.js): Genesis finishes it with no next start (`finish --no-next`),
+   * which writes the pass's record commit, or none for a run Genesis records nothing for; the chat says which, and the
+   * request ends. Its save and its queue's next pass follow after the lock (saveFinished), so the next pass starts after
+   * the save. Genesis's refusal (a step missing, a run that changed
+   * since its review) or failure finishes nothing: the request ends waiting for the person, with Genesis's words, and the
    * person's next message carries the pass on. `saves` false: `state` is the check's own request as it was, which a
    * message has replaced since (E81), so it is never written over the message's.
    * @param {object} context under the session's lock
    * @param {object} state the pass request
-   * @param {{ saves?: boolean }} [options]
+   * @param {{ saves?: boolean, decisions?: string[] }} [options] `decisions`: the pass report's "Decisions taken",
+   *   which the finish lists with the run's later items Genesis answers, and its question (passLater.js)
    * @returns {Promise<{ context: object, state: object, save: boolean, passFinished: { pass: string, title: string,
    *   recordCommit: string | null, queueId: string | null } } | null>} saveFinished's input, or null when it waits for the person
    */
-  async function finishPass(context, state, { saves = true } = {}) {
+  async function finishPass(context, state, { saves = true, decisions = [] } = {}) {
     const run = passRunOf(state);
     if (!run) return null;
     let finish;
@@ -143,7 +145,6 @@ function createAssistantRoutingPlanFinish({
       const reason = String(error?.message || "Genesis could not finish it.").trim();
       const refused = error?.statusCode === 409 ? "Genesis refused to finish it" : "Genesis could not finish it";
       Object.assign(moveRequest(state, "planEnd"), { awaitingAnswer: true });
-      delete state.planVerification;
       if (saves) await records.save(context, state);
       await records.writeNotice(context, state, {
         messageId: `assistant-pass-finish-refused:${noticeKey(state)}`,
@@ -153,11 +154,11 @@ function createAssistantRoutingPlanFinish({
     }
     const recordCommit = finish?.recordCommit || null;
     moveRequest(state, "finish");
-    delete state.planVerification;
     if (saves) await records.save(context, state);
     await records.writeNotice(context, state, {
       messageId: `assistant-pass-finished:${noticeKey(state)}`,
-      text: passFinishedLine(run.title, recordCommit)
+      text: [passFinishedLine(run.title, recordCommit), passFinishReport({ later: finish?.later || [], decisions })]
+        .filter(Boolean).join("\n\n")
     });
     return {
       context,

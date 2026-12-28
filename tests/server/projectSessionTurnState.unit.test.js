@@ -93,17 +93,6 @@ test("one project's pass-run page update never holds back another project's sess
       publishPage: async (input) => ({ ok: true, page: { id: "page-1", title: input.title, version: 1 } }),
       readPage: async () => ({ ok: true, page: { id: "page-1", version: 1, archived: false } })
     }),
-    inspectRun: async () => ({
-      schema: "genesis.pass-run.v1",
-      run: "master-pass",
-      request: "Master pass the whole app.",
-      state: "running",
-      step: { pass: "review", kind: "pass", round: 1 },
-      passes: [{ id: "review", title: "Review", state: "running", runs: [], questions: [] }],
-      catchUps: [],
-      bounces: [],
-      changes: []
-    }),
     listPasses: async () => ({ passes: [] }),
     storeFor: async () => storeOf(currentProjectRequestContext()?.slug),
     pageAuthor: async () => ({ id: "alice", name: "Alice" }),

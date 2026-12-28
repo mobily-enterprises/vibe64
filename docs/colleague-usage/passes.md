@@ -25,7 +25,7 @@ plan's Review and Deslop is not a pass](#a-plans-review-and-deslop-is-not-a-pass
 Every pass you start is an ordinary request of its own, and a plan has no list
 of passes. A pass never joins a plan that is being built: started between that
 plan's turns it is refused until the plan is paused or ends. A Genesis pass
-makes no plan: Genesis keeps its state and its six steps (see [A pass reads
+makes no plan: Genesis keeps its state and its five steps (see [A pass reads
 every file in full](#a-pass-reads-every-file-in-full)), and a Master pass runs
 its passes one after another (see [A Master pass](#a-master-pass)).
 
@@ -62,11 +62,10 @@ when Vibe64 has no record of it), with its own **Run** (see [The full test
 suite reminder](#the-full-test-suite-reminder)).
 
 While a pass runs in the session, a row at the top of the list names it and
-the step it is at, as Genesis counts its six steps: **Security pass**, **Step
-2 of 6: Read**. The steps are **Started**, **Read** (every file read or left
-out), **Fixed** (every finding proven fixed or dismissed), **Reviewed** (its
-Review and Deslop), **Verified** (the project's Verification passed) and
-**Finished** (Genesis recorded it). The row has no buttons: it only says where
+the step it is at, as Genesis counts its five steps: **Security pass**, **Step
+2 of 5: Read**. The steps are **Started**, **Read** (every file read or left
+out), **Reviewed** (its Review and Deslop), **Verified** (the project's
+Verification passed, run once) and **Finished** (Genesis recorded it). The row has no buttons: it only says where
 the pass is.
 
 ## Run passes
@@ -170,18 +169,19 @@ list of files, a **ledger** of one line a file, its findings and its steps) in
 a folder of the editor's own that no AI can write, and the AI reaches it only
 through `vibe64-helper pass`.
 
-A pass runs in six steps, and `vibe64-helper pass status` names the one it is
-at (**Step 2 of 6: Read**, say):
+A pass runs in five steps, and `vibe64-helper pass status` names the one it is
+at (**Step 2 of 5: Read**, say):
 
 1. **Started**: Vibe64 starts the pass, and Genesis lists its files.
 2. **Read**: every file on the ledger is read whole and ticked, or left out,
-   with none waiting for you. The AI does this.
-3. **Fixed**: every finding is proven, or dismissed with its reason. The AI
-   does this.
-4. **Reviewed**: Vibe64 sends the Review and Deslop of the pass's changes,
-   since the commit it started from; what it finds goes back to step 3.
-5. **Verified**: Vibe64 runs the project's Verification on test machines.
-6. **Finished**: Vibe64 has Genesis record the pass (see [When a pass is
+   with none waiting for you. The AI does this, and fixes what the reads find,
+   recording each finding.
+3. **Reviewed**: Vibe64 sends the Review and Deslop of the pass's whole diff,
+   tests included, since the commit it started from; what it finds is fixed
+   and recorded the same way.
+4. **Verified**: Vibe64 runs the project's Verification once, on test
+   machines.
+5. **Finished**: Vibe64 has Genesis record the pass (see [When a pass is
    finished](#when-a-pass-is-finished)), then saves.
 
 Each step needs the one before it, and a commit after the review or the final
@@ -212,82 +212,16 @@ tick is never undone: the pass's own fixes never send a file back to be read.
 Vibe64 measures Claude Code and Codex; with OpenCode it can't measure reads,
 so it ticks nothing and says so.
 
-Each finding is a fix the AI commits with the test that proves it, then names
-to Vibe64 (`vibe64-helper pass fix add`, then `vibe64-helper pass fix check`
-with the fix's commit). Vibe64 runs that test on a test machine, on the
-session's current commit (HEAD), so the pass's later fixes count on both sides
-(a fix committed before the fix that lets the app start is still proven): it
-must pass on HEAD, and fail on HEAD with the fix commit's changes to every
-other file reverted, the tests and the Stack staying as HEAD has them. The
-tests are every test file the fix commit changed: the finding's, and their
-helpers under the project's test folders (a Playwright spec's `chunks.js`
-beside it), never a source file. When those changes don't revert cleanly on
-HEAD (a later commit changed the same lines), the test must still pass on
-HEAD, and fail on the commit before the fix with HEAD's versions of those
-test files and Stack laid on it. The result says which way it ran and why:
-each run's reference ends with `current-tree on HEAD <commit>` (and `with
-<fix> reverted` for the failing run) or `fallback-parent-with-todays-tests`
-(`on HEAD <commit>`, and `on <parent> with HEAD <commit>'s tests` for the
-failing run), naming the commits and what Git said. Vibe64 reads each run's result from the tests
-it ran, never from its exit alone: a run whose runner ran none of the
-finding's tests, or whose results it can't read, is refused with "runner
-<runner> ran none of <files>" (or why its results can't be read), and nothing
-goes to the finding. Only then is the finding proven, and the AI
-never reports those results itself. Only commits count: the check is refused
-while a tracked file has uncommitted changes, when the commit or HEAD doesn't
-hold the finding's tests, and when the commit isn't one of the pass's own
-commits (made after the pass started) in HEAD's history. When Vibe64 can't
-read the session's source to tell which of the tests the commit or its parent
-holds, or to revert the fix's changes (its Git timed out or was refused), the
-check is refused with "Vibe64 couldn't read <what>: <why>"; nothing ran, and
-running the same fix check again checks it. A finding that needs no change is dismissed with its reason.
+Each finding is a fix the AI commits, with its test where the fix changes what
+the code does, and records with Genesis: `vibe64-helper pass finding "<what and
+why>" --commit <sha>`. A finding the AI doesn't fix is recorded with why not:
+`vibe64-helper pass finding "<what>" --reason "<why not>"`. A finding is only a
+record: nothing runs for it, and the pass's tests run once, at its end, as its
+final check. Where the AI would ask you something during a pass, it takes its
+recommended option instead, says which in the chat, and goes on.
 
-A finding names its kind of fix with `--kind` on `vibe64-helper pass fix add`:
-**behaviour** (the default: the code was wrong, and its test fails without
-the fix), **coverage** (the code was right but no test covered it: the AI
-also gives `--break <patch>`, a file of the source holding `git diff` output,
-named from the source's root, that breaks the code the new tests protect
-without touching one of them; a helper or script under a test folder that
-they check is code they protect, which a break may change) or **harness** (the tests themselves were wrong or
-slow: the same tests must run, with nothing more skipped). Vibe64 reads the
-break from the source itself and refuses one outside the source, reached
-through a link out of it, or missing; a coverage fix without a break, or a
-break with another kind, is refused before anything is recorded, and
-Genesis's own refusals of a break (one that touches a test, or changes
-nothing) reach the AI as they are. `vibe64-helper pass status` shows a
-coverage or harness finding's kind beside its state. Vibe64 keeps its own
-copy of each break Genesis records. A coverage fix's check runs the finding's
-tests on the session's HEAD twice: with the recorded break laid on, where at
-least one must fail, and without it, where all must pass; Genesis gets both
-runs' per-test results and the break's digest, and judges them. A break that
-changes one of the finding's tests, or no longer applies to HEAD (a later commit changed the
-same lines), is refused before anything runs, saying which files or what Git
-said: record a new break. A finding added before Vibe64 kept breaks has no
-copy, and its check says so. A harness fix's check runs the finding's tests
-on the fix's parent as it stands and on the session's HEAD: both must pass,
-every test the parent ran must still run, and no more may be skipped; Genesis
-gets both runs' tests, counts and times, and judges them. A finding recorded
-before kinds existed is a behaviour fix.
-
-The AI's
-part is done when `vibe64-helper pass status` shows nothing unread, no file
-waiting for you, and every finding proven or dismissed; Vibe64 does steps 4 to
-6.
-
-A fix check can take a while (it may wait for a free test machine), and the
-AI's turn may end waiting for it ("Waiting for: a free test-machine slot for
-the fix checks of findings 30 and 31"). You don't need to send anything: once
-every fix check that turn waited for has finished, passed or failed, Vibe64
-carries the pass on by itself, once. The chat shows **The fix checks Security
-pass waited for have finished: Vibe64 carries it on.**, and the AI's next turn
-is told each finding's result (proven, or why not) with the checks' ids. It
-carries on the same pass run, acting for you as your own message would. Nothing
-is carried on when you sent a message first (yours carried it on), when the
-pass was abandoned or finished, or while another turn runs (it then carries on
-when that turn ends). The wait is kept with the session, so an editor restart
-loses nothing: a fix check the editor was running when it stopped counts as
-finished without a result, and the carry-on tells the AI to run that check
-again. This applies to Main chat's passes.
+The AI's part is done when `vibe64-helper pass status` shows nothing unread, no
+file waiting for you, and every finding recorded; Vibe64 does steps 3 to 5.
 
 The same check is available to any AI in the session, outside a pass:
 `vibe64-helper coverage read <files>` says which files its agents read in
@@ -317,7 +251,7 @@ with its link. The page shows only where the run stands:
   running it says **2 of 5 passes done**, or **All 5 passes done** at the end.
 - Summary tiles: passes done and, when the run records them, the running
   pass's **Findings found** and **Fixed**.
-- **Running now**: the running pass's step under its name, **Step 2 of 6:
+- **Running now**: the running pass's step under its name, **Step 2 of 5:
   Read** (the same as in **Passes**), and one bar of its files read of those
   to read, **1,234 of 2,000 files read** (files left out don't count).
   When files the AI left out wait for you, a red pill says how many and where
@@ -331,6 +265,9 @@ with its link. The page shows only where the run stands:
   files are still unread, a red pill says so in words: **No file read for 3 h
   12 min**: the pass may be stuck, so ask the AI what it is doing. The time
   moves on while the page is open.
+- **Findings**: each finding of the running pass, what it is and either
+  **Fixed in abc1234**, the commit that fixed it, or **Not fixed:** and the
+  reason it wasn't.
 - **Passes**: each pass with a pill, **Done**, **Running** or **Not started**;
   a done pass shows the commit it was recorded at and when (**abc1234 · 24 Dec,
   09:40**). In a Master pass run again, a pass shows **Not started** until it
@@ -356,11 +293,10 @@ the AI to run `vibe64-helper passes page --run <pass>`, which gives that pass a
 page of its own; `vibe64-helper passes page` prints the Master pass page's link
 again. A pass's own page shows the same for that pass alone: its name, its bar
 and when its last file was read, or **Security pass is done** with its commit
-and date. A pass run on its own, outside a Master pass, records no findings,
-so its page shows no findings tiles.
+and date, and the running pass's findings.
 
 To see where a pass stands, ask the AI: `vibe64-helper pass status` gives its
-step (**Step 2 of 6: Read**, say), the ledger's counts (read, unread, left out,
+step (**Step 2 of 5: Read**, say), the ledger's counts (read, unread, left out,
 and left out by the AI and waiting for you), the first unread and waiting
 files, and its findings. The pass's page shows how many files are read of
 those to read (above). A pass can't get past its Read step while its ledger
@@ -401,7 +337,7 @@ with the size it renews a pass from and the 2 GB limit,
 and the pass goes on with one message from Vibe64 (**Carry on <pass> in a fresh
 conversation**). That message tells the fresh conversation which pass and step
 it is at, the pass's status as `vibe64-helper pass status` gives it (unread
-files, findings proven, open or dismissed) and what the last turn was doing;
+files, findings recorded) and what the last turn was doing;
 the pass's own procedure comes with it, as at the pass's start. When the step
 held back was the Review and Deslop or the final check, the message names it:
 the fresh conversation's AI checks the status and reports the pass finished,
@@ -457,13 +393,13 @@ is never dropped.
 
 ## When a pass is finished
 
-A pass is finished at its sixth step, which only Vibe64 takes: once the
-pass's Review and Deslop (step 4) and its final check, the project's
-Verification on test machines (step 5), have passed on the pass's last commit,
+A pass is finished at its fifth step, which only Vibe64 takes: once the
+pass's Review and Deslop (step 3) and its final check, the project's
+Verification on test machines (step 4), have passed on the pass's last commit,
 Vibe64 has Genesis finish it (see [A pass reads every file in
 full](#a-pass-reads-every-file-in-full)). The AI in the chat never finishes a
 pass. Genesis refuses to finish while a step is missing, a file is unread or
-waits for you, a finding is open or the work is uncommitted, whatever the
+waits for you, or the work is uncommitted, whatever the
 pass's size.
 
 The final check counts only for the code it ran on. When the code changes
@@ -489,25 +425,9 @@ If Genesis can't record it, the chat says why. Only a run over the full
 codebase or since it last ran is recorded: a run over a section, or since a
 commit you name, finishes without a record. No pass is ever recorded twice.
 
-A pass that stops before its sixth step records nothing, and saving partway
+A pass that stops before its fifth step records nothing, and saving partway
 through records nothing either: a Save mid pass saves the work so far, as any
 Save does, and the pass stays where it was, at its step.
-
-Save waits, though, while the pass's open run has a finding added but neither
-proven nor dismissed. Save folds the session's commits since the last Save
-into one commit, and a finding's fix check needs each fix commit as it is,
-with its own parent, and the commit the run started from. Every Save is
-refused then: the **Save** button, the AI's `vibe64-helper session save`,
-automatic save and creating a pull request. The refusal names the pass and
-each finding, such as **Save would merge the commits of findings 3 (Login
-button unlabeled), 7 (Empty list says nothing) of the UX pass run before they
-are proven: their fix checks need each fix commit as it is. Prove each
-(vibe64-helper pass fix check <n> --commit <sha>) or dismiss it
-(vibe64-helper pass fix dismiss <n> --reason "<why>"), then Save.** Once every
-finding is proven or dismissed, Save works again. If Vibe64 can't read the
-pass's state, Save is refused too, saying so; a session that never ran a pass
-saves as before. Vibe64's own save after a pass finishes is not held: by then
-the run is closed, with every finding proven or dismissed.
 
 Inside a Master pass each pass is recorded at its own finish too, its final
 check runs once, at the end (the passes before the last finish without one),
@@ -552,7 +472,7 @@ Vibe64 follows it while it runs:
   chat's Automatically save changes is off, so nothing saves its work then:
   choose Save once it ends.** Automatic save waits too, saying so.
 - **One review per pass, one final check.** Each pass's Review and Deslop
-  (its step 4) reviews that pass's changes, diff by diff, since the commit it
+  (its step 3) reviews that pass's changes, diff by diff, since the commit it
   started from; it commits its own fixes, as the pass does. The final check
   runs once, at the Master pass's end. Each pass is recorded at its own
   finish, and nothing is saved before the end.
@@ -641,7 +561,7 @@ about recording them, and nothing in Passes marks a pass done. A pass's mark
 pass itself is finished (see [When a pass is finished](#when-a-pass-is-finished)):
 run from this list, from a suggestion, or when you ask for it in the chat.
 To have Review or Deslop count after a plan, run that pass. A pass's own
-Review and Deslop (its step 4) is part of that pass and never counts as a
+Review and Deslop (its step 3) is part of that pass and never counts as a
 **Review** or **Deslop** pass either.
 
 A resumed or retried Review and Deslop (after a restart, **Continue**,

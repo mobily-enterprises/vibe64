@@ -1,7 +1,6 @@
-// What a test runner prints for the named files a fake host's check runner "ran", in that runner's own per-test report
-// (the reports Genesis's readTestResults reads, testFileResults.js): each file one test, passing or failing, and none
-// for a run of no files. Fakes answer with it so a run's verdict comes from its tests, as a real runner's does, never
-// from its exit alone (runVerdict.js).
+// What a test runner prints for the named files a fake host's check runner "ran", in that runner's own per-test report:
+// each file one test, passing or failing, and none for a run of no files. Fakes answer with it so their output reads as
+// a real runner's; a run's verdict is its exit alone (runVerdict.js).
 
 const testName = (file) => `${file} refuses a blank name`;
 

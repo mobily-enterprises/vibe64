@@ -1,5 +1,5 @@
 import { finishVibe64Workflow, runVibe64Command } from "@local/vibe64-execution/server";
-import { inspectGenesisProjectFormat } from "@local/vibe64-genesis/server";
+import { inspectGenesisProjectFormat, listGenesisPasses } from "@local/vibe64-genesis/server";
 
 import { startResourceWorkflow } from "./resourceWorkflow.js";
 import { createWorkspaceSetupRunnerState } from "./workspaceSetupRunnerState.js";
@@ -18,6 +18,7 @@ import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
  * dependency order, and the runner offers its functions by name.
  * @param {object} dependencies
  * @param {typeof inspectGenesisProjectFormat} [dependencies.inspectProjectFormat]
+ * @param {typeof listGenesisPasses} [dependencies.listPasses] reads the project's pass record, as Genesis refuses an old one
  * @param {(request: object) => Promise<object>} dependencies.connectedPreparation
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} [dependencies.logger] hears each run's and step's start and finish
  * @param {ProjectService} dependencies.project inspects each session's workspace setup
@@ -29,6 +30,7 @@ import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
  */
 function createWorkspaceSetupRunner({
   inspectProjectFormat = inspectGenesisProjectFormat,
+  listPasses = listGenesisPasses,
   connectedPreparation,
   logger,
   project,
@@ -58,6 +60,7 @@ function createWorkspaceSetupRunner({
   const setupStart = createWorkspaceSetupStart({
     connectedPreparation,
     inspectProjectFormat,
+    listPasses,
     project,
     runnerState,
     setupExecution,

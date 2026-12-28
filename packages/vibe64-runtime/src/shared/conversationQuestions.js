@@ -15,7 +15,24 @@ import {
  */
 export function latestAssistantQuestionsAwaitingUserReply(conversationLog) {
   const asked = questionsInRecentReplies(conversationLog, { lookback: 1 });
-  return asked && assistantWordsSincePerson(conversationLog).at(-1) === asked ? asked : "";
+  return asked && assistantWordsSincePerson(conversationLog).at(-1) === asked ? asked : vibe64QuestionAwaitingReply(conversationLog);
+}
+
+/**
+ * Vibe64's own numbered question (a pass's finish asks whether to plan the items it left for later): the newest Vibe64
+ * notice that asks numbered questions, while nothing the person or the AI wrote follows it; "" otherwise.
+ * @param {object | object[]} conversationLog
+ */
+function vibe64QuestionAwaitingReply(conversationLog) {
+  const turns = Array.isArray(conversationLog) ? conversationLog : conversationLog?.turns || [];
+  for (const turn of [...turns].reverse()) {
+    const spoke = [turn?.user, turn?.assistant, ...(turn?.commentary || [])].some((message) => String(message?.text || "").trim()) ||
+      (turn?.messages || []).some((message) => message?.role !== "system" && String(message?.text || "").trim());
+    if (spoke) return "";
+    const text = String(turn?.system?.text || "").trim();
+    if (text && parseNumberedQuestionPrompt(text).questions.length) return text;
+  }
+  return "";
 }
 
 /**

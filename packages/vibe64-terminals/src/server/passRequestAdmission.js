@@ -1,6 +1,6 @@
 // A pass request's admission (the owner, 26 Dec 2026: passes come out of plans): which pass or passes a message starts,
 // the Genesis run it starts before its first prompt is sent (one pass's run, or Genesis's queue for a Master pass and
-// ticked passes, verified at its end), and the person's message that carries an open pass on. Genesis owns the run;
+// ticked passes), and the person's message that carries an open pass on. Genesis owns the run;
 // the request keeps only which run it drives (passRequests.js).
 import { access } from "node:fs/promises";
 import { assistantTaskPurpose, masterPassScope, uiPassRequest } from "@local/vibe64-runtime/shared/assistantExplicitTask";
@@ -8,14 +8,13 @@ import { requestIsOpen } from "@local/vibe64-runtime/shared/assistantRequestStat
 import { failure, fromAnotherSession, notSent } from "./assistantRoutingRequests.js";
 import { MASTER_PASS_TASK } from "./masterPassRecord.js";
 import { listSessionPasses } from "./planPasses.js";
-import { PASS_COMMAND, isPassRequest, passContinueLine, passMarkers, passRunFrom, passRunOf } from "./passRequests.js";
+import { PASS_COMMAND, passContinueLine, passRunFrom, passRunOf } from "./passRequests.js";
 
 /**
  * The pass a message starts, as a refusal names it: its Genesis title, and its purpose as the
  * suffix of the refusal's codes, with the run it starts (passStart). A task Genesis does not list as a pass, or as its
- * Master pass, for the session's source is refused before it is sent, and so is a pass the Genesis serving the project
- * cannot run, with Genesis's reason: every pass request starts a Genesis run (the owner, 26 Dec 2026: passes come out
- * of plans), a typed Deslop or UI pass too.
+ * Master pass, for the session's source is refused before it is sent: every pass request starts a Genesis run (the
+ * owner, 26 Dec 2026: passes come out of plans), a typed Deslop or UI pass too.
  * @param {{ genesisTask?: string, message?: string, passRun?: string }} input
  * @param {string} task
  * @param {{ passes: object[], master: object }} listing Genesis's passes for the session (listSessionPasses)
@@ -31,7 +30,6 @@ function explicitPass(input, task, listing) {
       { delivery: "not-sent" }
     );
   }
-  if (pass.unavailable) throw notSent(pass.unavailable, "vibe64_assistant_routing_pass_unavailable");
   const explicit = { name: pass.title, code: assistantTaskPurpose(task) };
   if (task !== MASTER_PASS_TASK) {
     // A typed UI pass names its scope as the request Genesis's ui-pass task receives; anything else goes word for word.
@@ -92,8 +90,8 @@ function masterPasses(master, passes, request) {
 }
 
 /**
- * What passes ticked together in Passes start: Genesis's queue of them, verified at its end, or one pass's own run.
- * Refused, unsent, for a pass Genesis doesn't list or can't run, and for a run Passes doesn't offer.
+ * What passes ticked together in Passes start: Genesis's queue of them, or one pass's own run.
+ * Refused, unsent, for a pass Genesis doesn't list, and for a run Passes doesn't offer.
  * @param {{ passes: unknown, passRun: unknown, message?: string }} input the Passes list's fields
  * @param {{ passes: object[], master?: { passes?: string[] } }} listing
  * @returns {PassStart}
@@ -108,7 +106,6 @@ function tickedPasses(input, listing) {
   const passes = [...new Set(input.passes)].map((id) => {
     const pass = listing.passes.find((entry) => entry.id === id);
     if (!pass) throw notSent("That pass is not available in this project. Open Passes to choose one.", "vibe64_assistant_routing_pass_unknown");
-    if (pass.unavailable) throw notSent(pass.unavailable, "vibe64_assistant_routing_pass_unavailable");
     return pass;
   }).sort((a, b) => (order.indexOf(a.id) + 1 || Infinity) - (order.indexOf(b.id) + 1 || Infinity));
   if (passes.length > 1) return { passes: passes.map(({ id }) => id), scope: input.passRun, request: String(input.message || ""), master: true };
@@ -155,8 +152,8 @@ async function passStateKept(passRun, context) {
   return Promise.resolve().then(() => passRun.stateDir(context)).then((dir) => access(dir)).then(() => true, () => false);
 }
 
-/** Whether an open run is an item of Genesis's queue that verifies at its end: a Master pass (passRunFrom's `master`). */
-const queuedAtEnd = (status) => Boolean(status.run.queueId) && status.queue?.id === status.run.queueId && status.queue.verify !== "each";
+/** Whether an open run is an item of Genesis's queue: a Master pass (passRunFrom's `master`). */
+const queuedRun = (status) => Boolean(status.run.queueId) && status.queue?.id === status.run.queueId;
 
 /**
  * Whether the session's previous request started the open run and its first prompt never left: its delivery was refused
@@ -174,7 +171,7 @@ const NEVER_SENT = "Its first prompt never reached the AI; the person asked for 
 
 /**
  * Starts a pass request's Genesis run, before its first prompt is sent: one pass's `start`, or for a Master pass and
- * ticked passes Genesis's queue (`queue add` verified at its end, then `queue next`), whose first item the request
+ * ticked passes Genesis's queue (`queue add`, then `queue next`), whose first item the request
  * becomes. A run already open in the session for the same pass, or the same Master pass request's queue, is carried on
  * (`carried`), never refused for itself (F30, 26 Dec 2026: Passes' Data pass since it last ran was refused for Data
  * pass's own open run). Another pass's open run (Genesis keeps one per pass, so a second pass could start beside it)
@@ -198,7 +195,7 @@ async function startPassRun(passRun, context, start, name, { admitted = null, pr
   let carried = null;
   try {
     const open = await openPassRun(passRun, context);
-    const same = Boolean(open) && (start.master ? queuedAtEnd(open) && open.queue.request === start.request
+    const same = Boolean(open) && (start.master ? queuedRun(open) && open.queue.request === start.request
       : !open.run.queueId && open.run.pass === start.passes[0]);
     if (open && neverSent(previous, open)) {
       if (same) answer = open;
@@ -214,7 +211,7 @@ async function startPassRun(passRun, context, start, name, { admitted = null, pr
     if (answer) {
       // Reused as Genesis left it.
     } else if (start.master) {
-      await passRun.queueAdd(context, { passes: start.passes, scope: start.scope, verify: "end", request: start.request }, admitted);
+      await passRun.queueAdd(context, { passes: start.passes, scope: start.scope, request: start.request }, admitted);
       answer = await passRun.queueNext(context, undefined, admitted);
     } else {
       answer = await passRun.start(context, { pass: start.passes[0], scope: { kind: start.scope }, request: start.request }, admitted);
@@ -240,8 +237,7 @@ async function startPassRun(passRun, context, start, name, { admitted = null, pr
 }
 
 // What the person's message that carries an open pass on tells its turn first (carriedPassRun), their Resume, and
-// their request for the same pass again while its run is open (startPassRun's `carried`); Vibe64's own carry-on after
-// the fix checks a turn waited for is checksEndedPassInput's.
+// their request for the same pass again while its run is open (startPassRun's `carried`).
 const PERSONS_MESSAGE_FIRST_IN_PASS = "The person's message comes first: answer it or do what it asks, then carry on with the pass.";
 const PERSON_RESUMED_PASS = "The person chose Resume: carry on with the pass.";
 const askedAgain = (title) => `The person asked for ${title} again while its run is open: carry that run on, never start another.`;
@@ -271,7 +267,7 @@ async function carriedPassRun(passRun, context, previous, input) {
   const status = await openPassRun(passRun, context);
   if (!status) return null;
   const own = passRunOf(previous);
-  const run = own?.runId === status.run.runId ? own : passRunFrom(status, { master: queuedAtEnd(status) });
+  const run = own?.runId === status.run.runId ? own : passRunFrom(status, { master: queuedRun(status) });
   return run ? { run, status } : null;
 }
 
@@ -284,30 +280,6 @@ async function carriedPassRun(passRun, context, previous, input) {
  */
 async function resumesPassRun(passRun, context) {
   return Boolean(await openPassRun(passRun, context));
-}
-
-/**
- * The open run an ordinary request of the person's own was in fact carrying on, as its AI reports it complete: Genesis's
- * status shows a run open, read and fixed-pending (step 3: `read` holds, `fixed` not yet), so the request's complete is
- * that run's report, which Vibe64 checks and drives as a pass request's (F30, 26 Dec 2026: a request admitted beside
- * the open Data pass reported complete with every finding closed, took the plain path, and the run never got `fixed`
- * or its Review and Deslop). Colleague's request counts as the person's, as it carries a run on (carriedPassRun). Null
- * for a pass request, a task's, a plan's, the full test suite's, another session's request, a session that keeps no
- * pass state, a run at any other step, and a status Genesis can't give: the request then ends as its own.
- * @param {PassRuns} passRun
- * @param {object} context
- * @param {object} state the request whose AI reports complete
- * @returns {Promise<object | null>} the run, as a pass request keeps it (passRunFrom)
- */
-async function strayPassRun(passRun, context, state) {
-  if (isPassRequest(state) || state.task || state.planInvolved || state.input?.fullTestSuite || state.input?.planRevision ||
-      fromAnotherSession(state.input)) return null;
-  if (!await passStateKept(passRun, context)) return null;
-  const status = await passRun.status(context, {}).catch(() => null);
-  if (!status?.run?.pass || !status.run.runId) return null;
-  const markers = passMarkers(status);
-  if (!markers.has("read") || markers.has("fixed")) return null;
-  return passRunFrom(status, { master: queuedAtEnd(status) });
 }
 
 /**
@@ -365,33 +337,4 @@ function carriedPassInput({ run, status }, input) {
   return { message: `[Vibe64: ${note}]\n\n${input.message}`, displayMessage: display };
 }
 
-/**
- * What Vibe64's own carry-on sends once the fix checks a pass's turn waited for have ended (passCheckWake.js): each
- * finding's result first, then where the pass got, as the person's Resume says it; the chat shows that it is Vibe64's.
- * @param {{ run: object, status: object }} carried the pass it carries on (carriedPassRun)
- * @param {string[]} results one line per check it waited for
- */
-function checksEndedPassInput({ run, status }, results) {
-  const note = `The fix checks your last turn waited for have finished, so Vibe64 carries the pass on. ${results.join(" ")} ` +
-    passContinueLine(status, run);
-  return { message: `[Vibe64: ${note}]`, displayMessage: `Carry on: the fix checks ${run.title || run.pass} waited for have finished.` };
-}
-
-/**
- * What Vibe64's own carry-on sends when the pass's final check went stale (the code changed while it ran) and Vibe64
- * couldn't run it again by itself (passCheckWake.js): why, then where the pass got, as the person's Resume says it; the
- * chat shows that it is Vibe64's.
- * @param {{ run: object, status: object }} carried the pass it carries on (carriedPassRun)
- * @param {string} reason why the check couldn't run again
- */
-function staleCheckPassInput({ run, status }, reason) {
-  const why = String(reason || "").trim().replace(/\.+$/u, "");
-  const note = "The code changed while the pass's final check ran, and Vibe64 couldn't run the check again by itself: " +
-    `${why}. Carry the pass on so its final check can run on the new code. ${passContinueLine(status, run)}`;
-  return { message: `[Vibe64: ${note}]`, displayMessage: `Carry on: the final check of ${run.title || run.pass} couldn't run again by itself.` };
-}
-
-export {
-  carriedPassInput, carriedPassRun, checksEndedPassInput, requestedPasses, resumesPassRun, staleCheckPassInput, startPassRequest,
-  strayPassRun
-};
+export { carriedPassInput, carriedPassRun, requestedPasses, resumesPassRun, startPassRequest };

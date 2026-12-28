@@ -1,7 +1,7 @@
 import { vibe64AgentRunStateIsActive } from "@local/vibe64-runtime/server/sessionStore";
 import { assistantRoutingRequestFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
 import { requestInFlight } from "@local/vibe64-runtime/shared/assistantRequestState";
-import { sessionPassRunOpen, sessionPassUnproven } from "./masterPassRecord.js";
+import { sessionPassRunOpen } from "./masterPassRecord.js";
 
 function agentRunIsActive(run = {}) {
   // Codex acknowledges Resume before its scheduler starts the next turn.
@@ -43,7 +43,5 @@ export {
   sessionHasActiveAgentRun,
   // The session's open pass run, which holds the AI's Save and Update (masterPassRecord.js).
   sessionPassRunOpen,
-  // The open pass run's findings not yet proven or dismissed, which hold every Save (masterPassRecord.js).
-  sessionPassUnproven,
   sessionRecordId
 };

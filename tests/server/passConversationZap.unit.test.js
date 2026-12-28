@@ -76,8 +76,8 @@ test("a pass stopped at 2 GB is zapped at its turn's end and carried on with exa
   const brief = briefs(f)[0].input;
   assert.equal(brief.genesisTask, "ux-pass", "the brief renders the pass's own Genesis task, its procedure");
   assert.match(brief.message, /This AI conversation reached 2\.0 GB, so Vibe64 zapped it and this is a fresh one/u);
-  assert.match(brief.message, /Carry UX pass's open run on from where it got; never start another run\. Continue UX pass: step 2 of 6 \(vibe64-helper pass status\)\./u);
-  assert.match(brief.message, /vibe64-helper pass status:\nThe UX pass pass over every file, Step 2 of 6: Read\.\nLedger: 2 files, ticked 0, unread 2, left out 0\.\nUnread: src\/a\.js, src\/b\.js/u,
+  assert.match(brief.message, /Carry UX pass's open run on from where it got; never start another run\. Continue UX pass: step 2 of 4 \(vibe64-helper pass status\)\./u);
+  assert.match(brief.message, /vibe64-helper pass status:\nThe UX pass pass over every file, Step 2 of 4: Read every file\.\nLedger: 2 files, ticked 0, unread 2, left out 0\.\nUnread: src\/a\.js, src\/b\.js/u,
     "the pass's status, as vibe64-helper pass status prints it");
   assert.match(brief.message, /What the last turn was doing: Add the agreed required-field rule\./u, "the AI's last words, with no outcome reported");
   assert.match(brief.message, /This request runs a Genesis pass, with no plan: its run's steps are Genesis's/u, "the pass request's standing note");
@@ -128,8 +128,7 @@ test("a whole-app pass's brief stays within Genesis's request limit, its status 
     "the fold at 360 px, the error after a failed save names no field and the Cancel button discards a filled form without " +
     "asking; each is fixed in the screen and its shared form, with the words people read checked against the Blueprint's terms.";
   for (let n = 1; n <= 120; n += 1) {
-    await genesis.fixAdd(f.context, { summary: summary(n), tests: [`tests/client/screen${n}Empty.vitest.js`, `tests/e2e/screen${n}.spec.ts`] });
-    if (n % 3 === 0) await genesis.fixDismiss(f.context, { n, reason: `${why}(finding ${n})` });
+    await genesis.finding(f.context, { summary: summary(n), ...(n % 3 === 0 ? { reason: `${why}(finding ${n})` } : { commit: "c".repeat(40) }) });
   }
   await f.service.stop("session-1", f.context);
   await f.service.afterTurn("session-1", end(f.state(), "interrupted"), f.context);
@@ -139,13 +138,12 @@ test("a whole-app pass's brief stays within Genesis's request limit, its status 
   assert.equal(brief.genesisTask, "ux-pass");
   const bytes = Buffer.byteLength(brief.message.trim(), "utf8");
   assert.ok(bytes <= GENESIS_REQUEST_BYTES, `the request Genesis composes the pass's prompt from is ${bytes} bytes`);
-  assert.match(brief.message, /vibe64-helper pass status:\nThe UX pass pass over every file, Step 2 of 6: Read\.\nLedger: 6000 files, ticked 0, unread 5940, left out 0, left out by the AI and waiting for the person 60\./u,
+  assert.match(brief.message, /vibe64-helper pass status:\nThe UX pass pass over every file, Step 2 of 4: Read every file\.\nLedger: 6000 files, ticked 0, unread 5940, left out 0, left out by the AI and waiting for the person 60\./u,
     "the status's run and ledger lines, always");
   assert.match(brief.message, /\nWaiting for the person: src\/features\/area-0\/components\/screens\/ScreenNumber0Panel\.vue \(it is a generated/u,
     "the files waiting for the person, which the AI tells them of");
   assert.match(brief.message, /\nThese wait for the person: the pass can't finish until they Leave out or Add each/u);
-  assert.match(brief.message, /\nFinding 1 \(open\): Screen 1:/u, "open findings before settled ones");
-  assert.doesNotMatch(brief.message, /Finding 3 \(dismissed\)/u);
+  assert.match(brief.message, /\nFinding 1: Screen 1:/u, "findings, in their order, while they fit");
   assert.match(brief.message, /\(The status is cut to fit here: \d+ lines left out, long lines shortened\. Run vibe64-helper pass status for the whole of it\.\)/u,
     "the rest is read with the command, never lost");
   assert.match(brief.message, /What the last turn was doing: /u);
@@ -324,20 +322,20 @@ test("a restart between the zap's claim and its brief, the session idle, is resu
   assert.equal(briefs(f).length, 1, "a later reconcile sends nothing more");
 });
 
-test("past 90% a pass's Review and Deslop, and its final check, are held back: the zap and one brief carry the pass on", async (t) => {
+test("past 90% a pass's Review and Deslop is held back: the zap and one brief carry the pass on, and the pass finishes", async (t) => {
   const { f, genesis, size, zaps } = await passFixture(t, { bytes: 1.85 * GB, source: true });
   const steps = () => genesis.calls.filter(([name]) => name === "step").map(([, input]) => input.step);
   await genesis.tick(f.context, { files: ["src/a.js", "src/b.js"], by: "host:vibe64" });
-  // The AI reports the run finished: Vibe64 writes fixed, and the Review and Deslop would be its next turn.
+  // The run is read: its Review and Deslop would be its next turn.
   await finish(f, "complete");
-  assert.deepEqual(steps(), ["fixed"]);
+  assert.deepEqual(steps(), []);
   assert.equal(zaps.length, 1, "zapped instead");
   assert.equal(f.sends.length, 2, "the Review and Deslop isn't sent into the full conversation; one brief is");
   assert.doesNotMatch(f.sends.at(-1).input.message, /UX pass's Review and Deslop: the run read every file/u);
-  assert.match(briefs(f)[0].input.message, /Next step: the run's report of itself finished went through, and Vibe64 runs its Review and Deslop of the run's own changes, as Vibe64's own turn once you report complete\./u);
+  assert.match(briefs(f)[0].input.message, /Next step: Vibe64 runs its Review and Deslop of the run's own changes, as Vibe64's own turn as this turn ends\./u);
   assert.equal(f.state().stage, "implementation");
 
-  // In the fresh conversation the brief's turn reports complete, and the review goes there.
+  // In the fresh conversation the brief's turn ends, and the review goes there.
   freshConversation(f, "fresh-1");
   size.bytes = 0.1 * GB;
   await finish(f, "complete");
@@ -345,17 +343,10 @@ test("past 90% a pass's Review and Deslop, and its final check, are held back: t
   assert.match(f.sends.at(-1).input.message, /UX pass's Review and Deslop: the run read every file/u);
   assert.equal(f.state().planReview, true);
 
-  // The review reaches 90% too: reviewed is written, and the final check is held back the same way.
+  // The review reaches 90% too: reviewed is written and the pass finishes, with no final check to hold back.
   size.bytes = 1.85 * GB;
   await finish(f, "complete");
-  assert.deepEqual(steps(), ["fixed", "reviewed"]);
-  assert.equal(zaps.length, 2);
-  assert.equal(f.sends.length, 4);
-  assert.match(briefs(f)[1].input.message, /Next step: .*Vibe64 runs its final check once you report complete\./u);
-  assert.ok(!steps().includes("verified"), "no final check ran before the brief");
-  freshConversation(f, "fresh-2");
-  size.bytes = 0.1 * GB;
-  await finish(f, "complete");
-  assert.ok(steps().includes("verified"), "the final check runs once the brief's turn reports complete");
-  assert.equal(zaps.length, 2);
+  assert.deepEqual(steps(), ["reviewed"]);
+  assert.equal(genesis.sessions.get("session-1").done.length, 1, "the run finished");
+  assert.equal(zaps.length, 1, "a finished pass's conversation is not zapped");
 });

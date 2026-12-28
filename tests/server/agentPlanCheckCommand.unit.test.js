@@ -89,11 +89,12 @@ test("any other plan command whose control never answers says it timed out and e
   assert.deepEqual(result, { exitCode: 1, stdout: "", stderr: "Plan command timed out. Read the current plan before retrying.\n" });
 });
 
-test("plan's help says in its first 20 lines that an item's check runs twice, different items' checks at once, and answers by its deadline", async () => {
+test("plan's help says in its first 20 lines that an item's check runs once, different items' checks at once, and answers by its deadline", async () => {
   const result = await runHelper(["--help"]);
   assert.equal(result.exitCode, 0, result.stderr);
   const first = result.stdout.split("\n").slice(0, 20).join("\n");
-  assert.match(first, /runs its tests twice \(before and after the change\)/u);
+  assert.match(first, /runs the test files item N names on its Tests line once, on the session's tree/u);
+  assert.doesNotMatch(result.stdout, /twice|before and after the change/u);
   assert.match(first, /Checks of different items run at once, each on a free place the host's check runner gives it \(a test-machine slot\), so check every built item together rather than one after another/u);
   assert.doesNotMatch(result.stdout, /one at a time/u);
   assert.match(first, /answers within 25 minutes, under an agent command's 30-minute limit/u);

@@ -10,7 +10,6 @@ import { coverItems } from "../fixtures/planItemCoverage.js";
 import { readWorkPlan, writeItemCheck } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { MANUAL_PROOF_FORM } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
 import { workPlanInstructions } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js";
-import { rememberAfterPlanBase } from "../../packages/vibe64-terminals/src/server/afterPlanBase.js";
 import { staleItems } from "../../packages/vibe64-terminals/src/server/planItemChecks.js";
 import { testRunOutput } from "../fixtures/testRunOutput.js";
 
@@ -18,8 +17,7 @@ import { testRunOutput } from "../fixtures/testRunOutput.js";
 // longer demands a separate plan check per item before handoff. A recorded pass stays the item's proof after later
 // changes, and a Checked line by hand is the item's proof whatever its records say (an older or a failed check).
 // Reporting the plan finished, or completing it, is refused only while a ticked item has neither: its last check failed,
-// or no check of the item as it is now worded. Checking an item again on changed code reuses its run before the change
-// while its test files are as they were. The host's runner here is a fake: a named file passes where form.js refuses a
+// or no check of the item as it is now worded. The host's runner here is a fake: a named file passes where form.js refuses a
 // blank name, in the folder it is given.
 
 const PLAN = "Status: active\n# Required name\n\nA blank name is refused.\n\n" +
@@ -27,10 +25,10 @@ const PLAN = "Status: active\n# Required name\n\nA blank name is refused.\n\n" +
   "- [ ] Show the refusal\n  Depends on: 1\n  Tests: `tests/form.test.js`\n" +
   "- [ ] Tidy the form\n  Depends on: 1\n  Tests: refactor\n\n## Technical details\nCheck in form.js.\n";
 const NODE = { verification: [{ label: "unit", argv: ["node", "--test"] }], testFiles: [], scripts: {} };
-// The owner's decision, 24 Dec 2026: the refusal names the fixer's red-then-green run, as the guidance and the Checked
-// line's form do (it named only "the run that proved it" while they kept by-hand lines for what no check can cover).
-const AGAIN = ": run vibe64-helper plan check --item N for each, or write its Checked line by hand naming the fixer's " +
-  "red-then-green run (its check ids and counts), then report again.";
+// The refusal's way on: the item's check, or, where no automated check can cover it, a Checked line by hand (28 Dec
+// 2026, the owner: an item's check is one run of its named tests, so no fixer's red-then-green run stands in for it).
+const AGAIN = ": run vibe64-helper plan check --item N for each, or, where no automated check can cover it, write its " +
+  "Checked line by hand saying how it was proven, then report again.";
 // What staleItems finds when every item's proof holds.
 const NONE = Object.freeze({ failed: [], unchecked: [] });
 
@@ -38,10 +36,10 @@ function fakeRunner() {
   const runs = [];
   return {
     runs,
-    async runNamedFiles({ runArgv, cwd, files, red }) {
+    async runNamedFiles({ runArgv, cwd, files }) {
       const form = await readFile(path.join(cwd, "form.js"), "utf8");
       for (const file of files) await readFile(path.join(cwd, file), "utf8");
-      runs.push({ red });
+      runs.push({ files });
       const passes = form.includes("required");
       return { command: runArgv.join(" "), counts: { pass: passes ? 1 : 0, fail: passes ? 0 : 1 }, exit: passes ? 0 : 1, runId: `run-${runs.length}`,
         output: testRunOutput({ files, passes }) };
@@ -97,14 +95,13 @@ test("a pass on code changed since still proves the item: the finish report and 
   const { f, plan, check, revisions, runner, tickAll, change } = await world(t);
   const first = (await check(1)).check;
   assert.equal(first.passed, true, JSON.stringify(first));
-  assert.deepEqual(runner.runs.map((run) => run.red), [false, true]);
-  assert.match(first.fileDigests["tests/form.test.js"], /^[a-f0-9]{64}$/u);
+  assert.equal(runner.runs.length, 1);
   await tickAll();
   // A change that is not the item's test: its recorded pass is still its proof.
   await change("export const form = { name: 'required', trimmed: true };\n");
   await finish(f, "handoff");
   assert.deepEqual([f.state().stage, f.state().planReview], ["review", true]);
-  assert.deepEqual(runner.runs.map((run) => run.red), [false, true], "nothing ran again");
+  assert.equal(runner.runs.length, 1, "nothing ran again");
 
   // The Review and Deslop changes the code too and completes the plan with no check again.
   await change("export const form = { name: 'required', trimmed: true, max: 80 };\n");
@@ -112,31 +109,7 @@ test("a pass on code changed since still proves the item: the finish report and 
   await coverItems(f.context);
   await plan({ operation: "complete", ...await revisions() });
   assert.equal((await readWorkPlan(f.context)).status, "completed");
-  assert.deepEqual(runner.runs.map((run) => run.red), [false, true], "nothing ran again");
-});
-
-test("checked again on changed code, an item whose test file is as it was runs green only, reusing its red", async (t) => {
-  const { check, runner, change } = await world(t);
-  const first = (await check(1)).check;
-  await change("export const form = { name: 'required', trimmed: true };\n");
-  const again = (await check(1)).check;
-  assert.equal(again.passed, true, JSON.stringify(again));
-  assert.deepEqual(runner.runs.map((run) => run.red), [false, true, false], "green only");
-  assert.equal(again.redReusedFrom, first.at);
-  assert.deepEqual(again.red, first.red);
-  assert.notEqual(again.tree, first.tree);
-});
-
-test("a changed test file runs red again: its earlier run before the change no longer holds", async (t) => {
-  const { check, runner, source } = await world(t);
-  const first = (await check(1)).check;
-  assert.equal(first.passed, true, JSON.stringify(first));
-  await writeFile(path.join(source, "tests", "form.test.js"), "// the blank name is refused, trimmed first\n");
-  const again = (await check(1)).check;
-  assert.equal(again.passed, true, JSON.stringify(again));
-  assert.deepEqual(runner.runs.map((run) => run.red), [false, true, false, true], "green and red, both run");
-  assert.equal(again.redReusedFrom, undefined);
-  assert.notEqual(again.fileDigests["tests/form.test.js"], first.fileDigests["tests/form.test.js"]);
+  assert.equal(runner.runs.length, 1, "nothing ran again");
 });
 
 // An item check refused before it ran anything, as a browser suite's files are: no exit.
@@ -194,97 +167,25 @@ test("only an item with neither a passed check nor a by-hand line refuses: rewor
   assert.deepEqual([f.state().stage, f.state().planReview], ["review", true]);
 });
 
-test("a changed package.json runs red again: its earlier run before the change no longer holds", async (t) => {
-  const { check, runner, source, git } = await world(t);
-  await writeFile(path.join(source, "package.json"), '{ "name": "form", "type": "module" }\n');
-  await mkdir(path.join(source, "node_modules"), { recursive: true });
-  await writeFile(path.join(source, "node_modules", ".package-lock.json"), '{ "name": "form", "lockfileVersion": 3, "packages": {} }\n');
-  await git("add", "--", "package.json");
-  const first = (await check(1)).check;
-  assert.equal(first.passed, true, JSON.stringify(first));
-  assert.match(first.fileDigests["package.json"], /^[a-f0-9]{64}$/u);
-  await writeFile(path.join(source, "package.json"), '{ "name": "form", "type": "module", "engines": { "node": ">=22" } }\n');
-  const again = (await check(1)).check;
-  assert.equal(again.passed, true, JSON.stringify(again));
-  assert.deepEqual(runner.runs.map((run) => run.red), [false, true, false, true], "green and red, both run");
-  assert.equal(again.redReusedFrom, undefined);
-});
-
-test("a connected copy that starts from another commit runs red again: its earlier run before the change used the old one", async (t) => {
-  const { f, check, runner, source } = await world(t);
-  const copy = path.join(path.dirname(source), "connected", "lib");
-  await mkdir(copy, { recursive: true });
-  const inCopy = async (...args) => (await promisify(execFile)("git", args, { cwd: copy })).stdout.trim();
-  await inCopy("init", "--quiet", "--initial-branch=main");
-  await inCopy("config", "user.name", "Vibe64 Test");
-  await inCopy("config", "user.email", "vibe64@example.test");
-  await writeFile(path.join(copy, "lib.js"), "export const lib = {};\n");
-  await inCopy("add", "-A");
-  await inCopy("commit", "--quiet", "-m", "Before the plan");
-  const start = await inCopy("rev-parse", "HEAD");
-  f.metadata.connected_copies = JSON.stringify({ lib: { repository: "acme/lib", branch: "main", path: copy, baseCommit: start, canonicalCommit: start } });
-  await rememberAfterPlanBase(f.context.runtime.store, { sessionId: "session-1", metadata: f.metadata });
-  const first = (await check(1)).check;
-  assert.equal(first.passed, true, JSON.stringify(first));
-  assert.deepEqual(first.red.connected, [{ name: "lib", commit: start }]);
-
-  // The copy now starts from a later commit (an Update moved it): the run before the change used the earlier one.
-  await writeFile(path.join(copy, "lib.js"), "export const lib = { updated: true };\n");
-  await inCopy("commit", "--quiet", "-am", "Updated");
-  const moved = await inCopy("rev-parse", "HEAD");
-  await rememberAfterPlanBase(f.context.runtime.store, { sessionId: "session-1", metadata: f.metadata });
-  const again = (await check(1)).check;
-  assert.equal(again.passed, true, JSON.stringify(again));
-  assert.deepEqual(runner.runs.map((run) => run.red), [false, true, false, true], "green and red, both run");
-  assert.deepEqual([again.redReusedFrom, again.red.connected], [undefined, [{ name: "lib", commit: moved }]]);
-});
-
-// 23 Dec 2026: a connected copy's dependencies were given to the run before the change but never named when its
-// lockfile differed from its start's, and a change to what the copy has installed still reused that run.
-test("a connected copy's dependencies count as the source's do: a lockfile unlike its start's is named, and a changed install runs red again", async (t) => {
-  const { f, check, runner, source } = await world(t);
-  const copy = path.join(path.dirname(source), "connected", "lib");
-  await mkdir(path.join(copy, "node_modules"), { recursive: true });
-  const inCopy = async (...args) => (await promisify(execFile)("git", args, { cwd: copy })).stdout.trim();
-  await inCopy("init", "--quiet", "--initial-branch=main");
-  await inCopy("config", "user.name", "Vibe64 Test");
-  await inCopy("config", "user.email", "vibe64@example.test");
-  await writeFile(path.join(copy, "package.json"), '{ "name": "lib" }\n');
-  await writeFile(path.join(copy, "package-lock.json"), '{ "name": "lib", "lockfileVersion": 3 }\n');
-  await inCopy("add", "--", "package.json", "package-lock.json");
-  await inCopy("commit", "--quiet", "-m", "Before the plan");
-  const start = await inCopy("rev-parse", "HEAD");
-  f.metadata.connected_copies = JSON.stringify({ lib: { repository: "acme/lib", branch: "main", path: copy, baseCommit: start, canonicalCommit: start } });
-  await rememberAfterPlanBase(f.context.runtime.store, { sessionId: "session-1", metadata: f.metadata });
-  // The copy's lockfile has changed since its start, and it is installed.
-  await writeFile(path.join(copy, "package-lock.json"), '{ "name": "lib", "lockfileVersion": 3, "packages": {} }\n');
-  await writeFile(path.join(copy, "node_modules", ".package-lock.json"), '{ "name": "lib", "lockfileVersion": 3, "packages": {} }\n');
-  const first = (await check(1)).check;
-  assert.equal(first.passed, true, JSON.stringify(first));
-  assert.equal(first.red.dependencies, "base dependencies differ from the session's (connected/lib/package-lock.json)");
-
-  // What the copy has installed changes: the run before the change used the earlier install.
-  await writeFile(path.join(copy, "node_modules", ".package-lock.json"), '{ "name": "lib", "lockfileVersion": 3, "packages": { "": {} } }\n');
-  const again = (await check(1)).check;
-  assert.equal(again.passed, true, JSON.stringify(again));
-  assert.deepEqual(runner.runs.map((run) => run.red), [false, true, false, true], "green and red, both run");
-  assert.equal(again.redReusedFrom, undefined);
-});
-
 test("the plan guidance says a recorded pass and a by-hand line stay the item's proof, with no check again before the plan is reported finished", () => {
   const guidance = workPlanInstructions();
   assert.ok(guidance.includes("A recorded pass stays the item's proof after later changes, and a Checked line by hand is its proof whatever its records say: no item is checked again before reporting the plan finished or completing it."));
   assert.doesNotMatch(guidance, /A pass counts only on the code it ran on/u);
 });
 
-// 24 Dec 2026: the refusal told the fixer to name its run on a Checked line while the guidance, the line's form and the
-// plan help kept that line for items no automated check can cover; the owner's one rule is now in all of them.
-// The refusal's own words are AGAIN, which "only an item with neither ..." above holds it to exactly.
-test("the stale-check refusal, the plan guidance and the Checked line's form all name the fixer's red-then-green run", () => {
+// 28 Dec 2026, the owner: an item's check is one run of its named tests on the session's tree, and a Checked line by
+// hand is for an item no automated check can cover. The refusal, the guidance and the line's form say that one rule,
+// and none of them a red run or a fixer's red-then-green run. The refusal's own words are AGAIN, which "only an item
+// with neither ..." above holds it to exactly.
+test("the stale-check refusal, the plan guidance and the Checked line's form say one run of the item's tests, and by hand only where no check can cover it", () => {
   const guidance = workPlanInstructions();
-  for (const text of [AGAIN, guidance, MANUAL_PROOF_FORM]) assert.match(text, /the fixer's red-then-green/u);
+  for (const text of [AGAIN, guidance, MANUAL_PROOF_FORM]) {
+    assert.match(text, /no automated check can cover it/u);
+    assert.doesNotMatch(text, /red-then-green|fixer's|seen failing|red on the commit before/u);
+  }
   assert.ok(MANUAL_PROOF_FORM.startsWith("Checked: by hand — "), "stored lines keep their prefix");
-  assert.ok(guidance.includes("or its Checked line by hand names the fixer's red-then-green run (its check ids and counts) or, " +
-    "where no automated check can cover it, how it was proven."));
-  assert.doesNotMatch(guidance, /only for an item no automated check can cover/u);
+  assert.ok(guidance.includes("- [x] proven: its check Vibe64 recorded passed, or, where no automated check can cover it, its " +
+    "Checked line by hand says why and how it was proven."));
+  assert.ok(guidance.includes("run vibe64-helper plan check --item N: Vibe64 runs exactly those files once with the Stack's runner " +
+    "on the session's tree, where they must pass"));
 });

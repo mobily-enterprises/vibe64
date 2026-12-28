@@ -11,7 +11,7 @@ import { throwIfAgentWriteBusy } from "@local/vibe64-runtime/server/agentWriteLo
 import { vibe64AssistantSelectionFromMetadata } from "@local/vibe64-runtime/shared";
 import { createPreviewDiagnosticRecorder } from "./previewDiagnostics.js";
 import { createAssistantRouting } from "./assistantRouting.js";
-import { NO_CHECK_RUNNER, sweepPlanCheckCopies } from "./planItemChecks.js";
+import { NO_CHECK_RUNNER } from "./planItemChecks.js";
 import { createTurnShellRuns } from "./wholeSuiteRuns.js";
 import { createSessionConversations } from "./sessionConversations.js";
 import { discardAssistantChangeoverMessage, requireCompletedConversationRewind, requireOwnDeliveryResult } from "./assistantChangeover.js";
@@ -214,19 +214,12 @@ function serviceProviderUsage({ state, codexProviderConnections, logger, fetchPr
 }
 
 /**
- * A host's periodic upkeep of a session: the sweep of its plan-check copies no running item check owns
- * (planItemChecks.js), whose (sessionId, { runtime?, session? }) answers { removed: [{ path, bytes }],
- * kept: [{ path, reason }], errors: [{ path, error }] } with the caller's runtime and session when given, else fresh
- * reads; and Git's upkeep of its repositories while it is idle (serviceSessionWork.js's upkeepIdleSessionRepositories).
- * @param {import("./types.js").ServiceSessionAccess} sessionAccess
+ * A host's periodic upkeep of a session: Git's upkeep of its repositories while it is idle (serviceSessionWork.js's
+ * upkeepIdleSessionRepositories).
  * @param {{ upkeepIdleSessionRepositories: Function }} sessionWork
  */
-function sessionUpkeep(sessionAccess, sessionWork) {
+function sessionUpkeep(sessionWork) {
   return {
-    async sweepPlanCheckCopies(sessionId, options = {}) {
-      const { session } = await sessionAccess.sessionContext(sessionId, options);
-      return session ? sweepPlanCheckCopies(session) : { removed: [], kept: [], errors: [] };
-    },
     upkeepIdleSessionRepositories: sessionWork.upkeepIdleSessionRepositories
   };
 }
@@ -918,7 +911,7 @@ function createService({
     readOutputResult: terminals.readOutputResult,
     removeOutputResultsForSession: terminals.removeOutputResultsForSession,
     removeSessionCommandHelpers: terminals.removeSessionCommandHelpers,
-    ...sessionUpkeep(sessionAccess, sessionWork),
+    ...sessionUpkeep(sessionWork),
     prepareSessionCommandEnvironment,
     selectPreviewIdentity: terminals.selectPreviewIdentity,
     verifyPreviewIdentity: terminals.verifyPreviewIdentity,

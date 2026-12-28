@@ -7,20 +7,18 @@
 // words, or a run log another Master pass left, recorded nothing. Since passes came out of plans (26 Dec 2026) the
 // finish is Genesis's own (`genesis pass finish`): the run records its pass when it is that pass's own run, and the
 // Master pass when the queue the run names (its queue id) has finished every pass, read from the run itself, never
-// from a run log. Here, against the real Genesis through Vibe64's adapter: a Master pass of the UX pass, whose source
-// holds another Master pass's run log still running and an earlier abandoned UX pass run, records the UX pass and the
-// Master pass; a run since a commit that is not where the UX pass's record counts from records nothing.
+// from a run log (Genesis 1.12 has none). Here, against the real Genesis through Vibe64's adapter: a Master pass of the
+// UX pass, whose source holds an earlier abandoned UX pass run, records the UX pass and the Master pass; a run since a commit that is not where the UX pass's record counts from records nothing.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { genesisCommandShimDirectory, initializeGenesisProject } from "@local/vibe64-genesis/server";
+import { initializeGenesisProject } from "@local/vibe64-genesis/server";
 import { assertCommandSpawnerRuns, startCommandSpawner } from "../../packages/vibe64-execution/src/server/engines/commandSpawner.js";
 import { createGenesisPassRun } from "../../packages/vibe64-terminals/src/server/genesisPassRun.js";
 
-const GENESIS = path.join(genesisCommandShimDirectory(), "genesis");
 // A real Genesis call starts Git a few times: the steps below are some 20 of them.
 const TIMEOUT = { timeout: 120_000 };
 let base;
@@ -31,9 +29,8 @@ let startCommit;
 const passRun = createGenesisPassRun();
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 const head = () => git("rev-parse", "HEAD");
-/** The project's pass record, both its files: the first passes' (passes.json) and those added since (passes-added.json). */
-const recordFile = async (file) => JSON.parse(await readFile(path.join(root, "genesis", file), "utf8").catch(() => "{}"));
-const record = async () => ({ ...await recordFile("passes.json"), ...await recordFile("passes-added.json") });
+/** The project's pass record, genesis/passes.json. */
+const record = async () => JSON.parse(await readFile(path.join(root, "genesis", "passes.json"), "utf8").catch(() => "{}"));
 async function commit(files, message) {
   for (const [file, content] of Object.entries(files)) {
     await mkdir(path.dirname(path.join(root, file)), { recursive: true });
@@ -43,19 +40,11 @@ async function commit(files, message) {
   git("commit", "-q", "-m", message);
   return head();
 }
-/** One event of a run log, as an agent logs it with `genesis passes log`. */
-const logEvent = (run, event) => execFileSync(process.execPath, [GENESIS, "passes", "log", run, JSON.stringify(event)], {
-  cwd: root, encoding: "utf8"
-});
-
-/** Walks the open run of `pass` through its read, fix, review and a real verification, as Vibe64 does. */
+/** Walks the open run of `pass` through its read and review, as Vibe64 does. */
 async function walkToFinish(pass) {
   const { ledger } = await passRun.status(context, { pass });
   if (ledger.unread.length) await passRun.tick(context, { files: ledger.unread, by: "host:vibe64" });
-  await passRun.step(context, { step: "fixed" });
   await passRun.step(context, { step: "reviewed", through: head() });
-  const { tree } = await passRun.status(context);
-  await passRun.step(context, { step: "verified", head: head(), tree, exit: 0, ref: "chk-whole" });
 }
 
 before(async () => {
@@ -76,16 +65,13 @@ before(async () => {
 }, TIMEOUT);
 after(() => rm(base, { recursive: true, force: true }));
 
-test("a finished Master pass records its pass and itself, whatever other Master pass's run log is there", TIMEOUT, async () => {
-  // Another Master pass of the same pass, logged in other words, still running in the source's run log.
-  logEvent("master-pass", { kind: "start", request: "Master pass (ux) the whole app", startCommit, passes: ["ux-pass"] });
-  logEvent("master-pass", { kind: "pass-start", pass: "ux-pass", runKind: "full" });
+test("a finished Master pass records its pass and itself, by its own run", TIMEOUT, async () => {
   // An earlier run of the same pass, ended without a record.
   await passRun.start(context, { pass: "ux-pass", scope: { kind: "whole" } });
   await passRun.abandon(context, { pass: "ux-pass", reason: "stopped by the person" });
   assert.equal((await record())["ux-pass"], undefined);
 
-  const queue = await passRun.queueAdd(context, { passes: ["ux-pass"], scope: "whole", verify: "end", request: "Master pass (UX only)" });
+  const queue = await passRun.queueAdd(context, { passes: ["ux-pass"], scope: "whole", request: "Master pass (UX only)" });
   const started = await passRun.queueNext(context);
   assert.deepEqual([started.run.pass, started.run.queueId], ["ux-pass", queue.id]);
   const fix = await commit({ "src.js": "export const a = 2;\n" }, "Clearer a");
@@ -101,9 +87,6 @@ test("a finished Master pass records its pass and itself, whatever other Master 
   assert.deepEqual([finished.doneCommit, passes["ux-pass"].commit, passes["master-pass"].commit], [fix, fix, fix]);
   assert.equal(git("rev-parse", `${finished.recordCommit}^`), fix);
   assert.equal(git("status", "--porcelain", "--untracked-files=no"), "");
-  // The other Master pass's run log is left as it was: still running, its request its own.
-  const log = JSON.parse(await readFile(path.join(root, git("rev-parse", "--git-path", "genesis/passes"), "master-pass.json"), "utf8"));
-  assert.deepEqual([log.state, log.request], ["running", "Master pass (ux) the whole app"]);
 });
 
 test("a run that is not its pass's own (since a commit its record doesn't count from) records nothing", TIMEOUT, async () => {
