@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { getEventListeners } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -16,6 +16,14 @@ async function watchedFolder(t) {
   const folder = await mkdtemp(path.join(os.tmpdir(), "v64-file-wake-"));
   t.after(() => rm(folder, { force: true, recursive: true }));
   return folder;
+}
+
+// Writes `name` into `folder` in one step (written beside the folder, then renamed in), so the watch sees one event and
+// none arrives late: a plain writeFile is a create and a write, whose second event may come after a later reset.
+async function writeAtOnce(t, folder, name, text) {
+  const aside = await watchedFolder(t);
+  await writeFile(path.join(aside, name), text);
+  await rename(path.join(aside, name), path.join(folder, name));
 }
 
 // How long a pause of `ms` lasts while `during` runs.
@@ -45,7 +53,7 @@ test("a change before the pause makes it return at once, until the next reset", 
   t.after(() => wake.close());
 
   wake.reset();
-  await writeFile(path.join(folder, "result.txt"), "0\n");
+  await writeAtOnce(t, folder, "result.txt", "0\n");
   await pauseLength(wake, FALLBACK_MS);
   assert.ok(await pauseLength(wake, FALLBACK_MS) < FALLBACK_MS / 2, "the change still counts until the next reset");
   wake.reset();
