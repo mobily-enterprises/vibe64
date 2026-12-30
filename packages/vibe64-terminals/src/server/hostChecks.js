@@ -1,7 +1,7 @@
 // What a composed host builds its checks on (docs/host-check-runner-contract.md): the check runner it provides
 // (TERMINALS_CHECK_RUNNER_TOKEN: runNamedFiles and runWhole), and the check policy Vibe64 provides it
 // (TERMINALS_CHECK_POLICY_TOKEN), which its own `vibe64-helper check` calls by session id before and after each run: the
-// whole Verification is refused while the session's plan is in Implementation or Building; a check that passed on
+// whole Verification is refused while the session's plan is Building (never a plan saved and not started); a check that passed on
 // exactly what it checks answers that pass and runs nothing; a check whose last run failed runs only what failed; and
 // each run is recorded, with a warning when it took noticeably longer than its command's last pass (the project's check
 // records, checkRecords.js, one key for what a check checks). The policy works out the tree itself, from the session's
@@ -104,8 +104,8 @@ function createCheckPolicy({ project, stack = readStackChecks, passRun = createG
 
   /**
    * Whether the host's check refuses the whole Verification now: `{ refusal: { reason, fix } }` while the session's
-   * plan is in Implementation, or Building once every item is proven (a plan's turns never run it), unless it runs from
-   * the plan's starting tree (`treeRoot`, the checkout it runs from), else null.
+   * plan is Building (a plan's turns never run it; a plan saved and not started, paused or waiting refuses nothing),
+   * unless it runs from the plan's starting tree (`treeRoot`, the checkout it runs from), else null.
    * @param {string} sessionId
    * @param {{ treeRoot?: string }} [check]
    */

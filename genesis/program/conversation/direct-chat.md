@@ -3565,8 +3565,10 @@ terminals feature provides the check policy (`vibe64.terminals.check-policy`,
 `createCheckPolicy` in `hostChecks.js`, exported as
 `@local/vibe64-terminals/server/hostChecks` with the runner's token), keyed by
 session id: `wholeCheckRefusal(sessionId)` refuses the whole Verification while
-the plan is in Implementation or Building ("A plan's turns never run the whole
-Verification: run an item's own tests with vibe64-helper plan check --item N."),
+the plan is Building, its record working ("A plan's turns never run the whole
+Verification: run an item's own tests with vibe64-helper plan check --item N.");
+a plan saved but not started, paused, waiting for the person or in its final
+check refuses nothing, so direct work beside it runs its Verification parts (W34),
 `namedCheckRecord`/`recordNamedCheck` read and keep the project's check records
 (`checkRecords.js`: one record per run for the whole project, under one key of
 the command as asked, its folder in its checkout, that checkout's and each

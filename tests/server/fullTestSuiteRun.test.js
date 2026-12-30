@@ -65,15 +65,18 @@ test("the full test suite's message checks the environment first, fixes nothing 
   assert.doesNotMatch(ASSISTANT_FULL_TEST_SUITE_MESSAGE.replace(CHECK_ENVIRONMENT_FIRST, ""), /vibe64-helper|npm |npx /u);
 });
 
-test("Run is refused while an active plan is in Implementation, not yet started, with the plan's reason, and nothing is sent", async (t) => {
+// W34, 29 Dec 2026: a saved plan nobody started made every turn "a plan's turn", and a bug fix beside it could not run
+// its lint. Only a plan being built refuses a whole run.
+test("Run goes ahead beside a saved plan that hasn't started, and starts nothing of the plan", async (t) => {
   const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
-  // An item not yet built: the plan is in Implementation, with no state recorded.
+  // An item not yet built and no state recorded: the plan is saved, not started.
   await publishPlanFixture(f.context, planWith().replace("- [x] Required-name", "- [ ] Required-name"));
   assert.equal(await readPlanState(f.context), null);
-  await assert.rejects(f.service.send("session-1", run(), f.context), {
-    code: "vibe64_assistant_routing_full_test_suite_refused", delivery: "not-sent", message: WHOLE_RUN_REFUSED
-  });
-  assert.equal(f.sends.length, 0);
+  const sent = await f.service.send("session-1", run(), f.context);
+  assert.equal(sent.delivered, true);
+  assert.equal(f.sends.length, 1);
+  assert.ok(f.sends[0].input.message.endsWith(`\n\n${ASSISTANT_FULL_TEST_SUITE_MESSAGE}`), f.sends[0].input.message);
+  assert.equal(await readPlanState(f.context), null, "the plan is still not started");
 });
 
 test("Run is refused while the plan builds, with the plan's reason, and the plan goes on", async (t) => {

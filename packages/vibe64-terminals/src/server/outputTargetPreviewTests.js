@@ -105,8 +105,7 @@ function createOutputTargetPreviewTests({
       launchCoordination.publishLaunchCleanup(sessionId, testRun.projectSlug, "preview-test-state-changed");
     }
     testRun.changeState = changeState;
-    // A run waiting to restore the person's Preview hands that restore to this one, whose target starts afresh.
-    let replaced = null;
+    // A run waiting to restore the person's Preview hands that restore to this one.
     const previous = await launchCoordination.withLaunchStartLock(sessionId, async () => {
       signal?.throwIfAborted();
       const current = state.previewTestRuns.get(sessionId);
@@ -154,7 +153,6 @@ function createOutputTargetPreviewTests({
       state.previewTestRuns.set(sessionId, testRun);
       if (current) {
         current.restorePending = false;
-        replaced = current;
         return current.previous;
       }
       return {
@@ -169,8 +167,10 @@ function createOutputTargetPreviewTests({
     async function ensureTargetReady(targetId, options) {
       testRun.restoring = options?.restoring === true;
       const start = () => launchStart.startTerminal(sessionId, {
-        // The waiting run's test target still runs, with that run's data: this run's starts afresh.
-        ...(replaced && !testRun.restoring ? { restartPreview: true } : { ensurePreview: true }),
+        // A waiting run's test target still running is this run's when it serves the session's tree, and starts again
+        // when the tree changed (launchTree.js's testTargetTreePlan, which says which): a restart for nothing else
+        // cost every repeated run the target's whole start. Specs create the data they need in fixtures.
+        ensurePreview: true,
         outputTargetId: targetId,
         requestedBy: "preview-test",
         ...(options?.restoring ? { outputParameters: testRun.previous.outputParameters } : {}),
@@ -195,7 +195,9 @@ function createOutputTargetPreviewTests({
       }
       changeState("running");
       testRun.tested = true;
-      result = await operation(testRun.token, { testData: testRun.testData });
+      // Which tree the run's test target serves, and whether its start reused, started or restarted it (launchTree.js):
+      // the run says so.
+      result = await operation(testRun.token, { testData: testRun.testData, targetTree: testRun.targetTree || null });
     } catch (error) {
       result = {
         ok: false,

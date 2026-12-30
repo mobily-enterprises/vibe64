@@ -14,6 +14,7 @@ import { browserSuiteDatabaseEnvironment } from "../../packages/vibe64-project/s
 import { createAgentPreviewCommandService, prepareAgentPreviewCommand } from "../../packages/vibe64-terminals/src/server/agentPreviewCommand.js";
 import { closeTerminalSession, closeTerminalSessionsForNamespace, startTerminalSession } from "../../packages/vibe64-execution/src/server/engines/terminalSessions.js";
 import { outputTargetTerminalNamespace } from "../../packages/vibe64-terminals/src/server/terminalShared.js";
+import { targetTreeNote } from "../../packages/vibe64-terminals/src/server/launchTree.js";
 import { readSleepingPreviews, recordSleepingPreview } from "../../packages/vibe64-terminals/src/server/previewSleepRecord.js";
 import { configureVibe64Host } from "../../packages/vibe64-execution/src/server/index.js";
 import { runCaptureCommand, stopCaptureExecution } from "../../packages/vibe64-execution/src/server/engines/capture.js";
@@ -456,7 +457,7 @@ test("a restore at the turn's end that fails stays visible until managed recover
   assert.equal(status.activeTerminal.metadata.outputTargetId, "app");
 });
 
-test("back-to-back test runs skip starting the person's app between them, each on a fresh test target, until the turn ends or Preview is asked for", async t => {
+test("back-to-back test runs skip starting the person's app between them, reusing the test target on an unchanged tree, until the turn ends or Preview is asked for", async t => {
   const f = await fixture(t, "back-to-back");
   const parameters = { label: "kept between runs" };
   const normal = await f.controller.startTerminal(f.sessionId, { outputTargetId: "app", outputParameters: parameters });
@@ -469,6 +470,8 @@ test("back-to-back test runs skip starting the person's app between them, each o
   };
   const testRun = (operation = async () => ({ ok: true, exitCode: 0 })) => f.controller.withPreviewTarget(f.sessionId, "test-app",
     operation, { waitUntilReady: f.waitReady });
+  // The test target's data is an ignored output, not the tree it serves.
+  await writeFile(path.join(f.sourceRoot, ".gitignore"), "test.json\n");
   const terminals = [];
   const repeated = async () => {
     const startsBefore = f.previewStarts.length;
@@ -476,15 +479,16 @@ test("back-to-back test runs skip starting the person's app between them, each o
       const result = await testRun(async () => {
         const status = await f.controller.launchStatus(f.sessionId);
         terminals.push(status.activeTerminal.id);
-        assert.deepEqual(await testState(status), { mode: "test-app", count: 0, effects: "disabled" }, "each run starts on fresh test data");
+        // On an unchanged tree each run takes the last run's server, its data included: specs make their own.
+        assert.deepEqual(await testState(status), { mode: "test-app", count: run, effects: "disabled" });
         assert.equal(await testState(status, "add"), "ok");
         return { ok: true, exitCode: 0 };
       });
       assert.deepEqual(result, { ok: true, exitCode: 0, previewRestorePending: true });
       assert.deepEqual((await f.controller.launchStatus(f.sessionId)).previewTestRun, { targetId: "test-app", state: "restore_pending" });
     }
-    assert.deepEqual(f.previewStarts.slice(startsBefore), ["test-app", "test-app", "test-app"], "the person's app never starts between runs");
-    assert.equal(new Set(terminals.splice(0)).size, 3, "no run reuses the last run's server");
+    assert.deepEqual(f.previewStarts.slice(startsBefore), ["test-app"], "neither the person's app nor the test target starts between runs");
+    assert.equal(new Set(terminals.splice(0)).size, 1, "each run reuses the last run's server");
   };
 
   // The turn ends: the person's app comes back with its parameters.
@@ -898,6 +902,8 @@ test("test-target capacity approval resumes the original suite and restores deve
 test("declared test Preview runs real servers, isolates session state, and restores success/failure/cancellation", async t => {
   await runWithProjectRequestContext({ slug: "test-target" }, async () => {
     const f = await fixture(t, "one");
+    // The test target's data and the suites' results are ignored outputs, not the tree it serves.
+    await writeFile(path.join(f.sourceRoot, ".gitignore"), "test.json\ntest-results/\n");
     const options = { waitUntilReady: f.waitReady };
     const run = operation => f.controller.withPreviewTarget(f.sessionId, "test-app", operation, options);
     const before = await f.controller.ensurePreview(f.sessionId);
@@ -941,16 +947,17 @@ test("declared test Preview runs real servers, isolates session state, and resto
         assert.equal((await f.controller.launchStatus(f.sessionId)).lastOutputTarget.id, "app");
       } finally { await browser.close(); }
     });
-    for (const outcome of [
+    for (const [index, outcome] of [
       { ok: false, exitCode: 17, error: "assertion failed" },
       { ok: false, exitCode: 1, signal: "SIGTERM", error: "cancelled" },
       { ok: false, exitCode: 1, timedOut: true, error: "timed out" }
-    ]) {
-      // Each run's tests ran: the person's Preview comes back at the turn's end, and the next run starts its own target.
+    ].entries()) {
+      // Each run's tests ran: the person's Preview comes back at the turn's end, and the next run takes the waiting
+      // run's target as it is on the unchanged tree.
       const startsBefore = f.previewStarts.length;
       const result = await run(async () => outcome);
       assert.deepEqual(result, { ...outcome, previewRestorePending: true });
-      assert.deepEqual(f.previewStarts.slice(startsBefore), ["test-app"]);
+      assert.deepEqual(f.previewStarts.slice(startsBefore), index === 0 ? ["test-app"] : []);
       assert.deepEqual((await f.controller.launchStatus(f.sessionId)).previewTestRun, { targetId: "test-app", state: "restore_pending" });
     }
     // A run whose target never serves restores at once, the waiting run's restore included.
@@ -985,7 +992,7 @@ test("declared test Preview runs real servers, isolates session state, and resto
       assert.equal((await f.controller.launchStatus(f.sessionId)).previewTestRun.state, "restore_pending");
       const nodeSuite = await commands.execute(["--target", "test-app", "npm-run", "test:playwright:fixture"]);
       assert.match(nodeSuite.stdout, /Node browser assertions passed/u);
-      assert.deepEqual(f.previewStarts.slice(startsBeforeSuite), ["test-app", "test-app"]);
+      assert.deepEqual(f.previewStarts.slice(startsBeforeSuite), ["test-app"], "the next suite on the unchanged tree reuses it");
       assert.equal((await f.controller.launchStatus(f.sessionId)).previewTestRun.state, "restore_pending");
       await assert.rejects(commands.execute(["--target", "test-app", "npm-run", "unrelated"]), error => {
         assert.match(error.stdout + error.stderr, /not a declared Playwright test script/u);
@@ -1283,6 +1290,153 @@ test("a start that finds the test target stopped during a browser-test run is re
   assert.deepEqual([refusal.ok, refusal.code], [false, "vibe64_preview_test_not_ready"], JSON.stringify(refusal));
   assert.equal(refusal.error, "The browser-test Preview stopped. Tests cannot restart it while using its fixtures.");
   assert.deepEqual(f.previewStarts.slice(startsBefore), ["test-app"], "nothing started the test target again");
+});
+
+test("a test target running from before the session's tree changed starts again on the current tree, saying what it served; one on the current tree is reused at once", async t => {
+  // What the editor logs (its warn level, what `vibe64-helper logs` reads) of each start or reuse of the target.
+  const warnings = [];
+  const f = await fixture(t, "stale-tree", { logger: { ...silentLogger, warn: (fields) => warnings.push(fields) } });
+  const targetLog = (event) => warnings.filter((entry) => entry.event === event)
+    .map(({ outputTargetId, request, terminalSessionId }) => ({ outputTargetId, targetTree: request.targetTree, terminalSessionId }));
+  const commands = await browserCommands(f);
+  const git = (...args) => execFileAsync("git", ["-c", "user.name=Test Person", "-c", "user.email=person@example.test", ...args],
+    { cwd: f.sourceRoot });
+  // What the test target writes as it starts is its data, not the tree it serves.
+  await writeFile(path.join(f.sourceRoot, ".gitignore"), "test.json\n");
+  const ensureTestTarget = (extra = {}) => f.controller.ensurePreview(f.sessionId, {
+    outputTargetId: "test-app", requestedBy: "agent-preview-command", ...extra
+  });
+  const started = await ensureTestTarget();
+  await f.waitReady(started);
+  // The target's first start replaces no run, and the launch log records it with its tree.
+  const firstStarts = targetLog("vibe64.preview.test_target_started");
+  assert.equal(firstStarts.length, 1);
+  assert.deepEqual([firstStarts[0].outputTargetId, firstStarts[0].targetTree.action], ["test-app", "started"]);
+  assert.match(firstStarts[0].targetTree.now.id, /^[0-9a-f]{12,}$/u);
+  const testRun = () => f.controller.withPreviewTarget(f.sessionId, "test-app", async (_token, { targetTree = null }) => {
+    const { activeTerminal } = await f.controller.launchStatus(f.sessionId);
+    return { ok: true, exitCode: 0, terminalId: activeTerminal.id, targetTree };
+  }, { waitUntilReady: f.waitReady });
+  const run = async () => {
+    const startsBefore = f.previewStarts.length;
+    const result = await testRun();
+    assert.equal(result.ok, true, JSON.stringify(result));
+    return { ...result, starts: f.previewStarts.slice(startsBefore) };
+  };
+  const startedAt = async () => (await f.controller.launchStatus(f.sessionId)).activeTerminal.createdAt;
+  const tree = /no commit yet, tree [0-9a-f]{12}/u.source;
+
+  // On the tree it started on, the run takes the running target as it is, and says so.
+  let result = await run();
+  assert.deepEqual([result.terminalId, result.targetTree.action, result.starts], [started.id, "reused", []]);
+  assert.match(targetTreeNote(result.targetTree), new RegExp(`^Test target test-app already serves the session's tree ${tree}: reused\\.\\n$`, "u"));
+  // The launch log records the reuse as it records a start or a restart.
+  assert.deepEqual(targetLog("vibe64.preview.test_target_reused"),
+    [{ outputTargetId: "test-app", targetTree: result.targetTree, terminalSessionId: started.id }]);
+
+  // A fix lands in the working tree: the next run gets a target started on it, and names the old tree and the new.
+  let servedSince = await startedAt();
+  const servedTree = result.targetTree.now;
+  await writeFile(path.join(f.sourceRoot, "server.mjs"), `${await readFile(path.join(f.sourceRoot, "server.mjs"), "utf8")}// fixed\n`);
+  result = await run();
+  assert.notEqual(result.terminalId, started.id);
+  assert.deepEqual(result.starts, ["test-app"]);
+  assert.deepEqual([result.targetTree.action, result.targetTree.reason, result.targetTree.served],
+    ["restarted", "tree", { ...servedTree, startedAt: servedSince }]);
+  assert.notEqual(result.targetTree.now.id, servedTree.id);
+  assert.match(targetTreeNote(result.targetTree), new RegExp(`^Test target test-app restarted: ${tree} → ${tree}, the session's tree \\(it served the old one since .+\\)\\.\\n$`, "u"));
+  assert.deepEqual(targetLog("vibe64.preview.run_replaced").at(-1).targetTree, result.targetTree);
+  const fresh = result.terminalId;
+  result = await run();
+  assert.deepEqual([result.terminalId, result.targetTree.action, result.starts], [fresh, "reused", []], "the new target is current");
+  assert.deepEqual(targetLog("vibe64.preview.test_target_reused").at(-1),
+    { outputTargetId: "test-app", targetTree: result.targetTree, terminalSessionId: fresh });
+
+  // A commit, then a merge of more fixes: each run after them starts the target again, naming the commit it served.
+  await git("add", "-A");
+  await git("commit", "-q", "-m", "First");
+  const first = (await git("rev-parse", "HEAD")).stdout.trim();
+  result = await run();
+  assert.deepEqual(result.starts, ["test-app"]);
+  servedSince = await startedAt();
+  await writeFile(path.join(f.sourceRoot, "fix.txt"), "merged\n");
+  await git("add", "-A");
+  await git("commit", "-q", "-m", "Merged fixes");
+  result = await run();
+  assert.deepEqual(result.starts, ["test-app"]);
+  assert.deepEqual([result.targetTree.served.commit, result.targetTree.served.startedAt], [first, servedSince]);
+  assert.match(targetTreeNote(result.targetTree), new RegExp(`restarted: commit ${first.slice(0, 12)}, tree [0-9a-f]{12} → commit [0-9a-f]{12}, tree `, "u"));
+
+  // An agent's own look (`preview ensure --target`) is held to the same tree; a visit's automatic start is not.
+  const before = (await f.controller.launchStatus(f.sessionId)).activeTerminal.id;
+  await writeFile(path.join(f.sourceRoot, "fix.txt"), "merged again\n");
+  const visited = await f.controller.ensurePreview(f.sessionId, { automatic: true, requestedBy: "preview-visit" });
+  assert.equal(visited.id, before, "an automatic start reuses the target");
+  const ensured = await ensureTestTarget();
+  assert.notEqual(ensured.id, before);
+  await f.waitReady(ensured);
+  assert.equal((await ensureTestTarget()).id, ensured.id, "on the current tree, ensure reuses it");
+
+  // Through the managed runner, the suite's own output says which tree it tested: restarted after a change, reused
+  // when nothing changed.
+  await writeFile(path.join(f.sourceRoot, "fix.txt"), "merged once more\n");
+  let suite = await commands.execute(["--target", "test-app", "npm-run", "test:playwright:fixture"]);
+  assert.match(suite.stdout, /Test target test-app restarted: commit [0-9a-f]{12}, tree [0-9a-f]{12} → commit [0-9a-f]{12}, tree [0-9a-f]{12}, the session's tree/u);
+  assert.match(suite.stdout, /Node browser assertions passed/u);
+  suite = await commands.execute(["--target", "test-app", "npm-run", "test:playwright:fixture"]);
+  assert.match(suite.stdout, /Test target test-app already serves the session's tree commit [0-9a-f]{12}, tree [0-9a-f]{12}: reused\./u);
+
+  // The person's development Preview takes changes in place: it is never restarted for its tree.
+  const app = await f.controller.startTerminal(f.sessionId, { outputTargetId: "app", ensurePreview: true });
+  await f.waitReady(app);
+  await writeFile(path.join(f.sourceRoot, "fix.txt"), "changed under the dev server\n");
+  assert.equal((await f.controller.ensurePreview(f.sessionId, { outputTargetId: "app", requestedBy: "agent-preview-command" })).id, app.id);
+});
+
+test("a run taking over a waiting run's restore reuses its test target on an unchanged tree, ignored outputs and all, and restarts it only when the tree changed, saying which every time", async t => {
+  const f = await fixture(t, "take-over-tree");
+  // The test target's data, the suite's results and the app's build are ignored outputs, not the tree it serves.
+  await writeFile(path.join(f.sourceRoot, ".gitignore"), "test.json\ntest-results/\ndist/\n");
+  // The person's Preview runs, so each run leaves its restore waiting and the next run takes it over.
+  const normal = await f.controller.startTerminal(f.sessionId, { outputTargetId: "app" });
+  await f.waitReady(normal);
+  const run = async () => {
+    const startsBefore = f.previewStarts.length;
+    const result = await f.controller.withPreviewTarget(f.sessionId, "test-app", async (_token, { targetTree = null }) => {
+      const { activeTerminal } = await f.controller.launchStatus(f.sessionId);
+      return { ok: true, exitCode: 0, terminalId: activeTerminal.id, targetTree };
+    }, { waitUntilReady: f.waitReady });
+    assert.equal(result.previewRestorePending, true, JSON.stringify(result));
+    return { ...result, starts: f.previewStarts.slice(startsBefore) };
+  };
+
+  let result = await run();
+  assert.deepEqual([result.targetTree.action, result.starts], ["started", ["test-app"]]);
+  assert.match(targetTreeNote(result.targetTree), /^Test target test-app started on the session's tree no commit yet, tree [0-9a-f]{12}\.\n$/u);
+  const first = result.terminalId;
+
+  // Nothing changed: the next run takes the waiting run's target as it is, with no start.
+  result = await run();
+  assert.deepEqual([result.terminalId, result.targetTree.action, result.starts], [first, "reused", []]);
+  assert.match(targetTreeNote(result.targetTree), /^Test target test-app already serves the session's tree no commit yet, tree [0-9a-f]{12}: reused\.\n$/u);
+
+  // The run wrote only ignored outputs (its results, a build): still the same tree.
+  await mkdir(path.join(f.sourceRoot, "test-results"), { recursive: true });
+  await writeFile(path.join(f.sourceRoot, "test-results/report.json"), "{}\n");
+  await mkdir(path.join(f.sourceRoot, "dist"), { recursive: true });
+  await writeFile(path.join(f.sourceRoot, "dist/app.js"), "built\n");
+  result = await run();
+  assert.deepEqual([result.terminalId, result.targetTree.action, result.starts], [first, "reused", []]);
+
+  // An edit to the tree: the run that takes over restarts the target, naming the old tree and the new.
+  const served = result.targetTree.now;
+  await writeFile(path.join(f.sourceRoot, "server.mjs"), `${await readFile(path.join(f.sourceRoot, "server.mjs"), "utf8")}// fixed\n`);
+  result = await run();
+  assert.notEqual(result.terminalId, first);
+  assert.deepEqual([result.targetTree.action, result.targetTree.reason, result.starts], ["restarted", "tree", ["test-app"]]);
+  assert.equal(result.targetTree.served.id, served.id);
+  assert.match(targetTreeNote(result.targetTree), new RegExp(`^Test target test-app restarted: no commit yet, tree ${served.id.slice(0, 12)} → no commit yet, tree ${result.targetTree.now.id.slice(0, 12)}, the session's tree \\(it served the old one since .+\\)\\.\\n$`, "u"));
+  await f.controller.restorePreviewAfterTurn(f.sessionId);
 });
 
 test("a suite on a test target serving workers signs each Playwright worker in on its own server, and a normal end or a cancel leaves nothing behind", async t => {

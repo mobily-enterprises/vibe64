@@ -49,6 +49,16 @@ target when the agent's turn ends or Preview is next started, restarted or
 stopped, so a repeated run does not wait for the person's app in between; a run
 refused, timed out or cancelled restores it at once. If Preview was stopped, it
 stops the test target again.
+A test target serves the build its Run step made when it started, so a run, or
+`vibe64-helper preview ensure --target <id>`, that finds it running from before
+the session's tree last changed (a commit, a merge, an edit, new dependencies)
+starts it again on the current tree first; one running on the current tree is
+reused at once, by the next run too (ignored files, such as `test-results/` or a
+build, are no part of the tree). Every run on a test-data target prints which
+tree it tested and what its start did: `Test target <id> already serves the
+session's tree commit <sha>, tree <id>: reused.`, `... started on the session's
+tree ...`, or `... restarted: <old tree> → <new tree> ...`
+(`launchTree.js`'s `testTargetTreePlan`, the one place every start goes through).
 Cancellation waits for the managed command and its child processes to stop before
 restoring Preview. Failed cleanup or restoration keeps the run visible and blocks
 a replacement suite until recovery succeeds.

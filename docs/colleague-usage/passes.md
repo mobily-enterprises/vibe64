@@ -611,7 +611,8 @@ suite passed before this reminder existed starts with no record.
   fails), check the environment before blaming the code, fix nothing, and
   report each part with its counts. Your **Run** is your OK for that whole
   run. It is refused, saying why, while a plan's own full test suite runs or
-  while the session's plan still has items to build or is being built. See
+  while the session's plan is being built (a plan saved but not started,
+  paused or waiting for you refuses nothing). See
   [The plan's final check](full-test-suite.md).
 - **Later** hides the reminder for a week.
 - **Dismiss** hides it until the full test suite passes again.

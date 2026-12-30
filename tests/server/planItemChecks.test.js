@@ -529,6 +529,35 @@ test("a plan's whole run is refused but from its starting tree: a checkout of th
   assert.match(await wholeCheckRefusal(f.context), /^A plan's turns never run the whole Verification: run an item's own tests with vibe64-helper plan check --item N\.$/u);
 });
 
+// W34, 29 Dec 2026 (a released workspace): a session holding a saved plan nobody started refused a bug fix's
+// `vibe64-helper check -- npm run verify:static`, "A plan's turns never run the whole Verification", because the plan
+// had open items. Only a plan being built refuses: saved and not started, paused or waiting for the person, it does not.
+test("a saved plan that hasn't started refuses no whole Verification part; a plan being built still does", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
+  await publishPlanFixture(f.context, PLAN("`tests/form.test.js`"));
+  // The plan's commands as the session has them (they give its store the session's source), with no turn sent.
+  await planCommands(f);
+  const { createCheckPolicy } = await import("@local/vibe64-terminals/server/hostChecks");
+  const policy = createCheckPolicy({ project: {
+    createSessionStore: async ({ sessionId }) => (sessionId === "session-1" ? f.context.runtime.store : null),
+    createRuntimeWithoutSource: async () => ({ stateRoot: f.context.runtime.stateRoot })
+  } });
+  // Saved, an item still open, never started: no record of the plan's own.
+  assert.equal((await readWorkPlan(f.context))?.status, "active");
+  assert.equal(await wholeCheckRefusal(f.context), null);
+  assert.equal(await policy.wholeCheckRefusal("session-1", { treeRoot: f.source.source }), null);
+  // Building its items, its first change made: refused.
+  await writePlanState(f.context, { on: true, phase: "building", at: "2026-12-29T09:00:00.000Z" });
+  await writeFile(path.join(f.source.source, "form.js"), "export const form = { name: 'required' };\n");
+  assert.match(await wholeCheckRefusal(f.context), /^A plan's turns never run the whole Verification: run an item's own tests with vibe64-helper plan check --item N\./u);
+  assert.ok((await policy.wholeCheckRefusal("session-1", { treeRoot: f.source.source }))?.refusal);
+  // Paused, or waiting for the person, with items still open: work beside it runs whole.
+  await writePlanState(f.context, { on: false, phase: "building", at: "2026-12-29T09:00:00.000Z" });
+  assert.equal(await wholeCheckRefusal(f.context), null);
+  await writePlanState(f.context, { on: true, phase: "building", at: "2026-12-29T09:00:00.000Z", waiting: { kind: "question", why: "the AI asked you something" } });
+  assert.equal(await wholeCheckRefusal(f.context), null);
+});
+
 test("the host's check reaches the rules by session id through the check policy, and never passes a tree id", async (t) => {
   const { f } = await world(t, "`tests/form.test.js`");
   const { TERMINALS_CHECK_POLICY_TOKEN, createCheckPolicy } = await import("@local/vibe64-terminals/server/hostChecks");

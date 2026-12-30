@@ -9,6 +9,7 @@ import {
   runRegisteredPlaywrightCommand
 } from "./agentPreviewBrowserWorker.js";
 import { waitForPreviewReady } from "./agentPreviewStatusText.js";
+import { targetTreeNote } from "./launchTree.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
@@ -196,7 +197,12 @@ function createAgentPreviewBrowserTests({
   async function withTestApproval(key, sessionId, input, options, targetId, operation, validate) {
     // A browser test's progress text has nowhere to go when its caller streams none.
     const { onOutput = doNothing } = options;
-    const run = (startTarget) => launchTarget.withPreviewTarget(sessionId, targetId, async (token, { testData = false } = {}) => {
+    const run = (startTarget) => launchTarget.withPreviewTarget(sessionId, targetId, async (token, {
+      testData = false,
+      targetTree = null
+    } = {}) => {
+      // Every run on a test-data target says which tree it tests, and whether its target was reused or started again.
+      if (targetTree) onOutput(targetTreeNote(targetTree));
       const pending = state.browserTestRuns.get(key);
       if (pending) {
         // A Stack-declared suite's target is the Stack's, which status shows as any run's.

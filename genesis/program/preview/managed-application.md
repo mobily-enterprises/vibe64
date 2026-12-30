@@ -185,6 +185,7 @@ test targets. External URLs do not acquire this managed Preview transaction.
 - `packages/vibe64-terminals/src/server/launchPreviewStatus.js`
 - `packages/vibe64-terminals/src/server/launchPreviewReadiness.js`
 - `packages/vibe64-terminals/src/server/launchRestart.js`
+- `packages/vibe64-terminals/src/server/launchTree.js`
 - `packages/vibe64-terminals/src/server/previewPublicOrigin.js`
 - `packages/vibe64-terminals/src/server/launchPreviewAuth.js`
 - `packages/vibe64-terminals/src/server/launchTargetTerminal.js`
@@ -517,12 +518,44 @@ with no process (`launchPreviewStatus.js`) puts the person's saved target back
 instead, when the record names that test target, and the first status read or
 start after the restart starts the person's target with its parameters. A run
 still testing when a turn ends restores as it finishes. The next test run takes
-a waiting run's restore over and starts its own target afresh
-(`restartPreview`), never reusing the last run's server and data. Failures and
+a waiting run's restore over and, on the same target, takes its test target as
+it is when it serves the session's tree, its data included (specs make their
+own), and starts it again only when the tree changed: a restart for nothing
+else cost every repeated run the target's whole start. Failures and
 cancellation use the same cleanup, and a cleanup failure still keeps the
 command waiting and makes it fail; a later restore that fails shows as
 `restore_failed`, and the next turn's end, start or restart tries it again. One
 command owns the entire suite: several tests share one startup.
+
+A test target never serves a run a build older than the session's tree. A
+``- Data: `test` `` target serves what its Run step built when it started, so
+each start of one records the tree it starts on, read before its steps run: the
+HEAD commit and the tree's identity as a check's key has it (`launchTree.js`,
+`planItemChecks.js`'s `treeIdentity`: HEAD's tree, each working change and
+untracked file by its content, the connected copies and the installed
+dependencies; ignored files, such as a suite's `test-results/` or a build, are
+no part of it). Every managed start of one, a browser-test run's own (taking a
+waiting run's restore over or not) or one someone asks for
+(`preview ensure --target`), goes through one place, `testTargetTreePlan`,
+which compares the running target's record with the tree now and, when they
+differ or either can't be read, starts it again on the current tree. A target
+running on the current tree is reused at once. It answers what it did and why
+(`targetTree`: `reused`, `started`, or `restarted` for a changed tree, a
+restart someone asked for, or other parameters or app servers), which the start
+records and every browser-test run on a test-data target prints, naming the
+trees by commit and identity: `Test target <id> already serves the session's
+tree commit <sha>, tree <id>: reused.`, `... started on the session's tree
+...`, or `... restarted: <old tree> → <new tree>, the session's tree (it served
+the old one since <time>).` The editor's log carries the same answer at warn
+level: in the request of the run a start or restart replaces
+(`vibe64.preview.run_replaced`), for a first start, which replaces none, in
+`vibe64.preview.test_target_started`, and for a reuse in
+`vibe64.preview.test_target_reused` (the target, the reused terminal and the
+request with its `targetTree`), so `vibe64-helper logs` names every run's
+tree. Automatic starts (a visit, a server restart), a run's restore of the Preview and starts while
+another's run owns it reuse it as before, and a development target, the
+person's Preview whose dev server takes changes in place, is never restarted
+for its tree.
 
 A test target whose Run step takes `{workers}` (only a web target with
 ``- Data: `test` `` may, `outputs.js`) serves a run several app servers, one per

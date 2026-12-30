@@ -30,6 +30,7 @@ import {
   outputResultsMarkerLineSeen
 } from "./vibe64OutputTargets.js";
 import { createLaunchRestartBaseline } from "./launchRestart.js";
+import { launchTreeOf, testTargetTreePlan } from "./launchTree.js";
 import { previewPublicOriginForLaunch } from "./previewPublicOrigin.js";
 import { launchExecutionProject } from "./launchPreviewAuth.js";
 import {
@@ -72,6 +73,7 @@ import {
   PREPARING,
   keptRunReason,
   launchRequest,
+  logTestTargetReused,
   managedPreviewRequests,
   prepareFinishedWatch,
   prepareToWaitFor,
@@ -107,6 +109,9 @@ function previewStartedBefore(sessionId, time) {
     terminal.metadata?.outputPresentationKind === "web" &&
     String(terminal.createdAt || "") < String(time || "");
 }
+
+/** A test-data target's tree as its start records it: the one its plan compared (testTargetTreePlan), its run's. */
+const startedTree = (input, session) => input.targetTree?.now || launchTreeOf(session);
 
 /**
  * What a host (previewLaunchHost.js, the state's) adds to a web Preview process about to start, for the person who
@@ -306,7 +311,7 @@ function createOutputTargetLaunchStart({
           const savedOutputTarget = outputTargetFromMetadata(context.session?.metadata || {});
           outputTargets = await listOutputTargets(context);
           const previewStatus = await launchCoordination.resolvePreviewStatus(sessionId, context, outputTargets);
-          const launchPlan = managedPreviewLaunchPlan({
+          const launchPlan = await testTargetTreePlan(managedPreviewLaunchPlan({
             outputTargets,
             outputTargetId,
             previewStatus,
@@ -314,8 +319,10 @@ function createOutputTargetLaunchStart({
             restart: restartRequested,
             savedOutputTarget,
             workers: testRunWorkers
-          });
+          }), { input, outputTargets, previewStatus, session: context.session, testRun });
+          if (launchPlan.targetTree) input = { ...input, targetTree: launchPlan.targetTree };
           if (launchPlan.ready) {
+            if (launchPlan.targetTree) logTestTargetReused({ input, logger, sessionId, terminal: launchPlan.terminal });
             return launchPlan.terminal;
           }
           if (testRun && input.previewTestRun !== testRun) {
@@ -326,11 +333,7 @@ function createOutputTargetLaunchStart({
             };
           }
           if (launchPlan.error) {
-            return {
-              ...(launchPlan.code ? { code: launchPlan.code } : {}),
-              error: launchPlan.error,
-              ok: false
-            };
+            return { ...(launchPlan.code ? { code: launchPlan.code } : {}), error: launchPlan.error, ok: false };
           }
           forceRestart = launchPlan.forceRestart;
           outputTargetId = launchPlan.outputTargetId;
@@ -555,6 +558,7 @@ function createOutputTargetLaunchStart({
                   envHash: launchEnvHash,
                   launchRequestId: input.requestId,
                   ...(launchRestartBaseline ? { launchRestartBaseline } : {}),
+                  ...(outputTarget.dataMode === "test" ? { launchTree: await startedTree(input, context.session) } : {}),
                   outputTargetId: outputTarget.id,
                   outputTargetLabel: outputTarget.label,
                   ...(resourceWorkflow?.workflow?.id ? { resourceWorkflowId: resourceWorkflow.workflow.id } : {}),

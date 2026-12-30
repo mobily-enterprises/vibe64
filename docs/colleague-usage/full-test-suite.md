@@ -309,9 +309,10 @@ current code, every part even after one fails, check the environment first, fix
 nothing, and report each part. Pressing **Run** is your OK for that whole run.
 It is refused while a plan's own suite runs (**The plan is waiting on
 background commands (its full test suite): run the full test suite once it
-stops.**), and while the session's plan still has items to build or is being
-built (**This chat's plan is still being built: run the full test suite once its
-items are built, or after it ends.**).
+stops.**), and while the session's plan is being built (**This chat's plan is
+still being built: run the full test suite once its items are built, or after it
+ends.**). A plan saved but not started, paused or waiting for you refuses
+nothing: Run, and any whole check of work beside it, goes ahead.
 
 ## Review and Deslop are not recorded
 

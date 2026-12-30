@@ -37,6 +37,8 @@ function launchRequest(input, forceRestart = input.forceRestart === true) {
     automatic: input.automatic === true,
     forceRestart,
     restartPreview: input.restartPreview === true,
+    // A test-data target's start (launchTree.js): what it did and why, what the running target served, the tree now.
+    ...(input.targetTree ? { targetTree: input.targetTree } : {}),
     ...(input.replacesTerminalSessionId !== undefined
       ? { replacesTerminalSessionId: normalizeText(input.replacesTerminalSessionId) }
       : {})
@@ -83,7 +85,8 @@ function prepareToWaitFor(sessionId, forceRestart, preparesWaited) {
 /**
  * Closes the session's running runs a start replaces, every one but `reusableTerminal`. Each closes naming the start
  * (`superseded:<its request id>`), is logged once at warn level and goes into the start's request (`replaced`), with
- * whether it was cut in its Prepare steps (a restart that waited for them as long as it may).
+ * whether it was cut in its Prepare steps (a restart that waited for them as long as it may). A test target's start
+ * that replaces none is logged as `test_target_started` with its tree.
  * @param {object} input
  * @param {object} input.launchPreviewProxies
  * @param {RuntimeLogger} input.logger
@@ -119,6 +122,17 @@ async function replaceRunningRuns({
     }, "A Preview start replaced the session's running output.");
   }
   if (replacedRuns.length > 0) request.replaced = replacedRuns;
+  // A test target's start that replaces no run (its first, or after its run ended) is logged too, with its tree, so
+  // every start, reuse and restart of a test target is in the launch log.
+  if (replacedRuns.length === 0 && request.targetTree) {
+    logOperationalEvent(logger, "warn", {
+      component: "vibe64.preview",
+      event: "vibe64.preview.test_target_started",
+      outputTargetId,
+      request,
+      sessionId
+    }, "A Preview start started the session's test target on the session's tree.");
+  }
   await cleanupSupersededLaunchTerminals({
     launchPreviewProxies,
     namespace,
@@ -126,6 +140,28 @@ async function replaceRunningRuns({
     reusableTerminal,
     sessionId
   });
+}
+
+/**
+ * Logs a start that reuses the running test target on the session's unchanged tree (launchTree.js's
+ * testTargetTreePlan, `reused`), as a start that replaces a run is logged (`run_replaced`, whose request carries its
+ * `started` or `restarted` targetTree): at warn level, the editor's default, so `vibe64-helper logs` names the tree of
+ * every browser run's target, reused or not.
+ * @param {object} input
+ * @param {object} input.input the start's input, its `targetTree` the plan's
+ * @param {RuntimeLogger} input.logger
+ * @param {string} input.sessionId
+ * @param {object} input.terminal the running target it reuses
+ */
+function logTestTargetReused({ input, logger, sessionId, terminal }) {
+  logOperationalEvent(logger, "warn", {
+    component: "vibe64.preview",
+    event: "vibe64.preview.test_target_reused",
+    outputTargetId: input.targetTree.outputTargetId,
+    request: launchRequest(input, false),
+    sessionId,
+    terminalSessionId: terminal.id
+  }, "A Preview start reused the session's test target, which serves the session's tree.");
 }
 
 /**
@@ -242,6 +278,7 @@ export {
   PREPARING,
   keptRunReason,
   launchRequest,
+  logTestTargetReused,
   managedPreviewRequests,
   prepareFinishedWatch,
   prepareToWaitFor,

@@ -49,7 +49,15 @@ Where its command tool supports `yield_time_ms`, an empty progress wait uses
 
 A test target serves your app's production build, the code Staging and
 Production run, never a development server, and builds it again only when the
-app's code has changed. If a project's test target starts a development server,
+app's code has changed. A test target still running from before the session's
+code changed (a commit, a merge, an edit) starts again on the current code
+before the next suite or live check uses it, so no check passes on older code.
+When nothing changed, the next suite uses the running test target as it is,
+with no wait for it to start again; files the project ignores, such as test
+results or a build, do not count as a change. Every suite's output says which
+code it tested: **Test target ... already serves the session's tree ...:
+reused**, **... started on the session's tree ...**, or **... restarted:**
+followed by the code it was serving and the session's code now. If a project's test target starts a development server,
 ask the coding agent to change it to serve the build.
 
 A test's own code never reaches your development database. When a test opens

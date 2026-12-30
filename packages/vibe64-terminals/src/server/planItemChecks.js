@@ -7,7 +7,7 @@
 // run passes when it exits 0.
 //
 // The host runs the checks (its `vibe64-helper check` machinery, on a test machine or where the session is); Vibe64
-// supplies the host's check with what it must refuse: the whole Verification while a plan is in Implementation
+// supplies the host's check with what it must refuse: the whole Verification while a plan is Building
 // (wholeCheckRefusal), and a named-files check that already passed on the same tree (namedCheckRecord).
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -15,7 +15,7 @@ import { inspectGenesisVerification, inspectVibe64TestFiles, testFileRuns } from
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { sessionConnectedCopies } from "@local/vibe64-core/server/projectRepository";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
-import { MANUAL_PROOF_FORM, workPlanItems, workPlanStep } from "../shared/assistantWorkPlan.js";
+import { MANUAL_PROOF_FORM, workPlanItems } from "../shared/assistantWorkPlan.js";
 import { planRunState } from "../shared/planState.js";
 import { currentItemChecks, readItemChecks, readPlanState, readWorkPlan, writeItemCheck } from "./assistantWorkPlan.js";
 import { commitNamed, planStartCommit, sourceGit } from "./afterPlanBase.js";
@@ -280,11 +280,13 @@ async function startingTree(session, treeRoot) {
 }
 
 /**
- * Why the host's check refuses the whole Verification now: a plan's turns never run it, in Implementation (until every
- * item is proven) or once every item is proven while the plan is Building (its Review and Deslop, or a fix after its
- * final check failed), except on the plan's starting tree (12 Dec 2026): a checkout of the commit its changes start
- * from with nothing changed, the code before the plan, which any plan may measure once, its record answering any run
- * after (a test pass's measurement before its work; its final check is the one after). Null when it may run.
+ * Why the host's check refuses the whole Verification now: a plan's turns never run it while the plan is Building (its
+ * record working: its items, its Review and Deslop, or a fix after its final check failed), except on the plan's
+ * starting tree (12 Dec 2026): a checkout of the commit its changes start from with nothing changed, the code before
+ * the plan, which any plan may measure once, its record answering any run after (a test pass's measurement before its
+ * work; its final check is the one after). A plan saved but not started, paused, waiting for the person or in its final
+ * check has no turns running: direct work beside it runs its Verification parts (W34, 29 Dec 2026: a saved plan's open
+ * items refused a bug fix's lint). Null when it may run.
  * @param {object} context the plan's context
  * @param {{ session?: { sessionId: string, metadata?: Record<string, string> }, treeRoot?: string }} [check] the session
  *   and the checkout the check runs from
@@ -292,7 +294,7 @@ async function startingTree(session, treeRoot) {
 async function wholeCheckRefusal(context, { session, treeRoot } = {}) {
   const plan = await readWorkPlan(context).catch(() => null);
   if (plan?.status !== "active") return null;
-  if (workPlanStep(plan)?.step !== "implementation" && planRunState(await readPlanState(context).catch(() => null)) !== "working") return null;
+  if (planRunState(await readPlanState(context).catch(() => null)) !== "working") return null;
   if (session && treeRoot && await startingTree(session, treeRoot)) return null;
   const start = session ? await planStartCommit(session) : "";
   return "A plan's turns never run the whole Verification: run an item's own tests with vibe64-helper plan check --item N."
